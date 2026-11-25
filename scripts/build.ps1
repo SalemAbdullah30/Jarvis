@@ -1,0 +1,27 @@
+# Builds JARVIS V3 in Release and runs the tests. Usage (from the Jarvis folder):
+#   powershell -ExecutionPolicy Bypass -File scripts\build.ps1
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+$sdks = & dotnet --list-sdks 2>$null
+if (-not ($sdks -match '^10\.')) {
+    Write-Host 'The .NET 10 SDK is not installed. Install it once with:' -ForegroundColor Yellow
+    Write-Host '  winget install Microsoft.DotNet.SDK.10'
+    exit 1
+}
+
+$running = Get-Process -Name JARVIS -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -like "$root\*" }
+if ($running) {
+    Write-Host 'JARVIS V3 is running. Quit it from the tray orb first, then build again.' -ForegroundColor Yellow
+    exit 1
+}
+
+dotnet build Jarvis.slnx -c Release
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+dotnet run --project tests\Jarvis.Tests -c Release --no-build
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Write-Host "`nBuilt: $root\src\Jarvis.App\bin\Release\net10.0\JARVIS.exe" -ForegroundColor Green

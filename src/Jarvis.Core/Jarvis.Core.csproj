@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Pure logic: no Windows APIs and no packages, so it builds and tests anywhere. -->
+</Project>

@@ -1,0 +1,420 @@
+using System.Runtime.InteropServices;
+using Jarvis.Core.Audio;
+using Jarvis.Core.Config;
+using Jarvis.Core.Infrastructure;
+using Jarvis.Core.Input;
+using Jarvis.Core.Model;
+using Jarvis.Core.Modes;
+using static Jarvis.App.Native;
+
+namespace Jarvis.App;
+
+/// <summary>
+/// The background app: a hidden window that receives Raw Input (read-only) for the push-to-talk
+/// key, microphone buffers and timers, plus the tray orb. It never takes focus on its own.
+/// </summary>
+internal sealed class JarvisApp : IDisposable
+{
+    private static readonly UIntPtr PttTimer = 1;
+    private static readonly UIntPtr GameTimer = 2;
+
+    private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, OpenConfig = 30, OpenLogs, Quit = 99 }
+
+    private readonly JarvisConfig _config;
+    private readonly AppPaths _paths;
+    private readonly EventLog _log;
+    private readonly InputKey _key;
+    private readonly PushToTalkController _ptt;
+    private readonly WndProc _wndProc; // must stay referenced while the window exists
+    private readonly int _rawHeaderSize = Marshal.SizeOf<RAWINPUTHEADER>();
+    private readonly IntPtr _rawBuffer = Marshal.AllocHGlobal(256);
+    private readonly byte[] _rawBytes = new byte[256];
+    private readonly HttpClient _http;
+    private readonly ModelCoordinator _models;
+    private readonly string _micDescription;
+
+    private IntPtr _window;
+    private uint _taskbarCreated;
+    private TrayIcon? _tray;
+    private Microphone? _mic;
+    private Sounds? _sounds;
+    private GameWatcher? _games;
+    private PerformanceMode _chosenMode;
+    private PerformanceMode _mode;
+    private IReadOnlyList<string> _runningGames = [];
+
+    public JarvisApp(JarvisConfig config, AppPaths paths, EventLog log, IReadOnlyList<string> configProblems)
+    {
+        _config = config;
+        _paths = paths;
+        _log = log;
+        _wndProc = WindowProc;
+
+        if (!InputKey.TryParse(config.PushToTalk.Key, out _key, out _))
+            _key = InputKey.Default; // the reason was already logged by Validate()
+        PushToTalkModes.TryParse(config.PushToTalk.Mode, out var pttMode);
+        _ptt = new PushToTalkController(new PushToTalkOptions(
+            pttMode,
+            TimeSpan.FromSeconds(config.PushToTalk.SilenceStopSeconds),
+            TimeSpan.FromSeconds(config.PushToTalk.NoSpeechSeconds),
+            TimeSpan.FromSeconds(config.PushToTalk.MaxSeconds),
+            config.Audio.SpeechThreshold,
+            TimeSpan.FromMilliseconds(250)))
+        {
+            Enabled = config.PushToTalk.Enabled,
+        };
+
+        PerformanceModes.TryParse(config.StartMode, out _chosenMode);
+        _mode = _chosenMode;
+
+        _http = new HttpClient { BaseAddress = new Uri(config.Model.OllamaUrl.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(60) };
+        _models = new ModelCoordinator(new OllamaServer(_http), config.Model.Name, config.Model.KeepWarmMinutes);
+
+        var (deviceId, description) = Microphone.ChooseDevice(config.Audio.MicrophoneName);
+        _micDescription = description;
+        _mic = new Microphone(config.Audio.SampleRate, deviceId);
+        _sounds = new Sounds(config.Audio.Tones, config.Audio.ToneVolume);
+
+        foreach (var problem in configProblems) _log.Write($"Config: {problem}");
+        _log.Write($"Microphones: {string.Join(" | ", Microphone.DeviceNames())}");
+        if (!string.IsNullOrWhiteSpace(config.Audio.MicrophoneName) && deviceId == WAVE_MAPPER)
+            _log.Write($"No microphone name contains \"{config.Audio.MicrophoneName}\"; using the Windows default.");
+        _log.Write($"Using: {description}");
+    }
+
+    public int Run()
+    {
+        CreateWindow();
+        RegisterRawInput();
+        _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
+        _tray = new TrayIcon(_window);
+        _tray.Show();
+
+        if (_config.Gaming.Detect)
+        {
+            _games = new GameWatcher(_config.Gaming, _log.Write);
+            CheckGames();
+            SetTimer(_window, GameTimer, (uint)(_config.Gaming.CheckSeconds * 1000), IntPtr.Zero);
+        }
+        ApplyMode(force: true);
+
+        _log.Write($"JARVIS V3 ready. Push-to-talk: {_key.DisplayName}, {Describe(_ptt.Options.Mode)}.");
+        while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
+        {
+            TranslateMessage(ref msg);
+            DispatchMessageW(ref msg);
+        }
+        _log.Write("JARVIS V3 stopped.");
+        return 0;
+    }
+
+    private void CreateWindow()
+    {
+        const string className = "JarvisV3HiddenWindow";
+        var instance = GetModuleHandleW(null);
+        var wc = new WNDCLASSEX
+        {
+            cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+            hInstance = instance,
+            lpszClassName = className,
+        };
+        if (RegisterClassExW(ref wc) == 0)
+            throw new InvalidOperationException($"RegisterClassEx failed ({Marshal.GetLastPInvokeError()}).");
+        // A hidden tool window: never shown, never in Alt+Tab, never takes focus.
+        _window = CreateWindowExW(WS_EX_TOOLWINDOW, className, "JARVIS V3", WS_POPUP, 0, 0, 0, 0,
+            IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
+        if (_window == IntPtr.Zero)
+            throw new InvalidOperationException($"CreateWindowEx failed ({Marshal.GetLastPInvokeError()}).");
+    }
+
+    /// <summary>
+    /// Registers only the device the binding needs. INPUTSINK means JARVIS also hears the key while a
+    /// game has focus. Raw Input is read-only: the key still reaches the game, and nothing is injected.
+    /// </summary>
+    private void RegisterRawInput()
+    {
+        var device = new RAWINPUTDEVICE
+        {
+            usUsagePage = 0x01,
+            usUsage = _key.Device == InputDevice.Mouse ? (ushort)0x02 : (ushort)0x06,
+            dwFlags = RIDEV_INPUTSINK,
+            hwndTarget = _window,
+        };
+        if (!RegisterRawInputDevices([device], 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>()))
+            _log.Write($"Couldn't listen for {_key.DisplayName} (error {Marshal.GetLastPInvokeError()}). Push-to-talk won't work.");
+    }
+
+    private IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        try
+        {
+            switch (msg)
+            {
+                case WM_INPUT:
+                    OnRawInput(lParam);
+                    break; // DefWindowProc still runs for cleanup
+                case MM_WIM_DATA:
+                    OnMicData(wParam, lParam);
+                    return IntPtr.Zero;
+                case WM_TIMER when wParam == (IntPtr)PttTimer:
+                    Handle(_ptt.Tick(DateTime.UtcNow));
+                    return IntPtr.Zero;
+                case WM_TIMER when wParam == (IntPtr)GameTimer:
+                    CheckGames();
+                    return IntPtr.Zero;
+                case TrayIcon.CallbackMessage:
+                    var trayEvent = (uint)LowWord(lParam);
+                    if (trayEvent is WM_CONTEXTMENU or NIN_SELECT or NIN_KEYSELECT) ShowMenu();
+                    return IntPtr.Zero;
+                case WM_QUERYENDSESSION:
+                    return 1;
+                case WM_DESTROY:
+                    PostQuitMessage(0);
+                    return IntPtr.Zero;
+                default:
+                    if (msg == _taskbarCreated && _taskbarCreated != 0)
+                    {
+                        _tray?.Recreate();
+                        RefreshTray();
+                        return IntPtr.Zero;
+                    }
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Write($"Error handling message 0x{msg:X}: {ex}");
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    private void OnRawInput(IntPtr handle)
+    {
+        uint size = 256;
+        var read = GetRawInputData(handle, RID_INPUT, _rawBuffer, ref size, (uint)_rawHeaderSize);
+        if (read == uint.MaxValue || read == 0) return;
+        Marshal.Copy(_rawBuffer, _rawBytes, 0, (int)read);
+        var data = _rawBytes.AsSpan(0, (int)read);
+        var now = DateTime.UtcNow;
+
+        if (_key.Device == InputDevice.Keyboard)
+        {
+            if (!RawInputParser.TryParseKeyboard(data, _rawHeaderSize, out var key) || key.VirtualKey != _key.Code) return;
+            Handle(key.IsDown ? _ptt.KeyDown(now) : _ptt.KeyUp(now));
+            return;
+        }
+
+        var flags = RawInputParser.ReadMouseButtonFlags(data, _rawHeaderSize);
+        if (flags == 0) return; // plain mouse movement: the common case, ignored at once
+        switch (RawInputParser.GetChange(flags, _key.Button))
+        {
+            case ButtonChange.Down: Handle(_ptt.KeyDown(now)); break;
+            case ButtonChange.Up: Handle(_ptt.KeyUp(now)); break;
+            case ButtonChange.DownUp: Handle(_ptt.KeyDown(now)); Handle(_ptt.KeyUp(now)); break;
+        }
+    }
+
+    private void OnMicData(IntPtr device, IntPtr header)
+    {
+        var level = _mic?.OnData(device, header);
+        if (level is not null) _ptt.AudioLevel(level.Value, DateTime.UtcNow);
+    }
+
+    private void Handle(PttEvent? e)
+    {
+        switch (e)
+        {
+            case ListeningStarted:
+                var problem = _mic!.Start(_window);
+                if (problem is not null)
+                {
+                    _ptt.Cancel(DateTime.UtcNow);
+                    _sounds!.Error();
+                    _log.Write($"Push-to-talk: {problem}");
+                    RefreshTray($"Microphone problem: see logs");
+                    return;
+                }
+                _sounds!.Start();
+                SetTimer(_window, PttTimer, 100, IntPtr.Zero);
+                _log.Write("Listening…");
+                RefreshTray();
+                break;
+
+            case ListeningStopped stopped:
+                KillTimer(_window, PttTimer);
+                var pcm = _mic!.Stop();
+                _sounds!.Stop();
+                RefreshTray();
+                OnUtterance(stopped, pcm);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// One finished push-to-talk turn. Milestone 1 saves and logs it honestly; speech-to-text and the
+    /// model reply are milestone 2 (they need Salem's approval to download the Whisper model).
+    /// </summary>
+    private void OnUtterance(ListeningStopped stopped, byte[] pcm)
+    {
+        var seconds = pcm.Length / 2.0 / _config.Audio.SampleRate;
+        var why = stopped.Reason switch
+        {
+            StopReason.Key => "key pressed",
+            StopReason.Silence => "you went quiet",
+            StopReason.MaxLength => $"reached {_config.PushToTalk.MaxSeconds:0} s limit",
+            StopReason.NoSpeech => "no speech heard",
+            _ => "cancelled",
+        };
+        var peak = $"peak level {stopped.PeakLevel:0.000}, speech threshold {_config.Audio.SpeechThreshold:0.000}";
+
+        if (!stopped.HeardSpeech || stopped.Duration.TotalSeconds < _config.PushToTalk.MinSpeechSeconds)
+        {
+            _log.Write($"Stopped ({why}) after {seconds:0.0} s; no speech heard ({peak}). Nothing to do.");
+            return;
+        }
+
+        var saved = "";
+        if (_config.Audio.SaveLastClip)
+        {
+            try
+            {
+                Directory.CreateDirectory(_paths.Recordings);
+                var file = Path.Combine(_paths.Recordings, "last.wav");
+                File.WriteAllBytes(file, WavFile.Build(pcm, _config.Audio.SampleRate));
+                saved = $" Saved to {file}.";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                saved = $" Couldn't save the clip: {ex.Message}";
+            }
+        }
+        _log.Write($"Heard {seconds:0.0} s ({why}; {peak}).{saved} Not transcribed yet: speech-to-text is milestone 2.");
+    }
+
+    private void CheckGames()
+    {
+        if (_games is null) return;
+        var games = _games.RunningGames();
+        var was = _runningGames.Count > 0;
+        _runningGames = games;
+        if (was == games.Count > 0) return;
+        _log.Write(games.Count > 0 ? $"Game detected: {Path.GetFileName(games[0])}" : "Game closed.");
+        ApplyMode();
+    }
+
+    private void ApplyMode(bool force = false)
+    {
+        var mode = PerformanceModes.Effective(_chosenMode, _runningGames.Count > 0);
+        if (mode == _mode && !force)
+        {
+            RefreshTray();
+            return;
+        }
+        _mode = mode;
+        var policy = PerformanceModes.Policy(mode);
+        _log.Write($"Mode: {policy.Label}.");
+        RefreshTray();
+        _ = Task.Run(async () =>
+        {
+            var result = await _models.ApplyAsync(policy).ConfigureAwait(false);
+            _log.Write($"Model ({policy.Label}): {result.Message}");
+        });
+    }
+
+    private void RefreshTray(string? extra = null)
+    {
+        if (_tray is null) return;
+        var policy = PerformanceModes.Policy(_mode);
+        var state = !_ptt.Enabled ? OrbState.Paused
+            : _ptt.State == PttState.Listening ? OrbState.Listening
+            : _mode == PerformanceMode.Gaming ? OrbState.Gaming
+            : OrbState.Ready;
+        var status = state switch
+        {
+            OrbState.Listening => "Listening",
+            OrbState.Paused => "Push-to-talk paused",
+            _ => $"Ready ({_key.DisplayName})",
+        };
+        _tray.Update(state, $"JARVIS · {policy.Label}\n{extra ?? status}");
+    }
+
+    private void ShowMenu()
+    {
+        var menu = CreatePopupMenu();
+        var modes = CreatePopupMenu();
+        try
+        {
+            var policy = PerformanceModes.Policy(_mode);
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, $"JARVIS · {policy.Label} · {_key.DisplayName} ({Describe(_ptt.Options.Mode)})");
+            if (_runningGames.Count > 0)
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, $"Game running: {Path.GetFileNameWithoutExtension(_runningGames[0])}");
+            AppendMenuW(menu, MF_SEPARATOR, 0, null);
+
+            AddMode(modes, MenuId.Standby, PerformanceMode.Standby);
+            AddMode(modes, MenuId.Normal, PerformanceMode.Normal);
+            AddMode(modes, MenuId.MaximumAI, PerformanceMode.MaximumAI);
+            AppendMenuW(menu, MF_POPUP, (UIntPtr)(ulong)modes, "Mode");
+            AppendMenuW(menu, MF_STRING | (_ptt.Enabled ? 0 : MF_CHECKED), (uint)MenuId.Pause, "Pause push-to-talk");
+            AppendMenuW(menu, MF_SEPARATOR, 0, null);
+            AppendMenuW(menu, MF_STRING, (uint)MenuId.OpenConfig, "Open settings (jarvis.json)");
+            AppendMenuW(menu, MF_STRING, (uint)MenuId.OpenLogs, "Open logs folder");
+            AppendMenuW(menu, MF_SEPARATOR, 0, null);
+            AppendMenuW(menu, MF_STRING, (uint)MenuId.Quit, "Quit JARVIS");
+
+            GetCursorPos(out var at);
+            SetForegroundWindow(_window); // needed so the menu closes when Salem clicks elsewhere
+            var choice = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, at.X, at.Y, _window, IntPtr.Zero);
+            PostMessageW(_window, WM_NULL, IntPtr.Zero, IntPtr.Zero);
+            OnMenu((MenuId)choice);
+        }
+        finally
+        {
+            DestroyMenu(menu); // also destroys the submenu
+        }
+    }
+
+    private void AddMode(IntPtr menu, MenuId id, PerformanceMode mode)
+    {
+        var flags = MF_STRING | (_chosenMode == mode ? MF_CHECKED | MF_RADIOCHECK : 0);
+        AppendMenuW(menu, flags, (uint)id, PerformanceModes.Policy(mode).Label);
+    }
+
+    private void OnMenu(MenuId id)
+    {
+        switch (id)
+        {
+            case MenuId.Standby: _chosenMode = PerformanceMode.Standby; ApplyMode(); break;
+            case MenuId.Normal: _chosenMode = PerformanceMode.Normal; ApplyMode(); break;
+            case MenuId.MaximumAI: _chosenMode = PerformanceMode.MaximumAI; ApplyMode(); break;
+            case MenuId.Pause:
+                _ptt.Enabled = !_ptt.Enabled;
+                if (!_ptt.Enabled) Handle(_ptt.Cancel(DateTime.UtcNow));
+                _log.Write(_ptt.Enabled ? "Push-to-talk resumed." : "Push-to-talk paused.");
+                RefreshTray();
+                break;
+            case MenuId.OpenConfig:
+                ShellExecuteW(IntPtr.Zero, "open", "notepad.exe", $"\"{_paths.ConfigFile}\"", null, 1);
+                break;
+            case MenuId.OpenLogs:
+                Directory.CreateDirectory(_paths.Logs);
+                ShellExecuteW(IntPtr.Zero, "open", _paths.Logs, null, null, 1);
+                break;
+            case MenuId.Quit:
+                DestroyWindow(_window);
+                break;
+        }
+    }
+
+    private static string Describe(PushToTalkMode mode) => mode == PushToTalkMode.Toggle ? "tap to talk" : "hold to talk";
+
+    public void Dispose()
+    {
+        if (_mic is { IsOpen: true }) _mic.Stop();
+        _mic?.Dispose();
+        _sounds?.Dispose();
+        _tray?.Dispose();
+        _http.Dispose();
+        Marshal.FreeHGlobal(_rawBuffer);
+    }
+}

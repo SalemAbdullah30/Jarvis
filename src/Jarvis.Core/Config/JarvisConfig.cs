@@ -1,0 +1,128 @@
+using System.Text.Json;
+using Jarvis.Core.Input;
+using Jarvis.Core.Modes;
+
+namespace Jarvis.Core.Config;
+
+/// <summary>Everything Salem can change without touching code. Lives in config/jarvis.json.</summary>
+public sealed class JarvisConfig
+{
+    public string StartMode { get; set; } = "normal";
+    public PushToTalkSettings PushToTalk { get; set; } = new();
+    public AudioSettings Audio { get; set; } = new();
+    public ModelSettings Model { get; set; } = new();
+    public GamingSettings Gaming { get; set; } = new();
+
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        WriteIndented = true,
+    };
+
+    public static JarvisConfig Parse(string json) =>
+        JsonSerializer.Deserialize<JarvisConfig>(json, JsonOptions) ?? new JarvisConfig();
+
+    /// <summary>Reads the file. A missing or broken file gives the defaults plus a plain reason.</summary>
+    public static JarvisConfig LoadOrDefault(string path, out string? problem)
+    {
+        problem = null;
+        if (!File.Exists(path))
+        {
+            problem = $"No config at {path}; using defaults.";
+            return new JarvisConfig();
+        }
+        try
+        {
+            return Parse(File.ReadAllText(path));
+        }
+        catch (JsonException ex)
+        {
+            problem = $"config/jarvis.json could not be read (line {ex.LineNumber + 1}): {ex.Message}. Using defaults.";
+            return new JarvisConfig();
+        }
+    }
+
+    /// <summary>Plain-language problems. Empty means the config is usable as written.</summary>
+    public IReadOnlyList<string> Validate()
+    {
+        var problems = new List<string>();
+        if (!PerformanceModes.TryParse(StartMode, out _))
+            problems.Add($"start_mode \"{StartMode}\" is not standby, normal, maximum_ai or gaming.");
+        if (!InputKey.TryParse(PushToTalk.Key, out _, out var keyError))
+            problems.Add($"push_to_talk.key: {keyError}");
+        if (!PushToTalkModes.TryParse(PushToTalk.Mode, out _))
+            problems.Add($"push_to_talk.mode \"{PushToTalk.Mode}\" must be \"toggle\" or \"hold\".");
+        if (PushToTalk.SilenceStopSeconds is < 0.3 or > 10)
+            problems.Add("push_to_talk.silence_stop_seconds must be between 0.3 and 10.");
+        if (PushToTalk.MaxSeconds is < 3 or > 300)
+            problems.Add("push_to_talk.max_seconds must be between 3 and 300.");
+        if (PushToTalk.NoSpeechSeconds is < 1 or > 60)
+            problems.Add("push_to_talk.no_speech_seconds must be between 1 and 60.");
+        if (Audio.SampleRate is not (16000 or 22050 or 44100 or 48000))
+            problems.Add("audio.sample_rate must be 16000, 22050, 44100 or 48000.");
+        if (Audio.SpeechThreshold is < 0.001f or > 0.5f)
+            problems.Add("audio.speech_threshold must be between 0.001 and 0.5.");
+        if (Audio.ToneVolume is < 0f or > 1f)
+            problems.Add("audio.tone_volume must be between 0 and 1.");
+        if (!Uri.TryCreate(Model.OllamaUrl, UriKind.Absolute, out var url) || (url.Scheme != "http" && url.Scheme != "https"))
+            problems.Add($"model.ollama_url \"{Model.OllamaUrl}\" is not a valid http address.");
+        else if (!url.IsLoopback)
+            problems.Add($"model.ollama_url must point at this PC (local first); \"{url.Host}\" is not local.");
+        if (string.IsNullOrWhiteSpace(Model.Name))
+            problems.Add("model.name is empty.");
+        if (Model.KeepWarmMinutes is < 1 or > 240)
+            problems.Add("model.keep_warm_minutes must be between 1 and 240.");
+        if (Gaming.CheckSeconds is < 2 or > 60)
+            problems.Add("gaming.check_seconds must be between 2 and 60.");
+        return problems;
+    }
+}
+
+public sealed class PushToTalkSettings
+{
+    /// <summary>Any key or mouse button name, e.g. "XButton2", "Mouse 4", "F13", "Right Ctrl".</summary>
+    public string Key { get; set; } = "XButton2";
+    /// <summary>"toggle": tap to start, tap again (or go quiet) to stop. "hold": talk while held.</summary>
+    public string Mode { get; set; } = "toggle";
+    public bool Enabled { get; set; } = true;
+    public double SilenceStopSeconds { get; set; } = 1.5;
+    public double NoSpeechSeconds { get; set; } = 8;
+    public double MaxSeconds { get; set; } = 30;
+    public double MinSpeechSeconds { get; set; } = 0.3;
+}
+
+public sealed class AudioSettings
+{
+    /// <summary>Part of the microphone's name, e.g. "Arctis". Empty uses the Windows default mic.</summary>
+    public string MicrophoneName { get; set; } = "";
+    public int SampleRate { get; set; } = 16000;
+    /// <summary>Loudness (RMS, 0..1) that counts as speech. Raise it if background noise keeps it listening.</summary>
+    public float SpeechThreshold { get; set; } = 0.02f;
+    public bool Tones { get; set; } = true;
+    public float ToneVolume { get; set; } = 0.2f;
+    /// <summary>Keep the last clip as data/recordings/last.wav (overwritten each time) for checking the mic.</summary>
+    public bool SaveLastClip { get; set; } = true;
+}
+
+public sealed class ModelSettings
+{
+    public string OllamaUrl { get; set; } = "http://127.0.0.1:11434";
+    public string Name { get; set; } = "qwen3:8b";
+    public int KeepWarmMinutes { get; set; } = 10;
+}
+
+public sealed class GamingSettings
+{
+    public bool Detect { get; set; } = true;
+    public bool AutoFindSteamLibraries { get; set; } = true;
+    public int CheckSeconds { get; set; } = 5;
+    public List<string> GameFolders { get; set; } =
+    [
+        @"C:\Program Files\Epic Games",
+        @"C:\XboxGames",
+        @"C:\Program Files\EA Games",
+        @"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games",
+    ];
+}

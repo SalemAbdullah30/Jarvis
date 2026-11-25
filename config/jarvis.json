@@ -1,0 +1,54 @@
+// JARVIS V3 settings. Restart JARVIS after changing this file (tray orb > Quit, then start it again).
+// Problems in this file are written to logs\jarvis-<date>.log, and the default is used instead.
+{
+  // standby, normal or maximum_ai. A running game switches to gaming by itself and back when it closes.
+  "start_mode": "normal",
+
+  "push_to_talk": {
+    // Any key or mouse button. Examples: "XButton2" (= "Mouse 5", forward side button), "Mouse 4",
+    // "Middle", "F13", "Right Ctrl", "Caps Lock", "Pause", "Numpad 0", or a key code like "0x7C".
+    // JARVIS only listens to this key. It still reaches your game; nothing is ever pressed for you.
+    "key": "XButton2",
+    // "toggle": tap to start talking, tap again or just stop talking to finish.
+    // "hold": talk while the key is held down.
+    "mode": "toggle",
+    "enabled": true,
+    "silence_stop_seconds": 1.5,  // toggle mode: stop this long after you stop talking
+    "no_speech_seconds": 8,       // toggle mode: give up if nothing is said
+    "max_seconds": 30,            // hard limit for one turn
+    "min_speech_seconds": 0.3
+  },
+
+  "audio": {
+    // Part of your microphone's name, e.g. "Arctis". Empty = the Windows default microphone.
+    // The log lists every microphone name at start-up.
+    "microphone_name": "",
+    "sample_rate": 16000,
+    // How loud counts as speech (0..1). The log shows the peak level of each turn to help you tune it.
+    "speech_threshold": 0.02,
+    "tones": true,
+    "tone_volume": 0.2,
+    // Keep the last turn as data\recordings\last.wav (overwritten every time) to check the mic.
+    "save_last_clip": true
+  },
+
+  "model": {
+    // The Ollama server on this PC. Only local addresses are accepted (local first).
+    "ollama_url": "http://127.0.0.1:11434",
+    "name": "qwen3:8b",
+    "keep_warm_minutes": 10
+  },
+
+  "gaming": {
+    "detect": true,
+    "auto_find_steam_libraries": true,
+    "check_seconds": 5,
+    // A program running from inside one of these folders counts as a game. Folders that don't exist are skipped.
+    "game_folders": [
+      "C:\\Program Files\\Epic Games",
+      "C:\\XboxGames",
+      "C:\\Program Files\\EA Games",
+      "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games"
+    ]
+  }
+}
