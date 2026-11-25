@@ -16,11 +16,19 @@ public sealed record ScreenRect(int Left, int Top, int Right, int Bottom)
     public int Height => Bottom - Top;
 }
 
-public sealed record MonitorInfo(int Number, ScreenRect Bounds, ScreenRect Work, bool Primary)
+public sealed record MonitorInfo(int Number, ScreenRect Bounds, ScreenRect Work, bool Primary, string Device = "")
 {
-    public string Describe(int count) =>
-        $"monitor {Number}{(count > 1 ? Number == 1 ? " (left)" : Number == count ? " (right)" : "" : "")}" +
-        $"{(Primary ? ", main" : "")}, {Bounds.Width}x{Bounds.Height}";
+    /// <summary>Windows' own display number (\\.\DISPLAY2 → 2), or 0 if unknown.</summary>
+    public int DisplayNumber => int.TryParse(new string(Device.Reverse().TakeWhile(char.IsDigit).Reverse().ToArray()), out var n) ? n : 0;
+
+    public string Describe(IReadOnlyList<MonitorInfo> all)
+    {
+        var side = all.Count < 2 ? ""
+            : Bounds.Left == all.Min(m => m.Bounds.Left) ? " (left)"
+            : Bounds.Left == all.Max(m => m.Bounds.Left) ? " (right)"
+            : " (middle)";
+        return $"monitor {Number}{side}{(Primary ? ", main" : "")}, {Bounds.Width}x{Bounds.Height}";
+    }
 }
 
 /// <summary>
@@ -164,10 +172,29 @@ public static class WindowFinder
 
 public static class Monitors
 {
-    /// <summary>Numbers monitors left to right (then top to bottom), as Salem sees them on the desk.</summary>
-    public static IReadOnlyList<MonitorInfo> Number(IEnumerable<(ScreenRect Bounds, ScreenRect Work, bool Primary)> raw) =>
-        raw.OrderBy(m => m.Bounds.Left).ThenBy(m => m.Bounds.Top)
-            .Select((m, i) => new MonitorInfo(i + 1, m.Bounds, m.Work, m.Primary)).ToList();
+    /// <summary>
+    /// Numbers monitors the way Salem counts them. "main_first" (default, as the old JARVIS did): the
+    /// main display is 1, then Windows' display order. "windows": Windows' display numbers.
+    /// "left_to_right": by position on the desk.
+    /// </summary>
+    public static IReadOnlyList<MonitorInfo> Number(IEnumerable<(ScreenRect Bounds, ScreenRect Work, bool Primary)> raw, string order = "left_to_right") =>
+        Number(raw.Select(m => (m.Bounds, m.Work, m.Primary, "")), order);
+
+    public static IReadOnlyList<MonitorInfo> Number(IEnumerable<(ScreenRect Bounds, ScreenRect Work, bool Primary, string Device)> raw, string order)
+    {
+        var list = raw.Select(m => new MonitorInfo(0, m.Bounds, m.Work, m.Primary, m.Device)).ToList();
+        IEnumerable<MonitorInfo> sorted = AppNames.Normalize(order) switch
+        {
+            "windows" => list.OrderBy(m => m.DisplayNumber == 0 ? int.MaxValue : m.DisplayNumber).ThenBy(m => m.Bounds.Left),
+            "lefttoright" => list.OrderBy(m => m.Bounds.Left).ThenBy(m => m.Bounds.Top),
+            "righttoleft" => list.OrderByDescending(m => m.Bounds.Left).ThenBy(m => m.Bounds.Top),
+            _ => list.OrderByDescending(m => m.Primary).ThenBy(m => m.DisplayNumber == 0 ? int.MaxValue : m.DisplayNumber).ThenBy(m => m.Bounds.Left),
+        };
+        return sorted.Select((m, i) => m with { Number = i + 1 }).ToList();
+    }
+
+    public static bool IsValidOrder(string? order) =>
+        AppNames.Normalize(order) is "mainfirst" or "windows" or "lefttoright" or "righttoleft";
 
     public static int NumberAt(IReadOnlyList<MonitorInfo> monitors, int x, int y) =>
         monitors.FirstOrDefault(m => x >= m.Bounds.Left && x < m.Bounds.Right && y >= m.Bounds.Top && y < m.Bounds.Bottom)?.Number
@@ -183,8 +210,8 @@ public static class Monitors
             "1" or "one" or "first" or "1st" => 1,
             "2" or "two" or "second" or "2nd" => 2,
             "3" or "three" or "third" or "3rd" => 3,
-            "left" or "leftone" => 1,
-            "right" or "rightone" => monitors.Count,
+            "left" or "leftone" => monitors.MinBy(m => m.Bounds.Left)!.Number,
+            "right" or "rightone" => monitors.MaxBy(m => m.Bounds.Left)!.Number,
             "main" or "primary" => monitors.First(m => m.Primary).Number,
             "other" or "next" or "otherone" or "" => current % monitors.Count + 1,
             "previous" => (current + monitors.Count - 2) % monitors.Count + 1,

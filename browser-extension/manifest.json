@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "JARVIS Tab Control",
+  "version": "1.5.7",
+  "description": "Local JARVIS tab and YouTube media control.",
+  "minimum_chrome_version": "116",
+  "permissions": ["tabs", "alarms"],
+  "optional_permissions": ["scripting"],
+  "optional_host_permissions": [
+    "https://youtube.com/*",
+    "https://www.youtube.com/*",
+    "https://music.youtube.com/*"
+  ],
+  "action": { "default_title": "JARVIS Tab Control", "default_popup": "popup.html" },
+  "background": { "service_worker": "background.js" },
+  "icons": { "128": "icon128.png" },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzst1S6CBbmMwNYuqIf0JGjC7i+SAHNxykbByDB6TUXl1ZnaYkLJWRXRXu7UV41Zlph3Nxo1NlqdcBoghx2HKbHNcxNbCNYfF0UOq1k4myW05/SW5527GZVrXqr4A77CXrzPzpYxN3DpxTW9eKWbZ2YFn09JQa4skagBtJJLK/Qf5edsvfAseIA9vqdEAOGSlH69gOocpQnVbs9lNjEPE1I4ra0PiCYjIswVkJ991jH/dEy9atcUXTHZUkozDN06sRRYqLzTrkeRmwXzh0DiHtkw/7uheNecdIsrrb+Us9/NunYoWMdSLMY1KnRabIsuWqgusIwmo3d8BzfWIYVEUSwIDAQAB"
+}

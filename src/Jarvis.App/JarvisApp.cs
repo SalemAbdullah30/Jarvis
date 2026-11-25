@@ -50,6 +50,7 @@ internal sealed class JarvisApp : IDisposable
     private readonly ActionLog _actions;
     private readonly ConcurrentQueue<string> _speakFiles = new();
     private PcTools? _pc;
+    private BrowserBridge? _browser;
     private readonly ConcurrentQueue<TurnOutcome> _outcomes = new();
     private CancellationTokenSource? _turnCancel;
     private bool _busy;
@@ -128,8 +129,11 @@ internal sealed class JarvisApp : IDisposable
         _tray = new TrayIcon(_window);
         _tray.Show();
         var protectedFile = Path.Combine(_paths.Root, "config", "protected_processes.json");
-        _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _log.Write);
+        _browser = StartBrowserBridge();
+        _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write);
         _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
+        var monitors = _pc.ListMonitors();
+        _log.Write($"Monitors ({_config.Desktop.MonitorOrder}): " + string.Join("; ", monitors.Select(m => $"{m.Describe(monitors)} [{m.Device}]")));
         SetTimer(_window, TimerTick, 1000, IntPtr.Zero);
         var pc = _pc;
         _ = Task.Run(pc.WarmUp);
@@ -394,7 +398,7 @@ internal sealed class JarvisApp : IDisposable
         _log.Write($"You: \"{speech.Text}\" ({sttMs:0} ms)");
 
         var now = DateTime.Now;
-        var screen = _pc!.Context();
+        var screen = await _pc!.ContextAsync(ct).ConfigureAwait(false);
         var messages = _conversation.Build(speech.Text, now, $"{situation}\n{screen}").ToList();
         var agent = new Agent(_chat, _pc.Registry, maxRounds: 4, onStep: step =>
         {
@@ -452,6 +456,33 @@ internal sealed class JarvisApp : IDisposable
                 if (problem is not null) _log.Write($"Speech-to-text preload: {problem}");
             });
         }
+    }
+
+    /// <summary>Opens the local link for the Brave extension, using the token the extension was set up with.</summary>
+    private BrowserBridge? StartBrowserBridge()
+    {
+        if (!_config.Browser.Enabled) return null;
+        var tokenFile = Environment.ExpandEnvironmentVariables(_config.Browser.TokenFile);
+        string token;
+        try
+        {
+            token = File.Exists(tokenFile) ? File.ReadAllText(tokenFile).Trim() : "";
+        }
+        catch (IOException ex)
+        {
+            _log.Write($"Brave tab control: couldn't read the token ({ex.Message}).");
+            return null;
+        }
+        if (token.Length < 32)
+        {
+            _log.Write("Brave tab control: no extension token yet. Run scripts\\setup-browser.ps1 once.");
+            return null;
+        }
+        var bridge = new BrowserBridge(_config.Browser.Port, token, _log.Write);
+        _log.Write(bridge.Start()
+            ? $"Brave tab control: waiting for the extension on 127.0.0.1:{_config.Browser.Port}."
+            : $"Brave tab control off: {bridge.Problem}");
+        return bridge;
     }
 
     /// <summary>Speaks finished timers, but only when JARVIS isn't listening or answering.</summary>
@@ -637,6 +668,7 @@ internal sealed class JarvisApp : IDisposable
         if (_mic is { IsOpen: true }) _mic.Stop();
         _mic?.Dispose();
         _turnCancel?.Cancel();
+        _browser?.Dispose();
         _whisper.Dispose();
         _sounds?.Dispose();
         _tray?.Dispose();

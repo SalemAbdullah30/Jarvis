@@ -9,7 +9,7 @@ namespace Jarvis.App.Tools;
 /// Reads the open windows and monitors, and places windows. Moves use SWP_NOACTIVATE so nothing
 /// takes focus; only "focus" brings a window forward, and only the one Salem named.
 /// </summary>
-internal sealed class DesktopControl
+internal sealed class DesktopControl(string monitorOrder)
 {
     private static readonly HashSet<string> IgnoredClasses =
         ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow", "JarvisV3HiddenWindow"];
@@ -19,14 +19,15 @@ internal sealed class DesktopControl
 
     public IReadOnlyList<MonitorInfo> Monitors()
     {
-        var raw = new List<(ScreenRect, ScreenRect, bool)>();
+        var raw = new List<(ScreenRect, ScreenRect, bool, string)>();
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr _, ref RECT _, IntPtr _) =>
         {
-            var info = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
-            if (GetMonitorInfoW(monitor, ref info)) raw.Add((Rect(info.rcMonitor), Rect(info.rcWork), (info.dwFlags & 1) != 0));
+            var info = new MONITORINFOEX { cbSize = (uint)Marshal.SizeOf<MONITORINFOEX>(), szDevice = "" };
+            if (GetMonitorInfoEx(monitor, ref info))
+                raw.Add((Rect(info.rcMonitor), Rect(info.rcWork), (info.dwFlags & 1) != 0, info.szDevice ?? ""));
             return true;
         }, IntPtr.Zero);
-        return Jarvis.Core.Desktop.Monitors.Number(raw);
+        return Jarvis.Core.Desktop.Monitors.Number(raw, monitorOrder);
     }
 
     /// <summary>App windows in front-to-back order (the most recently used first).</summary>

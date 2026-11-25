@@ -71,6 +71,21 @@
     "show_notification": true   // also show the reply by the clock (always shown if the voice fails)
   },
 
+  "desktop": {
+    // How monitors are numbered: "main_first" (your main display is monitor 1, as in the old JARVIS),
+    // "windows" (Windows' own display numbers), "left_to_right" or "right_to_left".
+    // The log lists each monitor with its number at start-up.
+    "monitor_order": "main_first"
+  },
+
+  "browser": {
+    // Brave tab control through the "JARVIS Tab Control" extension (scripts\setup-browser.ps1).
+    // It connects only to 127.0.0.1 with the secret token in this file.
+    "enabled": true,
+    "port": 47801,
+    "token_file": "%LOCALAPPDATA%\\SalemJarvis\\browser\\tokens\\brave"
+  },
+
   "gaming": {
     "detect": true,
     "auto_find_steam_libraries": true,

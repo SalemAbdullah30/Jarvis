@@ -137,6 +137,32 @@ Fixed (NOT RUN on the PC yet):
 - App list loaded in the background at start-up.
 - Tests: 79 PASS, including every false claim from the log.
 
+## 2026-11-25 04:15: Salem's test after the honesty fix
+
+- PASS (Salem): "everything else is working perfectly fine".
+- FAIL: monitor numbers were swapped. V3 counted left to right; the old JARVIS (and Salem) call the
+  main display monitor 1.
+- Missing: Brave tab control.
+
+## 2026-11-25: monitors and Brave tabs
+
+- Monitors: numbered main display first, then Windows' display order (desktop.monitor_order;
+  also windows / left_to_right / right_to_left). "Left"/"right" go by position on the desk.
+  The start-up log lists each monitor with its number and \\.\DISPLAYn device.
+- Brave tabs: V3 speaks the old JARVIS extension's protocol (WebSocket on 127.0.0.1:47801,
+  origin chrome-extension://jocfhmbjaapchhbhagnhaobghipldbjl plus the secret token from
+  %LOCALAPPDATA%\SalemJarvis\browser\tokens\brave). The extension source is in browser-extension/
+  (copied from the old project, same key, so the same extension id). scripts/setup-browser.ps1
+  reuses an existing token and folder, or makes new ones and opens brave://extensions.
+- Tools: brave_tabs, brave_switch_tab, brave_close_tab, brave_new_tab, brave_go,
+  brave_tab_to_new_window, youtube (play/pause/seek/volume/mute/status; needs the one-time YouTube
+  permission from the extension's popup, as before). The current Brave window's tabs are in each prompt.
+- Tests: 87 PASS (tab matching incl. positions, ordinals, "next", site and title words, other
+  windows; site names; reply parsing; request format; handshake incl. RFC 6455's accept example and
+  refusing a wrong origin, wrong token or path; monitor orders). MONITORINFOEX 104 bytes.
+
+NOT RUN on the PC: the extension connecting to V3, every tab tool, the new monitor numbering.
+
 ## Later: Kokoro bm_fable
 
 - The voice Salem chose before. Needs Kokoro's ONNX model and a phonemizer; needs his approval.

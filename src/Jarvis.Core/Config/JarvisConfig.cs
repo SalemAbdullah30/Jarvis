@@ -13,6 +13,8 @@ public sealed class JarvisConfig
     public ModelSettings Model { get; set; } = new();
     public SpeechSettings Speech { get; set; } = new();
     public VoiceSettings Voice { get; set; } = new();
+    public DesktopSettings Desktop { get; set; } = new();
+    public BrowserSettings Browser { get; set; } = new();
     public GamingSettings Gaming { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
@@ -92,6 +94,10 @@ public sealed class JarvisConfig
             problems.Add("voice.speed must be between 0.5 and 2.0.");
         if (Voice.Enabled && Voice.Voices.Count == 0)
             problems.Add("voice.voices is empty; add at least one Piper .onnx voice.");
+        if (!Jarvis.Core.Desktop.Monitors.IsValidOrder(Desktop.MonitorOrder))
+            problems.Add($"desktop.monitor_order \"{Desktop.MonitorOrder}\" must be main_first, windows, left_to_right or right_to_left.");
+        if (Browser.Port is < 1024 or > 65535)
+            problems.Add("browser.port must be between 1024 and 65535.");
         if (Gaming.CheckSeconds is < 2 or > 60)
             problems.Add("gaming.check_seconds must be between 2 and 60.");
         return problems;
@@ -163,6 +169,21 @@ public sealed class VoiceSettings
     /// <summary>1.0 = normal; 1.1 = a little faster.</summary>
     public double Speed { get; set; } = 1.0;
     public bool ShowNotification { get; set; } = true;
+}
+
+public sealed class DesktopSettings
+{
+    /// <summary>main_first (main display = monitor 1), windows, left_to_right or right_to_left.</summary>
+    public string MonitorOrder { get; set; } = "main_first";
+}
+
+/// <summary>Brave tab control through the JARVIS Tab Control extension (local only, token-checked).</summary>
+public sealed class BrowserSettings
+{
+    public bool Enabled { get; set; } = true;
+    public int Port { get; set; } = 47801;
+    /// <summary>The secret shared with the extension; the extension folder's config.js holds the same value.</summary>
+    public string TokenFile { get; set; } = @"%LOCALAPPDATA%\SalemJarvis\browser\tokens\brave";
 }
 
 public sealed class GamingSettings

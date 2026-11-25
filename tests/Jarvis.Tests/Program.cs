@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Jarvis.Core.Audio;
+using Jarvis.Core.Browser;
 using Jarvis.Core.Chat;
 using Jarvis.Core.Config;
 using Jarvis.Core.Desktop;
@@ -669,7 +670,7 @@ t.Test("monitors are numbered left to right", () =>
     t.Equal(2560, screens[1].Bounds.Left);
     t.Equal(2, Monitors.NumberAt(screens, 3000, 500));
     t.Equal(1, Monitors.NumberAt(screens, 100, 100));
-    t.Contains("monitor 1 (left), main, 2560x1440", screens[0].Describe(2));
+    t.Contains("monitor 1 (left), main, 2560x1440", screens[0].Describe(screens));
 });
 t.Test("monitor words: number, side, main, other", () =>
 {
@@ -941,6 +942,115 @@ t.Test("conversation history keeps the real tool calls, so the model sees how ac
     c.Record("c", "d", at);
     t.Equal(2, c.Turns);
     t.Equal(6, c.Build("e", at.AddSeconds(20), "").Count); // the turn with the trace was dropped first
+});
+
+// ---------- Monitors the way Salem counts them ----------
+var mainRight = new (ScreenRect, ScreenRect, bool, string)[]
+{
+    (new ScreenRect(-1920, 0, 0, 1080), new ScreenRect(-1920, 0, 0, 1040), false, @"\\.\DISPLAY2"),
+    (new ScreenRect(0, 0, 2560, 1440), new ScreenRect(0, 0, 2560, 1392), true, @"\\.\DISPLAY1"),
+};
+t.Test("monitors: the main display is monitor 1 by default, as in the old JARVIS", () =>
+{
+    var m = Monitors.Number(mainRight, "main_first");
+    t.Equal(1, m.First(x => x.Primary).Number);
+    t.Equal(@"\\.\DISPLAY1", m[0].Device);
+    t.Equal(1, m[0].DisplayNumber);
+    t.Contains("monitor 1 (right), main, 2560x1440", m[0].Describe(m));
+    t.Contains("monitor 2 (left), 1920x1080", m[1].Describe(m));
+    t.Equal(2, Monitors.Resolve("left", m, 1)!.Number);   // "left" is about the desk, not the number
+    t.Equal(1, Monitors.Resolve("right", m, 2)!.Number);
+    t.Equal(2, Monitors.Resolve("second monitor", m, 1)!.Number);
+    t.Equal(1, Monitors.Resolve("main", m, 2)!.Number);
+});
+t.Test("monitors: other orders on request", () =>
+{
+    t.Equal(1, Monitors.Number(mainRight, "windows")[0].DisplayNumber);
+    t.Equal(-1920, Monitors.Number(mainRight, "left_to_right")[0].Bounds.Left);
+    t.Equal(0, Monitors.Number(mainRight, "right_to_left")[0].Bounds.Left);
+    t.True(Monitors.IsValidOrder("main_first"));
+    t.True(Monitors.IsValidOrder("Left to right"));
+    t.False(Monitors.IsValidOrder("random"));
+    var c = new JarvisConfig();
+    c.Desktop.MonitorOrder = "sideways";
+    t.Equal(1, c.Validate().Count);
+});
+
+// ---------- Brave tabs ----------
+var braveJson = JsonNode.Parse("""
+[
+  {"id": 7, "focused": false, "lastFocused": false, "state": "normal", "left": 0, "top": 0, "width": 800, "height": 600,
+   "tabs": [{"id": 70, "windowId": 7, "index": 0, "title": "Inbox (3) - Gmail", "url": "https://mail.google.com/mail/u/0", "active": true, "pinned": false}]},
+  {"id": 1, "focused": true, "lastFocused": true, "state": "maximized", "left": 0, "top": 0, "width": 2560, "height": 1440,
+   "tabs": [
+     {"id": 11, "windowId": 1, "index": 0, "title": "ChatGPT", "url": "https://chatgpt.com/", "active": false, "pinned": true},
+     {"id": 12, "windowId": 1, "index": 1, "title": "lofi hip hop radio - YouTube", "url": "https://www.youtube.com/watch?v=x", "active": true, "pinned": false},
+     {"id": 13, "windowId": 1, "index": 2, "title": "KuwaitGates Admin", "url": "https://kuwaitgates.com/admin", "active": false, "pinned": false},
+     {"id": 14, "windowId": 1, "index": 3, "title": "New Tab", "url": "", "active": false, "pinned": false}
+   ]}
+]
+""");
+var brave = BrowserProtocol.ParseWindows(braveJson);
+t.Test("brave: windows come back with the one in use first; tabs by position", () =>
+{
+    t.Equal(1, brave[0].Id);
+    t.Equal(4, brave[0].Tabs.Count);
+    t.Equal("youtube", brave[0].Tabs[1].Site);
+    t.Equal("gmail", brave[1].Tabs[0].Site);
+    var text = BrowserProtocol.Describe(brave);
+    t.Contains("2. lofi hip hop radio - YouTube (youtube) [current]", text);
+    t.Contains("4. New Tab (new tab)", text);
+});
+t.Test("brave: site names from addresses", () =>
+{
+    t.Equal("chatgpt", BrowserTab.SiteName("chatgpt.com"));
+    t.Equal("claude", BrowserTab.SiteName("claude.ai"));
+    t.Equal("bbc", BrowserTab.SiteName("www.bbc.co.uk"));
+    t.Equal("youtube", BrowserTab.SiteName("m.youtube.com"));
+    t.Equal("localhost", BrowserTab.SiteName("localhost"));
+});
+t.Test("brave: which tab Salem means", () =>
+{
+    (string Spoken, int Id)[] cases =
+    [
+        ("current", 12), ("this tab", 12), ("it", 12), ("next", 13), ("previous", 11), ("last", 14), ("first", 11),
+        ("2", 12), ("third", 13), ("tab three", 13), ("the second tab", 12), ("YouTube", 12), ("chat GBT", 11),
+        ("chatgpt", 11), ("kuwait gates", 13), ("gmail", 70), ("lofi", 12),
+    ];
+    foreach (var (spoken, id) in cases)
+        t.Equal(id, TabFinder.Find(brave, spoken).Tab?.Id ?? -1, spoken);
+    t.Contains("only has 4 tabs", TabFinder.Find(brave, "9").Problem!);
+    t.Contains("No Brave tab matches", TabFinder.Find(brave, "netflix").Problem!);
+    t.Contains("no open tabs", TabFinder.Find([], "current").Problem!);
+});
+t.Test("brave: request format matches the extension", () =>
+{
+    var json = JsonNode.Parse(BrowserProtocol.Request(5, "activate", new JsonObject { ["tabId"] = 12 }))!;
+    t.Equal(5, json["id"]!.GetValue<int>());
+    t.Equal("activate", json["action"]!.GetValue<string>());
+    t.Equal(12, json["args"]!["tabId"]!.GetValue<int>());
+    t.Equal("chrome-extension://jocfhmbjaapchhbhagnhaobghipldbjl", BrowserProtocol.Origin);
+});
+t.Test("browser link: only the extension's origin with the right token gets in", () =>
+{
+    var token = new string('a', 48);
+    string Head(string path, string origin) =>
+        $"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:47801\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        $"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: {origin}\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    var (ok, problem) = WsHandshake.Evaluate(Head($"/jarvis?token={token}", BrowserProtocol.Origin), BrowserProtocol.Origin, token);
+    t.Null(problem);
+    t.Contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", ok!); // RFC 6455's own example
+    t.Contains("didn't come from the JARVIS extension", WsHandshake.Evaluate(Head($"/jarvis?token={token}", "https://evil.example"), BrowserProtocol.Origin, token).Problem!);
+    t.Contains("token didn't match", WsHandshake.Evaluate(Head("/jarvis?token=wrong", BrowserProtocol.Origin), BrowserProtocol.Origin, token).Problem!);
+    t.Contains("not a valid", WsHandshake.Evaluate(Head($"/other?token={token}", BrowserProtocol.Origin), BrowserProtocol.Origin, token).Problem!);
+    t.Contains("token didn't match", WsHandshake.Evaluate(Head("/jarvis?token=short", BrowserProtocol.Origin), BrowserProtocol.Origin, "short").Problem!);
+});
+t.Test("the shipped extension keeps the old extension's fixed id key and local-only connection", () =>
+{
+    var root = AppPaths.Find(AppContext.BaseDirectory).Root;
+    var manifest = File.ReadAllText(Path.Combine(root, "browser-extension", "manifest.json"));
+    t.Contains("\"key\": \"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzst1S6CBbmMw", manifest);
+    t.Contains("ws://127.0.0.1:${JARVIS.port}/jarvis?token=${JARVIS.token}", File.ReadAllText(Path.Combine(root, "browser-extension", "background.js")));
 });
 
 // ---------- Paths and log ----------
