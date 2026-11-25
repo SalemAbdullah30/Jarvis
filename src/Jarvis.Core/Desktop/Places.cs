@@ -1,0 +1,116 @@
+using System.Text;
+
+namespace Jarvis.Core.Desktop;
+
+/// <summary>Websites by name, and searches, turned into the address to open.</summary>
+public static class Websites
+{
+    private static readonly Dictionary<string, string> Known = new()
+    {
+        ["youtube"] = "https://www.youtube.com", ["google"] = "https://www.google.com", ["gmail"] = "https://mail.google.com",
+        ["github"] = "https://github.com", ["chatgpt"] = "https://chatgpt.com", ["claude"] = "https://claude.ai",
+        ["netflix"] = "https://www.netflix.com", ["reddit"] = "https://www.reddit.com", ["x"] = "https://x.com",
+        ["twitter"] = "https://x.com", ["amazon"] = "https://www.amazon.com", ["whatsapp"] = "https://web.whatsapp.com",
+        ["kuwaitgates"] = "https://kuwaitgates.com", ["outlook"] = "https://outlook.live.com", ["maps"] = "https://maps.google.com",
+        ["googlemaps"] = "https://maps.google.com", ["twitch"] = "https://www.twitch.tv", ["instagram"] = "https://www.instagram.com",
+        ["facebook"] = "https://www.facebook.com", ["canvas"] = "https://canvas.oregonstate.edu", ["drive"] = "https://drive.google.com",
+    };
+
+    /// <summary>Returns the address, or null if it can't make one.</summary>
+    public static string? Address(string? site, string? search)
+    {
+        var siteKey = AppNames.Normalize(site);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var q = Uri.EscapeDataString(search.Trim());
+            return siteKey switch
+            {
+                "youtube" => $"https://www.youtube.com/results?search_query={q}",
+                "amazon" => $"https://www.amazon.com/s?k={q}",
+                "github" => $"https://github.com/search?q={q}",
+                "reddit" => $"https://www.reddit.com/search/?q={q}",
+                "maps" or "googlemaps" => $"https://www.google.com/maps/search/{q}",
+                _ => $"https://www.google.com/search?q={q}",
+            };
+        }
+        if (string.IsNullOrWhiteSpace(site)) return null;
+        var s = site.Trim();
+        if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || s.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return Uri.TryCreate(s, UriKind.Absolute, out _) ? s : null;
+        if (Known.TryGetValue(siteKey, out var known)) return known;
+        var host = s.Replace(" dot ", ".", StringComparison.OrdinalIgnoreCase).Replace(" ", "");
+        if (host.Contains('.') && Uri.TryCreate("https://" + host, UriKind.Absolute, out var uri)) return uri.ToString();
+        return $"https://www.google.com/search?q={Uri.EscapeDataString(s)}";
+    }
+}
+
+/// <summary>File-name search through voidtools Everything's command-line client (es.exe).</summary>
+public static class FileSearch
+{
+    public static readonly IReadOnlySet<string> RefusedToOpen = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi", ".msp", ".reg", ".scr", ".hta", ".com", ".pif",
+    };
+
+    public static IReadOnlyList<string> Arguments(string query, int max, string? kind)
+    {
+        var args = new List<string> { "-n", Math.Clamp(max, 1, 25).ToString(), "-sort", "date-modified", "-sort-descending" };
+        switch (AppNames.Normalize(kind))
+        {
+            case "folder" or "folders":
+                args.Add("folder:");
+                break;
+            case "file" or "files":
+                args.Add("file:");
+                break;
+        }
+        foreach (var word in query.Split(' ', StringSplitOptions.RemoveEmptyEntries)) args.Add(word);
+        return args;
+    }
+
+    /// <summary>Everything's exit codes (voidtools ES documentation).</summary>
+    public static string? ExitProblem(int code) => code switch
+    {
+        0 => null,
+        8 => "Everything isn't running, so file search can't work. Start Everything and try again.",
+        _ => $"Everything's search failed (es.exe exit code {code}).",
+    };
+
+    public static string Numbered(IReadOnlyList<string> paths)
+    {
+        var sb = new StringBuilder();
+        for (var i = 0; i < paths.Count; i++) sb.Append(i + 1).Append(". ").AppendLine(paths[i]);
+        return sb.ToString().TrimEnd();
+    }
+}
+
+/// <summary>Spoken folder names to real places ("downloads", "C drive", "recycle bin").</summary>
+public static class KnownFolders
+{
+    /// <summary>A key for a known place, a drive root, or null.</summary>
+    public static string? Key(string spoken)
+    {
+        var n = AppNames.Normalize(spoken).Replace("folder", "");
+        if (n.Length == 0) return null;
+        if (n.Length == 1 && char.IsLetter(n[0])) return $"{char.ToUpperInvariant(n[0])}:\\";
+        if (n.EndsWith("drive", StringComparison.Ordinal) && n.Length == 6) return $"{char.ToUpperInvariant(n[0])}:\\";
+        return n switch
+        {
+            "desktop" => "desktop",
+            "downloads" or "download" => "downloads",
+            "documents" or "document" or "mydocuments" or "docs" => "documents",
+            "pictures" or "photos" or "picture" => "pictures",
+            "music" => "music",
+            "videos" or "video" => "videos",
+            "home" or "user" or "userfolder" or "profile" => "home",
+            "onedrive" => "onedrive",
+            "recyclebin" or "trash" or "bin" => "shell:RecycleBinFolder",
+            "thispc" or "mycomputer" or "computer" or "drives" => "shell:MyComputerFolder",
+            "jarvis" or "jarvisfolder" => "jarvis",
+            "startup" => "shell:startup",
+            "appdata" => "appdata",
+            "temp" => "temp",
+            _ => null,
+        };
+    }
+}

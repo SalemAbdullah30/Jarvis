@@ -5,12 +5,14 @@ using System.Text.Json.Nodes;
 using Jarvis.Core.Audio;
 using Jarvis.Core.Chat;
 using Jarvis.Core.Config;
+using Jarvis.Core.Desktop;
 using Jarvis.Core.Gaming;
 using Jarvis.Core.Infrastructure;
 using Jarvis.Core.Input;
 using Jarvis.Core.Model;
 using Jarvis.Core.Modes;
 using Jarvis.Core.Speech;
+using Jarvis.Core.Tools;
 using Jarvis.Tests;
 
 var t = new TestRunner();
@@ -560,9 +562,10 @@ t.Test("shipped persona.md exists and states the honest limits", () =>
     var file = AppPaths.Find(AppContext.BaseDirectory).PersonaFile;
     t.True(File.Exists(file), file);
     var persona = File.ReadAllText(file);
-    t.Contains("cannot control the PC yet", persona);
-    t.Contains("Never pretend you did it", persona);
+    t.Contains("Only say something happened if a tool result says so", persona);
+    t.Contains("Never pretend", persona);
     t.Contains("Never guess it", persona);
+    t.Contains("You can't yet", persona);
 });
 t.Test("config paths resolve inside the Jarvis folder", () =>
 {
@@ -611,6 +614,267 @@ t.Test("config: voice list and speed are checked; shipped voices are British Pip
     t.True(shipped.Voice.Enabled);
 });
 
+// ---------- Desktop: which window Salem means ----------
+WindowInfo W(long h, string title, string process, int monitor = 1) => new(h, title, process, monitor, WindowState.Normal);
+var desk = new List<WindowInfo>
+{
+    W(1, "YouTube - Brave", "brave.exe", 2),
+    W(2, "ChatGPT", "ChatGPT.exe"),
+    W(3, "Downloads - File Explorer", "explorer.exe"),
+    W(4, "Steam", "steamwebhelper.exe", 2),
+    W(5, "Claude", "claude.exe"),
+    W(6, "Jarvis - Visual Studio Code", "Code.exe"),
+};
+t.Test("app names: misheard and casual names find the right window", () =>
+{
+    (string Spoken, long Handle)[] cases =
+    [
+        ("chat GBT", 2), ("ChatGPT", 2), ("chat gpt app", 2), ("explore", 3), ("file explorer", 3), ("the files", 3),
+        ("Steam", 4), ("brave", 1), ("Brave browser", 1), ("Claude", 5), ("clawed", 5), ("VS Code", 6), ("vscode", 6),
+        ("YouTube", 1),
+    ];
+    foreach (var (spoken, handle) in cases)
+        t.Equal(handle, WindowFinder.Find(desk, spoken)?.Handle ?? -1, spoken);
+});
+t.Test("app names: nothing close means no match; 'it' means the last app", () =>
+{
+    t.Null(WindowFinder.Find(desk, "Photoshop"));
+    t.Null(WindowFinder.Find(desk, "it"));
+    t.Equal(4L, WindowFinder.Find(desk, "it", lastApp: "Steam")!.Handle);
+    t.Equal(1L, WindowFinder.Find(desk, "that window", lastApp: "Brave")!.Handle);
+});
+t.Test("app names: the most recently used window wins a tie", () =>
+{
+    var two = new List<WindowInfo> { W(10, "Docs - File Explorer", "explorer.exe", 2), W(11, "Music - File Explorer", "explorer.exe", 1) };
+    t.Equal(10L, WindowFinder.Find(two, "explorer")!.Handle);
+    t.Equal(11L, WindowFinder.Find(two, "music")!.Handle);
+});
+t.Test("friendly names for common processes", () =>
+{
+    t.Equal("Steam", desk[3].App);
+    t.Equal("File Explorer", desk[2].App);
+    t.Equal("Settings", AppNames.Friendly("ApplicationFrameHost.exe", "Settings"));
+    t.Equal("Obsidian", AppNames.Friendly("obsidian.exe", "vault"));
+});
+
+// ---------- Desktop: monitors ----------
+var left = (new ScreenRect(0, 0, 2560, 1440), new ScreenRect(0, 0, 2560, 1392), true);
+var right = (new ScreenRect(2560, 0, 4480, 1080), new ScreenRect(2560, 0, 4480, 1040), false);
+var screens = Monitors.Number([right, left]);
+t.Test("monitors are numbered left to right", () =>
+{
+    t.Equal(1, screens[0].Number);
+    t.True(screens[0].Primary);
+    t.Equal(2560, screens[1].Bounds.Left);
+    t.Equal(2, Monitors.NumberAt(screens, 3000, 500));
+    t.Equal(1, Monitors.NumberAt(screens, 100, 100));
+    t.Contains("monitor 1 (left), main, 2560x1440", screens[0].Describe(2));
+});
+t.Test("monitor words: number, side, main, other", () =>
+{
+    t.Equal(2, Monitors.Resolve("2", screens, 1)!.Number);
+    t.Equal(2, Monitors.Resolve("second monitor", screens, 1)!.Number);
+    t.Equal(1, Monitors.Resolve("left", screens, 2)!.Number);
+    t.Equal(2, Monitors.Resolve("right screen", screens, 1)!.Number);
+    t.Equal(1, Monitors.Resolve("main", screens, 2)!.Number);
+    t.Equal(2, Monitors.Resolve("other", screens, 1)!.Number);
+    t.Equal(1, Monitors.Resolve("the other monitor", screens, 2)!.Number);
+    t.Null(Monitors.Resolve("third", screens, 1));
+    t.Null(Monitors.Resolve("kitchen", screens, 1));
+});
+t.Test("moving keeps the relative spot and shrinks to fit a smaller monitor", () =>
+{
+    var moved = Monitors.Move(new ScreenRect(0, 0, 1280, 720), screens[0].Work, screens[1].Work);
+    t.Equal(new ScreenRect(2560, 0, 3840, 720), moved);
+    var big = Monitors.Move(new ScreenRect(100, 50, 2500, 1350), screens[0].Work, screens[1].Work);
+    t.Equal(1920, big.Width);
+    t.Equal(1040, big.Height);
+    t.Equal(2560, big.Left);
+    var centred = Monitors.Move(new ScreenRect(640, 336, 1920, 1056), screens[0].Work, screens[1].Work);
+    t.Equal(2560 + (1920 - 1280) / 2, centred.Left);
+});
+
+// ---------- Protected processes ----------
+t.Test("protected processes: built-in floor plus config, any case, with or without .exe", () =>
+{
+    var p = new ProtectedProcesses(["Ollama"]);
+    t.True(p.IsProtected("explorer.exe"));
+    t.True(p.IsProtected("LSASS"));
+    t.True(p.IsProtected("jarvis"));
+    t.True(p.IsProtected("ollama.exe"));
+    t.False(p.IsProtected("chrome"));
+    var file = Path.Combine(Path.GetTempPath(), $"prot-{Guid.NewGuid():N}.json");
+    File.WriteAllText(file, """{ "processes": ["Discord"] }""");
+    var loaded = ProtectedProcesses.Load(file);
+    File.Delete(file);
+    t.True(loaded.IsProtected("discord"));
+    t.True(loaded.IsProtected("csrss"));
+    t.True(ProtectedProcesses.Load("/no/such/file.json").IsProtected("dwm"));
+});
+
+// ---------- Timers ----------
+t.Test("timers: set, list, due, cancel, and they survive a restart", () =>
+{
+    var file = Path.Combine(Path.GetTempPath(), $"timers-{Guid.NewGuid():N}", "timers.json");
+    var book = new TimerBook(file);
+    book.Add(1500, "pizza", t0);
+    book.Add(60, null, t0);
+    t.Equal(2, book.List().Count);
+    t.Equal("1 minute", book.List()[0].Label);
+    t.Contains("pizza: 24 minutes", TimerBook.Describe(book.List()[1], t0 + S(60)));
+    var again = new TimerBook(file);
+    again.Load();
+    t.Equal(2, again.List().Count);
+    t.Equal(0, again.TakeDue(t0 + S(30)).Count);
+    t.Equal("1 minute", again.TakeDue(t0 + S(61)).Single().Label);
+    t.Equal("pizza", again.Cancel("the pizza").Single().Label);
+    t.Equal(0, again.List().Count);
+    again.Add(10, "a", t0);
+    again.Add(10, "b", t0);
+    t.Equal(2, again.Cancel("all").Count);
+    again.Add(10, "tea", t0);
+    t.Equal(1, again.Cancel("timer").Count); // the only one
+    Directory.Delete(Path.GetDirectoryName(file)!, true);
+});
+t.Test("durations are spoken naturally", () =>
+{
+    t.Equal("45 seconds", Durations.Speak(S(45)));
+    t.Equal("1 second", Durations.Speak(S(1)));
+    t.Equal("25 minutes", Durations.Speak(S(1500)));
+    t.Equal("1 hour 5 minutes", Durations.Speak(S(3900)));
+    t.Equal("2 minutes 30 seconds", Durations.Speak(S(150)));
+});
+
+// ---------- Websites, folders, file search ----------
+t.Test("websites: names, addresses and searches", () =>
+{
+    t.Equal("https://www.youtube.com", Websites.Address("YouTube", null));
+    t.Equal("https://kuwaitgates.com", Websites.Address("Kuwait Gates", null));
+    t.Equal("https://example.org/", Websites.Address("example dot org", null));
+    t.Equal("https://www.youtube.com/results?search_query=lofi%20beats", Websites.Address("youtube", "lofi beats"));
+    t.Equal("https://www.google.com/search?q=weather%20corvallis", Websites.Address(null, "weather corvallis"));
+    t.Equal("https://www.google.com/search?q=best%20pizza", Websites.Address("best pizza", null));
+    t.Null(Websites.Address(null, null));
+});
+t.Test("folders: spoken names to places", () =>
+{
+    t.Equal("downloads", KnownFolders.Key("my downloads folder"));
+    t.Equal(@"C:\", KnownFolders.Key("C drive"));
+    t.Equal(@"D:\", KnownFolders.Key("d"));
+    t.Equal("shell:RecycleBinFolder", KnownFolders.Key("recycle bin"));
+    t.Equal("shell:MyComputerFolder", KnownFolders.Key("This PC"));
+    t.Null(KnownFolders.Key("homework 3"));
+});
+t.Test("file search: Everything arguments, errors, numbering, and scripts refused", () =>
+{
+    var args = FileSearch.Arguments("resume pdf", 10, "file");
+    t.Equal("-n", args[0]);
+    t.Equal("10", args[1]);
+    t.True(args.Contains("-sort-descending"));
+    t.Equal("file:", args[5]);
+    t.Equal("pdf", args[^1]);
+    t.Equal("25", FileSearch.Arguments("x", 500, null)[1]);
+    t.Contains("isn't running", FileSearch.ExitProblem(8)!);
+    t.Null(FileSearch.ExitProblem(0));
+    t.Equal("1. a\n2. b", FileSearch.Numbered(["a", "b"]).Replace("\r", ""));
+    t.True(FileSearch.RefusedToOpen.Contains(".PS1"));
+    t.False(FileSearch.RefusedToOpen.Contains(".pdf"));
+});
+
+// ---------- Tools and the agent ----------
+ToolRegistry Registry(List<string> calls) => new ToolRegistry()
+    .Add(new ToolSpec("move_window", "Move a window.", [new ToolParam("app", "string", "app"), new ToolParam("monitor", "string", "m")], Risk.Change,
+        (a, _) => { calls.Add($"move {a.Text("app")} {a.Text("monitor")}"); return Task.FromResult(ToolResult.Done("Moved Brave to monitor 2.", "Moved Brave to monitor 2.")); },
+        QuickAction: true))
+    .Add(new ToolSpec("system_status", "Status.", [], Risk.Read,
+        (_, _) => { calls.Add("status"); return Task.FromResult(ToolResult.Done("RAM: 20 of 32 GB used.")); }))
+    .Add(new ToolSpec("boom", "Throws.", [], Risk.Read, (_, _) => throw new InvalidOperationException("kaput")));
+
+t.Test("tool registry: Ollama schema, missing arguments, errors become failures", async () =>
+{
+    var calls = new List<string>();
+    var r = Registry(calls);
+    var schema = r.Get("move_window")!.ToOllama();
+    t.Equal("function", schema["type"]!.GetValue<string>());
+    t.Equal(2, schema["function"]!["parameters"]!["required"]!.AsArray().Count);
+    t.False((await r.InvokeAsync("move_window", new JsonObject { ["app"] = "Brave" }, CancellationToken.None)).Ok);
+    t.Equal(0, calls.Count);
+    t.Contains("kaput", (await r.InvokeAsync("boom", null, CancellationToken.None)).Message);
+    t.Contains("no tool called", (await r.InvokeAsync("hack", null, CancellationToken.None)).Message);
+});
+t.Test("tool arguments are read leniently", () =>
+{
+    var a = new ToolArgs(new JsonObject { ["seconds"] = "1500", ["percent"] = 30, ["p2"] = "40%", ["empty"] = " " });
+    t.Equal(1500.0, a.Number("seconds"));
+    t.Equal(30.0, a.Number("percent"));
+    t.Equal(40.0, a.Number("p2"));
+    t.Null(a.Text("empty"));
+    t.Equal("30", a.Text("percent"));
+});
+t.Test("agent: a quick action is confirmed by the tool itself, with no second model call", async () =>
+{
+    var calls = new List<string>();
+    var model = new ScriptedModel(new ChatResult(true, "", null, [new ToolCall("move_window", new JsonObject { ["app"] = "brave", ["monitor"] = "2" })]));
+    var reply = await new Agent(model, Registry(calls)).RunAsync([new ChatMessage("user", "move brave to monitor two")], JsonValue.Create(0), 100, CancellationToken.None);
+    t.True(reply.Ok);
+    t.Equal("Moved Brave to monitor 2.", reply.Text);
+    t.Equal(1, model.Calls);
+    t.Equal("move brave 2", calls.Single());
+    t.True(model.LastTools!.Count == 3);
+});
+t.Test("agent: information tools go back to the model, which answers from the result", async () =>
+{
+    var calls = new List<string>();
+    var model = new ScriptedModel(
+        new ChatResult(true, "", null, [new ToolCall("system_status", [])]),
+        new ChatResult(true, "You're using 20 of 32 gigs."));
+    var messages = new List<ChatMessage> { new("user", "how's my RAM") };
+    var reply = await new Agent(model, Registry(calls)).RunAsync(messages, JsonValue.Create(0), 100, CancellationToken.None);
+    t.Equal("You're using 20 of 32 gigs.", reply.Text);
+    t.Equal(2, model.Calls);
+    t.Equal("tool", messages[^1].Role);
+    t.Equal("system_status", messages[^1].ToolName);
+    t.Contains("20 of 32 GB", messages[^1].Content);
+});
+t.Test("agent: failures are marked, repeats are blocked, and rounds are limited", async () =>
+{
+    var calls = new List<string>();
+    var loop = new ChatResult(true, "", null, [new ToolCall("system_status", [])]);
+    var model = new ScriptedModel(loop, loop, loop, new ChatResult(true, "I checked once; RAM is at 20 GB."));
+    var messages = new List<ChatMessage> { new("user", "check ram") };
+    var reply = await new Agent(model, Registry(calls), maxRounds: 3).RunAsync(messages, JsonValue.Create(0), 100, CancellationToken.None);
+    t.Equal(1, calls.Count);
+    t.Equal(4, model.Calls);
+    t.Null(model.LastTools); // the last call has no tools
+    t.True(messages.Any(m => m.Content.StartsWith("FAILED: Already done", StringComparison.Ordinal)));
+    t.Equal("I checked once; RAM is at 20 GB.", reply.Text);
+});
+t.Test("chat: tools are sent, and tool calls are read back with object or text arguments", async () =>
+{
+    var handler = new FakeHandler(_ => """
+        {"message":{"role":"assistant","content":"","tool_calls":[
+          {"function":{"name":"move_window","arguments":{"app":"Brave","monitor":"2"}}},
+          {"function":{"name":"volume","arguments":"{\"action\":\"up\"}"}}]}}
+        """);
+    var chat = new OllamaChat(new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1:11434/") }, "qwen3:8b");
+    var tools = Registry([]).ToOllama();
+    var history = new List<ChatMessage>
+    {
+        new("user", "hi"),
+        new("assistant", "", [new ToolCall("system_status", [])]),
+        new("tool", "RAM fine", ToolName: "system_status"),
+    };
+    var result = await chat.AskAsync(history, JsonValue.Create(0), 100, CancellationToken.None, tools);
+    t.True(result.Ok);
+    t.Equal(2, result.Calls.Count);
+    t.Equal("Brave", result.Calls[0].Arguments["app"]!.GetValue<string>());
+    t.Equal("up", result.Calls[1].Arguments["action"]!.GetValue<string>());
+    var sent = JsonNode.Parse(handler.LastBody!)!;
+    t.Equal(3, sent["tools"]!.AsArray().Count);
+    t.Equal("system_status", sent["messages"]![1]!["tool_calls"]![0]!["function"]!["name"]!.GetValue<string>());
+    t.Equal("system_status", sent["messages"]![2]!["tool_name"]!.GetValue<string>());
+});
+
 // ---------- Paths and log ----------
 t.Test("event log writes one line per message", () =>
 {
@@ -628,6 +892,21 @@ return await t.Finish();
 
 namespace Jarvis.Tests
 {
+    internal sealed class ScriptedModel(params ChatResult[] answers) : IChatModel
+    {
+        public int Calls { get; private set; }
+        public JsonArray? LastTools { get; private set; }
+
+        public Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
+            CancellationToken ct = default, JsonArray? tools = null)
+        {
+            LastTools = tools;
+            var answer = answers[Math.Min(Calls, answers.Length - 1)];
+            Calls++;
+            return Task.FromResult(answer);
+        }
+    }
+
     internal sealed class FakeModelServer : IModelServer
     {
         public bool? Loaded { get; set; } = false;

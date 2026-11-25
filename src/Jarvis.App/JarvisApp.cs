@@ -3,11 +3,14 @@ using System.Runtime.InteropServices;
 using Jarvis.Core.Audio;
 using Jarvis.Core.Chat;
 using Jarvis.Core.Config;
+using Jarvis.Core.Desktop;
 using Jarvis.Core.Infrastructure;
 using Jarvis.Core.Input;
 using Jarvis.Core.Model;
 using Jarvis.Core.Modes;
 using Jarvis.Core.Speech;
+using Jarvis.Core.Tools;
+using Jarvis.App.Tools;
 using static Jarvis.App.Native;
 
 namespace Jarvis.App;
@@ -20,7 +23,9 @@ internal sealed class JarvisApp : IDisposable
 {
     private static readonly UIntPtr PttTimer = 1;
     private static readonly UIntPtr GameTimer = 2;
+    private static readonly UIntPtr TimerTick = 3;
     private const uint TurnDoneMessage = WM_APP + 2;
+    private const uint SpeakReadyMessage = WM_APP + 3;
 
     private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem, string? VoiceFile = null, string? VoiceProblem = null);
 
@@ -41,6 +46,10 @@ internal sealed class JarvisApp : IDisposable
     private readonly Conversation _conversation;
     private readonly WhisperSidecar _whisper;
     private readonly PiperVoice _voice;
+    private readonly TimerBook _timers;
+    private readonly ActionLog _actions;
+    private readonly ConcurrentQueue<string> _speakFiles = new();
+    private PcTools? _pc;
     private readonly ConcurrentQueue<TurnOutcome> _outcomes = new();
     private CancellationTokenSource? _turnCancel;
     private bool _busy;
@@ -90,6 +99,9 @@ internal sealed class JarvisApp : IDisposable
         _conversation = new Conversation(LoadPersona(), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
         _whisper = new WhisperSidecar(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model), _log.Write);
         _voice = new PiperVoice(config.Voice, paths, _log.Write);
+        _timers = new TimerBook(Path.Combine(paths.Data, "timers.json"));
+        _timers.Load();
+        _actions = new ActionLog(paths.Logs);
 
         _mic = new Microphone(config.Audio.SampleRate, config.Audio.MicrophoneName);
         _sounds = new Sounds(config.Audio.Tones, config.Audio.ToneVolume, _log.Write);
@@ -115,6 +127,10 @@ internal sealed class JarvisApp : IDisposable
         _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
         _tray = new TrayIcon(_window);
         _tray.Show();
+        var protectedFile = Path.Combine(_paths.Root, "config", "protected_processes.json");
+        _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _log.Write);
+        _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
+        SetTimer(_window, TimerTick, 1000, IntPtr.Zero);
 
         if (_config.Gaming.Detect)
         {
@@ -190,6 +206,13 @@ internal sealed class JarvisApp : IDisposable
                 case WM_TIMER when wParam == (IntPtr)GameTimer:
                     CheckGames();
                     MaintainSpeechServer();
+                    return IntPtr.Zero;
+                case WM_TIMER when wParam == (IntPtr)TimerTick:
+                    CheckTimers();
+                    return IntPtr.Zero;
+                case SpeakReadyMessage:
+                    while (_speakFiles.TryDequeue(out var spoken))
+                        if (_ptt.State == PttState.Idle) PiperVoice.Play(spoken);
                     return IntPtr.Zero;
                 case TurnDoneMessage:
                     while (_outcomes.TryDequeue(out var outcome)) OnTurnDone(outcome);
@@ -369,13 +392,19 @@ internal sealed class JarvisApp : IDisposable
         _log.Write($"You: \"{speech.Text}\" ({sttMs:0} ms)");
 
         var now = DateTime.Now;
-        var messages = _conversation.Build(speech.Text, now, situation);
-        var reply = await _chat.AskAsync(messages, keepAlive, _config.Model.MaxReplyTokens, ct).ConfigureAwait(false);
+        var screen = _pc!.Context();
+        var messages = _conversation.Build(speech.Text, now, $"{situation}\n{screen}").ToList();
+        var agent = new Agent(_chat, _pc.Registry, maxRounds: 4, onStep: step =>
+        {
+            _actions.Write(step.Tool, step.Arguments, step.Result.Ok, step.Result.Message);
+            _log.Write($"Tool {step.Tool} {JsonText.Compact(step.Arguments)} → {(step.Result.Ok ? "OK" : "FAILED")}: {Short(step.Result.Message)}");
+        });
+        var reply = await agent.RunAsync(messages, keepAlive, _config.Model.MaxReplyTokens, ct).ConfigureAwait(false);
         var totalMs = (DateTime.UtcNow - started).TotalMilliseconds;
         if (!reply.Ok) return new TurnOutcome(speech.Text, null, $"Model: {reply.Error}");
         ct.ThrowIfCancellationRequested();
         _conversation.Record(speech.Text, reply.Text, now);
-        _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model, {totalMs:0} ms so far)");
+        _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model and tools, {reply.Steps.Count} tool call(s), {totalMs:0} ms so far)");
 
         var (voiceFile, voiceProblem) = await _voice.SynthesizeAsync(reply.Text, ct).ConfigureAwait(false);
         return new TurnOutcome(speech.Text, reply.Text, null, voiceFile, voiceProblem);
@@ -420,6 +449,34 @@ internal sealed class JarvisApp : IDisposable
                 if (problem is not null) _log.Write($"Speech-to-text preload: {problem}");
             });
         }
+    }
+
+    /// <summary>Speaks finished timers, but only when JARVIS isn't listening or answering.</summary>
+    private void CheckTimers()
+    {
+        if (_busy || _ptt.State != PttState.Idle) return;
+        var due = _timers.TakeDue(DateTime.UtcNow);
+        if (due.Count == 0) return;
+        var text = due.Count == 1
+            ? $"Salem, your {due[0].Label} timer is done."
+            : $"Salem, these timers are done: {string.Join(", ", due.Select(t => t.Label))}.";
+        _log.Write($"Timer done: {string.Join(", ", due.Select(t => t.Label))}.");
+        _sounds!.Start();
+        _tray?.ShowMessage("JARVIS", text);
+        _ = Task.Run(async () =>
+        {
+            var (file, problem) = await _voice.SynthesizeAsync(text, CancellationToken.None).ConfigureAwait(false);
+            if (problem is not null) _log.Write($"Voice: {problem}");
+            if (file is null) return;
+            _speakFiles.Enqueue(file);
+            PostMessageW(_window, SpeakReadyMessage, IntPtr.Zero, IntPtr.Zero);
+        });
+    }
+
+    private static string Short(string text)
+    {
+        var line = text.Replace('\n', ' ');
+        return line.Length > 300 ? line[..300] + "…" : line;
     }
 
     private string LoadPersona()

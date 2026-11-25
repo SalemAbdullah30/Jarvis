@@ -1,0 +1,15 @@
+{
+  "_comment": "Extra program names JARVIS must never close (without .exe). They add to the built-in list in Jarvis.Core (Windows' own processes and JARVIS), which can't be removed here. Windows services are refused whatever the name.",
+  "processes": [
+    "lsass",
+    "winlogon",
+    "csrss",
+    "smss",
+    "wininit",
+    "services",
+    "explorer",
+    "dwm",
+    "ollama",
+    "whisper-server"
+  ]
+}

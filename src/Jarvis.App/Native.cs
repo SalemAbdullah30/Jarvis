@@ -6,7 +6,7 @@ namespace Jarvis.App;
 /// The Win32 calls JARVIS uses. Read-only input (Raw Input), a hidden window, the tray icon,
 /// the microphone (waveIn) and short sounds. Nothing here sends keys, clicks or moves the mouse.
 /// </summary>
-internal static class Native
+internal static partial class Native
 {
     public const uint WM_DESTROY = 0x0002;
     public const uint WM_QUERYENDSESSION = 0x0011;

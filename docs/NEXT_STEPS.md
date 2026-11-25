@@ -84,6 +84,40 @@ Piper, the engine the Python JARVIS used, so his existing voices work:
 
 NOT RUN: setup-voice.ps1 on the PC, how the voice sounds, its speed.
 
+- PASS (Salem, 03:51): the voice works and he likes it ("a bit faster but I like it").
+
+## 2026-11-25: milestone 4, batch 1 (PC control)
+
+The model leads (understanding-first): qwen3:8b gets 18 tools through Ollama tool calling, plus a
+read-only screen summary (monitors, front app, open apps, last app acted on) in every prompt.
+A quick action that succeeds is confirmed in the tool's own words without a second model call.
+Every tool run is written to logs/actions-*.jsonl.
+
+Tools: list_windows, focus_window (AttachThreadInput, no input sent), move_window (SWP_NOACTIVATE
+for normal windows; SetWindowPlacement keeps maximized/minimized), window_action
+(minimize/maximize/restore/close via WM_CLOSE), open_app (shell Apps folder: classic and Store
+apps), open_website (sites and Google/YouTube/Amazon/GitHub/Maps searches), open_folder (known
+folders, drives, Recycle Bin, This PC, Everything fallback), search_files (Everything es.exe),
+open_file (scripts and installers refused), system_status, top_processes, kill_process
+(protected floor + config/protected_processes.json, services refused), volume (Core Audio),
+media (WM_APPCOMMAND), set_timer/list_timers/cancel_timer (data/timers.json, spoken when due,
+only when idle), open_admin_terminal (UAC).
+
+Verified in the sandbox: zero warnings; 74 tests PASS (new: name matching incl. "chat GBT",
+"explore", "clawed", title words, "it"; monitor numbering and words; move geometry; protected
+processes; timers incl. restart; durations; websites; folders; Everything arguments; tool
+registry; the agent loop incl. quick confirm, repeat blocking and round limit; Ollama tool-call
+parsing). MONITORINFO 40, WINDOWPLACEMENT 44, MEMORYSTATUSEX 64 bytes, as on Windows x64.
+
+NOT RUN on the PC: every tool. Known risks: media keys via WM_APPCOMMAND may not reach every
+player; focus may be refused by Windows in some cases (reported honestly); apps running as
+administrator can't be moved by a normal-rights JARVIS; file search needs Everything + es.exe.
+
+Not ported yet (batch 2+): browser tabs (needed the old browser extension), File Explorer tabs,
+YouTube controls, project tools (code search, git changes, tests), file move/recycle, screen
+capture/vision, workspace presets, large files/folder size, installed apps list, network info,
+hung-app alerts, arranging two apps side by side, the wake word.
+
 ## Later: Kokoro bm_fable
 
 - The voice Salem chose before. Needs Kokoro's ONNX model and a phonemizer; needs his approval.

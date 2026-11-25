@@ -7,25 +7,51 @@ using System.Text.RegularExpressions;
 
 namespace Jarvis.Core.Chat;
 
-public sealed record ChatMessage(string Role, string Content);
+/// <summary>One message. Assistant messages may carry tool calls; tool messages name their tool.</summary>
+public sealed record ChatMessage(string Role, string Content, IReadOnlyList<ToolCall>? ToolCalls = null, string? ToolName = null)
+{
+    public JsonObject ToJson()
+    {
+        var json = new JsonObject { ["role"] = Role, ["content"] = Content };
+        if (ToolCalls is { Count: > 0 })
+            json["tool_calls"] = new JsonArray(ToolCalls.Select(c => (JsonNode)new JsonObject
+            {
+                ["function"] = new JsonObject { ["name"] = c.Name, ["arguments"] = c.Arguments.DeepClone() },
+            }).ToArray());
+        if (ToolName is not null) json["tool_name"] = ToolName;
+        return json;
+    }
+}
 
-public sealed record ChatResult(bool Ok, string Text, string? Error = null);
+public sealed record ToolCall(string Name, JsonObject Arguments);
+
+public sealed record ChatResult(bool Ok, string Text, string? Error = null, IReadOnlyList<ToolCall>? ToolCalls = null)
+{
+    public IReadOnlyList<ToolCall> Calls => ToolCalls ?? [];
+}
+
+public interface IChatModel
+{
+    Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
+        CancellationToken ct = default, JsonArray? tools = null);
+}
 
 /// <summary>Asks the local model through Ollama's /api/chat. Never calls anything off this PC.</summary>
-public sealed partial class OllamaChat(HttpClient http, string model)
+public sealed partial class OllamaChat(HttpClient http, string model) : IChatModel
 {
     public async Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
-        CancellationToken ct = default)
+        CancellationToken ct = default, JsonArray? tools = null)
     {
         var payload = new JsonObject
         {
             ["model"] = model,
-            ["messages"] = new JsonArray(messages.Select(m => (JsonNode)new JsonObject { ["role"] = m.Role, ["content"] = m.Content }).ToArray()),
+            ["messages"] = new JsonArray(messages.Select(m => (JsonNode)m.ToJson()).ToArray()),
             ["stream"] = false,
             ["think"] = false,
             ["keep_alive"] = keepAlive.DeepClone(),
-            ["options"] = new JsonObject { ["num_predict"] = maxTokens, ["temperature"] = 0.6 },
+            ["options"] = new JsonObject { ["num_predict"] = maxTokens, ["temperature"] = 0.4 },
         };
+        if (tools is { Count: > 0 }) payload["tools"] = tools.DeepClone();
         try
         {
             using var response = await http.PostAsJsonAsync("api/chat", payload, ct).ConfigureAwait(false);
@@ -34,8 +60,10 @@ public sealed partial class OllamaChat(HttpClient http, string model)
                 return new ChatResult(false, "", $"{model} isn't installed in Ollama.");
             if (!response.IsSuccessStatusCode)
                 return new ChatResult(false, "", $"Ollama answered {(int)response.StatusCode}: {Short(body)}");
-            var text = JsonNode.Parse(body)?["message"]?["content"]?.GetValue<string>() ?? "";
-            text = CleanReply(text);
+            var message = JsonNode.Parse(body)?["message"];
+            var text = CleanReply(message?["content"]?.GetValue<string>() ?? "");
+            var calls = ParseToolCalls(message?["tool_calls"] as JsonArray);
+            if (calls.Count > 0) return new ChatResult(true, text, null, calls);
             return text.Length == 0
                 ? new ChatResult(false, "", "the model gave an empty reply.")
                 : new ChatResult(true, text);
@@ -51,6 +79,38 @@ public sealed partial class OllamaChat(HttpClient http, string model)
         catch (JsonException)
         {
             return new ChatResult(false, "", "Ollama sent back something that isn't JSON.");
+        }
+    }
+
+    public static IReadOnlyList<ToolCall> ParseToolCalls(JsonArray? calls)
+    {
+        if (calls is null) return [];
+        var result = new List<ToolCall>();
+        foreach (var call in calls)
+        {
+            var function = call?["function"];
+            var name = function?["name"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            var args = function?["arguments"] switch
+            {
+                JsonObject o => (JsonObject)o.DeepClone(),
+                JsonValue v when v.TryGetValue<string>(out var text) => TryParseObject(text),
+                _ => new JsonObject(),
+            };
+            result.Add(new ToolCall(name, args));
+        }
+        return result;
+    }
+
+    private static JsonObject TryParseObject(string text)
+    {
+        try
+        {
+            return JsonNode.Parse(text) as JsonObject ?? new JsonObject();
+        }
+        catch (JsonException)
+        {
+            return new JsonObject();
         }
     }
 

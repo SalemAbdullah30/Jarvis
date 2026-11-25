@@ -24,7 +24,12 @@ notification area and stays out of the way of games.
 - **Speaks the answer** with Piper (your old JARVIS voices; JARVIS High first, then Alan).
   Tap Mouse 5 while he talks to cut him off.
 
-Not yet: PC control (milestone 4). See `docs/NEXT_STEPS.md`.
+- **Controls the PC**: open, focus, move between monitors, minimize, maximize, restore and close
+  windows; open apps, websites, folders and files; Everything file search; RAM/CPU/GPU; close a
+  program (protected list); volume and media; timers and reminders; admin PowerShell. Every action
+  is logged in `logs\actions-<date>.jsonl`.
+
+Not yet: browser and Explorer tabs, project tools, file moves, screen reading. See `docs/NEXT_STEPS.md`. See `docs/NEXT_STEPS.md`.
 
 ## First run
 

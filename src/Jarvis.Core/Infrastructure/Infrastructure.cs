@@ -119,3 +119,38 @@ public static class OrbIcon
         return Math.Min(edgeIn, edgeOut);
     }
 }
+
+/// <summary>Audit trail: every tool JARVIS runs, with its arguments and real outcome, in logs/actions-*.jsonl.</summary>
+public sealed class ActionLog(string folder)
+{
+    private readonly Lock _lock = new();
+
+    public string FileFor(DateTime day) => Path.Combine(folder, $"actions-{day:yyyy-MM-dd}.jsonl");
+
+    public void Write(string tool, System.Text.Json.Nodes.JsonObject arguments, bool ok, string message)
+    {
+        var now = DateTime.Now;
+        var entry = new System.Text.Json.Nodes.JsonObject
+        {
+            ["time"] = now.ToString("O", CultureInfo.InvariantCulture),
+            ["tool"] = tool,
+            ["args"] = arguments.DeepClone(),
+            ["ok"] = ok,
+            ["result"] = message.Length > 2000 ? message[..2000] : message,
+        };
+        lock (_lock)
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                File.AppendAllText(FileFor(now), entry.ToJsonString() + Environment.NewLine);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+}

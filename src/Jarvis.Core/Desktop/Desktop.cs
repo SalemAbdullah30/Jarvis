@@ -1,0 +1,252 @@
+using System.Text;
+using System.Text.Json;
+
+namespace Jarvis.Core.Desktop;
+
+public enum WindowState { Normal, Minimized, Maximized }
+
+public sealed record WindowInfo(long Handle, string Title, string Process, int Monitor, WindowState State)
+{
+    public string App => AppNames.Friendly(Process, Title);
+}
+
+public sealed record ScreenRect(int Left, int Top, int Right, int Bottom)
+{
+    public int Width => Right - Left;
+    public int Height => Bottom - Top;
+}
+
+public sealed record MonitorInfo(int Number, ScreenRect Bounds, ScreenRect Work, bool Primary)
+{
+    public string Describe(int count) =>
+        $"monitor {Number}{(count > 1 ? Number == 1 ? " (left)" : Number == count ? " (right)" : "" : "")}" +
+        $"{(Primary ? ", main" : "")}, {Bounds.Width}x{Bounds.Height}";
+}
+
+/// <summary>
+/// Turns what Salem says ("chat GBT", "explore", "the steam") into the app he means. Names come from
+/// speech recognition, so near misses count.
+/// </summary>
+public static class AppNames
+{
+    private static readonly Dictionary<string, string> Aliases = new()
+    {
+        ["chatgbt"] = "chatgpt", ["chatgpd"] = "chatgpt", ["chatgp"] = "chatgpt", ["gpt"] = "chatgpt", ["gbt"] = "chatgpt",
+        ["chatgpttab"] = "chatgpt", ["openai"] = "chatgpt",
+        ["explore"] = "fileexplorer", ["explorer"] = "fileexplorer", ["files"] = "fileexplorer", ["myfiles"] = "fileexplorer",
+        ["windowsexplorer"] = "fileexplorer", ["folder"] = "fileexplorer", ["folders"] = "fileexplorer", ["fileexplore"] = "fileexplorer",
+        ["claudeai"] = "claude", ["cloud"] = "claude", ["clawed"] = "claude", ["claud"] = "claude",
+        ["bravebrowser"] = "brave", ["browser"] = "brave", ["brave browser"] = "brave",
+        ["vscode"] = "vscode", ["visualstudiocode"] = "vscode", ["code"] = "vscode",
+        ["terminal"] = "terminal", ["windowsterminal"] = "terminal", ["cmd"] = "commandprompt",
+        ["edge"] = "edge", ["microsoftedge"] = "edge", ["googlechrome"] = "chrome",
+        ["steamclient"] = "steam", ["discordapp"] = "discord", ["taskmanager"] = "taskmanager",
+        ["settings"] = "settings", ["windowssettings"] = "settings", ["calc"] = "calculator",
+    };
+
+    private static readonly Dictionary<string, string> ProcessFriendly = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["explorer"] = "File Explorer", ["brave"] = "Brave", ["chrome"] = "Chrome", ["msedge"] = "Edge",
+        ["firefox"] = "Firefox", ["steamwebhelper"] = "Steam", ["steam"] = "Steam", ["chatgpt"] = "ChatGPT",
+        ["claude"] = "Claude", ["code"] = "VS Code", ["windowsterminal"] = "Terminal", ["cmd"] = "Command Prompt",
+        ["powershell"] = "PowerShell", ["pwsh"] = "PowerShell", ["discord"] = "Discord", ["spotify"] = "Spotify",
+        ["taskmgr"] = "Task Manager", ["systemsettings"] = "Settings", ["calculatorapp"] = "Calculator",
+        ["notepad"] = "Notepad", ["winword"] = "Word", ["excel"] = "Excel", ["powerpnt"] = "PowerPoint",
+        ["devenv"] = "Visual Studio", ["obs64"] = "OBS", ["whatsapp"] = "WhatsApp", ["vlc"] = "VLC",
+    };
+
+    public static string Normalize(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        var sb = new StringBuilder(text.Length);
+        foreach (var c in text.ToLowerInvariant())
+            if (char.IsLetterOrDigit(c)) sb.Append(c);
+        var n = sb.ToString();
+        foreach (var filler in new[] { "the", "my", "app", "window", "application", "program" })
+            if (n.Length > filler.Length + 2 && n.StartsWith(filler, StringComparison.Ordinal)) n = n[filler.Length..];
+        foreach (var filler in new[] { "app", "window", "windows", "application", "exe" })
+            if (n.Length > filler.Length + 2 && n.EndsWith(filler, StringComparison.Ordinal)) n = n[..^filler.Length];
+        return n;
+    }
+
+    /// <summary>The canonical key for a spoken name, after aliases ("explore" → "fileexplorer").</summary>
+    public static string Key(string? spoken)
+    {
+        var n = Normalize(spoken);
+        return Aliases.GetValueOrDefault(n, n);
+    }
+
+    public static string Friendly(string process, string title)
+    {
+        var p = Path.GetFileNameWithoutExtension(process);
+        if (ProcessFriendly.TryGetValue(p, out var friendly)) return friendly;
+        if (p.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)) return title;
+        return p.Length > 0 ? char.ToUpperInvariant(p[0]) + p[1..] : title;
+    }
+
+    /// <summary>How well a spoken key fits a name (0 = not at all, 100 = exact).</summary>
+    public static int Score(string key, string name)
+    {
+        var n = Key(name);
+        if (key.Length == 0 || n.Length == 0) return 0;
+        if (n == key) return 100;
+        if (key.Length >= 3 && n.StartsWith(key, StringComparison.Ordinal)) return 90;
+        if (key.Length >= 4 && n.Contains(key, StringComparison.Ordinal)) return 70;
+        var distance = Levenshtein(key, n);
+        if (key.Length >= 4 && distance <= 1) return 80;
+        if (key.Length >= 7 && distance <= 2) return 75;
+        return 0;
+    }
+
+    public static int Levenshtein(string a, string b)
+    {
+        var previous = new int[b.Length + 1];
+        var current = new int[b.Length + 1];
+        for (var j = 0; j <= b.Length; j++) previous[j] = j;
+        for (var i = 1; i <= a.Length; i++)
+        {
+            current[0] = i;
+            for (var j = 1; j <= b.Length; j++)
+                current[j] = Math.Min(Math.Min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            (previous, current) = (current, previous);
+        }
+        return previous[b.Length];
+    }
+}
+
+public static class WindowFinder
+{
+    private static readonly HashSet<string> Pronouns = ["it", "that", "this", "thatwindow", "thiswindow", "thatone", "thisone", "same"];
+
+    /// <summary>
+    /// The window Salem means. App names beat title words; ties go to the window used most recently
+    /// (the list is in Windows' front-to-back order). "it"/"that" means the last app JARVIS acted on.
+    /// </summary>
+    public static WindowInfo? Find(IReadOnlyList<WindowInfo> windows, string spoken, string? lastApp = null)
+    {
+        var key = AppNames.Key(spoken);
+        if (Pronouns.Contains(key) || key.Length == 0)
+        {
+            if (lastApp is null) return null;
+            key = AppNames.Key(lastApp);
+        }
+        WindowInfo? best = null;
+        var bestScore = 0;
+        foreach (var w in windows)
+        {
+            var score = Math.Max(AppNames.Score(key, w.App), AppNames.Score(key, Path.GetFileNameWithoutExtension(w.Process)));
+            score = Math.Max(score, TitleScore(key, w.Title));
+            if (score > bestScore)
+            {
+                best = w;
+                bestScore = score;
+            }
+        }
+        return bestScore >= 60 ? best : null;
+    }
+
+    public static IReadOnlyList<WindowInfo> FindAll(IReadOnlyList<WindowInfo> windows, string spoken)
+    {
+        var first = Find(windows, spoken);
+        return first is null ? [] : windows.Where(w => w.Process.Equals(first.Process, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    // A word in the title (a site in a browser tab, a folder in Explorer) is a weaker match than the app name.
+    private static int TitleScore(string key, string title)
+    {
+        if (key.Length < 3) return 0;
+        var words = title.Split([' ', '-', '|', '—', '–', ':', '·', '(', ')'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(AppNames.Normalize).Where(w => w.Length > 0).ToList();
+        if (words.Contains(key)) return 65;
+        return AppNames.Normalize(title).Contains(key, StringComparison.Ordinal) && key.Length >= 5 ? 60 : 0;
+    }
+}
+
+public static class Monitors
+{
+    /// <summary>Numbers monitors left to right (then top to bottom), as Salem sees them on the desk.</summary>
+    public static IReadOnlyList<MonitorInfo> Number(IEnumerable<(ScreenRect Bounds, ScreenRect Work, bool Primary)> raw) =>
+        raw.OrderBy(m => m.Bounds.Left).ThenBy(m => m.Bounds.Top)
+            .Select((m, i) => new MonitorInfo(i + 1, m.Bounds, m.Work, m.Primary)).ToList();
+
+    public static int NumberAt(IReadOnlyList<MonitorInfo> monitors, int x, int y) =>
+        monitors.FirstOrDefault(m => x >= m.Bounds.Left && x < m.Bounds.Right && y >= m.Bounds.Top && y < m.Bounds.Bottom)?.Number
+        ?? monitors.FirstOrDefault(m => m.Primary)?.Number ?? 1;
+
+    /// <summary>"2", "second", "left", "main", "other"... relative to the monitor the window is on now.</summary>
+    public static MonitorInfo? Resolve(string spoken, IReadOnlyList<MonitorInfo> monitors, int current)
+    {
+        if (monitors.Count == 0) return null;
+        var s = AppNames.Normalize(spoken).Replace("monitor", "").Replace("screen", "").Replace("display", "");
+        int? number = s switch
+        {
+            "1" or "one" or "first" or "1st" => 1,
+            "2" or "two" or "second" or "2nd" => 2,
+            "3" or "three" or "third" or "3rd" => 3,
+            "left" or "leftone" => 1,
+            "right" or "rightone" => monitors.Count,
+            "main" or "primary" => monitors.First(m => m.Primary).Number,
+            "other" or "next" or "otherone" or "" => current % monitors.Count + 1,
+            "previous" => (current + monitors.Count - 2) % monitors.Count + 1,
+            _ => null,
+        };
+        return number is null ? null : monitors.FirstOrDefault(m => m.Number == number);
+    }
+
+    /// <summary>Same relative position and size on the new monitor's work area, clamped to fit.</summary>
+    public static ScreenRect Move(ScreenRect window, ScreenRect fromWork, ScreenRect toWork)
+    {
+        var width = Math.Min(window.Width, toWork.Width);
+        var height = Math.Min(window.Height, toWork.Height);
+        var relX = fromWork.Width > window.Width ? (double)(window.Left - fromWork.Left) / (fromWork.Width - window.Width) : 0;
+        var relY = fromWork.Height > window.Height ? (double)(window.Top - fromWork.Top) / (fromWork.Height - window.Height) : 0;
+        var left = toWork.Left + (int)Math.Round(Math.Clamp(relX, 0, 1) * (toWork.Width - width));
+        var top = toWork.Top + (int)Math.Round(Math.Clamp(relY, 0, 1) * (toWork.Height - height));
+        return new ScreenRect(left, top, left + width, top + height);
+    }
+}
+
+/// <summary>Processes JARVIS will never close. The built-in floor can't be removed by editing config.</summary>
+public sealed class ProtectedProcesses
+{
+    public static readonly IReadOnlySet<string> Floor = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "system", "idle", "registry", "smss", "csrss", "wininit", "services", "lsass", "winlogon", "explorer", "dwm",
+        "svchost", "fontdrvhost", "memory compression", "audiodg", "spoolsv", "lsaiso", "sihost", "ctfmon",
+        "securityhealthservice", "msmpeng", "jarvis",
+    };
+
+    private readonly HashSet<string> _names;
+
+    public ProtectedProcesses(IEnumerable<string> extra)
+    {
+        _names = new HashSet<string>(Floor, StringComparer.OrdinalIgnoreCase);
+        foreach (var name in extra) _names.Add(Clean(name));
+    }
+
+    public bool IsProtected(string name) => _names.Contains(Clean(name));
+
+    public static string Clean(string name)
+    {
+        var n = name.Trim();
+        return n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n[..^4] : n;
+    }
+
+    /// <summary>Reads {"processes": [...]} from config/protected_processes.json; missing file = floor only.</summary>
+    public static ProtectedProcesses Load(string file)
+    {
+        try
+        {
+            if (!File.Exists(file)) return new ProtectedProcesses([]);
+            using var doc = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            var names = doc.RootElement.TryGetProperty("processes", out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray().Select(e => e.GetString() ?? "").Where(n => n.Length > 0)
+                : [];
+            return new ProtectedProcesses(names);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            return new ProtectedProcesses([]);
+        }
+    }
+}

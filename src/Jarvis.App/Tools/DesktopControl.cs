@@ -1,0 +1,182 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using Jarvis.Core.Desktop;
+using static Jarvis.App.Native;
+
+namespace Jarvis.App.Tools;
+
+/// <summary>
+/// Reads the open windows and monitors, and places windows. Moves use SWP_NOACTIVATE so nothing
+/// takes focus; only "focus" brings a window forward, and only the one Salem named.
+/// </summary>
+internal sealed class DesktopControl
+{
+    private static readonly HashSet<string> IgnoredClasses =
+        ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow", "JarvisV3HiddenWindow"];
+
+    private readonly uint _ownPid = (uint)Environment.ProcessId;
+    private readonly char[] _path = new char[1024];
+
+    public IReadOnlyList<MonitorInfo> Monitors()
+    {
+        var raw = new List<(ScreenRect, ScreenRect, bool)>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr _, ref RECT _, IntPtr _) =>
+        {
+            var info = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+            if (GetMonitorInfoW(monitor, ref info)) raw.Add((Rect(info.rcMonitor), Rect(info.rcWork), (info.dwFlags & 1) != 0));
+            return true;
+        }, IntPtr.Zero);
+        return Jarvis.Core.Desktop.Monitors.Number(raw);
+    }
+
+    /// <summary>App windows in front-to-back order (the most recently used first).</summary>
+    public IReadOnlyList<WindowInfo> Windows()
+    {
+        var monitors = Monitors();
+        var result = new List<WindowInfo>();
+        var title = new StringBuilder(512);
+        var cls = new StringBuilder(256);
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            if (GetWindow(hwnd, GW_OWNER) != IntPtr.Zero) return true;
+            var ex = (long)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if ((ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0) return true;
+            if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+            title.Clear();
+            GetWindowTextW(hwnd, title, title.Capacity);
+            if (title.Length == 0) return true;
+            cls.Clear();
+            GetClassNameW(hwnd, cls, cls.Capacity);
+            if (IgnoredClasses.Contains(cls.ToString())) return true;
+            GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid == _ownPid) return true;
+            var process = ProcessPath(pid);
+            GetWindowRect(hwnd, out var r);
+            var state = IsIconic(hwnd) ? WindowState.Minimized : IsZoomed(hwnd) ? WindowState.Maximized : WindowState.Normal;
+            var monitor = Jarvis.Core.Desktop.Monitors.NumberAt(monitors, (r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
+            result.Add(new WindowInfo(hwnd, title.ToString(), Path.GetFileName(process ?? "unknown"), monitor, state));
+            return true;
+        }, IntPtr.Zero);
+        return result;
+    }
+
+    public WindowInfo? Foreground()
+    {
+        var fg = GetForegroundWindow();
+        return Windows().FirstOrDefault(w => w.Handle == fg);
+    }
+
+    /// <summary>
+    /// Brings the named window to the front. Windows only lets the foreground owner do that, so JARVIS
+    /// briefly shares the foreground thread's input state (AttachThreadInput). No keys or clicks are sent.
+    /// </summary>
+    public bool Focus(WindowInfo window)
+    {
+        var hwnd = (IntPtr)window.Handle;
+        PeekMessageW(out _, IntPtr.Zero, 0, 0, PM_NOREMOVE); // gives this thread a message queue
+        if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+        var fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out _);
+        var me = GetCurrentThreadId();
+        var attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
+        try
+        {
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached) AttachThreadInput(me, fgThread, false);
+        }
+        Thread.Sleep(150);
+        return GetForegroundWindow() == hwnd;
+    }
+
+    public (bool Ok, string Message) MoveToMonitor(WindowInfo window, MonitorInfo target)
+    {
+        var hwnd = (IntPtr)window.Handle;
+        var monitors = Monitors();
+        var from = monitors.FirstOrDefault(m => m.Number == window.Monitor) ?? monitors[0];
+        if (from.Number == target.Number && window.State != WindowState.Minimized)
+            return (true, $"{window.App} is already on monitor {target.Number}.");
+
+        var placement = new WINDOWPLACEMENT { length = (uint)Marshal.SizeOf<WINDOWPLACEMENT>() };
+        if (!GetWindowPlacement(hwnd, ref placement)) return (false, "Windows wouldn't tell me where that window is.");
+
+        if (window.State == WindowState.Normal)
+        {
+            GetWindowRect(hwnd, out var r);
+            var to = Jarvis.Core.Desktop.Monitors.Move(Rect(r), from.Work, target.Work);
+            SetWindowPos(hwnd, IntPtr.Zero, to.Left, to.Top, to.Width, to.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        else
+        {
+            // Maximized or minimized: move its normal position (workspace coordinates) and keep its state.
+            var primary = monitors.First(m => m.Primary);
+            var dx = primary.Work.Left - primary.Bounds.Left;
+            var dy = primary.Work.Top - primary.Bounds.Top;
+            var n = placement.rcNormalPosition;
+            var normal = new ScreenRect(n.Left + dx, n.Top + dy, n.Right + dx, n.Bottom + dy);
+            var normalFrom = monitors.FirstOrDefault(m => Overlaps(m.Work, normal)) ?? from;
+            var to = Jarvis.Core.Desktop.Monitors.Move(normal, normalFrom.Work, target.Work);
+            placement.rcNormalPosition = new RECT { Left = to.Left - dx, Top = to.Top - dy, Right = to.Right - dx, Bottom = to.Bottom - dy };
+            placement.showCmd = window.State == WindowState.Maximized ? (uint)SW_SHOWMAXIMIZED : SW_SHOWMINNOACTIVE;
+            SetWindowPlacement(hwnd, ref placement);
+        }
+
+        Thread.Sleep(200);
+        GetWindowRect(hwnd, out var after);
+        var now = Jarvis.Core.Desktop.Monitors.NumberAt(monitors, (after.Left + after.Right) / 2, (after.Top + after.Bottom) / 2);
+        if (window.State == WindowState.Minimized || now == target.Number)
+            return (true, $"Moved {window.App} to monitor {target.Number}.");
+        return (false, $"I asked Windows to move {window.App} to monitor {target.Number}, but it's still on monitor {now}. It may be running as administrator, which blocks moving it.");
+    }
+
+    public (bool Ok, string Message) SetState(WindowInfo window, string action)
+    {
+        var hwnd = (IntPtr)window.Handle;
+        switch (action)
+        {
+            case "minimize":
+                ShowWindowAsync(hwnd, SW_MINIMIZE);
+                Thread.Sleep(250);
+                return IsIconic(hwnd) ? (true, $"Minimized {window.App}.") : (false, $"{window.App} didn't minimize.");
+            case "maximize":
+                ShowWindowAsync(hwnd, SW_SHOWMAXIMIZED);
+                Thread.Sleep(250);
+                return IsZoomed(hwnd) ? (true, $"Maximized {window.App}.") : (false, $"{window.App} didn't maximize; some apps don't allow it.");
+            case "restore":
+                ShowWindowAsync(hwnd, SW_RESTORE);
+                Thread.Sleep(250);
+                return !IsIconic(hwnd) && !IsZoomed(hwnd) ? (true, $"Restored {window.App}.") : (false, $"{window.App} didn't restore.");
+            case "close":
+                PostMessageW(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                for (var i = 0; i < 10 && IsWindow(hwnd); i++) Thread.Sleep(150);
+                return IsWindow(hwnd)
+                    ? (true, $"Asked {window.App} to close. Its window is still open; it may be asking to save something.")
+                    : (true, $"Closed {window.App}.");
+            default:
+                return (false, $"I can't \"{action}\" a window. I can minimize, maximize, restore or close it.");
+        }
+    }
+
+    private string? ProcessPath(uint pid)
+    {
+        var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (handle == IntPtr.Zero) return null;
+        try
+        {
+            var size = (uint)_path.Length;
+            return QueryFullProcessImageNameW(handle, 0, _path, ref size) ? new string(_path, 0, (int)size) : null;
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+
+    private static bool Overlaps(ScreenRect a, ScreenRect b) =>
+        a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;
+
+    private static ScreenRect Rect(RECT r) => new(r.Left, r.Top, r.Right, r.Bottom);
+}
