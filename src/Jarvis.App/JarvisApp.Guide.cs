@@ -570,7 +570,7 @@ internal sealed partial class JarvisApp
         if (installed is null) return (null, "Ollama isn't running.");
         if (!installed.Contains(_config.Model.VisionModel, StringComparer.OrdinalIgnoreCase))
             return (null, $"The vision model {_config.Model.VisionModel} isn't installed in Ollama, and I don't download models. Say if you want it.");
-        var vision = new OllamaChat(_http, _config.Model.VisionModel, think: null, contextTokens: 8192);
+        var vision = new OllamaChat(_http, _config.Model.VisionModel, defaultThink: null, contextTokens: 8192);
         var keepAlive = _models.KeepAliveFor(PerformanceModes.Policy(_mode));
         var answer = await vision.AskAsync(
         [

@@ -740,7 +740,7 @@ internal sealed partial class JarvisApp : IDisposable
         _liveNextAt = now.AddMilliseconds(quietPass ? 300 : 1100);
         var generation = _liveGeneration;
         var rate = _config.Audio.SampleRate;
-        var pass = Task.Run(async () =>
+        var pass = Task.Run<string?>(async () =>
         {
             try
             {
