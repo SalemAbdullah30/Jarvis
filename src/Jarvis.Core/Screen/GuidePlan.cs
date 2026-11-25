@@ -1,0 +1,54 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Jarvis.Core.Screen;
+
+/// <summary>The model's answer to "which control is next?": one control, or done.</summary>
+public sealed record GuideChoice(int? Number, string Caption, string? Detail, bool Done, string? Say);
+
+/// <summary>
+/// One narrow question per step, so a small model doesn't have to chain tools: the goal, what was
+/// already shown, and the numbered controls on screen now; the answer is a single JSON object.
+/// </summary>
+public static partial class GuidePlan
+{
+    public static string Prompt(string goal, IReadOnlyList<string> shown, string controls) =>
+        $"""
+        Salem wants to: {goal}
+        Steps already shown to him: {(shown.Count == 0 ? "none yet" : string.Join("; ", shown))}
+        {controls}
+
+        Which ONE control should he click next for that goal? Reply with ONLY a JSON object:
+        {"{"}"number": <the control's number>, "caption": "<a few words, e.g. Click Don't save>", "detail": "<one short line>"{"}"}
+        If the goal is already reached, or none of these controls fits, reply {"{"}"done": true, "say": "<one short sentence for Salem>"{"}"}.
+        """;
+
+    public static GuideChoice? Parse(string reply)
+    {
+        var m = Json().Match(reply);
+        if (!m.Success) return null;
+        try
+        {
+            if (JsonNode.Parse(m.Value) is not JsonObject o) return null;
+            if (o["done"] is JsonValue d && d.TryGetValue<bool>(out var done) && done)
+                return new GuideChoice(null, "", null, true, Text(o["say"]) ?? "That's it.");
+            var number = o["number"] is JsonValue n && n.TryGetValue<int>(out var i) ? i
+                : int.TryParse(Text(o["number"]), out var j) ? j : (int?)null;
+            var caption = Text(o["caption"]);
+            if (number is null || string.IsNullOrWhiteSpace(caption)) return null;
+            return new GuideChoice(number, Trim(caption, 60), Text(o["detail"]) is { } detail ? Trim(detail, 90) : null, false, null);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : n is JsonValue x ? x.ToString() : null;
+
+    private static string Trim(string s, int max) => s.Length > max ? s[..max] : s;
+
+    [GeneratedRegex(@"\{[^{}]*\}", RegexOptions.Singleline)]
+    private static partial Regex Json();
+}

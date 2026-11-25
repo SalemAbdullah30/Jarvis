@@ -90,6 +90,12 @@
     "token_file": "%LOCALAPPDATA%\\SalemJarvis\\browser\\tokens\\brave"
   },
 
+  "mini_hud": {
+    // The small corner panel (orb, last answer or guide step, Talk / Stop / HUD). Drag it anywhere;
+    // right-click hides it (tray menu > Mini HUD brings it back). Hidden during games and full-screen video.
+    "enabled": true
+  },
+
   "alerts": {
     // JARVIS speaks up on his own only for these, only when idle, never while you're gaming.
     "enabled": true,

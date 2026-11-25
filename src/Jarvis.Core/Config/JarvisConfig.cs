@@ -17,6 +17,7 @@ public sealed class JarvisConfig
     public BrowserSettings Browser { get; set; } = new();
     public GamingSettings Gaming { get; set; } = new();
     public AlertSettings Alerts { get; set; } = new();
+    public MiniHudSettings MiniHud { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -193,6 +194,12 @@ public sealed class BrowserSettings
     public int Port { get; set; } = 47801;
     /// <summary>The secret shared with the extension; the extension folder's config.js holds the same value.</summary>
     public string TokenFile { get; set; } = @"%LOCALAPPDATA%\SalemJarvis\browser\tokens\brave";
+}
+
+/// <summary>The small corner panel. It hides itself during games and full-screen video.</summary>
+public sealed class MiniHudSettings
+{
+    public bool Enabled { get; set; } = true;
 }
 
 /// <summary>JARVIS speaks up on his own only for these, only when idle, never while gaming.</summary>

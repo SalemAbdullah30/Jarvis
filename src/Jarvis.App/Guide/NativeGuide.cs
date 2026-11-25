@@ -108,5 +108,8 @@ internal static partial class Native
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SHFileOperationW(ref SHFILEOPSTRUCT op);
 
+    [DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
+    [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+
     public static uint Rgb(int r, int g, int b) => (uint)(r | (g << 8) | (b << 16));
 }

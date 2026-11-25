@@ -11,6 +11,7 @@ using Jarvis.Core.Modes;
 using Jarvis.Core.Speech;
 using Jarvis.Core.Tools;
 using Jarvis.App.Tools;
+using Jarvis.App.Guide;
 using static Jarvis.App.Native;
 
 namespace Jarvis.App;
@@ -29,7 +30,7 @@ internal sealed partial class JarvisApp : IDisposable
 
     private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem, string? VoiceFile = null, string? VoiceProblem = null);
 
-    private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, OpenHud = 25, OpenConfig = 30, OpenLogs, Restart = 98, Quit = 99 }
+    private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, OpenHud = 25, MiniHud = 26, OpenConfig = 30, OpenLogs, Restart = 98, Quit = 99 }
 
     private readonly JarvisConfig _config;
     private readonly AppPaths _paths;
@@ -129,6 +130,11 @@ internal sealed partial class JarvisApp : IDisposable
         _tray = new TrayIcon(_window);
         _tray.Show();
         var protectedFile = Path.Combine(_paths.Root, "config", "protected_processes.json");
+        if (_config.MiniHud.Enabled)
+            _companion = new Companion(Path.Combine(_paths.Data, "mini-hud.json"),
+                talk: () => Handle(_ptt.Toggle(DateTime.UtcNow)),
+                stop: () => { PiperVoice.StopSpeaking(); _speakingUntil = DateTime.MinValue; EndGuide(); Handle(_ptt.Cancel(DateTime.UtcNow)); RefreshTray(); },
+                hud: OpenHud);
         _browser = StartBrowserBridge();
         _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write);
         _pc.Registry.Add(new ToolSpec("open_hud", "Open (or bring forward) the JARVIS HUD: the full-screen dashboard with every control and setting.", [], Risk.Change,
@@ -225,6 +231,7 @@ internal sealed partial class JarvisApp : IDisposable
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)TimerTick:
                     CheckTimers();
+                    RefreshCompanion();
                     return IntPtr.Zero;
                 case SpeakReadyMessage:
                     while (_speakFiles.TryDequeue(out var spoken))
@@ -527,6 +534,24 @@ internal sealed partial class JarvisApp : IDisposable
         return bridge;
     }
 
+    private void RefreshCompanion()
+    {
+        if (_companion is null || _pc is null) return;
+        var now = DateTime.UtcNow;
+        var state = !_ptt.Enabled ? "paused" : _ptt.State == PttState.Listening ? "listening" : _busy ? "thinking" : now < _speakingUntil ? "speaking" : "ready";
+        var line1 = state switch
+        {
+            "listening" => "Listening…",
+            "thinking" => "Thinking…",
+            "speaking" => "Speaking",
+            "paused" => "Push-to-talk paused",
+            _ => $"Ready · {_key.DisplayName.Split(' ')[0]} {_key.DisplayName.Split(' ').ElementAtOrDefault(1)}".Trim(),
+        };
+        var line2 = _lastProblem ?? _lastReply ?? (_lastHeard is { Length: > 0 } h ? $"You: {h}" : "Tap your key or click the orb to talk.");
+        _companion.Update(state, line1, line2);
+        _companion.Refresh(_mode == PerformanceMode.Gaming, _pc.ListMonitors());
+    }
+
     /// <summary>Speaks finished timers, but only when JARVIS isn't listening or answering.</summary>
     private void CheckTimers()
     {
@@ -626,6 +651,7 @@ internal sealed partial class JarvisApp : IDisposable
             _ => $"Ready ({_key.DisplayName})",
         };
         _tray.Update(state, $"JARVIS · {policy.Label}\n{extra ?? status}");
+        RefreshCompanion();
     }
 
     private void ShowMenu()
@@ -640,6 +666,8 @@ internal sealed partial class JarvisApp : IDisposable
                 AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, $"Game running: {Path.GetFileNameWithoutExtension(_runningGames[0])}");
             AppendMenuW(menu, MF_SEPARATOR, 0, null);
             AppendMenuW(menu, MF_STRING, (uint)MenuId.OpenHud, "Open HUD");
+            if (_companion is not null)
+                AppendMenuW(menu, MF_STRING | (_companion.Wanted ? MF_CHECKED : 0), (uint)MenuId.MiniHud, "Mini HUD");
 
             AddMode(modes, MenuId.Standby, PerformanceMode.Standby);
             AddMode(modes, MenuId.Normal, PerformanceMode.Normal);
@@ -694,6 +722,10 @@ internal sealed partial class JarvisApp : IDisposable
             case MenuId.OpenHud:
                 OpenHud();
                 break;
+            case MenuId.MiniHud when _companion is not null:
+                _companion.Wanted = !_companion.Wanted;
+                RefreshCompanion();
+                break;
             case MenuId.Restart:
                 Restart("restart from the tray");
                 break;
@@ -712,6 +744,7 @@ internal sealed partial class JarvisApp : IDisposable
         _turnCancel?.Cancel();
         _guideWatch?.Cancel();
         _overlay?.Dispose();
+        _companion?.Dispose();
         _hud?.Close("JARVIS closing");
         _hudServer?.Dispose();
         _browser?.Dispose();

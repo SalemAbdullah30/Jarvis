@@ -231,6 +231,21 @@ NOT RUN on the PC: all of batch A. Biggest risk: the hand-written UI Automation 
 
 NOT RUN on the PC: all of batch B.
 
+## 2026-11-25 05:16: guide fix and mini HUD
+
+- Log: UI Automation worked (11 Notepad controls read correctly), but qwen3:8b did not chain
+  screen_controls → show_me; it echoed Salem's sentence. Fixed with one `guide(goal)` tool: JARVIS
+  reads the controls of the window in front (dialogs included, via the raw foreground window),
+  asks the model one narrow JSON question (GuidePlan: which numbered control is next, or done),
+  and draws the step. After a click (or Do it for me) it picks the next step itself, up to 8,
+  speaking each caption. Apps with no controls fall back to the vision model.
+- Mini HUD (Guide/Companion.cs): a 380x84 native GDI panel, bottom-right of the main monitor by
+  default, draggable (position kept in data/mini-hud.json), never takes focus. Orb colour and a
+  breathing ring for listening/thinking/speaking, the last answer or the current guide step, and
+  Talk / Stop / HUD buttons. Hidden in Gaming mode and whenever a window covers a whole monitor
+  (games, full-screen video); right-click hides it; tray menu > Mini HUD toggles it.
+- Tests: 113 PASS. NOT RUN on the PC.
+
 ## Next: batch C (wake word, Kokoro bm_fable, faster spoken replies)
 
 ## Later: Kokoro bm_fable

@@ -62,6 +62,19 @@ internal sealed class DesktopControl(string monitorOrder)
         return result;
     }
 
+    /// <summary>The window in front exactly as Windows has it, dialogs included (they're skipped by Windows()).</summary>
+    public (IntPtr Handle, string Title, ScreenRect Rect)? ForegroundRaw(IReadOnlyCollection<int> ignorePids)
+    {
+        var hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero) return null;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid == _ownPid || ignorePids.Contains((int)pid)) return null;
+        var title = new StringBuilder(512);
+        GetWindowTextW(hwnd, title, title.Capacity);
+        GetWindowRect(hwnd, out var r);
+        return (hwnd, title.ToString(), Rect(r));
+    }
+
     public WindowInfo? Foreground()
     {
         var fg = GetForegroundWindow();
