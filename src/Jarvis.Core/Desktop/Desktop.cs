@@ -131,6 +131,14 @@ public static class WindowFinder
     /// The window Salem means. App names beat title words; ties go to the window used most recently
     /// (the list is in Windows' front-to-back order). "it"/"that" means the last app JARVIS acted on.
     /// </summary>
+    /// <summary>Apps that run inside another program's window: "PowerShell" is a Windows Terminal window.</summary>
+    private static readonly Dictionary<string, string[]> HostedIn = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["powershell"] = ["windowsterminal", "powershell", "pwsh"], ["pwsh"] = ["windowsterminal", "pwsh"],
+        ["cmd"] = ["windowsterminal", "cmd", "conhost"], ["commandprompt"] = ["windowsterminal", "cmd", "conhost"],
+        ["terminal"] = ["windowsterminal", "powershell", "cmd"], ["wsl"] = ["windowsterminal", "wsl"], ["ubuntu"] = ["windowsterminal", "wsl"],
+    };
+
     public static WindowInfo? Find(IReadOnlyList<WindowInfo> windows, string spoken, string? lastApp = null)
     {
         var key = AppNames.Key(spoken);
@@ -139,11 +147,15 @@ public static class WindowFinder
             if (lastApp is null) return null;
             key = AppNames.Key(lastApp);
         }
+        var hosts = HostedIn.GetValueOrDefault(AppNames.Normalize(spoken)) ?? HostedIn.GetValueOrDefault(key) ?? [];
         WindowInfo? best = null;
         var bestScore = 0;
         foreach (var w in windows)
         {
-            var score = Math.Max(AppNames.Score(key, w.App), AppNames.Score(key, Path.GetFileNameWithoutExtension(w.Process)));
+            var process = Path.GetFileNameWithoutExtension(w.Process).ToLowerInvariant();
+            // The program that hosts it beats a folder or page that merely has the word in its title.
+            var hosted = hosts.Contains(process) ? 95 - Array.IndexOf(hosts, process) : 0;
+            var score = Math.Max(hosted, Math.Max(AppNames.Score(key, w.App), AppNames.Score(key, Path.GetFileNameWithoutExtension(w.Process))));
             score = Math.Max(score, TitleScore(key, w.Title));
             if (score > bestScore)
             {

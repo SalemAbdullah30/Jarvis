@@ -409,3 +409,17 @@ NOT RUN on the PC: all of batch B.
   screenshot (it's on the clipboard either way). "Screenshot of ChatGPT" switches to that Brave tab
   and captures Brave; "paste it in the same chat / there" goes back to that tab. Kokoro learned "ChatGPT".
 - Tests: 139 PASS.
+
+## 2026-11-25 08:35: "show me how" pointed at the wrong thing
+
+- "Show me how to minimize PowerShell" went to a Desktop folder: the guide used whatever window was
+  in front, and finding "PowerShell" by title could pick an Explorer folder with that word. Now the
+  app in the goal is found first (GuideRules.AppPhrase), with "PowerShell / cmd / terminal" meaning the
+  Windows Terminal (or console) window, never a folder; that window is brought to the front before the
+  first step. Already minimized + "minimize" → says so.
+- "Minimize Brave" showed Close: window buttons (minimize / maximize / restore / close) no longer go
+  to the model; the window's own title-bar button is picked by name (the top-most if there are
+  several). If the model's first pick for such a goal is anything else, it's corrected. A one-click
+  goal ends after that click ("That's it."); "close … without saving" continues to the dialog. The
+  planner can't "open" something else for a window-button goal.
+- Tests: 141 PASS.

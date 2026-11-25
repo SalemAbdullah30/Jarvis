@@ -47,8 +47,22 @@ internal sealed partial class JarvisApp
             [new ToolParam("goal", "string", "What Salem wants to do, in his words, e.g. \"close Notepad without saving\"."), appParam],
             Risk.Change, async (a, ct) =>
             {
-                await OnUi(() => { EndGuide(); _guideGoal = a.Text("goal"); return true; });
-                return await GuideStepAsync(a.Text("app") ?? AppNamedIn(a.Text("goal") ?? ""), ct);
+                var goal = a.Text("goal") ?? "";
+                await OnUi(() => { EndGuide(); _guideGoal = goal; return true; });
+                var app = a.Text("app") ?? AppNamedIn(goal);
+                if (app is not null && WindowFinder.Find(_pc!.Desktop.Windows(), app, _pc.LastApp) is { } win)
+                {
+                    if (win.State == WindowState.Minimized && GuideRules.WindowAction(goal)?.Action == "minimize")
+                        return ToolResult.Done($"{win.App} is already minimized.", $"{win.App} is already minimized.");
+                    // Bring the app he named to the front first, so the arrow points at something he can see.
+                    if (_pc.Desktop.Foreground()?.Handle != win.Handle)
+                    {
+                        _pc.Desktop.Focus(win);
+                        await Task.Delay(350, ct);
+                    }
+                    _pc.NoteApp(win.App);
+                }
+                return await GuideStepAsync(app, ct);
             }, QuickAction: true));
 
         r.Add(new ToolSpec("screen_controls",
@@ -134,6 +148,8 @@ internal sealed partial class JarvisApp
     /// <summary>"show me how to mute a tab in Brave" → "Brave", when that app is open (so the guide uses its window).</summary>
     private string? AppNamedIn(string goal)
     {
+        // "minimize PowerShell", "change the font in Notepad": the phrase after the action, if it's an open app.
+        if (GuideRules.AppPhrase(goal) is { } phrase && WindowFinder.Find(_pc!.Desktop.Windows(), phrase) is not null) return phrase;
         var words = goal.ToLowerInvariant();
         return _pc!.Desktop.Windows().Select(w => w.App).Distinct()
             .FirstOrDefault(app => app.Length > 2 && System.Text.RegularExpressions.Regex.IsMatch(words, $@"\b{System.Text.RegularExpressions.Regex.Escape(app.ToLowerInvariant())}\b"));
@@ -292,6 +308,13 @@ internal sealed partial class JarvisApp
             EndGuide();
             return;
         }
+        if (GuideRules.OneStep(_guideGoal))
+        {
+            // "Minimize PowerShell": one click and it's done; no need to look for more.
+            EndGuide();
+            SpeakAside("That's it.", chime: false);
+            return;
+        }
         _ = Task.Run(async () =>
         {
             await Task.Delay(650).ConfigureAwait(false); // let a dialog or the next page appear after the click
@@ -361,6 +384,11 @@ internal sealed partial class JarvisApp
         _guideWindow = hwnd;
         lock (_guideLock) _lastControls = (hwnd, title, found);
 
+        // Window buttons (minimize, maximize, restore, close) need no model: every app names them the same.
+        var firstStep = _guideShown.Count == 0;
+        if (firstStep && GuideRules.WindowAction(goal) is { } windowStep && GuideRules.Button(windowStep, found.Select(f => f.Element).ToList()) is { } button)
+            return await PointAtAsync(found.First(f => f.Element == button), windowStep.Caption, null).ConfigureAwait(false);
+
         var list = UiElements.Describe(found.Select(f => f.Element).ToList(), title);
         var answer = await _chat.AskAsync(
         [
@@ -375,7 +403,7 @@ internal sealed partial class JarvisApp
             await OnUi(() => { EndGuide(); return true; }).ConfigureAwait(false);
             return ToolResult.Done(choice.Say ?? "That's it.", choice.Say ?? "That's it.");
         }
-        if (choice.Open is { } open)
+        if (choice.Open is { } open && GuideRules.WindowAction(goal) is null)
         {
             // What he needs is somewhere else: open it, then carry on from there.
             if (_guideOpens++ >= 2) return ToolResult.Fail("I couldn't find the way there from this screen.");
@@ -386,9 +414,17 @@ internal sealed partial class JarvisApp
             _guideWindow = IntPtr.Zero;
             return await GuideStepAsync(null, ct).ConfigureAwait(false);
         }
-        var picked = choice.Pick(found.Select(f => f.Element).ToList());
+        var elements = found.Select(f => f.Element).ToList();
+        var picked = GuideRules.Check(goal, firstStep, choice.Pick(elements), elements);
         var target = picked is null ? null : found.FirstOrDefault(f => f.Element == picked);
         if (target is null) return ToolResult.Fail("The control I picked isn't on screen any more.");
+        return await PointAtAsync(target, choice.Caption, choice.Detail).ConfigureAwait(false);
+    }
+
+    /// <summary>Points at one control as the next step (or keeps pointing, quietly, if it's the same one as before).</summary>
+    private async Task<ToolResult> PointAtAsync(Uia.Found target, string caption, string? detail)
+    {
+        var choice = (Caption: caption, Detail: detail);
 
         // The same control as the step just shown, in the same place: Salem hasn't clicked it yet. Keep pointing, quietly.
         var again = _lastGuidePoint is { } lp && lp.Name == target.Element.Name

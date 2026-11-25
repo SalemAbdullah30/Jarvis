@@ -1832,6 +1832,43 @@ t.Test("guide plan: when the number and the name disagree, the name wins", () =>
     t.Equal("Minimize", GuidePlan.Parse("{\"number\": 2, \"name\": \"minimize\", \"caption\": \"Click Minimize\"}")!.Pick(elements)!.Name);
 });
 
+t.Test("guide rules: window buttons and the app a goal is about", () =>
+{
+    var min = GuideRules.WindowAction("Minimise PowerShell")!;
+    t.Equal("minimize", min.Action);
+    t.Equal("powershell", min.App);
+    t.True(GuideRules.OneStep("minimize powershell"));
+    var close = GuideRules.WindowAction("close Notepad without saving")!;
+    t.Equal("close", close.Action);
+    t.Equal("notepad", close.App);
+    t.False(GuideRules.OneStep("close Notepad without saving"));
+    t.Null(GuideRules.WindowAction("minimize it")!.App);
+    t.Null(GuideRules.WindowAction("change my wallpaper"));
+    t.Equal("brave", GuideRules.AppPhrase("turn on captions in Brave"));
+    t.Equal("steam", GuideRules.AppPhrase("maximize the Steam window"));
+    var elements = new List<UiElement>
+    {
+        new(1, "Close", "button", new ScreenRect(900, 0, 940, 30), true),
+        new(2, "Minimize", "button", new ScreenRect(820, 0, 860, 30), true),
+        new(3, "Close", "button", new ScreenRect(500, 400, 560, 430), true),
+        new(4, "PowerShell scripts", "list item", new ScreenRect(10, 100, 200, 120), true),
+    };
+    t.Equal("Minimize", GuideRules.Button(min, elements)!.Name);
+    t.Equal(0, GuideRules.Button(close, elements)!.Rect.Top); // the title-bar Close, not a dialog's
+    t.Equal("Minimize", GuideRules.Check("minimize brave", true, elements[0], elements)!.Name);
+    t.Equal("PowerShell scripts", GuideRules.Check("close notepad without saving", false, elements[3], elements)!.Name);
+});
+t.Test("finding 'PowerShell' means the terminal, not a folder with that name", () =>
+{
+    var windows = new List<WindowInfo>
+    {
+        new(1, "PowerShell scripts", "explorer.exe", 1, WindowState.Normal),
+        new(2, "Windows PowerShell", "WindowsTerminal.exe", 1, WindowState.Normal),
+    };
+    t.Equal(2L, WindowFinder.Find(windows, "PowerShell")!.Handle);
+    t.Equal(2L, WindowFinder.Find(windows, "powershell")!.Handle);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests
