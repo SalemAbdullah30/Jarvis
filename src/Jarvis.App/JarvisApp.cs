@@ -58,6 +58,7 @@ internal sealed partial class JarvisApp : IDisposable
     private volatile bool _talkMode;      // after "Jarvis": keep listening after each answer until "stand by"
     private DateTime _rearmAfter;
     private bool _quietStart;
+    private WakeWords.Interruption? _interruption;
     private DateTime _wakeQuietUntil = DateTime.MinValue;
     private string? _wakeProblem;
     private readonly TimerBook _timers;
@@ -321,6 +322,13 @@ internal sealed partial class JarvisApp : IDisposable
         {
             _micLevel = level.Value;
             _ptt.AudioLevel(level.Value, DateTime.UtcNow);
+            // Talking over him (in a conversation he listens while he speaks): stop his voice, keep recording.
+            if (_ptt.State == PttState.Listening && _interruption is not null && _voice.IsSpeaking && _interruption.Hear(level.Value))
+            {
+                _voice.Stop();
+                _holdUntil = DateTime.MinValue;
+                _log.Write("Interrupted: you talked over JARVIS, so he stopped.");
+            }
         }
     }
 
@@ -329,7 +337,10 @@ internal sealed partial class JarvisApp : IDisposable
         switch (e)
         {
             case ListeningStarted:
-                _voice.Stop(); // talking over JARVIS cuts him off
+                // Tapping the key or saying "Jarvis" cuts him off at once. In a conversation he starts
+                // listening while still talking, and stops only when Salem actually talks over him.
+                if (_quietStart && _voice.IsSpeaking) _interruption = new WakeWords.Interruption(_config.Audio.SpeechThreshold);
+                else { _voice.Stop(); _interruption = null; }
                 var problem = _mic!.Start(_window);
                 if (problem is not null)
                 {
@@ -352,6 +363,7 @@ internal sealed partial class JarvisApp : IDisposable
 
             case ListeningStopped stopped:
                 KillTimer(_window, PttTimer);
+                _interruption = null;
                 _wakeQuietUntil = DateTime.UtcNow.AddSeconds(1.5);
                 _liveGeneration++;
                 _lastHeard = _liveText; // shown while he thinks; replaced by the final words
@@ -470,6 +482,13 @@ internal sealed partial class JarvisApp : IDisposable
             return new TurnOutcome(speech.Text, answered.Reply, null);
         }
 
+        if (QuickCommands.IsStop(speech.Text))
+        {
+            _ = OnUi(() => { _voice.Stop(); EndGuide(); return true; });
+            _log.Write("Stopped on request (nothing else done).");
+            return new TurnOutcome(speech.Text, "", null);
+        }
+
         if (QuickCommands.IsStandBy(speech.Text))
         {
             const string standing = "Standing by.";
@@ -529,7 +548,7 @@ internal sealed partial class JarvisApp : IDisposable
             _sounds!.Error();
             _tray?.ShowMessage("JARVIS", outcome.Problem);
         }
-        else if (outcome.Reply is not null)
+        else if (outcome.Reply is { Length: > 0 })
         {
             var spoke = _voice.VoiceName is not null && _ptt.State == PttState.Idle;
             if (spoke) _voice.Speak(outcome.Reply);
@@ -609,7 +628,9 @@ internal sealed partial class JarvisApp : IDisposable
         if (state == "speaking") _holdUntil = now.AddSeconds(5);
         var view = state switch
         {
-            "listening" => _liveText is { Length: > 0 } live ? new IslandView(state, live) : new IslandView(state, "Listening…", Dim: true),
+            "listening" when _liveText is { Length: > 0 } live => new IslandView(state, live),
+            "listening" when _voice.IsSpeaking => new IslandView("speaking", _lastReply),
+            "listening" => new IslandView(state, "Listening…", Dim: true),
             "thinking" => new IslandView(state, _lastHeard is { Length: > 0 } heard ? $"“{heard}”" : "…", Dim: true),
             "speaking" => new IslandView(state, _lastReply),
             "paused" => new IslandView(state, null),
@@ -915,7 +936,8 @@ internal sealed partial class JarvisApp : IDisposable
             EndTalkMode(_ptt.Enabled ? "a game started" : "push-to-talk paused");
             return;
         }
-        if (_ptt.State != PttState.Idle || _busy || _voice.IsSpeaking || !_outcomes.IsEmpty)
+        var waitForVoice = _voice.IsSpeaking && !_config.WakeWord.Interrupt;
+        if (_ptt.State != PttState.Idle || _busy || waitForVoice || !_outcomes.IsEmpty)
         {
             _rearmAfter = now.AddMilliseconds(400); // a short breath after he stops talking
             return;

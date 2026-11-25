@@ -22,6 +22,9 @@ public static partial class QuickCommands
         ["ninth"] = 9, ["nine"] = 9, ["tenth"] = 10, ["ten"] = 10, ["last"] = -1,
     };
 
+    /// <summary>"Stop", "never mind", "quiet": stop talking, do nothing, stay in the conversation.</summary>
+    public static bool IsStop(string text) => Stop().IsMatch(Tidy(text));
+
     /// <summary>"Stand by", "that's all", "go to sleep": ends a "Jarvis" conversation.</summary>
     public static bool IsStandBy(string text) => StandBy().IsMatch(Tidy(text));
 
@@ -96,6 +99,9 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"(?:\s+(?:please|for me|now|jarvis|in brave|on brave|in the browser|on the page|on youtube|in youtube|on screen|on the screen))+$")]
     private static partial Regex Trail();
+
+    [GeneratedRegex(@"^(?:stop|stop talking|stop it|okay stop|quiet|be quiet|shh+|hush|shut up|never ?mind|cancel|cancel that|forget it|skip|skip it|enough)$")]
+    private static partial Regex Stop();
 
     [GeneratedRegex(@"^(?:okay\s+)?(?:stand ?by|go to sleep|that's all|that is all|that's it|we're done|we are done|goodbye|bye|stop listening|go to standby)$")]
     private static partial Regex StandBy();

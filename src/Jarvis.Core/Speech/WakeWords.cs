@@ -28,6 +28,26 @@ public static partial class WakeWords
     public static bool MayWake(bool enabled, bool pushToTalkOn, bool gaming, bool idle, bool busy, DateTime now, DateTime quietUntil) =>
         enabled && pushToTalkOn && !gaming && idle && !busy && now >= quietUntil;
 
+    /// <summary>
+    /// Talking over JARVIS: his voice stops once Salem's voice is clearly louder than the speech
+    /// threshold for about 0.3 s (three 100 ms buffers), so a cough or a click doesn't cut him off.
+    /// </summary>
+    public sealed class Interruption(double threshold, int buffersNeeded = 3)
+    {
+        private int _loud;
+
+        /// <summary>Feed each mic buffer's level while he's speaking. True once: stop him now.</summary>
+        public bool Hear(double level)
+        {
+            _loud = level >= threshold * 2 ? _loud + 1 : 0;
+            if (_loud < buffersNeeded) return false;
+            _loud = int.MinValue / 2; // fire once per reply
+            return true;
+        }
+
+        public void Reset() => _loud = 0;
+    }
+
     [GeneratedRegex(@"^(?:(?:hey|hi|ok|okay|yo)[\s,]+)?j[ae]rv[iu]s\b[\s,.!?:;-]*", RegexOptions.IgnoreCase)]
     private static partial Regex Leading();
 }

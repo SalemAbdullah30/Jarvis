@@ -1580,6 +1580,18 @@ t.Test("Kokoro text: run-together words are split, bare punctuation says nothing
     t.Equal("", KokoroText.Prepare(" . ", words.Contains).Text);
 });
 
+t.Test("talking over JARVIS stops him only after a clear 0.3 s of voice", () =>
+{
+    var stop = new WakeWords.Interruption(0.01);
+    t.False(stop.Hear(0.05)); t.False(stop.Hear(0.005)); // a click, then quiet: reset
+    t.False(stop.Hear(0.05)); t.False(stop.Hear(0.04));
+    t.True(stop.Hear(0.03));
+    t.False(stop.Hear(0.05), "fires once");
+    t.True(QuickCommands.IsStop("Stop."));
+    t.True(QuickCommands.IsStop("Jarvis, never mind"));
+    t.False(QuickCommands.IsStop("stop the timer"));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

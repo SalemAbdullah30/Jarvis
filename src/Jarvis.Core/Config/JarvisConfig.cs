@@ -203,6 +203,9 @@ public sealed class WakeWordSettings
     public string KeywordsFile { get; set; } = @"config\wake-words.txt";
     /// <summary>0.05–0.6. Lower hears "Jarvis" more easily (and wakes by mistake more often).</summary>
     public double Threshold { get; set; } = 0.25;
+    /// <summary>In a conversation, he keeps listening while he talks, and talking over him stops him.
+    /// Best with a headset: with speakers he could hear himself.</summary>
+    public bool Interrupt { get; set; } = true;
 }
 
 public sealed class DesktopSettings

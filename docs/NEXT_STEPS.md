@@ -290,3 +290,11 @@ NOT RUN on the PC: all of batch B.
 - Conversation mode: "Jarvis" starts it; after each answer JARVIS listens again (no chime) until
   "stand by" / "that's all" / "go to sleep", a game starting, or push-to-talk paused.
 - Tests: 122 PASS.
+
+## 2026-11-25 06:50: interrupting him
+
+- In a "Jarvis" conversation he starts listening again as soon as he starts answering. If Salem's
+  voice is above twice the speech threshold for 0.3 s while he talks, his voice stops at once and
+  what Salem says becomes the next command (wake_word.interrupt; best with a headset). Tapping the
+  key or saying "Jarvis" still cuts him off immediately. "Stop" / "never mind" / "quiet" stops him
+  and does nothing else, without ending the conversation. Tests: 123 PASS.

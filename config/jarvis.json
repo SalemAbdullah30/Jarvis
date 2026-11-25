@@ -112,7 +112,8 @@
     "enabled": true,
     "model_folder": "models\\kws",
     "keywords_file": "config\\wake-words.txt",
-    "threshold": 0.25           // 0.05-0.6: lower = hears "Jarvis" more easily, more false wakes
+    "threshold": 0.25,          // 0.05-0.6: lower = hears "Jarvis" more easily, more false wakes
+    "interrupt": true           // in a conversation, talk over him to stop him (best with a headset)
   },
 
   "alerts": {
