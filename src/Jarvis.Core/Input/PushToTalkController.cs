@@ -50,6 +50,7 @@ public sealed class PushToTalkController(PushToTalkOptions options)
     private DateTime _start;
     private DateTime _lastSpeech;
     private float _peak;
+    private bool _fromButton;
 
     public PttState State { get; private set; } = PttState.Idle;
     public bool Enabled { get; set; } = true;
@@ -87,10 +88,20 @@ public sealed class PushToTalkController(PushToTalkOptions options)
     {
         if (State != PttState.Listening) return null;
         if (now - _start >= Options.MaxLength) return Stop(StopReason.MaxLength, now);
-        if (Options.Mode != PushToTalkMode.Toggle) return null; // in hold mode the key decides
+        if (Options.Mode != PushToTalkMode.Toggle && !_fromButton) return null; // in hold mode the key decides
         if (_heardSpeech && now - _lastSpeech >= Options.SilenceStop) return Stop(StopReason.Silence, now);
         if (!_heardSpeech && now - _start >= Options.NoSpeech) return Stop(StopReason.NoSpeech, now);
         return null;
+    }
+
+    /// <summary>The HUD's Talk button: starts or stops, and ends by itself on silence even in hold mode.</summary>
+    public PttEvent? Toggle(DateTime now)
+    {
+        if (!Enabled) return null;
+        if (State == PttState.Listening) return Stop(StopReason.Key, now);
+        var started = Start(now);
+        _fromButton = true;
+        return started;
     }
 
     public PttEvent? Cancel(DateTime now) => State == PttState.Listening ? Stop(StopReason.Cancelled, now) : null;
@@ -102,6 +113,7 @@ public sealed class PushToTalkController(PushToTalkOptions options)
         _lastSpeech = now;
         _heardSpeech = false;
         _peak = 0;
+        _fromButton = false;
         return new ListeningStarted(now);
     }
 

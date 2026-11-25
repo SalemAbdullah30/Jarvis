@@ -8,6 +8,7 @@ using Jarvis.Core.Chat;
 using Jarvis.Core.Config;
 using Jarvis.Core.Desktop;
 using Jarvis.Core.Gaming;
+using Jarvis.Core.Hud;
 using Jarvis.Core.Infrastructure;
 using Jarvis.Core.Input;
 using Jarvis.Core.Model;
@@ -1051,6 +1052,164 @@ t.Test("the shipped extension keeps the old extension's fixed id key and local-o
     var manifest = File.ReadAllText(Path.Combine(root, "browser-extension", "manifest.json"));
     t.Contains("\"key\": \"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzst1S6CBbmMw", manifest);
     t.Contains("ws://127.0.0.1:${JARVIS.port}/jarvis?token=${JARVIS.token}", File.ReadAllText(Path.Combine(root, "browser-extension", "background.js")));
+});
+
+// ---------- Games ----------
+const string codAcf = """
+"AppState"
+{
+	"appid"		"1938090"
+	"universe"		"1"
+	"name"		"Call of Duty®"
+	"StateFlags"		"4"
+	"installdir"		"Call of Duty HQ"
+}
+""";
+var gameList = new List<InstalledGame>
+{
+    GameLibrary.ParseSteamManifest(codAcf)!,
+    GameLibrary.ParseSteamManifest("\"appid\" \"202990\"\n\"name\" \"Call of Duty: Black Ops II - Zombies\"")!,
+    GameLibrary.ParseSteamManifest("\"appid\" \"2483190\"\n\"name\" \"Forza Horizon 6\"")!,
+    GameLibrary.ParseEpicManifest("""{"DisplayName":"Fortnite","AppName":"Fortnite","CatalogNamespace":"fn","CatalogItemId":"4fe75bbc","bIsApplication":true}""")!,
+};
+t.Test("games: Steam and Epic manifests give a name and a launcher address", () =>
+{
+    t.Equal("Call of Duty®", gameList[0].Name);
+    t.Equal("steam://rungameid/1938090", gameList[0].LaunchUri);
+    t.Equal("com.epicgames.launcher://apps/fn%3A4fe75bbc%3AFortnite?action=launch&silent=true", gameList[3].LaunchUri);
+    t.Null(GameLibrary.ParseSteamManifest("\"appid\" \"228980\"\n\"name\" \"Steamworks Common Redistributables\""));
+    t.Null(GameLibrary.ParseSteamManifest("not a manifest"));
+    t.Null(GameLibrary.ParseEpicManifest("{ broken"));
+});
+t.Test("games: \"launch Call of Duty from Steam\" finds the game, not Steam", () =>
+{
+    (string Spoken, string Name)[] cases =
+    [
+        ("Call of Duty", "Call of Duty®"), ("launch call of duty from steam", "Call of Duty®"), ("play Call of Duty on Steam", "Call of Duty®"),
+        ("black ops 2 zombies", "Call of Duty: Black Ops II - Zombies"), ("forza", "Forza Horizon 6"), ("Forza Horizon", "Forza Horizon 6"),
+        ("fortnite", "Fortnite"),
+    ];
+    foreach (var (spoken, name) in cases)
+        t.Equal(name, GameLibrary.Find(gameList, spoken)?.Name ?? "(none)", spoken);
+    t.Null(GameLibrary.Find(gameList, "Minecraft"));
+    t.Null(GameLibrary.Find(gameList, "fortnite", "steam"));
+    t.Equal("call of duty", GameLibrary.Strip("launch call of duty from steam"));
+});
+
+// ---------- HUD server rules ----------
+HttpRequestHead Req(string method, string path, string host = "127.0.0.1:47820", string? key = null) =>
+    HttpRequestHead.Parse($"{method} {path} HTTP/1.1\r\nHost: {host}\r\n{(key is null ? "" : $"X-Jarvis-Key: {key}\r\n")}Content-Length: 12\r\n\r\n")!;
+t.Test("HUD requests are parsed: method, path, query, headers, length", () =>
+{
+    var r = Req("GET", "/api/state?x=1&name=hello%20world");
+    t.Equal("GET", r.Method);
+    t.Equal("/api/state", r.Path);
+    t.Equal("hello world", r.Query["name"]);
+    t.Equal(12, r.ContentLength);
+    t.Null(HttpRequestHead.Parse("nonsense"));
+});
+t.Test("HUD API needs the session key and the local host name", () =>
+{
+    const string key = "abc123";
+    t.Null(HudSecurity.Check(Req("GET", "/api/state", key: key), 47820, key));
+    t.Equal("missing or wrong key", HudSecurity.Check(Req("GET", "/api/state"), 47820, key));
+    t.Equal("missing or wrong key", HudSecurity.Check(Req("POST", "/api/quit", key: "nope"), 47820, key));
+    t.Equal("wrong host", HudSecurity.Check(Req("GET", "/api/state", host: "evil.example:47820", key: key), 47820, key));
+    t.Null(HudSecurity.Check(Req("GET", "/hud.js"), 47820, key)); // the HUD's own files aren't secret
+    t.Equal(48, HudSecurity.NewKey().Length);
+});
+t.Test("HUD only serves its own files", () =>
+{
+    var hud = AppPaths.Find(AppContext.BaseDirectory).HudFolder;
+    t.NotNull(HudSecurity.StaticFile(hud, "/"));
+    t.NotNull(HudSecurity.StaticFile(hud, "/hud.js"));
+    t.Null(HudSecurity.StaticFile(hud, "/../config/jarvis.json"));
+    t.Null(HudSecurity.StaticFile(hud, "/sub/x.js"));
+    t.Null(HudSecurity.StaticFile(hud, "/C:/Windows/win.ini"));
+    t.Null(HudSecurity.StaticFile(hud, "/missing.html"));
+    t.Equal("text/javascript; charset=utf-8", HudSecurity.ContentType("hud.js"));
+    var response = System.Text.Encoding.ASCII.GetString(HudSecurity.Response(200, "text/plain", "hi"u8.ToArray()));
+    t.Contains("Content-Security-Policy: default-src 'self'", response);
+    t.Contains("Content-Length: 2", response);
+});
+t.Test("HUD files: the page loads only its own script and never inserts titles as HTML", () =>
+{
+    var hud = AppPaths.Find(AppContext.BaseDirectory).HudFolder;
+    var js = File.ReadAllText(Path.Combine(hud, "hud.js"));
+    t.False(js.Contains("innerHTML", StringComparison.Ordinal));
+    t.False(js.Contains("eval(", StringComparison.Ordinal));
+    t.False(js.Contains("http://", StringComparison.Ordinal) || js.Contains("https://", StringComparison.Ordinal));
+    var html = File.ReadAllText(Path.Combine(hud, "index.html"));
+    t.Contains("<script src=\"hud.js\"></script>", html);
+    t.False(html.Contains("http", StringComparison.Ordinal));
+});
+t.Test("every key name the HUD can capture is one JARVIS understands", () =>
+{
+    string[] names =
+    [
+        "Left Ctrl", "Right Ctrl", "Left Alt", "Right Alt", "Left Shift", "Right Shift", "Left Win", "Right Win", "Caps Lock",
+        "Pause", "Scroll Lock", "Insert", "Home", "End", "Page Up", "Page Down", "Delete", "Tab", "Space", "Backquote", "Menu",
+        "Numpad Plus", "Numpad Minus", "Numpad Multiply", "Numpad Divide", "Numpad Decimal", "Media Play Pause", "Escape",
+        "F1", "F13", "F24", "A", "Z", "0", "9", "Numpad 0", "Numpad 9", "Middle", "Mouse 4", "Mouse 5",
+    ];
+    foreach (var n in names) t.True(InputKey.TryParse(n, out _, out var e), $"{n}: {e}");
+});
+
+// ---------- Settings layers ----------
+t.Test("HUD settings layer over jarvis.json without rewriting it", () =>
+{
+    var dir = Path.Combine(Path.GetTempPath(), $"layers-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(dir);
+    var main = Path.Combine(dir, "jarvis.json");
+    var overlay = Path.Combine(dir, "user-settings.json");
+    File.WriteAllText(main, """
+    { // comments stay
+      "push_to_talk": { "key": "XButton2", "mode": "toggle" },
+      "gaming": { "game_folders": ["C:\\A", "C:\\B"] },
+    }
+    """);
+    var before = File.ReadAllText(main);
+    t.Equal("XButton2", ConfigLayers.Load(main, overlay, out _).PushToTalk.Key);
+    ConfigLayers.SaveOverlay(overlay, new JsonObject { ["push_to_talk"] = new JsonObject { ["key"] = "F13" } });
+    ConfigLayers.SaveOverlay(overlay, new JsonObject { ["gaming"] = new JsonObject { ["game_folders"] = new JsonArray("D:\\Games") } });
+    var c = ConfigLayers.Load(main, overlay, out var problems);
+    t.Equal(0, problems.Count);
+    t.Equal("F13", c.PushToTalk.Key);
+    t.Equal("toggle", c.PushToTalk.Mode);           // untouched values come from jarvis.json
+    t.Equal(1, c.Gaming.GameFolders.Count);          // lists are replaced, not appended
+    t.Equal(before, File.ReadAllText(main));         // jarvis.json is never rewritten
+    t.Equal(1, ConfigLayers.Preview(main, overlay, new JsonObject { ["push_to_talk"] = new JsonObject { ["key"] = "left click" } }).Count);
+    t.Equal("F13", ConfigLayers.Load(main, overlay, out _).PushToTalk.Key); // preview saved nothing
+    File.WriteAllText(overlay, "{ broken");
+    ConfigLayers.Load(main, overlay, out var broken);
+    t.Contains("user-settings.json could not be read", broken.Single());
+    Directory.Delete(dir, true);
+});
+t.Test("the shipped jarvis.json loads through the layers with no problems", () =>
+{
+    var paths = AppPaths.Find(AppContext.BaseDirectory);
+    var c = ConfigLayers.Load(paths.ConfigFile, Path.Combine(Path.GetTempPath(), "none.json"), out var problems);
+    t.Equal(0, problems.Count, string.Join("; ", problems));
+    t.Equal(0, c.Validate().Count, string.Join("; ", c.Validate()));
+    t.Equal("main_first", c.Desktop.MonitorOrder);
+});
+
+// ---------- HUD Talk button ----------
+t.Test("the HUD's Talk button toggles, and ends on silence even in hold mode", () =>
+{
+    var p = Ptt(PushToTalkMode.Hold);
+    t.True(p.Toggle(t0) is ListeningStarted);
+    p.AudioLevel(0.1f, t0 + S(0.5));
+    var stop = p.Tick(t0 + S(2.1)) as ListeningStopped;
+    t.Equal(StopReason.Silence, stop!.Reason);
+    t.True(p.Toggle(t0 + S(3)) is ListeningStarted);
+    t.Equal(StopReason.Key, (p.Toggle(t0 + S(4)) as ListeningStopped)!.Reason);
+    p.Enabled = false;
+    t.Null(p.Toggle(t0 + S(5)));
+    var k = Ptt(PushToTalkMode.Hold);           // the physical key in hold mode still ignores silence
+    k.KeyDown(t0);
+    k.AudioLevel(0.1f, t0 + S(0.5));
+    t.Null(k.Tick(t0 + S(5)));
 });
 
 // ---------- Paths and log ----------

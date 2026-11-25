@@ -36,6 +36,41 @@ internal sealed class SystemTools(ProtectedProcesses protectedProcesses)
         return "Most memory (working set): " + string.Join(", ", TopByMemory(8).Select(p => $"{p.Name} {p.Mb:0} MB"));
     }
 
+    public sealed record GpuReading(string Name, double Load, double VramUsedGb, double VramTotalGb, double TempC);
+
+    public static (double UsedGb, double TotalGb, uint Load) Memory()
+    {
+        var memory = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+        GlobalMemoryStatusEx(ref memory);
+        return ((memory.ullTotalPhys - memory.ullAvailPhys) / 1073741824.0, memory.ullTotalPhys / 1073741824.0, memory.dwMemoryLoad);
+    }
+
+    public static List<(string Name, double Mb)> TopMemory(int count) => TopByMemory(count);
+
+    public GpuReading? GpuNow()
+    {
+        try
+        {
+            var info = new ProcessStartInfo("nvidia-smi.exe",
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            using var p = Process.Start(info);
+            if (p is null) return null;
+            var line = p.StandardOutput.ReadLine();
+            p.WaitForExit(3000);
+            var parts = line?.Split(',').Select(x => x.Trim()).ToArray();
+            if (parts is not { Length: 5 }) return null;
+            double D(string x) => double.Parse(x, CultureInfo.InvariantCulture);
+            return new GpuReading(parts[0], D(parts[1]), D(parts[2]) / 1024, D(parts[3]) / 1024, D(parts[4]));
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FormatException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>One fixed, read-only nvidia-smi query. Null when there's no NVIDIA tool.</summary>
     public string? Gpu()
     {

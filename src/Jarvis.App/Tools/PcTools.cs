@@ -12,6 +12,7 @@ internal sealed class PcTools
     private readonly DesktopControl _desktop;
     private readonly BrowserBridge? _browser;
     private readonly AppLauncher _apps;
+    private readonly GameLauncher _games;
     private readonly SystemTools _system;
     private readonly SoundControl _sound;
     private readonly FileTools _files;
@@ -23,6 +24,7 @@ internal sealed class PcTools
         _desktop = new DesktopControl(monitorOrder);
         _browser = browser;
         _apps = new AppLauncher(log);
+        _games = new GameLauncher(log);
         _system = new SystemTools(protectedProcesses);
         _sound = new SoundControl(window);
         _files = new FileTools(paths);
@@ -33,7 +35,33 @@ internal sealed class PcTools
     public ToolRegistry Registry { get; }
 
     /// <summary>Reads the installed-app list ahead of time (it takes a few seconds the first time).</summary>
-    public void WarmUp() => _apps.Names();
+    public void WarmUp()
+    {
+        _apps.Names();
+        _games.Games();
+    }
+
+    public IReadOnlyList<Jarvis.Core.Gaming.InstalledGame> Games() => _games.Games();
+    public IReadOnlyList<string> AppNamesList() => _apps.Names();
+    public DesktopControl Desktop => _desktop;
+    public SystemTools System => _system;
+    public SoundControl Sound => _sound;
+    public BrowserBridge? Browser => _browser;
+    public TimerBook Timers => _timers;
+    public (bool Ok, string Message, string? Say) LaunchGame(string name) => _games.Launch(name, null);
+
+    /// <summary>Opens an app; if no app has that name, an installed game with it.</summary>
+    public (bool Ok, string Message, string? Say) OpenAppOrGame(string name)
+    {
+        var (ok, message, opened) = _apps.Open(name);
+        if (ok)
+        {
+            LastApp = opened;
+            return (true, message, $"Opening {opened}.");
+        }
+        var game = _games.Launch(name, null);
+        return game.Ok ? game : (false, message, null);
+    }
 
     /// <summary>The app JARVIS last acted on, for "it" and "that".</summary>
     public string? LastApp { get; private set; }
@@ -107,13 +135,24 @@ internal sealed class PcTools
                 return ok ? ToolResult.Done(message, message) : ToolResult.Fail(message);
             })), QuickAction: true));
 
-        r.Add(new ToolSpec("open_app", "Start an installed app by name (anything in Start, plus Settings, Task Manager, Terminal...).",
+        r.Add(new ToolSpec("open_app", "Start an installed app by name (anything in Start, plus Settings, Task Manager, Terminal...). Not for games: use launch_game.",
             [new ToolParam("name", "string", "The app's name as Salem said it.")], Risk.Change,
             (a, _) =>
             {
-                var (ok, message, name) = _apps.Open(a.Text("name")!);
-                if (ok) LastApp = name;
-                return Task.FromResult(ok ? ToolResult.Done(message, $"Opening {name}.") : ToolResult.Fail(message));
+                var (ok, message, say) = OpenAppOrGame(a.Text("name")!);
+                return Task.FromResult(ok ? ToolResult.Done(message, say) : ToolResult.Fail(message));
+            }, QuickAction: true));
+
+        r.Add(new ToolSpec("launch_game",
+            "Start an installed game through its launcher (Steam or Epic). Use for \"play X\", \"launch X\", \"start X from Steam\". Give the GAME's name, never \"Steam\".",
+            [
+                new ToolParam("game", "string", "The game's name as Salem said it, e.g. \"Call of Duty\", \"Forza Horizon\"."),
+                new ToolParam("store", "string", "Only if Salem named one.", Required: false, Choices: ["steam", "epic"]),
+            ], Risk.Change,
+            (a, _) =>
+            {
+                var (ok, message, say) = _games.Launch(a.Text("game")!, a.Text("store"));
+                return Task.FromResult(ok ? ToolResult.Done(message, say) : ToolResult.Fail(message));
             }, QuickAction: true));
 
         r.Add(new ToolSpec("open_website", "Open a website or a search in the default browser. When Brave tab control is connected, prefer brave_new_tab.",

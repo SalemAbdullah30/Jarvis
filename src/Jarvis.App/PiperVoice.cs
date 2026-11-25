@@ -41,9 +41,19 @@ internal sealed class PiperVoice
         : null;
 
     /// <summary>Makes the .wav for a reply. Returns the file, or null with a reason.</summary>
-    public async Task<(string? File, string? Problem)> SynthesizeAsync(string reply, CancellationToken ct)
+    public IReadOnlyList<string> AvailableVoices(AppPaths paths)
     {
-        if (MissingFiles() is { } missing) return (null, missing);
+        var folder = paths.Resolve(@"models\piper");
+        return Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*.onnx").Where(f => File.Exists(f + ".json")).Select(Path.GetFileNameWithoutExtension).OfType<string>().OrderBy(n => n).ToList()
+            : [];
+    }
+
+    public async Task<(string? File, string? Problem)> SynthesizeAsync(string reply, CancellationToken ct, string? modelOverride = null)
+    {
+        if (modelOverride is null && MissingFiles() is { } missing) return (null, missing);
+        var model = modelOverride ?? _model!;
+        if (!File.Exists(model) || !File.Exists(model + ".json")) return (null, $"voice file {Path.GetFileName(model)} not found.");
         var text = SpokenText.Prepare(reply);
         if (text.Length == 0) return (null, null);
 
@@ -60,7 +70,7 @@ internal sealed class PiperVoice
             RedirectStandardOutput = true,
             StandardInputEncoding = new UTF8Encoding(false),
         };
-        foreach (var arg in SpokenText.PiperArguments(_model!, file, _settings.Speed)) info.ArgumentList.Add(arg);
+        foreach (var arg in SpokenText.PiperArguments(model, file, _settings.Speed)) info.ArgumentList.Add(arg);
 
         var watch = Stopwatch.StartNew();
         using var process = Process.Start(info);
@@ -86,8 +96,25 @@ internal sealed class PiperVoice
             var detail = (await errors.ConfigureAwait(false)).Trim();
             return (null, $"the voice program failed (exit {process.ExitCode}){(detail.Length > 0 ? ": " + Short(detail) : ".")}");
         }
-        _log($"Voice ready in {watch.ElapsedMilliseconds} ms ({VoiceName}).");
+        _log($"Voice ready in {watch.ElapsedMilliseconds} ms ({Path.GetFileNameWithoutExtension(model)}).");
         return (file, null);
+    }
+
+    /// <summary>How long a .wav lasts, from its header (for the HUD's "speaking" state).</summary>
+    public static TimeSpan Duration(string file)
+    {
+        try
+        {
+            using var f = File.OpenRead(file);
+            var header = new byte[44];
+            if (f.Read(header, 0, 44) < 44) return TimeSpan.Zero;
+            var byteRate = BitConverter.ToInt32(header, 28);
+            return byteRate > 0 ? TimeSpan.FromSeconds((f.Length - 44) / (double)byteRate) : TimeSpan.Zero;
+        }
+        catch (IOException)
+        {
+            return TimeSpan.Zero;
+        }
     }
 
     /// <summary>Plays without blocking. A new turn stops it.</summary>

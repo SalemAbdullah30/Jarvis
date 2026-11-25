@@ -7,6 +7,8 @@ namespace Jarvis.Core.Infrastructure;
 public sealed record AppPaths(string Root)
 {
     public string ConfigFile => Path.Combine(Root, "config", "jarvis.json");
+    public string UserSettingsFile => Path.Combine(Root, "config", "user-settings.json");
+    public string HudFolder => Path.Combine(Root, "hud");
     public string Logs => Path.Combine(Root, "logs");
     public string Data => Path.Combine(Root, "data");
     public string Recordings => Path.Combine(Data, "recordings");

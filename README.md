@@ -29,7 +29,19 @@ notification area and stays out of the way of games.
   program (protected list); volume and media; timers and reminders; admin PowerShell. Every action
   is logged in `logs\actions-<date>.jsonl`.
 
-Not yet: browser and Explorer tabs, project tools, file moves, screen reading. See `docs/NEXT_STEPS.md`. See `docs/NEXT_STEPS.md`.
+- **Games**: "launch Call of Duty from Steam" starts the game itself (Steam and Epic libraries are
+  read from the launchers' own files).
+- **The HUD**: one screen, the orb in the middle, no tabs and no chat log. Left: CPU, GPU, temperature,
+  RAM, video memory, top apps, mode, push-to-talk on/off, timers. Right: both monitors with every
+  window (focus, move to the other monitor, minimize, maximize, restore, close), Brave tabs (switch,
+  close, new tab), media and volume. Bottom: launch any app or game, with pinned favourites. Centre:
+  click the orb to talk, or type to JARVIS; the last thing you said and his answer. The gear opens every
+  setting over the same screen, including "press the key you want" for push-to-talk; saving restarts
+  JARVIS. Open it by clicking the tray orb, from the tray menu, or by saying "open the HUD".
+  It's a frameless Edge app window served by JARVIS on 127.0.0.1 with a per-session key, and it
+  closes by itself when a game starts.
+
+Not yet: Explorer tabs, project tools, file moves, screen reading. See `docs/NEXT_STEPS.md`. See `docs/NEXT_STEPS.md`.
 
 ## First run
 
@@ -56,5 +68,7 @@ src/Jarvis.Core    logic with no Windows calls: config, push-to-talk, modes, gam
 src/Jarvis.App     the Windows exe (JARVIS.exe): tray, Raw Input, microphone, sounds
 tests/Jarvis.Tests dependency-free tests: dotnet run --project tests\Jarvis.Tests
 config/            jarvis.json
+hud/               the HUD (HTML, CSS, JS; no external files)
+browser-extension/ the JARVIS Tab Control extension for Brave
 docs/              PLAN.md, NEXT_STEPS.md
 ```

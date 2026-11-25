@@ -19,7 +19,7 @@ namespace Jarvis.App;
 /// The background app: a hidden window that receives Raw Input (read-only) for the push-to-talk
 /// key, microphone buffers and timers, plus the tray orb. It never takes focus on its own.
 /// </summary>
-internal sealed class JarvisApp : IDisposable
+internal sealed partial class JarvisApp : IDisposable
 {
     private static readonly UIntPtr PttTimer = 1;
     private static readonly UIntPtr GameTimer = 2;
@@ -29,7 +29,7 @@ internal sealed class JarvisApp : IDisposable
 
     private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem, string? VoiceFile = null, string? VoiceProblem = null);
 
-    private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, OpenConfig = 30, OpenLogs, Quit = 99 }
+    private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, OpenHud = 25, OpenConfig = 30, OpenLogs, Restart = 98, Quit = 99 }
 
     private readonly JarvisConfig _config;
     private readonly AppPaths _paths;
@@ -131,12 +131,19 @@ internal sealed class JarvisApp : IDisposable
         var protectedFile = Path.Combine(_paths.Root, "config", "protected_processes.json");
         _browser = StartBrowserBridge();
         _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write);
+        _pc.Registry.Add(new ToolSpec("open_hud", "Open (or bring forward) the JARVIS HUD: the full-screen dashboard with every control and setting.", [], Risk.Change,
+            async (_, _) =>
+            {
+                var ok = await OnUi(() => { OpenHud(); return _hud?.IsOpen == true; }).ConfigureAwait(false);
+                return ok ? ToolResult.Done("The HUD is open.", "Here's the HUD.") : ToolResult.Fail("The HUD couldn't open; see the log.");
+            }, QuickAction: true));
         _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
         var monitors = _pc.ListMonitors();
         _log.Write($"Monitors ({_config.Desktop.MonitorOrder}): " + string.Join("; ", monitors.Select(m => $"{m.Describe(monitors)} [{m.Device}]")));
         SetTimer(_window, TimerTick, 1000, IntPtr.Zero);
         var pc = _pc;
         _ = Task.Run(pc.WarmUp);
+        StartHud();
 
         if (_config.Gaming.Detect)
         {
@@ -218,14 +225,18 @@ internal sealed class JarvisApp : IDisposable
                     return IntPtr.Zero;
                 case SpeakReadyMessage:
                     while (_speakFiles.TryDequeue(out var spoken))
-                        if (_ptt.State == PttState.Idle) PiperVoice.Play(spoken);
+                        if (_ptt.State == PttState.Idle) Speak(spoken);
+                    return IntPtr.Zero;
+                case UiWorkMessage:
+                    while (_uiWork.TryDequeue(out var work)) work();
                     return IntPtr.Zero;
                 case TurnDoneMessage:
                     while (_outcomes.TryDequeue(out var outcome)) OnTurnDone(outcome);
                     return IntPtr.Zero;
                 case TrayIcon.CallbackMessage:
                     var trayEvent = (uint)LowWord(lParam);
-                    if (trayEvent is WM_CONTEXTMENU or NIN_SELECT or NIN_KEYSELECT) ShowMenu();
+                    if (trayEvent is NIN_SELECT or NIN_KEYSELECT) OpenHud();
+                    else if (trayEvent == WM_CONTEXTMENU) ShowMenu();
                     return IntPtr.Zero;
                 case WM_QUERYENDSESSION:
                     return 1;
@@ -278,7 +289,11 @@ internal sealed class JarvisApp : IDisposable
     private void OnMicData(IntPtr device, IntPtr header)
     {
         var level = _mic?.OnData(device, header);
-        if (level is not null) _ptt.AudioLevel(level.Value, DateTime.UtcNow);
+        if (level is not null)
+        {
+            _micLevel = level.Value;
+            _ptt.AudioLevel(level.Value, DateTime.UtcNow);
+        }
     }
 
     private void Handle(PttEvent? e)
@@ -287,6 +302,7 @@ internal sealed class JarvisApp : IDisposable
         {
             case ListeningStarted:
                 PiperVoice.StopSpeaking(); // talking over JARVIS cuts him off
+                _speakingUntil = DateTime.MinValue;
                 var problem = _mic!.Start(_window);
                 if (problem is not null)
                 {
@@ -304,6 +320,7 @@ internal sealed class JarvisApp : IDisposable
 
             case ListeningStopped stopped:
                 KillTimer(_window, PttTimer);
+                _micLevel = 0;
                 var pcm = _mic!.Stop();
                 _sounds!.Stop();
                 RefreshTray();
@@ -344,11 +361,11 @@ internal sealed class JarvisApp : IDisposable
             return;
         }
         _log.Write($"Heard {seconds:0.0} s ({why}; {levels}).{saved}");
-        StartTurn(WavFile.Build(pcm, _config.Audio.SampleRate));
+        StartTurn(WavFile.Build(pcm, _config.Audio.SampleRate), null);
     }
 
     /// <summary>Speech to text, then the model's reply, off the UI thread. A newer turn cancels an older one.</summary>
-    private void StartTurn(byte[] wav)
+    private void StartTurn(byte[]? wav, string? typed)
     {
         _turnCancel?.Cancel();
         var cancel = _turnCancel = new CancellationTokenSource();
@@ -365,7 +382,7 @@ internal sealed class JarvisApp : IDisposable
             TurnOutcome outcome;
             try
             {
-                outcome = await RunTurnAsync(wav, keepAlive, situation, cancel.Token).ConfigureAwait(false);
+                outcome = await RunTurnAsync(wav, typed, keepAlive, situation, cancel.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -381,13 +398,20 @@ internal sealed class JarvisApp : IDisposable
         });
     }
 
-    private async Task<TurnOutcome> RunTurnAsync(byte[] wav, System.Text.Json.Nodes.JsonNode keepAlive, string situation, CancellationToken ct)
+    private async Task<TurnOutcome> RunTurnAsync(byte[]? wav, string? typed, System.Text.Json.Nodes.JsonNode keepAlive, string situation, CancellationToken ct)
     {
         var started = DateTime.UtcNow;
-        var problem = await _whisper.EnsureReadyAsync(ct).ConfigureAwait(false);
-        if (problem is not null) return new TurnOutcome(null, null, $"Speech-to-text: {problem}");
-
-        var speech = await _whisper.Client.TranscribeAsync(wav, _config.Speech.Vocabulary, ct).ConfigureAwait(false);
+        SpeechResult speech;
+        if (typed is not null)
+        {
+            speech = new SpeechResult(true, typed.Trim());
+        }
+        else
+        {
+            var problem = await _whisper.EnsureReadyAsync(ct).ConfigureAwait(false);
+            if (problem is not null) return new TurnOutcome(null, null, $"Speech-to-text: {problem}");
+            speech = await _whisper.Client.TranscribeAsync(wav!, _config.Speech.Vocabulary, ct).ConfigureAwait(false);
+        }
         var sttMs = (DateTime.UtcNow - started).TotalMilliseconds;
         if (!speech.Ok) return new TurnOutcome(null, null, $"Speech-to-text: {speech.Error}");
         if (speech.Text.Length == 0)
@@ -395,7 +419,8 @@ internal sealed class JarvisApp : IDisposable
             _log.Write($"Speech-to-text found no words ({sttMs:0} ms).");
             return new TurnOutcome("", null, null);
         }
-        _log.Write($"You: \"{speech.Text}\" ({sttMs:0} ms)");
+        _log.Write(typed is null ? $"You: \"{speech.Text}\" ({sttMs:0} ms)" : $"You (typed): \"{speech.Text}\"");
+        _lastHeard = speech.Text;
 
         var now = DateTime.Now;
         var screen = await _pc!.ContextAsync(ct).ConfigureAwait(false);
@@ -421,6 +446,10 @@ internal sealed class JarvisApp : IDisposable
     {
         _busy = false;
         _speechLastUsed = DateTime.UtcNow;
+        _lastAt = DateTime.Now;
+        _lastHeard = outcome.Heard;
+        _lastReply = outcome.Reply;
+        _lastProblem = outcome.Problem;
         if (outcome.Problem is not null)
         {
             _log.Write($"Turn failed: {outcome.Problem}");
@@ -429,7 +458,7 @@ internal sealed class JarvisApp : IDisposable
         }
         else if (outcome.Reply is not null)
         {
-            var spoke = outcome.VoiceFile is not null && PiperVoice.Play(outcome.VoiceFile);
+            var spoke = outcome.VoiceFile is not null && Speak(outcome.VoiceFile);
             if (outcome.VoiceProblem is not null) _log.Write($"Voice: {outcome.VoiceProblem}");
             else if (outcome.VoiceFile is not null && !spoke) _log.Write("Voice: Windows refused to play the reply (no speaker/headset output?).");
             if ((_config.Voice.ShowNotification || !spoke) && _tray?.ShowMessage($"You: {outcome.Heard}", outcome.Reply) == false)
@@ -566,6 +595,7 @@ internal sealed class JarvisApp : IDisposable
         _mode = mode;
         var policy = PerformanceModes.Policy(mode);
         _log.Write($"Mode: {policy.Label}.");
+        if (mode == PerformanceMode.Gaming && !policy.Hud) _hud?.Close("a game started");
         RefreshTray();
         MaintainSpeechServer();
         _ = Task.Run(async () =>
@@ -605,6 +635,7 @@ internal sealed class JarvisApp : IDisposable
             if (_runningGames.Count > 0)
                 AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, $"Game running: {Path.GetFileNameWithoutExtension(_runningGames[0])}");
             AppendMenuW(menu, MF_SEPARATOR, 0, null);
+            AppendMenuW(menu, MF_STRING, (uint)MenuId.OpenHud, "Open HUD");
 
             AddMode(modes, MenuId.Standby, PerformanceMode.Standby);
             AddMode(modes, MenuId.Normal, PerformanceMode.Normal);
@@ -615,6 +646,7 @@ internal sealed class JarvisApp : IDisposable
             AppendMenuW(menu, MF_STRING, (uint)MenuId.OpenConfig, "Open settings (jarvis.json)");
             AppendMenuW(menu, MF_STRING, (uint)MenuId.OpenLogs, "Open logs folder");
             AppendMenuW(menu, MF_SEPARATOR, 0, null);
+            AppendMenuW(menu, MF_STRING, (uint)MenuId.Restart, "Restart JARVIS");
             AppendMenuW(menu, MF_STRING, (uint)MenuId.Quit, "Quit JARVIS");
 
             GetCursorPos(out var at);
@@ -655,6 +687,12 @@ internal sealed class JarvisApp : IDisposable
                 Directory.CreateDirectory(_paths.Logs);
                 ShellExecuteW(IntPtr.Zero, "open", _paths.Logs, null, null, 1);
                 break;
+            case MenuId.OpenHud:
+                OpenHud();
+                break;
+            case MenuId.Restart:
+                Restart("restart from the tray");
+                break;
             case MenuId.Quit:
                 DestroyWindow(_window);
                 break;
@@ -668,6 +706,8 @@ internal sealed class JarvisApp : IDisposable
         if (_mic is { IsOpen: true }) _mic.Stop();
         _mic?.Dispose();
         _turnCancel?.Cancel();
+        _hud?.Close("JARVIS closing");
+        _hudServer?.Dispose();
         _browser?.Dispose();
         _whisper.Dispose();
         _sounds?.Dispose();

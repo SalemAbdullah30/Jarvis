@@ -163,6 +163,36 @@ Fixed (NOT RUN on the PC yet):
 
 NOT RUN on the PC: the extension connecting to V3, every tab tool, the new monitor numbering.
 
+## 2026-11-25 04:25: games, and a HUD Salem can really use
+
+Salem: "launch Call of Duty from Steam" only opened Steam; and the old HUD contradicted what he
+wants. His standing HUD wishes: one persistent screen, no tabs, no chat log, the orb dominant,
+dark and cinematic, every control and setting reachable.
+
+Games: launch_game reads Steam appmanifest_*.acf (every library) and Epic .item manifests and starts
+steam://rungameid/<id> or the Epic launcher URL. Matching handles "from Steam", roman numerals and
+number words ("black ops 2" = "Black Ops II"). open_app falls back to games; the persona says never
+to just open Steam when a game is named.
+
+HUD (hud/ + JarvisApp.Hud.cs + Hud/HudServer.cs + Hud/HudWindow.cs):
+- Served on 127.0.0.1:47820 by JARVIS. API calls need the per-start session key (custom header,
+  so other web pages can't call it), Host must be 127.0.0.1, only files in hud/ are served, strict
+  Content-Security-Policy, and the page never inserts titles or replies as HTML.
+- Opens as a frameless Edge app window with its own profile (data/hud-profile); closes when a game
+  starts; polling stops while it's minimized.
+- Settings save to config/user-settings.json, layered over jarvis.json (which is never rewritten),
+  checked before saving; a model must already be installed in Ollama. Saving restarts JARVIS
+  (the new copy waits for the old one). "Start when I sign in" = HKCU Run value SalemJarvisV3.
+- Checked in the sandbox with a mock API in Chrome at 1600x920 and 1366x768: layout, listening
+  state, settings drawer, key capture (F9), save payload, a tab title containing HTML shown as
+  text with no script run, a wrong key refused.
+- Tests: 97 PASS (new: game manifests and matching, HUD request parsing, key/host checks, static
+  file confinement, HUD files have no innerHTML/eval/external URLs, every capturable key name parses,
+  settings layering incl. jarvis.json untouched and preview saving nothing, the Talk button).
+
+NOT RUN on the PC: the HUD window, every HUD control, restart after saving, Start with Windows,
+launching a real game.
+
 ## Later: Kokoro bm_fable
 
 - The voice Salem chose before. Needs Kokoro's ONNX model and a phonemizer; needs his approval.

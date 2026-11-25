@@ -1,0 +1,102 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Jarvis.Core.Desktop;
+
+namespace Jarvis.Core.Gaming;
+
+public sealed record InstalledGame(string Name, string Store, string LaunchUri);
+
+/// <summary>
+/// Installed games, read from the launchers' own records (read-only): Steam's appmanifest_*.acf
+/// files and Epic's .item manifests. Launching goes through the launcher, as a desktop shortcut does.
+/// </summary>
+public static partial class GameLibrary
+{
+    private static readonly HashSet<string> NotGames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Steamworks Common Redistributables", "Steam Linux Runtime", "Proton Experimental", "SteamVR",
+        "Wallpaper Engine", "Steam Controller Configs",
+    };
+
+    public static InstalledGame? ParseSteamManifest(string acf)
+    {
+        var id = Field("appid", acf);
+        var name = Field("name", acf);
+        if (id is null || name is null || !id.All(char.IsDigit)) return null;
+        if (NotGames.Contains(name) || name.StartsWith("Proton ", StringComparison.OrdinalIgnoreCase)) return null;
+        return new InstalledGame(name, "Steam", $"steam://rungameid/{id}");
+    }
+
+    public static InstalledGame? ParseEpicManifest(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            string? Get(string p) => root.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var name = Get("DisplayName");
+            var app = Get("AppName");
+            var ns = Get("CatalogNamespace");
+            var item = Get("CatalogItemId");
+            if (name is null || app is null || ns is null || item is null) return null;
+            if (root.TryGetProperty("bIsApplication", out var isApp) && isApp.ValueKind == JsonValueKind.False) return null;
+            return new InstalledGame(name, "Epic", $"com.epicgames.launcher://apps/{ns}%3A{item}%3A{app}?action=launch&silent=true");
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The game Salem means ("call of duty", "black ops", "forza"), or null.</summary>
+    public static InstalledGame? Find(IReadOnlyList<InstalledGame> games, string spoken, string? store = null)
+    {
+        var key = AppNames.Key(Strip(spoken));
+        var storeKey = AppNames.Normalize(store);
+        var best = games
+            .Where(g => storeKey.Length == 0 || storeKey == "any" || AppNames.Normalize(g.Store) == storeKey)
+            .Select(g => (Game: g, Score: Math.Max(Math.Max(AppNames.Score(key, g.Name), WordsScore(key, g.Name)), TokenScore(Strip(spoken), g.Name))))
+            .Where(x => x.Score >= 70)
+            .OrderByDescending(x => x.Score).ThenBy(x => x.Game.Name.Length)
+            .FirstOrDefault();
+        return best.Game;
+    }
+
+    /// <summary>"call of duty from steam" → "call of duty".</summary>
+    public static string Strip(string spoken) =>
+        StorePhrase().Replace(spoken, "").Trim();
+
+    private static int WordsScore(string key, string name)
+    {
+        var n = AppNames.Normalize(name);
+        return key.Length >= 5 && n.Contains(key, StringComparison.Ordinal) ? 72 : 0;
+    }
+
+    private static readonly Dictionary<string, string> Numbers = new()
+    {
+        ["ii"] = "2", ["iii"] = "3", ["iv"] = "4", ["vi"] = "6", ["vii"] = "7", ["viii"] = "8",
+        ["one"] = "1", ["two"] = "2", ["three"] = "3", ["four"] = "4", ["five"] = "5", ["six"] = "6", ["seven"] = "7", ["eight"] = "8",
+    };
+
+    /// <summary>Every spoken word appears in the title ("black ops 2 zombies" in "Black Ops II - Zombies").</summary>
+    private static int TokenScore(string spoken, string name)
+    {
+        var said = Tokens(spoken);
+        var title = Tokens(name);
+        if (said.Count < 2 || said.Any(w => !title.Contains(w))) return 0;
+        return said.Count == title.Count ? 95 : 80;
+    }
+
+    private static List<string> Tokens(string text) =>
+        Regex.Split(text.ToLowerInvariant(), "[^a-z0-9]+").Where(w => w.Length > 0)
+            .Select(w => Numbers.GetValueOrDefault(w, w)).Where(w => w is not "the" and not "of" and not "a").ToList();
+
+    private static string? Field(string name, string acf)
+    {
+        var m = Regex.Match(acf, $"\"{name}\"\\s+\"([^\"]*)\"", RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    [GeneratedRegex(@"\s+(on|from|in|through|via|using)\s+(steam|epic( games)?|xbox|the launcher)\s*$|^(launch|play|start|run|open)\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex StorePhrase();
+}

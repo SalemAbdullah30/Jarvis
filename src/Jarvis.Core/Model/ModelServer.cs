@@ -41,6 +41,22 @@ public sealed class OllamaServer(HttpClient http) : IModelServer
     public Task<ModelResult> UnloadAsync(string model, CancellationToken ct = default) =>
         SendAsync(model, JsonValue.Create(0), $"Unloaded {model} from video memory.", ct);
 
+    /// <summary>Models installed in Ollama (names only), or null if Ollama isn't reachable.</summary>
+    public async Task<IReadOnlyList<string>?> InstalledAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await http.GetAsync("api/tags", ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            var body = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
+            return (body?["models"] as JsonArray ?? []).Select(m => m?["name"]?.GetValue<string>()).OfType<string>().OrderBy(n => n).ToList();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return null;
+        }
+    }
+
     public Task<ModelResult> LoadAsync(string model, JsonNode keepAlive, CancellationToken ct = default) =>
         SendAsync(model, keepAlive, $"Loaded {model} into video memory.", ct);
 

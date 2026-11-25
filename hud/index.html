@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS</title>
+<link rel="stylesheet" href="hud.css">
+</head>
+<body>
+<div class="frame">
+  <header class="top">
+    <div class="brand">
+      <span class="wordmark">J.A.R.V.I.S</span>
+      <span class="chip" id="modeChip">Normal</span>
+      <span class="chip game hidden" id="gameChip"></span>
+    </div>
+    <div class="clock"><span id="clockTime">--:--</span><span id="clockDate"></span></div>
+    <div class="status">
+      <span class="pill" id="pillModel" title="Local AI model (Ollama)">Model</span>
+      <span class="pill" id="pillSpeech" title="Speech-to-text server">Hearing</span>
+      <span class="pill" id="pillVoice" title="JARVIS's voice">Voice</span>
+      <span class="pill" id="pillBrave" title="Brave tab control">Brave</span>
+      <button class="icon-btn" id="openSettings" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm8.1-2.6.1-.9-.1-.9 2-1.6-2-3.4-2.4.9a7 7 0 0 0-1.6-.9L15.8 3h-4l-.4 2.5c-.6.2-1.1.5-1.6.9L7.4 5.5l-2 3.4 2 1.6-.1.9.1.9-2 1.6 2 3.4 2.4-.9c.5.4 1 .7 1.6.9l.4 2.5h4l.4-2.5c.6-.2 1.1-.5 1.6-.9l2.4.9 2-3.4-2-1.6Z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- Left: system, mode, timers -->
+    <section class="col">
+      <div class="panel">
+        <h2>System</h2>
+        <div class="gauges">
+          <div class="gauge" id="gCpu"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="value" cx="50" cy="50" r="42"/></svg><div class="gv"><b>--</b><small>CPU</small></div></div>
+          <div class="gauge" id="gGpu"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="value" cx="50" cy="50" r="42"/></svg><div class="gv"><b>--</b><small>GPU</small></div></div>
+          <div class="gauge" id="gTemp"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="value" cx="50" cy="50" r="42"/></svg><div class="gv"><b>--</b><small>GPU °C</small></div></div>
+        </div>
+        <div class="bar-row"><span>RAM</span><div class="bar"><i id="ramBar"></i></div><span class="num" id="ramText">--</span></div>
+        <div class="bar-row"><span>VRAM</span><div class="bar"><i id="vramBar"></i></div><span class="num" id="vramText">--</span></div>
+        <ul class="toplist" id="topList"></ul>
+      </div>
+
+      <div class="panel">
+        <h2>Mode</h2>
+        <div class="seg" id="modeSeg">
+          <button data-mode="standby">Standby</button>
+          <button data-mode="normal">Normal</button>
+          <button data-mode="maximum_ai">Max AI</button>
+        </div>
+        <p class="hint" id="modeHint"></p>
+        <label class="switch-row"><span>Push-to-talk</span><input type="checkbox" id="pttToggle"><i></i></label>
+      </div>
+
+      <div class="panel grow">
+        <h2>Timers</h2>
+        <ul class="timers" id="timerList"></ul>
+        <div class="timer-add">
+          <button data-min="5">5 min</button><button data-min="10">10 min</button><button data-min="25">25 min</button>
+        </div>
+        <form class="inline-form" id="timerForm">
+          <input id="timerMin" type="number" min="1" max="10080" placeholder="min" aria-label="Minutes">
+          <input id="timerLabel" type="text" maxlength="40" placeholder="label (optional)" aria-label="Label">
+          <button type="submit">Add</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Centre: the orb -->
+    <section class="centre">
+      <button class="orb-wrap" id="orbButton" title="Click to talk" aria-label="Talk to JARVIS">
+        <canvas id="orb" width="560" height="560"></canvas>
+      </button>
+      <div class="state" id="stateText">Connecting…</div>
+      <div class="hint centre-hint" id="pttHint"></div>
+      <div class="caption">
+        <p class="you" id="capYou"></p>
+        <p class="jarvis" id="capJarvis"></p>
+      </div>
+      <div class="centre-actions">
+        <button id="stopSpeaking" class="ghost">Stop speaking</button>
+      </div>
+      <form class="ask" id="askForm">
+        <input id="askInput" type="text" maxlength="500" placeholder="Type to JARVIS…" autocomplete="off" aria-label="Type a command">
+        <button type="submit">Send</button>
+      </form>
+    </section>
+
+    <!-- Right: desktop, Brave, sound -->
+    <section class="col">
+      <div class="panel">
+        <h2>Desktop</h2>
+        <div class="monitors" id="monitorMap"></div>
+        <ul class="windows" id="windowList"></ul>
+        <div class="win-actions" id="winActions">
+          <span class="sel" id="winSel">Select a window</span>
+          <div class="btns">
+            <button data-act="focus">Focus</button>
+            <button data-act="move">Other monitor</button>
+            <button data-act="minimize">Minimize</button>
+            <button data-act="maximize">Maximize</button>
+            <button data-act="restore">Restore</button>
+            <button data-act="close" class="danger">Close</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel grow">
+        <h2>Brave tabs</h2>
+        <ul class="tabs" id="tabList"></ul>
+        <form class="inline-form" id="newTabForm">
+          <input id="newTabInput" type="text" maxlength="200" placeholder="New tab: site or search" aria-label="New tab">
+          <button type="submit">Open</button>
+        </form>
+      </div>
+
+      <div class="panel">
+        <h2>Sound</h2>
+        <div class="media">
+          <button data-media="previous" aria-label="Previous">⏮</button>
+          <button data-media="play_pause" aria-label="Play or pause">⏯</button>
+          <button data-media="next" aria-label="Next">⏭</button>
+          <button id="muteBtn" aria-label="Mute">Mute</button>
+        </div>
+        <div class="bar-row"><span>Volume</span><input type="range" id="volume" min="0" max="100" step="1" aria-label="Volume"><span class="num" id="volText">--</span></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="dock">
+    <div class="favs" id="favs"></div>
+    <form class="launch" id="launchForm">
+      <input id="launchInput" type="text" list="launchList" maxlength="120" placeholder="Launch an app or game…" autocomplete="off" aria-label="Launch">
+      <datalist id="launchList"></datalist>
+      <button type="submit">Launch</button>
+    </form>
+  </footer>
+</div>
+
+<!-- Settings: slides over the same screen, no tabs -->
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <h2>Settings</h2>
+    <button class="icon-btn" id="closeSettings" aria-label="Close settings">✕</button>
+  </div>
+  <div class="drawer-body" id="settingsBody">
+    <section>
+      <h3>Push-to-talk</h3>
+      <div class="field"><label>Key or button</label>
+        <button class="capture" id="keyCapture">—</button>
+        <small>Click, then press a key or a mouse button (Mouse 4, Mouse 5, middle).</small></div>
+      <div class="field"><label>How it works</label>
+        <div class="seg small" id="pttModeSeg"><button data-v="toggle">Tap to talk</button><button data-v="hold">Hold to talk</button></div></div>
+      <div class="field"><label>Stop after silence <output id="o_silence"></output></label><input type="range" id="s_silence" min="0.5" max="4" step="0.1"></div>
+      <div class="field"><label>Give up if nothing is said <output id="o_nospeech"></output></label><input type="range" id="s_nospeech" min="3" max="20" step="1"></div>
+      <div class="field"><label>Longest turn <output id="o_max"></output></label><input type="range" id="s_max" min="10" max="120" step="5"></div>
+    </section>
+
+    <section>
+      <h3>Microphone</h3>
+      <div class="field"><label>Microphone</label><select id="s_mic"></select></div>
+      <div class="field"><label>Speech threshold <output id="o_threshold"></output></label>
+        <input type="range" id="s_threshold" min="0.002" max="0.08" step="0.001">
+        <div class="meter"><i id="micMeter"></i><b id="micMark"></b></div>
+        <small>Tap Talk and speak: the bar shows your level. Keep the mark below your voice and above the room noise.</small></div>
+      <label class="switch-row"><span>Start and stop chimes</span><input type="checkbox" id="s_tones"><i></i></label>
+      <div class="field"><label>Chime volume <output id="o_tonevol"></output></label><input type="range" id="s_tonevol" min="0" max="1" step="0.05"></div>
+      <label class="switch-row"><span>Keep the last recording (last.wav)</span><input type="checkbox" id="s_saveclip"><i></i></label>
+    </section>
+
+    <section>
+      <h3>Voice</h3>
+      <label class="switch-row"><span>Speak replies</span><input type="checkbox" id="s_voiceon"><i></i></label>
+      <div class="field"><label>Voice</label><div class="row"><select id="s_voice"></select><button id="previewVoice" type="button">Preview</button></div></div>
+      <div class="field"><label>Speed <output id="o_speed"></output></label><input type="range" id="s_speed" min="0.7" max="1.5" step="0.05"></div>
+      <label class="switch-row"><span>Also show replies by the clock</span><input type="checkbox" id="s_notify"><i></i></label>
+    </section>
+
+    <section>
+      <h3>Brain</h3>
+      <div class="field"><label>Local model (installed in Ollama)</label><select id="s_model"></select><small>JARVIS never downloads models; only installed ones are listed.</small></div>
+      <div class="field"><label>Keep it loaded after use (Normal mode) <output id="o_warm"></output></label><input type="range" id="s_warm" min="1" max="60" step="1"></div>
+      <div class="field"><label>Remember the last turns <output id="o_memory"></output></label><input type="range" id="s_memory" min="0" max="12" step="1"></div>
+      <div class="field"><label>Forget the conversation after <output id="o_forget"></output></label><input type="range" id="s_forget" min="1" max="30" step="1"></div>
+    </section>
+
+    <section>
+      <h3>Monitors and games</h3>
+      <div class="field"><label>Which monitor is number 1</label>
+        <select id="s_monorder">
+          <option value="main_first">My main display is monitor 1</option>
+          <option value="windows">Windows' display numbers</option>
+          <option value="left_to_right">Count from the left</option>
+          <option value="right_to_left">Count from the right</option>
+        </select>
+        <small id="monitorNow"></small></div>
+      <label class="switch-row"><span>Quiet gaming mode when a game runs</span><input type="checkbox" id="s_gamedetect"><i></i></label>
+      <div class="field"><label>Extra game folders (one per line; Steam libraries are found by themselves)</label><textarea id="s_gamefolders" rows="4"></textarea></div>
+    </section>
+
+    <section>
+      <h3>Start-up and browser</h3>
+      <label class="switch-row"><span>Start JARVIS when I sign in</span><input type="checkbox" id="s_startup"><i></i></label>
+      <div class="field"><label>Mode at start</label>
+        <select id="s_startmode"><option value="standby">Standby</option><option value="normal">Normal</option><option value="maximum_ai">Maximum AI</option></select></div>
+      <label class="switch-row"><span>Brave tab control</span><input type="checkbox" id="s_brave"><i></i></label>
+    </section>
+
+    <section>
+      <h3>JARVIS</h3>
+      <div class="row wrap">
+        <button type="button" data-folder="logs">Open logs</button>
+        <button type="button" data-folder="config">Open config folder</button>
+        <button type="button" id="restartBtn">Restart</button>
+        <button type="button" id="quitBtn" class="danger">Quit</button>
+      </div>
+      <small id="settingsFile"></small>
+    </section>
+  </div>
+  <div class="drawer-foot">
+    <span id="saveMsg"></span>
+    <button id="saveSettings" class="primary">Save and restart</button>
+  </div>
+</aside>
+
+<div class="toast" id="toast" role="status"></div>
+<div class="overlay hidden" id="overlay"><div><b id="overlayText">Restarting JARVIS…</b></div></div>
+<script src="hud.js"></script>
+</body>
+</html>
