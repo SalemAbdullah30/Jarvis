@@ -89,7 +89,20 @@ internal sealed class DesktopControl(string monitorOrder)
     {
         var hwnd = (IntPtr)window.Handle;
         PeekMessageW(out _, IntPtr.Zero, 0, 0, PM_NOREMOVE); // gives this thread a message queue
-        if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+        if (IsIconic(hwnd))
+        {
+            ShowWindowAsync(hwnd, SW_RESTORE);
+            for (var i = 0; i < 10 && IsIconic(hwnd); i++) Thread.Sleep(50);
+        }
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            if (TryForeground(hwnd)) return true;
+        }
+        return !IsIconic(hwnd) && GetForegroundWindow() == hwnd;
+    }
+
+    private static bool TryForeground(IntPtr hwnd)
+    {
         var fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out _);
         var me = GetCurrentThreadId();
         var attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);

@@ -276,3 +276,17 @@ NOT RUN on the PC: all of batch B.
   in 1.2 s the tab loads its address. Tools: page_click, page_items, page_scroll. Tested in headless
   Chrome on a YouTube-like grid (scroll then "second video" picked the right card).
 - Tests: 120 PASS. NOT RUN on the PC yet.
+
+## 2026-11-25 06:40: first test of batch C, fixes
+
+- Log: wake word, Kokoro (loads in 1.3 s, then ~230 ms per first sentence) and page_scroll worked.
+  "Open the first tab" failed 5 times: qwen3:8b called brave_switch_tab with tab "current", and the
+  reply "Ratemyprofessors." was one word Kokoro didn't know, so only the "." made a sound ("emma").
+- Fixed: QuickCommands (Core/Tools) matches plain tab / scroll / click / stand-by commands in code and
+  runs the tool without the model. Kokoro text splits run-together words into known words and says
+  nothing for bare punctuation. Tab replies speak the tab's title. A failed quick action now answers
+  with the tool's own reason (the model had invented "Brave is not responding"). Focusing a
+  minimized window waits for it to restore and tries twice.
+- Conversation mode: "Jarvis" starts it; after each answer JARVIS listens again (no chime) until
+  "stand by" / "that's all" / "go to sleep", a game starting, or push-to-talk paused.
+- Tests: 122 PASS.

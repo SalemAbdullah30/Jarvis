@@ -106,8 +106,9 @@
   },
 
   "wake_word": {
-    // Say "Jarvis" (or "Hey Jarvis") to start listening, like tapping your key. Checked on this PC only
-    // and thrown away; the mic stays open for it (Windows shows the mic icon). Off while gaming.
+    // Say "Jarvis" (or "Hey Jarvis") to start a conversation: after each answer he listens again by
+    // himself, until you say "stand by" (or a game starts). Checked on this PC only and thrown away;
+    // the mic stays open for it (Windows shows the mic icon). Off while gaming.
     "enabled": true,
     "model_folder": "models\\kws",
     "keywords_file": "config\\wake-words.txt",

@@ -1539,6 +1539,47 @@ t.Test("voice and wake word settings validate", () =>
     t.False(parsed.WakeWord.Enabled);
 });
 
+t.Test("quick commands: tabs, scrolling, clicking and stand by, without the model", () =>
+{
+    QuickCommand Q(string text, bool explorer = false) => QuickCommands.Match(text, explorer) ?? throw new Exception($"no match: {text}");
+    t.Equal("brave_switch_tab", Q("Open the first tab.").Tool);
+    t.Equal("1", Q("Open the first tab in Brave.").Args["tab"]!.GetValue<string>());
+    t.Equal("3", Q("Jarvis, switch to the 3rd tab please").Args["tab"]!.GetValue<string>());
+    t.Equal("last", Q("go to the last tab").Args["tab"]!.GetValue<string>());
+    t.Equal("next", Q("next tab").Args["tab"]!.GetValue<string>());
+    t.Equal("5", Q("tab five").Args["tab"]!.GetValue<string>());
+    t.Equal("explorer_switch_tab", Q("open the second tab", explorer: true).Tool);
+    t.Equal("brave_close_tab", Q("close this tab").Tool);
+    t.Equal("current", Q("close this tab").Args["tab"]!.GetValue<string>());
+    t.Equal("2", Q("close the second tab").Args["tab"]!.GetValue<string>());
+    var scroll = Q("And Brave, scroll down.");
+    t.Equal("page_scroll", scroll.Tool);
+    t.Equal("down", scroll.Args["direction"]!.GetValue<string>());
+    t.Equal(0.5, Q("scroll up a bit").Args["screens"]!.GetValue<double>());
+    t.Equal("top", Q("go back to the top of the page").Args["direction"]!.GetValue<string>());
+    var click = Q("Can you click on the fourth video on YouTube?");
+    t.Equal("page_click", click.Tool);
+    t.Equal("videos", click.Args["kind"]!.GetValue<string>());
+    t.Equal(4, click.Args["number"]!.GetValue<int>());
+    t.Equal("results", Q("open the first search result").Args["kind"]!.GetValue<string>());
+    t.Equal("links", Q("click the first link").Args["kind"]!.GetValue<string>());
+    t.Equal(-1, Q("play the last video").Args["number"]!.GetValue<int>());
+    t.Null(QuickCommands.Match("scroll down", explorerInFront: true));
+    t.Null(QuickCommands.Match("open the first tab and close Steam then tell me the time"));
+    t.Null(QuickCommands.Match("what's the first tab about?"));
+    t.True(QuickCommands.IsStandBy("Stand by."));
+    t.True(QuickCommands.IsStandBy("Okay Jarvis, standby"));
+    t.True(QuickCommands.IsStandBy("that's all"));
+    t.False(QuickCommands.IsStandBy("stand by me is a good song"));
+});
+t.Test("Kokoro text: run-together words are split, bare punctuation says nothing", () =>
+{
+    var words = new HashSet<string>(["rate", "my", "professors", "you", "tube", "tab", "eight"]);
+    t.Equal("rate my professors.", KokoroText.Prepare("Ratemyprofessors.", words.Contains).Text);
+    t.True(KokoroText.Prepare("Zzqxwvut tab.", words.Contains).Unknown.Contains("zzqxwvut"));
+    t.Equal("", KokoroText.Prepare(" . ", words.Contains).Text);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

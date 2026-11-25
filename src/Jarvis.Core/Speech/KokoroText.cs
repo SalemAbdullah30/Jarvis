@@ -39,6 +39,7 @@ public static partial class KokoroText
         text = Words().Replace(text, m => Word(m.Value, isKnown, unknown));
         text = Spaces().Replace(text, " ").Trim();
         text = SpaceBeforePunctuation().Replace(text, "$1");
+        if (!text.Any(char.IsLetter)) text = ""; // nothing sayable: say nothing rather than a stray sound
         return new Result(text, unknown);
     }
 
@@ -53,12 +54,35 @@ public static partial class KokoroText
         var allCaps = original.Length >= 2 && original.Where(char.IsLetter).All(char.IsUpper);
         if (letters.Length > 0 && (letters.Length <= 3 || allCaps && letters.Length <= 6))
             return string.Join(" ", letters.Select(c => c.ToString()));
-        for (var cut = 3; cut <= letters.Length - 3; cut++)
-        {
-            if (isKnown(letters[..cut]) && isKnown(letters[cut..])) return $"{letters[..cut]} {letters[cut..]}";
-        }
+        if (Segment(letters, isKnown) is { } pieces) return pieces; // "ratemyprofessors" → "rate my professors"
         if (!unknown.Contains(word)) unknown.Add(word);
         return word;
+    }
+
+    /// <summary>Splits run-together words into the fewest known words (each at least two letters, or "a"/"i"), up to four.</summary>
+    private static string? Segment(string word, Func<string, bool> isKnown)
+    {
+        if (word.Length < 5 || word.Length > 40) return null;
+        var best = new int[word.Length + 1];
+        var from = new int[word.Length + 1];
+        Array.Fill(best, int.MaxValue);
+        best[0] = 0;
+        for (var end = 1; end <= word.Length; end++)
+        {
+            for (var start = Math.Max(0, end - 20); start < end; start++)
+            {
+                if (best[start] == int.MaxValue) continue;
+                var piece = word[start..end];
+                if (piece.Length == 1 && piece is not ("a" or "i")) continue;
+                if (!isKnown(piece) || best[start] + 1 >= best[end]) continue;
+                best[end] = best[start] + 1;
+                from[end] = start;
+            }
+        }
+        if (best[word.Length] is > 4 or int.MaxValue) return null;
+        var parts = new List<string>();
+        for (var end = word.Length; end > 0; end = from[end]) parts.Insert(0, word[from[end]..end]);
+        return string.Join(" ", parts);
     }
 
     private static int Int(string s) => int.Parse(s, CultureInfo.InvariantCulture);

@@ -26,6 +26,7 @@ internal sealed partial class JarvisApp : IDisposable
     private static readonly UIntPtr PttTimer = 1;
     private static readonly UIntPtr GameTimer = 2;
     private static readonly UIntPtr TimerTick = 3;
+    private static readonly UIntPtr TalkTimer = 4;
     private const uint TurnDoneMessage = WM_APP + 2;
     private const uint WakeMessage = WM_APP + 3;
 
@@ -54,6 +55,9 @@ internal sealed partial class JarvisApp : IDisposable
     private volatile bool _livePending;
     private DateTime _liveNextAt;
     private DateTime _holdUntil;
+    private volatile bool _talkMode;      // after "Jarvis": keep listening after each answer until "stand by"
+    private DateTime _rearmAfter;
+    private bool _quietStart;
     private DateTime _wakeQuietUntil = DateTime.MinValue;
     private string? _wakeProblem;
     private readonly TimerBook _timers;
@@ -241,6 +245,9 @@ internal sealed partial class JarvisApp : IDisposable
                     MaintainWakeWord();
                     CheckAlerts();
                     return IntPtr.Zero;
+                case WM_TIMER when wParam == (IntPtr)TalkTimer:
+                    ContinueTalking();
+                    return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)TimerTick:
                     CheckTimers();
                     RefreshCompanion();
@@ -332,7 +339,8 @@ internal sealed partial class JarvisApp : IDisposable
                     RefreshTray($"Microphone problem: see logs");
                     return;
                 }
-                _sounds!.Start();
+                if (!_quietStart) _sounds!.Start();
+                _quietStart = false;
                 _liveGeneration++;
                 _liveText = null;
                 _liveNextAt = DateTime.UtcNow.AddMilliseconds(700);
@@ -460,6 +468,32 @@ internal sealed partial class JarvisApp : IDisposable
             _conversation.Record(speech.Text, answered.Reply, now);
             _log.Write($"JARVIS: \"{answered.Reply}\"");
             return new TurnOutcome(speech.Text, answered.Reply, null);
+        }
+
+        if (QuickCommands.IsStandBy(speech.Text))
+        {
+            const string standing = "Standing by.";
+            _ = OnUi(() => { EndTalkMode("Salem said stand by"); return true; });
+            _conversation.Record(speech.Text, standing, now);
+            _log.Write($"JARVIS: \"{standing}\"");
+            return new TurnOutcome(speech.Text, standing, null);
+        }
+
+        // Plain commands ("open the first tab", "scroll down", "click the second video") run straight away.
+        if (QuickCommands.Match(speech.Text, _pc!.ForegroundApp() is "File Explorer" or "Explorer") is { } quick
+            && _pc.Registry.Get(quick.Tool) is { } quickTool)
+        {
+            var result = await quickTool.Handler(new ToolArgs(quick.Args), ct).ConfigureAwait(false);
+            _actions.Write(quick.Tool, quick.Args, result.Ok, result.Message);
+            _log.Write($"Quick {quick.Tool} {JsonText.Compact(quick.Args)} → {(result.Ok ? "OK" : "FAILED")}: {Short(result.Message)}");
+            var said = result.Ok ? result.Say ?? result.Message : result.Message;
+            _conversation.Record(speech.Text, said, now,
+            [
+                new ChatMessage("assistant", "", [new ToolCall(quick.Tool, quick.Args)]),
+                new ChatMessage("tool", (result.Ok ? "" : "FAILED: ") + result.Message, ToolName: quick.Tool),
+            ]);
+            _log.Write($"JARVIS: \"{said}\" ({(DateTime.UtcNow - started).TotalMilliseconds:0} ms, no model needed)");
+            return new TurnOutcome(speech.Text, said, null);
         }
 
         var screen = await _pc!.ContextAsync(ct).ConfigureAwait(false);
@@ -849,8 +883,47 @@ internal sealed partial class JarvisApp : IDisposable
             if (idle) _log.Write("Heard \"Jarvis\" while busy; ignored.");
             return;
         }
-        _log.Write("Heard \"Jarvis\".");
+        _log.Write(_talkMode ? "Heard \"Jarvis\"." : "Heard \"Jarvis\": listening after every answer until you say \"stand by\".");
+        StartTalkMode();
         Handle(_ptt.Toggle(now));
+    }
+
+    private void StartTalkMode()
+    {
+        if (_talkMode) return;
+        _talkMode = true;
+        _rearmAfter = DateTime.UtcNow.AddSeconds(1);
+        SetTimer(_window, TalkTimer, 200, IntPtr.Zero);
+    }
+
+    private void EndTalkMode(string why)
+    {
+        if (!_talkMode) return;
+        _talkMode = false;
+        KillTimer(_window, TalkTimer);
+        _log.Write($"Conversation over ({why}). Say \"Jarvis\" or tap {_key.DisplayName} to talk again.");
+        RefreshTray();
+    }
+
+    /// <summary>In a "Jarvis" conversation: once he has finished answering, listen again (no chime).</summary>
+    private void ContinueTalking()
+    {
+        if (!_talkMode) return;
+        var now = DateTime.UtcNow;
+        if (!_ptt.Enabled || _mode == PerformanceMode.Gaming)
+        {
+            EndTalkMode(_ptt.Enabled ? "a game started" : "push-to-talk paused");
+            return;
+        }
+        if (_ptt.State != PttState.Idle || _busy || _voice.IsSpeaking || !_outcomes.IsEmpty)
+        {
+            _rearmAfter = now.AddMilliseconds(400); // a short breath after he stops talking
+            return;
+        }
+        if (now < _rearmAfter) return;
+        _quietStart = true;
+        Handle(_ptt.Toggle(now));
+        _quietStart = false;
     }
 
     private static string Describe(PushToTalkMode mode) => mode == PushToTalkMode.Toggle ? "tap to talk" : "hold to talk";
@@ -862,6 +935,7 @@ internal sealed partial class JarvisApp : IDisposable
         if (_mic is { IsOpen: true }) _mic.Stop();
         _mic?.Dispose();
         _turnCancel?.Cancel();
+        _talkMode = false;
         _guideWatch?.Cancel();
         _overlay?.Dispose();
         _companion?.Dispose();

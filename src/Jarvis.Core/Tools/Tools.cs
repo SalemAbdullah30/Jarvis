@@ -179,8 +179,9 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
                 steps.Add(step);
                 onStep?.Invoke(step);
                 messages.Add(new ChatMessage("tool", (result.Ok ? "" : "FAILED: ") + result.Message, ToolName: call.Name));
-                var quick = tools.Get(call.Name)?.QuickAction == true && result.Ok && result.Say is not null;
-                if (quick) says.Add(result.Say!);
+                // Quick actions answer with the tool's own words: its Say when done, its reason when it failed.
+                var quick = tools.Get(call.Name)?.QuickAction == true && (!result.Ok || result.Say is not null);
+                if (quick) says.Add(result.Ok ? result.Say! : result.Message);
                 allQuick &= quick;
             }
             if (allQuick && says.Count > 0) return Reply(true, string.Join(" ", says), steps, messages, start);

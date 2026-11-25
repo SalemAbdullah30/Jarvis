@@ -271,7 +271,7 @@ internal sealed class PcTools
                 var result = await _browser!.SendAsync("activate", new JsonObject { ["tabId"] = t.Id }, ct);
                 var active = result?["active"]?.GetValue<bool>() == true;
                 LastApp = "Brave";
-                return active ? ToolResult.Done($"Switched to tab {t.Index + 1}: {t.Title}.", $"{Label(t)}.")
+                return active ? ToolResult.Done($"Switched to tab {t.Index + 1}: {t.Title}.", $"Tab {t.Index + 1}, {SpokenTitle(t)}.")
                     : ToolResult.Fail($"Brave didn't switch to {Label(t)}.");
             }), QuickAction: true));
 
@@ -435,6 +435,20 @@ internal sealed class PcTools
             error += " Visible now: " + string.Join("; ", items.Take(8).Select(i => $"{i?["n"]}. {i?["title"]}"));
         return (null, ToolResult.Fail(error));
     }
+
+    /// <summary>"(31) YouTube" → "YouTube"; "Dashboard | Oregon State" → "Dashboard".</summary>
+    private static string SpokenTitle(BrowserTab t)
+    {
+        var title = global::System.Text.RegularExpressions.Regex.Replace(t.Title, @"^\(\d+\)\s*", "");
+        foreach (var sep in new[] { " | ", " - ", " — ", " · " })
+        {
+            var at = title.IndexOf(sep, StringComparison.Ordinal);
+            if (at > 3) title = title[..at];
+        }
+        return title.Length == 0 ? Label(t) : Shorten(title);
+    }
+
+    public string? ForegroundApp() => _desktop.Foreground()?.App;
 
     private static string Shorten(string title)
     {
