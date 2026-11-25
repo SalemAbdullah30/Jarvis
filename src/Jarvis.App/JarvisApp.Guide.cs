@@ -335,8 +335,15 @@ internal sealed partial class JarvisApp
         }
         else return ToolResult.Fail("No app window is in front.");
 
+        // The guide's window was minimized or closed by the last step: that's usually the goal reached.
+        if (app is null && _guideWindow != IntPtr.Zero && hwnd != _guideWindow && (IsIconic(_guideWindow) || !IsWindowVisible(_guideWindow)))
+        {
+            await OnUi(() => { EndGuide(); return true; }).ConfigureAwait(false);
+            return ToolResult.Done("The guided window was minimized or closed: done.", "That's it, done.");
+        }
+        if (IsIconic(hwnd)) return ToolResult.Fail("That window is minimized; bring it back first and ask me again.");
         var found = await Task.Run(() => _uia.Elements(hwnd, rect), ct).ConfigureAwait(false);
-        if (found.Count == 0 && _guideWindow != IntPtr.Zero && hwnd != _guideWindow)
+        if (found.Count == 0 && _guideWindow != IntPtr.Zero && hwnd != _guideWindow && !IsIconic(_guideWindow))
         {
             hwnd = _guideWindow;
             rect = Jarvis.App.Tools.DesktopControl.RectOf(hwnd);
@@ -379,7 +386,8 @@ internal sealed partial class JarvisApp
             _guideWindow = IntPtr.Zero;
             return await GuideStepAsync(null, ct).ConfigureAwait(false);
         }
-        var target = found.FirstOrDefault(f => f.Element.Number == choice.Number);
+        var picked = choice.Pick(found.Select(f => f.Element).ToList());
+        var target = picked is null ? null : found.FirstOrDefault(f => f.Element == picked);
         if (target is null) return ToolResult.Fail("The control I picked isn't on screen any more.");
 
         // The same control as the step just shown, in the same place: Salem hasn't clicked it yet. Keep pointing, quietly.

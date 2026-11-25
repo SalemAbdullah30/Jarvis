@@ -393,3 +393,19 @@ NOT RUN on the PC: all of batch B.
   (render widget rect × innerWidth scale) and are tagged so the arrow follows them as the page scrolls;
   "do it" clicks them in the page. The goal's app (e.g. "…in Brave") is used if it's open.
 - Tests: 138 PASS. NOT RUN on the PC.
+
+## 2026-11-25 08:20: guide crash, screenshot save error
+
+- Crash: after "Minimize" was pressed, the next step pointed at the minimized window's button, which
+  Windows parks at -32000. The arrow layer tried to allocate a 33000-pixel bitmap, CreateDIBSection
+  failed, and clearing a null buffer threw inside a window procedure, which ended the app. Fixed:
+  targets off every monitor are ignored, the layer is clamped to the screens, a failed bitmap skips
+  the frame, and the overlay and island catch drawing errors (the guide hides instead). A guide whose
+  window got minimized or closed now ends with "That's it, done."
+- Wrong control: the planner said "Minimize PowerShell" but its number pointed at a "backup" tab. It
+  now also writes the control's name; if number and name disagree, the name wins.
+- Screenshot: saving to OneDrive\Pictures failed with "Could not find file" (most likely Windows'
+  Controlled folder access); the save now falls back to data\screenshots and never fails the
+  screenshot (it's on the clipboard either way). "Screenshot of ChatGPT" switches to that Brave tab
+  and captures Brave; "paste it in the same chat / there" goes back to that tab. Kokoro learned "ChatGPT".
+- Tests: 139 PASS.

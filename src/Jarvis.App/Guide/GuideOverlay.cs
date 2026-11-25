@@ -29,6 +29,12 @@ internal sealed class GuideOverlay : IDisposable
     private GuideStep? _step;
     private ScreenRect _target = new(0, 0, 0, 0);
     private long _frame;
+    private IReadOnlyList<MonitorInfo> _monitors = [];
+
+    /// <summary>Is the rectangle on one of the monitors? (Minimized windows report positions far off screen.)</summary>
+    private bool OnScreen(ScreenRect r) =>
+        r.Width > 0 && r.Height > 0 && r.Width < 8000 && r.Height < 8000 &&
+        (_monitors.Count == 0 || _monitors.Any(m => r.Right > m.Bounds.Left && r.Left < m.Bounds.Right && r.Bottom > m.Bounds.Top && r.Top < m.Bounds.Bottom));
 
     public GuideOverlay(Action onDoIt, Action onNext, Action onClose, Func<Island?> island)
     {
@@ -56,6 +62,8 @@ internal sealed class GuideOverlay : IDisposable
 
     public void Show(GuideStep step, IReadOnlyList<MonitorInfo> monitors)
     {
+        _monitors = monitors;
+        if (!OnScreen(step.Target)) return; // e.g. a minimized window's button, parked at -32000
         _step = step;
         _target = step.Target;
         var island = _island();
@@ -69,7 +77,7 @@ internal sealed class GuideOverlay : IDisposable
     /// <summary>The target moved (window dragged, page scrolled): the arrow follows.</summary>
     public void MoveTarget(ScreenRect target)
     {
-        if (_step is null) return;
+        if (_step is null || !OnScreen(target)) return;
         _target = target;
         _island()?.GuideTarget(target);
     }
@@ -87,7 +95,14 @@ internal sealed class GuideOverlay : IDisposable
     {
         if (msg == WM_TIMER && wParam == (IntPtr)FrameTimer)
         {
-            Render();
+            try
+            {
+                Render();
+            }
+            catch (Exception)
+            {
+                Hide(); // a drawing problem must never take JARVIS down; the guide just disappears
+            }
             return IntPtr.Zero;
         }
         return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -123,9 +138,14 @@ internal sealed class GuideOverlay : IDisposable
         var right = (int)Math.Max(Math.Max(sx, ex), t.Right) + Pad;
         var bottom = (int)Math.Max(Math.Max(sy, ey), t.Bottom) + Pad;
         if (island is null) { left = Math.Min(left, (int)sx - 200); top = Math.Min(top, (int)sy - 70); right = Math.Max(right, (int)sx + 200); }
-        var w = Math.Max(1, right - left);
-        var h = Math.Max(1, bottom - top);
+        // Keep the layer within the screens (and a sane size) whatever the coordinates say.
+        var vx = GetSystemMetrics(SM_XVIRTUALSCREEN); var vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        left = Math.Max(left, vx); top = Math.Max(top, vy);
+        right = Math.Min(right, vx + GetSystemMetrics(SM_CXVIRTUALSCREEN)); bottom = Math.Min(bottom, vy + GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        var w = Math.Clamp(right - left, 1, 7680);
+        var h = Math.Clamp(bottom - top, 1, 4320);
         EnsureBuffer(w, h);
+        if (_bits == IntPtr.Zero) return;
         var px = (uint*)_bits;
         new Span<uint>(px, _bufW * _bufH).Clear();
 
@@ -217,13 +237,15 @@ internal sealed class GuideOverlay : IDisposable
 
     private void EnsureBuffer(int w, int h)
     {
-        if (w <= _bufW && h <= _bufH && _bitmap != IntPtr.Zero) return;
+        if (w <= _bufW && h <= _bufH && _bitmap != IntPtr.Zero && _bits != IntPtr.Zero) return;
+        var newW = Math.Max(w, _bufW);
+        var newH = Math.Max(h, _bufH);
+        var info = new BITMAPINFOHEADER { biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(), biWidth = newW, biHeight = -newH, biPlanes = 1, biBitCount = 32 };
+        var bitmap = CreateDIBSection(_memDc, ref info, DIB_RGB_COLORS, out var bits, IntPtr.Zero, 0);
+        if (bitmap == IntPtr.Zero || bits == IntPtr.Zero) return; // keep the old buffer; this frame is skipped
+        SelectObject(_memDc, bitmap); // deselects the old one so it can be deleted
         if (_bitmap != IntPtr.Zero) DeleteObject(_bitmap);
-        _bufW = Math.Max(w, _bufW);
-        _bufH = Math.Max(h, _bufH);
-        var info = new BITMAPINFOHEADER { biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(), biWidth = _bufW, biHeight = -_bufH, biPlanes = 1, biBitCount = 32 };
-        _bitmap = CreateDIBSection(_memDc, ref info, DIB_RGB_COLORS, out _bits, IntPtr.Zero, 0);
-        SelectObject(_memDc, _bitmap);
+        (_bitmap, _bits, _bufW, _bufH) = (bitmap, bits, newW, newH);
     }
 
     /// <summary>Premultiplied "over" blend of one colour at a coverage.</summary>

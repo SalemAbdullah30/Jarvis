@@ -1820,6 +1820,18 @@ t.Test("quick commands: 'show me how' always starts the guide", () =>
     t.False(QuickCommands.IsGuideDoIt("do it later"));
 });
 
+t.Test("guide plan: when the number and the name disagree, the name wins", () =>
+{
+    var elements = new List<UiElement>
+    {
+        new(1, "backup", "tab", new ScreenRect(0, 0, 10, 10), true),
+        new(2, "Minimize", "button", new ScreenRect(20, 0, 30, 10), true),
+    };
+    t.Equal("Minimize", GuidePlan.Parse("{\"number\": 1, \"name\": \"Minimize\", \"caption\": \"Click Minimize\"}")!.Pick(elements)!.Name);
+    t.Equal("backup", GuidePlan.Parse("{\"number\": 1, \"caption\": \"Open the tab\"}")!.Pick(elements)!.Name);
+    t.Equal("Minimize", GuidePlan.Parse("{\"number\": 2, \"name\": \"minimize\", \"caption\": \"Click Minimize\"}")!.Pick(elements)!.Name);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

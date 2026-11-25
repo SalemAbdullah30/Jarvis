@@ -67,6 +67,7 @@ internal sealed class Uia
         try
         {
             if (e.get_CurrentBoundingRectangle(out var r) != 0 || r.right - r.left <= 0 || r.bottom - r.top <= 0) return null;
+            if (r.left <= -20000 || r.top <= -20000) return null; // its window was minimized
             if (e.get_CurrentIsOffscreen(out var off) == 0 && off != 0) return null;
             return new ScreenRect(r.left, r.top, r.right, r.bottom);
         }

@@ -235,7 +235,14 @@ internal sealed class Island : IDisposable
                 ShowWindow(hwnd, SW_HIDE);
                 return IntPtr.Zero;
             case WM_TIMER when wParam == (IntPtr)FrameTimer:
-                Render();
+                try
+                {
+                    Render();
+                }
+                catch (Exception)
+                {
+                    // a drawing hiccup must never take JARVIS down; the next frame tries again
+                }
                 return IntPtr.Zero;
             default:
                 return DefWindowProcW(hwnd, msg, wParam, lParam);

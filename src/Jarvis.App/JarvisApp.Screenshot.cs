@@ -19,6 +19,35 @@ namespace Jarvis.App;
 internal sealed partial class JarvisApp
 {
     private (byte[] Png, string File, byte[]? Pixels, int Width, int Height)? _lastShot;
+    private BrowserTab? _lastShotTab;
+
+    /// <summary>
+    /// Saves a copy: Pictures\Screenshots\JARVIS, or JARVIS's own data\screenshots folder when Windows
+    /// won't allow writing to Pictures (Controlled folder access answers "could not find file").
+    /// </summary>
+    private async Task<string?> SaveShotAsync(byte[] png, CancellationToken ct)
+    {
+        var name = $"Screenshot {DateTime.Now:yyyy-MM-dd HHmmss}.png";
+        foreach (var folder in new[]
+                 {
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots", "JARVIS"),
+                     Path.Combine(_paths.Data, "screenshots"),
+                 })
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                var file = Path.Combine(folder, name);
+                await File.WriteAllBytesAsync(file, png, ct).ConfigureAwait(false);
+                return file;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log.Write($"Screenshot: couldn't save in {folder} ({ex.Message}).");
+            }
+        }
+        return null;
+    }
 
     private void RegisterScreenshotTools(ToolRegistry r)
     {
@@ -69,7 +98,9 @@ internal sealed partial class JarvisApp
         }
         else
         {
+            _lastShotTab = null;
             var (area, problem) = ShotArea(w);
+            if (area is null && await BraveTabAreaAsync(w, ct).ConfigureAwait(false) is { } tabArea) (area, problem) = (tabArea, null);
             if (area is null) return (null, problem);
             var shot = ScreenTools.Screenshot(area);
             if (shot is null) return (null, "Windows wouldn't give me the screen image.");
@@ -78,13 +109,27 @@ internal sealed partial class JarvisApp
             var pixels = shot.Value;
             await OnUi(() => ScreenTools.SetClipboardImage(_window, pixels.Pixels, pixels.Width, pixels.Height, pixels.Png)).ConfigureAwait(false);
         }
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots", "JARVIS");
-        Directory.CreateDirectory(folder);
-        var file = Path.Combine(folder, $"Screenshot {DateTime.Now:yyyy-MM-dd HHmmss}.png");
-        await File.WriteAllBytesAsync(file, png, ct).ConfigureAwait(false);
+        var file = await SaveShotAsync(png, ct).ConfigureAwait(false) ?? "(not saved)";
         _lastShot = (png, file, raw?.Pixels, raw?.Width ?? 0, raw?.Height ?? 0);
         _log.Write($"Screenshot ({what}) saved to {file}, {png.Length / 1024} KB, and copied to the clipboard.");
         return ((png, file), null);
+    }
+
+    /// <summary>"Screenshot of ChatGPT": a site open in Brave. Switch to its tab, then capture Brave's window.</summary>
+    private async Task<ScreenRect?> BraveTabAreaAsync(string what, CancellationToken ct)
+    {
+        if (_browser is not { Connected: true }) return null;
+        var name = System.Text.RegularExpressions.Regex.Replace(what, @"\b(in|on|from)\s+brave\b", "").Trim();
+        var windows = BrowserProtocol.ParseWindows(await _browser.SendAsync("list", null, ct).ConfigureAwait(false));
+        var (tab, _) = TabFinder.Find(windows, name);
+        if (tab is null) return null;
+        await _browser.SendAsync("activate", new JsonObject { ["tabId"] = tab.Id }, ct).ConfigureAwait(false);
+        await Task.Delay(450, ct).ConfigureAwait(false); // let the tab paint
+        var brave = _pc!.Desktop.Windows().FirstOrDefault(x => x.App == "Brave" && x.State != WindowState.Minimized);
+        if (brave is null) return null;
+        _lastShotTab = tab;
+        return DwmGetWindowRect((IntPtr)brave.Handle, DWMWA_EXTENDED_FRAME_BOUNDS, out var r, System.Runtime.InteropServices.Marshal.SizeOf<RECT>()) == 0
+            ? new ScreenRect(r.Left, r.Top, r.Right, r.Bottom) : DesktopControl.RectOf(brave.Handle);
     }
 
     private (ScreenRect? Area, string? Problem) ShotArea(string what)
@@ -129,6 +174,9 @@ internal sealed partial class JarvisApp
 
         var front = _pc!.ForegroundApp();
         var here = key is "here" or "this" or "it" or "thispage" or "thistab" or "currenttab";
+        // "paste it in the same chat / there / that tab": the tab the screenshot came from.
+        if (_lastShotTab is { } shotTab && System.Text.RegularExpressions.Regex.IsMatch(t, @"\b(same|there|that (chat|tab|page|conversation)|this chat)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            return await PasteInTabAsync(shotTab, png, message, send, ct).ConfigureAwait(false);
         // A site in Brave: an open tab first, else open the site if JARVIS knows it.
         if (_browser is { Connected: true } && (!here || front == "Brave"))
         {

@@ -5,7 +5,20 @@ using System.Text.RegularExpressions;
 namespace Jarvis.Core.Screen;
 
 /// <summary>The model's answer to "which control is next?": one control, or done.</summary>
-public sealed record GuideChoice(int? Number, string Caption, string? Detail, bool Done, string? Say, string? Open = null);
+public sealed record GuideChoice(int? Number, string Caption, string? Detail, bool Done, string? Say, string? Open = null, string? Name = null)
+{
+    /// <summary>
+    /// The chosen control. Small models sometimes give the wrong number with the right name, so when the
+    /// name they wrote doesn't match the number's control, the name wins.
+    /// </summary>
+    public UiElement? Pick(IReadOnlyList<UiElement> elements)
+    {
+        var byNumber = elements.FirstOrDefault(e => e.Number == Number);
+        if (Name is null) return byNumber;
+        if (byNumber is not null && Jarvis.Core.Desktop.AppNames.Normalize(byNumber.Name) == Jarvis.Core.Desktop.AppNames.Normalize(Name)) return byNumber;
+        return UiElements.Find(elements, Name) ?? byNumber;
+    }
+}
 
 /// <summary>
 /// One narrow question per step, so a small model doesn't have to chain tools: the goal, what was
@@ -20,7 +33,7 @@ public static partial class GuidePlan
         {controls}
 
         Which ONE control should he click next for that goal? Reply with ONLY a JSON object:
-        {"{"}"number": <the control's number>, "caption": "<a few words, e.g. Click Don't save>", "detail": "<one short line>"{"}"}
+        {"{"}"number": <the control's number>, "name": "<that control's name exactly as listed>", "caption": "<a few words, e.g. Click Don't save>", "detail": "<one short line>"{"}"}
         If what he needs isn't in this window but opening an app, a website or a Windows Settings page gets him there, reply
         {"{"}"open": "<app name, website, or ms-settings: page such as ms-settings:personalization-background>", "caption": "<e.g. Open Settings>"{"}"}.
         Never repeat a step already shown unless the screen changed. If the goal is already reached, reply {"{"}"done": true, "say": "<one short sentence for Salem>"{"}"}.
@@ -41,7 +54,7 @@ public static partial class GuidePlan
                 : int.TryParse(Text(o["number"]), out var j) ? j : (int?)null;
             var caption = Text(o["caption"]);
             if (number is null || string.IsNullOrWhiteSpace(caption)) return null;
-            return new GuideChoice(number, Trim(caption, 60), Text(o["detail"]) is { } detail ? Trim(detail, 90) : null, false, null);
+            return new GuideChoice(number, Trim(caption, 60), Text(o["detail"]) is { } detail ? Trim(detail, 90) : null, false, null, Name: Text(o["name"]));
         }
         catch (JsonException)
         {
