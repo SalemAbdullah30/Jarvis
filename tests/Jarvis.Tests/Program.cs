@@ -1772,6 +1772,29 @@ t.Test("a mis-heard app name still finds the window", () =>
     t.True(AppNames.Score("steve", "Steam") > 0);
 });
 
+t.Test("island wording: plain problems, no error codes or API names", () =>
+{
+    t.Contains("Reload JARVIS Tab Control", Friendly.Problem("The browser rejected script execution (Error in invocation of scripting.executeScript(scripting.ScriptInjection injection, …)"));
+    t.Equal("I can't see steve open. Open now: Brave, Steam, Claude", Friendly.Problem("No open window matches \"steve\". Open apps: Brave, Steam, Claude. If it isn't open, use open_app."));
+    t.Contains("Allow", Friendly.Problem("Page control isn't allowed on chatgpt.com yet. Salem needs to click…"));
+    t.Equal("Windows didn't let me bring Brave to the front.", Friendly.Problem("FAILED: Windows didn't let me bring Brave to the front."));
+    t.Equal("The move failed.", Friendly.Problem("The move failed (error 0x80070005)."));
+    t.True(Friendly.Problem(new string('a', 30) + " " + string.Join(" ", Enumerable.Repeat("word", 60))).Length <= Friendly.MaxLength);
+});
+t.Test("quick commands: screenshots and pasting them", () =>
+{
+    var shot = QuickCommands.Match("Take a screenshot and paste it in ChatGPT")!;
+    t.Equal("screenshot", shot.Tool);
+    t.Equal("chatgpt", shot.Args["target"]!.GetValue<string>());
+    t.Equal("second monitor", QuickCommands.Match("take a screenshot of the second monitor and paste it into Discord")!.Args["what"]!.GetValue<string>());
+    t.Equal("screen", QuickCommands.Match("screenshot")!.Args["what"]!.GetValue<string>());
+    var paste = QuickCommands.Match("paste it in Claude")!;
+    t.Equal("paste_screenshot", paste.Tool);
+    t.Equal("claude", paste.Args["target"]!.GetValue<string>());
+    t.Equal("https://chatgpt.com", Websites.KnownAddress("ChatGPT"));
+    t.Null(Websites.KnownAddress("my homework"));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

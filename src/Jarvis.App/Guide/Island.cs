@@ -6,7 +6,7 @@ using static Jarvis.App.Native;
 namespace Jarvis.App.Guide;
 
 /// <summary>What the island shows. Text null = nothing to say (it shrinks to just the eyes).</summary>
-internal sealed record IslandView(string State, string? Text, bool Dim = false, bool Alert = false);
+internal sealed record IslandView(string State, string? Text, bool Dim = false, bool Alert = false, string? Label = null);
 
 /// <summary>
 /// The mini HUD: a small dark pill at the top of the main screen with two dot eyes. The eyes look
@@ -17,8 +17,8 @@ internal sealed record IslandView(string State, string? Text, bool Dim = false, 
 /// </summary>
 internal sealed class Island : IDisposable
 {
-    private const int MaxW = 560, MaxH = 96;
-    private const int CompactW = 104, CompactH = 34, WideW = 520, WideH = 84;
+    private const int MaxW = 680, MaxH = 110;
+    private const int CompactW = 104, CompactH = 34, MinWideW = 300, MaxWideW = 640, WideH = 98;
     private static readonly UIntPtr FrameTimer = 9;
 
     private readonly WndProc _proc;
@@ -27,6 +27,9 @@ internal sealed class Island : IDisposable
     private readonly IntPtr _bitmap;
     private readonly IntPtr _bits;
     private readonly IntPtr _font;
+    private readonly IntPtr _labelFont;
+    private string? _measured;
+    private int _measuredWidth;
     private readonly string _positionFile;
     private readonly Func<float> _micLevel, _voiceLevel;
     private readonly Action _talk, _hud;
@@ -63,6 +66,7 @@ internal sealed class Island : IDisposable
         _hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "JarvisIsland", "JARVIS",
             WS_POPUP, 0, 0, CompactW, CompactH, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
 
+        SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE); // never in Salem's screenshots or recordings
         var screen = GetDC(IntPtr.Zero);
         _memDc = CreateCompatibleDC(screen);
         ReleaseDC(IntPtr.Zero, screen);
@@ -74,6 +78,7 @@ internal sealed class Island : IDisposable
         _bitmap = CreateDIBSection(_memDc, ref info, DIB_RGB_COLORS, out _bits, IntPtr.Zero, 0);
         SelectObject(_memDc, _bitmap);
         _font = CreateFontW(-15, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
+        _labelFont = CreateFontW(-11, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
         SelectObject(_memDc, _font);
         SetBkMode(_memDc, TRANSPARENT);
     }
@@ -204,10 +209,10 @@ internal sealed class Island : IDisposable
         text = _note is not null && state == "ready" ? _note : _view.Text;
         dim = _view.Dim && _note is null;
         var wide = text is not null || state is "listening" or "thinking";
-        var tw = wide ? WideW : CompactW;
+        var tw = wide ? WidthFor(text) : CompactW;
         var th = wide ? WideH : CompactH;
-        _w += (tw - _w) * 0.28;
-        _h += (th - _h) * 0.28;
+        _w += (tw - _w) * 0.38;
+        _h += (th - _h) * 0.38;
         if (Math.Abs(tw - _w) < 0.6) _w = tw;
         if (Math.Abs(th - _h) < 0.6) _h = th;
 
@@ -273,6 +278,21 @@ internal sealed class Island : IDisposable
 
     private double _blinkNow = 1;
 
+    /// <summary>Wide enough for the text on one line when it's short, two lines at most when it's long.</summary>
+    private int WidthFor(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return MinWideW + 60;
+        if (text != _measured)
+        {
+            SelectObject(_memDc, _font);
+            var r = new RECT { Left = 0, Top = 0, Right = 2000, Bottom = 40 };
+            DrawTextW(_memDc, text, -1, ref r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+            _measured = text;
+            _measuredWidth = r.Right - r.Left;
+        }
+        return Math.Clamp(_measuredWidth + 120, MinWideW, MaxWideW);
+    }
+
     // ------------------------------------------------------------ drawing
 
     private unsafe void Render()
@@ -304,7 +324,7 @@ internal sealed class Island : IDisposable
 
         // the eyes
         var wide = h > CompactH + 8;
-        var eyeY = wide ? 22.0 : h / 2.0;
+        var eyeY = wide ? 20.0 : h / 2.0;
         var gap = wide ? 13.0 : 11.0;
         var eyeW = (wide ? 9.0 : 8.0) * _scale;
         var eyeH = (wide ? 15.0 : 13.0) * _scale * _blinkNow;
@@ -313,7 +333,7 @@ internal sealed class Island : IDisposable
         DrawEye(px, w, h, cx - gap, cy, eyeW, eyeH, accent);
         DrawEye(px, w, h, cx + gap, cy, eyeW, eyeH, accent);
 
-        if (wide && text is not null)
+        if (wide && text is not null && h > WideH - 10)
         {
             // little level bars on the left while listening or speaking
             if (_view.State is "listening" or "speaking")
@@ -321,20 +341,29 @@ internal sealed class Island : IDisposable
                 for (var k = 0; k < _bars.Length; k++)
                 {
                     var bh = 3 + _bars[k] * 14;
-                    FillRect(px, 22 + k * 5, h - 24 - bh / 2, 3, bh, accent, w, h);
+                    FillRect(px, 20 + k * 5, 66 - bh / 2, 3, bh, accent, w, h);
                 }
             }
             GdiFlush();
-            var color = _view.Alert ? Rgb(255, 160, 140) : dim ? Rgb(150, 170, 185) : Rgb(232, 244, 252);
+            var label = _note is not null && _view.State == "ready" ? "GUIDE" : _view.Label;
+            if (label is not null)
+            {
+                SelectObject(_memDc, _labelFont);
+                SetTextColor(_memDc, _view.Alert ? Rgb(255, 140, 110) : Rgb(accent.R, accent.G, accent.B));
+                var lr = new RECT { Left = 20, Top = 34, Right = w - 20, Bottom = 50 };
+                DrawTextW(_memDc, label.ToUpperInvariant(), -1, ref lr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                SelectObject(_memDc, _font);
+            }
+            var color = _view.Alert ? Rgb(255, 205, 195) : dim ? Rgb(150, 170, 185) : Rgb(236, 246, 252);
             SetTextColor(_memDc, color);
             var shown = _view.State == "listening" ? Tail(text, 110) : text;
-            var rect = new RECT { Left = 54, Top = 36, Right = w - 40, Bottom = h - 4 };
+            var rect = new RECT { Left = 44, Top = 52, Right = w - 30, Bottom = h - 4 };
             DrawTextW(_memDc, shown, -1, ref rect, DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
             GdiFlush();
             // GDI leaves alpha at 0 where it drew text: make those pixels opaque again
-            for (var y = 36; y < h - 4; y++)
+            for (var y = 34; y < h - 4; y++)
             {
-                for (var x = 54; x < w - 40; x++)
+                for (var x = 20; x < w - 20; x++)
                 {
                     var i = y * MaxW + x;
                     if (_shape[i] == 255 && (px[i] >> 24) == 0) px[i] |= 0xFF000000;
@@ -420,5 +449,6 @@ internal sealed class Island : IDisposable
         DeleteDC(_memDc);
         DeleteObject(_bitmap);
         DeleteObject(_font);
+        DeleteObject(_labelFont);
     }
 }

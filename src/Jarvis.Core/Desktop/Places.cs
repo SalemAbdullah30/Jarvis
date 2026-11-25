@@ -16,6 +16,10 @@ public static class Websites
         ["facebook"] = "https://www.facebook.com", ["canvas"] = "https://canvas.oregonstate.edu", ["drive"] = "https://drive.google.com",
     };
 
+    /// <summary>The address of a site JARVIS knows by name ("ChatGPT", "Gmail"), or null.</summary>
+    public static string? KnownAddress(string? site) =>
+        site is not null && Known.TryGetValue(AppNames.Normalize(site), out var url) ? url : null;
+
     /// <summary>Returns the address, or null if it can't make one.</summary>
     public static string? Address(string? site, string? search)
     {

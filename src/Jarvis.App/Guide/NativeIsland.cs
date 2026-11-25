@@ -11,6 +11,11 @@ internal static partial class Native
     public const byte AC_SRC_OVER = 0, AC_SRC_ALPHA = 1;
     public const uint DIB_RGB_COLORS = 0;
     public const uint ANTIALIASED_QUALITY = 4;
+    public const uint DT_CALCRECT = 0x400;
+    public const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
+
+    /// <summary>Keeps a window out of screenshots and screen recordings (Windows 10 2004 and later).</summary>
+    [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct SIZE { public int CX; public int CY; }
@@ -26,6 +31,16 @@ internal static partial class Native
     public static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER info, uint usage, out IntPtr bits, IntPtr section, uint offset);
 
     [DllImport("gdi32.dll")] public static extern bool GdiFlush();
+
+    public const uint CF_DIB = 8;
+    public const uint GMEM_MOVEABLE = 0x0002;
+    [DllImport("user32.dll")] public static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] public static extern IntPtr SetClipboardData(uint format, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterClipboardFormatW(string name);
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+    [DllImport("kernel32.dll")] public static extern UIntPtr GlobalSize(IntPtr mem);
+    [DllImport("kernel32.dll")] public static extern IntPtr GlobalFree(IntPtr mem);
     [DllImport("user32.dll")] public static extern IntPtr SetCapture(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool ReleaseCapture();
     [DllImport("user32.dll")] public static extern IntPtr GetCapture();

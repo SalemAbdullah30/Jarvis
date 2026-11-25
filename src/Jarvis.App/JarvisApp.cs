@@ -4,6 +4,7 @@ using Jarvis.Core.Audio;
 using Jarvis.Core.Chat;
 using Jarvis.Core.Config;
 using Jarvis.Core.Desktop;
+using Jarvis.Core.Hud;
 using Jarvis.Core.Infrastructure;
 using Jarvis.Core.Input;
 using Jarvis.Core.Model;
@@ -30,7 +31,7 @@ internal sealed partial class JarvisApp : IDisposable
     private const uint TurnDoneMessage = WM_APP + 2;
     private const uint WakeMessage = WM_APP + 3;
 
-    private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem, bool Quick = false);
+    private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem, bool Quick = false, bool Failed = false);
 
     private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, MuteVoice = 21, QuietMode = 22, OpenHud = 25, MiniHud = 26, OpenConfig = 30, OpenLogs, Restart = 98, Quit = 99 }
 
@@ -56,6 +57,10 @@ internal sealed partial class JarvisApp : IDisposable
     private DateTime _liveNextAt;
     private DateTime _holdUntil;
     private DateTime _lastLoud;
+    private bool _lastQuick;
+    private DateTime _liveSnapshotAt;
+    private DateTime _liveTextAt;
+    private bool _lastFailed;
     private volatile bool _talkMode;      // after "Jarvis": keep listening after each answer until "stand by"
     private DateTime _rearmAfter;
     private bool _quietStart;
@@ -164,6 +169,7 @@ internal sealed partial class JarvisApp : IDisposable
         RegisterBatchATools(_pc.Registry);
         RegisterBatchBTools(_pc.Registry);
         RegisterHelperTools(_pc.Registry);
+        RegisterScreenshotTools(_pc.Registry);
         _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
         var monitors = _pc.ListMonitors();
         _log.Write($"Monitors ({_config.Desktop.MonitorOrder}): " + string.Join("; ", monitors.Select(m => $"{m.Describe(monitors)} [{m.Device}]")));
@@ -243,7 +249,7 @@ internal sealed partial class JarvisApp : IDisposable
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)PttTimer:
                     Handle(_ptt.Tick(DateTime.UtcNow));
-                    if (_ptt.State == PttState.Listening) UpdateLiveWords();
+                    if (_ptt.State == PttState.Listening) { TryFinishEarly(); UpdateLiveWords(); }
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)GameTimer:
                     CheckGames();
@@ -426,7 +432,7 @@ internal sealed partial class JarvisApp : IDisposable
     }
 
     /// <summary>Speech to text, then the model's reply, off the UI thread. A newer turn cancels an older one.</summary>
-    private void StartTurn(byte[]? wav, string? typed)
+    private void StartTurn(byte[]? wav, string? typed, bool early = false)
     {
         _turnCancel?.Cancel();
         var cancel = _turnCancel = new CancellationTokenSource();
@@ -443,7 +449,7 @@ internal sealed partial class JarvisApp : IDisposable
             TurnOutcome outcome;
             try
             {
-                outcome = await RunTurnAsync(wav, typed, keepAlive, situation, cancel.Token).ConfigureAwait(false);
+                outcome = await RunTurnAsync(wav, typed, keepAlive, situation, cancel.Token, early).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -459,7 +465,7 @@ internal sealed partial class JarvisApp : IDisposable
         });
     }
 
-    private async Task<TurnOutcome> RunTurnAsync(byte[]? wav, string? typed, System.Text.Json.Nodes.JsonNode keepAlive, string situation, CancellationToken ct)
+    private async Task<TurnOutcome> RunTurnAsync(byte[]? wav, string? typed, System.Text.Json.Nodes.JsonNode keepAlive, string situation, CancellationToken ct, bool early = false)
     {
         var started = DateTime.UtcNow;
         SpeechResult speech;
@@ -481,7 +487,7 @@ internal sealed partial class JarvisApp : IDisposable
             _log.Write($"Speech-to-text found no words ({sttMs:0} ms).");
             return new TurnOutcome("", null, null);
         }
-        _log.Write(typed is null ? $"You: \"{speech.Text}\" ({sttMs:0} ms)" : $"You (typed): \"{speech.Text}\"");
+        _log.Write(typed is null ? $"You: \"{speech.Text}\" ({sttMs:0} ms)" : early ? $"You: \"{speech.Text}\" (live words)" : $"You (typed): \"{speech.Text}\"");
         _lastHeard = speech.Text;
         _ = OnUi(() => { RefreshCompanion(); return true; });
 
@@ -520,13 +526,17 @@ internal sealed partial class JarvisApp : IDisposable
         _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model and tools, {reply.Steps.Count} tool call(s), {totalMs:0} ms so far)");
 
         var quickOnly = reply.Steps.Count > 0 && reply.Steps.All(st => st.Result.Ok && _pc.Registry.Get(st.Tool)?.QuickAction == true);
-        return new TurnOutcome(speech.Text, reply.Text, null, Quick: quickOnly);
+        var failedStep = reply.Steps.LastOrDefault(st => !st.Result.Ok);
+        return new TurnOutcome(speech.Text, reply.Text, null, Quick: quickOnly,
+            Failed: failedStep is not null && reply.Text.Contains(failedStep.Result.Message, StringComparison.Ordinal));
     }
 
     private void OnTurnDone(TurnOutcome outcome)
     {
         _busy = false;
         _holdUntil = DateTime.UtcNow.AddSeconds(8);
+        _lastQuick = outcome.Quick;
+        _lastFailed = outcome.Failed;
         _speechLastUsed = DateTime.UtcNow;
         _lastAt = DateTime.Now;
         _lastHeard = outcome.Heard;
@@ -543,7 +553,7 @@ internal sealed partial class JarvisApp : IDisposable
             // Muted: no voice. Quiet (or in a call): a done-action gets a chime; answers to questions are still spoken.
             var chimeOnly = !_modes.Muted && _modes.EffectivelyQuiet && outcome.Quick;
             var spoke = !_modes.Muted && !chimeOnly && _voice.VoiceName is not null && _ptt.State == PttState.Idle;
-            if (spoke) _voice.Speak(outcome.Reply);
+            if (spoke) _voice.Speak(outcome.Failed ? Friendly.Problem(outcome.Reply) : outcome.Reply);
             if (chimeOnly) _sounds!.Stop();
             if (!spoke) _holdUntil = DateTime.UtcNow.AddSeconds(10); // keep it readable in the island
             if ((_config.Voice.ShowNotification || !spoke) && _tray?.ShowMessage($"You: {outcome.Heard}", outcome.Reply) == false)
@@ -623,18 +633,20 @@ internal sealed partial class JarvisApp : IDisposable
         var now = DateTime.UtcNow;
         var state = !_ptt.Enabled ? "paused" : _ptt.State == PttState.Listening ? "listening" : _busy ? "thinking" : _voice.IsSpeaking ? "speaking" : "ready";
         if (state == "speaking") _holdUntil = now.AddSeconds(5);
+        var label = _talkMode ? "Listening · say \"stand by\" to stop" : "Listening";
         var view = state switch
         {
-            "listening" when _liveText is { Length: > 0 } live => new IslandView(state, live),
-            "listening" when _voice.IsSpeaking && now > _ackUntil => new IslandView("speaking", _lastReply),
-            "listening" when _voice.IsSpeaking => new IslandView(state, "Yes, sir?", Dim: true),
-            "listening" => new IslandView(state, "Listening…", Dim: true),
-            "thinking" when _stepLine is { } stepLine => new IslandView(state, stepLine),
-            "thinking" => new IslandView(state, _lastHeard is { Length: > 0 } heard ? $"“{heard}”" : "…", Dim: true),
-            "speaking" => new IslandView(state, _lastReply),
+            "listening" when _liveText is { Length: > 0 } live => new IslandView(state, live, Label: label),
+            "listening" when _voice.IsSpeaking && now > _ackUntil => new IslandView("speaking", _lastReply, Label: "JARVIS"),
+            "listening" when _voice.IsSpeaking => new IslandView(state, "Yes, sir?", Label: label),
+            "listening" => new IslandView(state, "Go ahead, I'm listening…", Dim: true, Label: label),
+            "thinking" when _stepLine is { } stepLine => new IslandView(state, stepLine, Label: "Working on it"),
+            "thinking" => new IslandView(state, _lastHeard is { Length: > 0 } heard ? $"“{heard}”" : "…", Dim: true, Label: "On it"),
+            "speaking" => new IslandView(state, _lastReply, Label: _lastQuick ? "Done" : "JARVIS"),
             "paused" => new IslandView(state, null),
-            _ when now < _holdUntil && _lastProblem is { } problem => new IslandView(state, problem, Alert: true),
-            _ when now < _holdUntil && _lastReply is { Length: > 0 } reply => new IslandView(state, reply),
+            _ when now < _holdUntil && _lastProblem is { } problem => new IslandView(state, Friendly.Problem(problem), Alert: true, Label: "Couldn't do that"),
+            _ when now < _holdUntil && _lastReply is { Length: > 0 } reply && _lastFailed => new IslandView(state, Friendly.Problem(reply), Alert: true, Label: "Couldn't do that"),
+            _ when now < _holdUntil && _lastReply is { Length: > 0 } reply => new IslandView(state, reply, Label: _lastQuick ? "Done" : "JARVIS"),
             _ => new IslandView(state, null),
         };
         _companion.Update(view);
@@ -652,13 +664,16 @@ internal sealed partial class JarvisApp : IDisposable
         if (_whisper.MissingFiles() is not null) return;
         // Skip a pass when Salem has gone quiet: he's probably about to stop, and the final pass
         // shouldn't have to wait behind a live one.
-        if (_micLevel < _config.Audio.SpeechThreshold && now - _lastLoud > TimeSpan.FromMilliseconds(400)) return;
+        // (One more pass is still worth it if the last one didn't hear the end: it can finish early.)
+        if (_micLevel < _config.Audio.SpeechThreshold && now - _lastLoud > TimeSpan.FromMilliseconds(400) && _liveSnapshotAt > _lastLoud) return;
         var pcm = _mic!.Snapshot();
         var seconds = pcm.Length / 2.0 / _config.Audio.SampleRate;
         if (seconds < 0.7 || seconds > 20) return;
         _livePending = true;
         _speechLastUsed = now;
-        _liveNextAt = now.AddMilliseconds(1100);
+        _liveSnapshotAt = now;
+        var quietPass = now - _lastLoud > TimeSpan.FromMilliseconds(250);
+        _liveNextAt = now.AddMilliseconds(quietPass ? 300 : 1100);
         var generation = _liveGeneration;
         var rate = _config.Audio.SampleRate;
         _ = Task.Run(async () =>
@@ -670,8 +685,12 @@ internal sealed partial class JarvisApp : IDisposable
                 if (result.Ok && generation == _liveGeneration)
                 {
                     var words = WakeWords.StripLeading(result.Text);
-                    if (words.Length > 0) _liveText = words;
-                    _ = OnUi(() => { RefreshCompanion(); return true; });
+                    if (words.Length > 0)
+                    {
+                        _liveText = words;
+                        _liveTextAt = now;
+                    }
+                    _ = OnUi(() => { RefreshCompanion(); TryFinishEarly(); return true; });
                 }
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
@@ -682,6 +701,38 @@ internal sealed partial class JarvisApp : IDisposable
                 _livePending = false;
             }
         });
+    }
+
+    /// <summary>
+    /// Finish early: the live words already make a plain command, they were heard after Salem's last
+    /// word, and he's been quiet for half a second. Act now instead of waiting out the full silence and
+    /// a second speech-to-text pass (saves about a second and a half on "minimize Steam").
+    /// </summary>
+    private void TryFinishEarly()
+    {
+        if (!_config.PushToTalk.FinishEarly || _ptt.State != PttState.Listening || _ptt.Options.Mode != PushToTalkMode.Toggle) return;
+        var now = DateTime.UtcNow;
+        if (_liveText is not { Length: > 0 } words || _liveTextAt <= _lastLoud || now - _lastLoud < TimeSpan.FromMilliseconds(450)) return;
+        if (_micLevel >= _config.Audio.SpeechThreshold) return;
+        if (_turnSource == ListenSource.Conversation && _speaker is { Active: true }) return; // needs the voice check on the full audio
+        var explorer = _pc?.ForegroundApp() is "File Explorer" or "Explorer";
+        var plain = QuickCommands.IsStop(words) || QuickCommands.IsStandBy(words)
+            || QuickCommands.Steps(words, explorer) is not null || QuickCommands.Match(words, explorer) is not null;
+        if (!plain) return;
+
+        KillTimer(_window, PttTimer);
+        _ptt.Cancel(now);
+        _interruption = null;
+        _wakeQuietUntil = now.AddSeconds(1.5);
+        _liveGeneration++;
+        _liveText = null;
+        _micLevel = 0;
+        _mic!.Stop();
+        _sounds!.Stop();
+        _lastHeard = words;
+        _log.Write($"Heard \"{words}\" and acted on it as soon as you stopped (live words).");
+        RefreshTray();
+        StartTurn(null, words, early: true);
     }
 
     /// <summary>Speaks finished timers, but only when JARVIS isn't listening or answering.</summary>

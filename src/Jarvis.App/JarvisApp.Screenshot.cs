@@ -1,0 +1,191 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Jarvis.App.Guide;
+using Jarvis.App.Tools;
+using Jarvis.Core.Browser;
+using Jarvis.Core.Desktop;
+using Jarvis.Core.Tools;
+using static Jarvis.App.Native;
+
+namespace Jarvis.App;
+
+/// <summary>
+/// "Take a screenshot and paste it in ChatGPT": capture the screen, a monitor, a window or an area
+/// Salem selects, keep a copy in Pictures\Screenshots\JARVIS, put it on the clipboard, then deliver it:
+/// into any site open in Brave (pasted into its message box through the extension, optionally with a
+/// message and Send), into a folder, or next to the app he named (which is brought forward so a
+/// Ctrl+V from him finishes it; JARVIS never presses keys).
+/// </summary>
+internal sealed partial class JarvisApp
+{
+    private (byte[] Png, string File, byte[]? Pixels, int Width, int Height)? _lastShot;
+
+    private void RegisterScreenshotTools(ToolRegistry r)
+    {
+        var target = new ToolParam("target", "string",
+            "Where it goes: a site (\"ChatGPT\", \"Claude\", \"Gmail\", \"Discord\"), \"here\" (the page or app in front), an app, a folder (\"Downloads\"), or \"clipboard\". Empty = clipboard.", Required: false);
+        var message = new ToolParam("message", "string", "Text to type with the image, e.g. his question about it.", Required: false);
+        var send = new ToolParam("send", "boolean", "Press the site's Send button afterwards (only if he said send / ask).", Required: false);
+        r.Add(new ToolSpec("screenshot",
+            "Take a screenshot and put it where Salem says (any site open in Brave, the page or app in front, a folder) or on the clipboard.",
+            [
+                new ToolParam("what", "string", "What to capture: \"screen\" (the monitor in front), \"monitor 1\"/\"monitor 2\", \"window\" (the window in front), an app's name, or \"area\" (he drags a box).", Required: false),
+                target, message, send,
+            ], Risk.Change,
+            async (a, ct) =>
+            {
+                var (shot, problem) = await TakeScreenshotAsync(a.Text("what") ?? "screen", ct).ConfigureAwait(false);
+                if (shot is null) return ToolResult.Fail(problem!);
+                return await DeliverAsync(shot.Value.Png, a.Text("target"), a.Text("message"), a.Values["send"]?.GetValue<bool>() == true, ct).ConfigureAwait(false);
+            }, QuickAction: true));
+        r.Add(new ToolSpec("paste_screenshot",
+            "Paste the last screenshot (or the image on the clipboard) into a site open in Brave, the app in front, or a folder.",
+            [target, message, send], Risk.Change,
+            async (a, ct) =>
+            {
+                var png = _lastShot?.Png ?? await OnUi(ScreenTools.ClipboardImagePng).ConfigureAwait(false);
+                if (png is null) return ToolResult.Fail("There's no screenshot yet. Say \"take a screenshot\" first.");
+                return await DeliverAsync(png, a.Text("target"), a.Text("message"), a.Values["send"]?.GetValue<bool>() == true, ct).ConfigureAwait(false);
+            }, QuickAction: true));
+    }
+
+    private async Task<((byte[] Png, string File)? Shot, string? Problem)> TakeScreenshotAsync(string what, CancellationToken ct)
+    {
+        var w = System.Text.RegularExpressions.Regex.Replace(what.Trim().ToLowerInvariant(), @"^(?:an?|the|my)\s+", "");
+        byte[]? png;
+        (byte[] Pixels, int Width, int Height)? raw = null;
+        if (w is "area" or "part" or "region" or "a part of the screen" or "snip" or "selection")
+        {
+            // Windows' own snipping overlay: Salem drags the box himself; the result lands on the clipboard.
+            var before = GetClipboardSequenceNumber();
+            ShellExecuteW(IntPtr.Zero, "open", "ms-screenclip:", null, null, 1);
+            png = null;
+            for (var i = 0; i < 120 && png is null; i++) // up to 30 s to drag the box
+            {
+                await Task.Delay(250, ct).ConfigureAwait(false);
+                if (GetClipboardSequenceNumber() != before) png = await OnUi(ScreenTools.ClipboardImagePng).ConfigureAwait(false);
+            }
+            if (png is null) return (null, "No area was selected.");
+        }
+        else
+        {
+            var (area, problem) = ShotArea(w);
+            if (area is null) return (null, problem);
+            var shot = ScreenTools.Screenshot(area);
+            if (shot is null) return (null, "Windows wouldn't give me the screen image.");
+            png = shot.Value.Png;
+            raw = (shot.Value.Pixels, shot.Value.Width, shot.Value.Height);
+            var pixels = shot.Value;
+            await OnUi(() => ScreenTools.SetClipboardImage(_window, pixels.Pixels, pixels.Width, pixels.Height, pixels.Png)).ConfigureAwait(false);
+        }
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots", "JARVIS");
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, $"Screenshot {DateTime.Now:yyyy-MM-dd HHmmss}.png");
+        await File.WriteAllBytesAsync(file, png, ct).ConfigureAwait(false);
+        _lastShot = (png, file, raw?.Pixels, raw?.Width ?? 0, raw?.Height ?? 0);
+        _log.Write($"Screenshot ({what}) saved to {file}, {png.Length / 1024} KB, and copied to the clipboard.");
+        return ((png, file), null);
+    }
+
+    private (ScreenRect? Area, string? Problem) ShotArea(string what)
+    {
+        var monitors = _pc!.Desktop.Monitors();
+        var front = _pc.Desktop.Foreground();
+        if (what is "screen" or "my screen" or "the screen" or "everything" or "this")
+        {
+            var m = monitors.FirstOrDefault(x => front is not null && x.Number == front.Monitor) ?? monitors.FirstOrDefault(x => x.Primary) ?? monitors[0];
+            return (m.Bounds, null);
+        }
+        if (what.Contains("monitor") || what.Contains("display") || what is "main" or "other")
+        {
+            var m = Monitors.Resolve(what, monitors, front?.Monitor ?? 1);
+            return m is null ? (null, $"There's no {what}; you have {monitors.Count} monitors.") : (m.Bounds, null);
+        }
+        var window = what is "window" or "this window" or "it" or "the window" ? front
+            : WindowFinder.Find(_pc.Desktop.Windows(), what, _pc.LastApp);
+        if (window is null) return (null, $"I can't see {what} open.");
+        if (window.State == WindowState.Minimized) return (null, $"{window.App} is minimized, so there's nothing to capture.");
+        var rect = DwmGetWindowRect((IntPtr)window.Handle, DWMWA_EXTENDED_FRAME_BOUNDS, out var r, System.Runtime.InteropServices.Marshal.SizeOf<RECT>()) == 0
+            ? new ScreenRect(r.Left, r.Top, r.Right, r.Bottom) : DesktopControl.RectOf(window.Handle);
+        return (rect, null);
+    }
+
+    /// <summary>Puts the image where Salem said.</summary>
+    private async Task<ToolResult> DeliverAsync(byte[] png, string? target, string? message, bool send, CancellationToken ct)
+    {
+        var t = (target ?? "").Trim();
+        var key = AppNames.Normalize(t);
+        if (key is "" or "clipboard" or "theclipboard")
+            return ToolResult.Done("Screenshot taken and copied to the clipboard.", "Screenshot copied. Press Control V wherever you want it.");
+
+        // A folder: save a copy there.
+        var folder = KnownFolderPath(t) ?? (Directory.Exists(t) ? t : null);
+        if (folder is not null)
+        {
+            var file = Path.Combine(folder, $"Screenshot {DateTime.Now:yyyy-MM-dd HHmmss}.png");
+            await File.WriteAllBytesAsync(file, png, ct).ConfigureAwait(false);
+            return ToolResult.Done($"Saved the screenshot to {file}.", $"Saved it to {Path.GetFileName(folder.TrimEnd('\\'))}.");
+        }
+
+        var front = _pc!.ForegroundApp();
+        var here = key is "here" or "this" or "it" or "thispage" or "thistab" or "currenttab";
+        // A site in Brave: an open tab first, else open the site if JARVIS knows it.
+        if (_browser is { Connected: true } && (!here || front == "Brave"))
+        {
+            var windows = BrowserProtocol.ParseWindows(await _browser.SendAsync("list", null, ct).ConfigureAwait(false));
+            BrowserTab? tab = here ? windows.FirstOrDefault()?.Tabs.FirstOrDefault(x => x.Active) : TabFinder.Find(windows, t).Tab;
+            if (tab is null && Websites.KnownAddress(t) is { } url)
+            {
+                var created = await _browser.SendAsync("create", new JsonObject { ["url"] = url }, ct).ConfigureAwait(false);
+                if (created?["id"] is JsonValue idv && idv.TryGetValue<int>(out var newId))
+                {
+                    await Task.Delay(3500, ct).ConfigureAwait(false); // let the site load its message box
+                    tab = new BrowserTab(newId, 0, 0, t, url, true, false);
+                }
+            }
+            if (tab is not null) return await PasteInTabAsync(tab, png, message, send, ct).ConfigureAwait(false);
+        }
+
+        // A desktop app: bring it forward; the image is on the clipboard for his Ctrl+V.
+        var window = here ? _pc.Desktop.Foreground() : WindowFinder.Find(_pc.Desktop.Windows(), t, _pc.LastApp);
+        if (window is not null)
+        {
+            // Make sure the clipboard holds this image (it may have been replaced since the screenshot).
+            var last = _lastShot;
+            if (last is { Pixels: { } px } && ReferenceEquals(last.Value.Png, png))
+                await OnUi(() => ScreenTools.SetClipboardImage(_window, px, last.Value.Width, last.Value.Height, png)).ConfigureAwait(false);
+            if (!here) _pc.Desktop.Focus(window);
+            return ToolResult.Done($"The screenshot is on the clipboard and {window.App} is in front; Salem presses Ctrl+V to paste it.",
+                $"It's ready in {window.App}. Press Control V to paste it.");
+        }
+        return ToolResult.Fail($"I couldn't find \"{t}\" open in Brave or as an app. The screenshot is on the clipboard.");
+    }
+
+    private async Task<ToolResult> PasteInTabAsync(BrowserTab tab, byte[] png, string? message, bool send, CancellationToken ct)
+    {
+        if (_browser!.ExtensionProtocol < 11)
+            return ToolResult.Fail("The Brave extension needs its update for pasting: run scripts\\setup-browser.ps1, then reload JARVIS Tab Control in brave://extensions. The screenshot is on the clipboard meanwhile.");
+        await _browser.SendAsync("activate", new JsonObject { ["tabId"] = tab.Id }, ct).ConfigureAwait(false);
+        var args = new JsonObject { ["tabId"] = tab.Id, ["png"] = Convert.ToBase64String(png), ["send"] = send };
+        if (!string.IsNullOrWhiteSpace(message)) args["text"] = message;
+        JsonNode? result = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            result = await _browser.SendAsync("paste_image", args, ct, 30000).ConfigureAwait(false);
+            if (result?["ok"]?.GetValue<bool>() == true || result?["error_code"]?.GetValue<string>() != "PASTE_NO_TARGET") break;
+            await Task.Delay(1500, ct).ConfigureAwait(false); // the page may still be loading
+        }
+        var site = tab.Site.Length > 0 ? char.ToUpperInvariant(tab.Site[0]) + tab.Site[1..] : "the page";
+        if (result?["ok"]?.GetValue<bool>() != true)
+        {
+            var code = result?["error_code"]?.GetValue<string>();
+            return ToolResult.Fail(code == "PAGE_PERMISSION_REQUIRED"
+                ? $"I need permission on {result?["site"]}: click the JARVIS icon in Brave and Allow. The screenshot is on the clipboard."
+                : $"{result?["error"]?.GetValue<string>() ?? "The page didn't take the image."} The screenshot is on the clipboard.");
+        }
+        _pc!.NoteApp("Brave");
+        var sent = result["sent"]?.GetValue<bool>() == true;
+        return ToolResult.Done($"Screenshot {result["how"]} into {site}{(message is null ? "" : " with the message")}{(sent ? ", and sent" : "")}.",
+            sent ? $"Sent it to {site}." : $"Pasted it into {site}.");
+    }
+}

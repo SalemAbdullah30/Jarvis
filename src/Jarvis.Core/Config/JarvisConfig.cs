@@ -134,6 +134,9 @@ public sealed class PushToTalkSettings
     public double NoSpeechSeconds { get; set; } = 8;
     public double MaxSeconds { get; set; } = 30;
     public double MinSpeechSeconds { get; set; } = 0.3;
+    /// <summary>When the live words already make a plain command ("minimize Steam") and you've stopped
+    /// for half a second, act on them at once instead of waiting for the full silence and a second pass.</summary>
+    public bool FinishEarly { get; set; } = true;
 }
 
 public sealed class AudioSettings

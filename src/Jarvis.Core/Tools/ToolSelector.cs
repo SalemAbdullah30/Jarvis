@@ -36,6 +36,8 @@ public static partial class ToolSelector
             ["answer_mode", "open_hud"]),
         (G(@"\b(windows?|apps?|open|close|minimi[sz]e|maximi[sz]e|restore|focus|monitor|screen|move|put|bring|switch to|what's open|running)\b"),
             ["list_windows", "side_by_side", "open_folder", "open_website"]),
+        (G(@"\b(screenshot|screen shot|snip|snapshot|capture|paste|clipboard|copied|image|picture)\b"),
+            ["screenshot", "paste_screenshot", "read_clipboard"]),
         (G(@"\b(game|games|play|launch|steam|epic)\b"),
             ["launch_game", "open_app"]),
     ];

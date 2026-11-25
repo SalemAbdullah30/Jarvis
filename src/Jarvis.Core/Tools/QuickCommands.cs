@@ -96,6 +96,15 @@ public static partial class QuickCommands
             });
         }
 
+        if (Screenshot().Match(t) is { Success: true } shot)
+        {
+            var args = new JsonObject { ["what"] = shot.Groups["what"].Success ? shot.Groups["what"].Value : "screen" };
+            if (shot.Groups["target"].Success) args["target"] = shot.Groups["target"].Value;
+            return new QuickCommand("screenshot", args);
+        }
+        if (PasteShot().Match(t) is { Success: true } paste)
+            return new QuickCommand("paste_screenshot", new JsonObject { ["target"] = paste.Groups["target"].Value });
+
         if (MoveApp().Match(t) is { Success: true } move && AppOk(move.Groups["app"].Value))
         {
             var monitor = move.Groups["mon"].Value switch
@@ -185,6 +194,12 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"\s*(?:,\s*and then|\s+and then|,\s*then|\s+then|,\s*and|\s+and|,)\s+")]
     private static partial Regex StepSplit();
+
+    [GeneratedRegex(@"^(?:take|grab|make|get|capture)?\s*(?:a|an|the)?\s*(?:screenshot|screen shot|screen capture|snip|snapshot)(?:\s+of\s+(?:the\s+|my\s+)?(?<what>screen|window|this window|area|part of the screen|monitor (?:1|2|one|two)|(?:first|second) monitor|[\w ]{2,20}?))?(?:\s+and\s+(?:paste|put|drop|send|share|post)\s+it\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}))?$")]
+    private static partial Regex Screenshot();
+
+    [GeneratedRegex(@"^(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30})$")]
+    private static partial Regex PasteShot();
 
     [GeneratedRegex(@"\b(tabs?|page|video|videos|music|song|timers?|guide|link|result|me|how|everything|all|this one|that one)\b")]
     private static partial Regex NotAnApp();

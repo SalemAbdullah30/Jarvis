@@ -192,6 +192,7 @@ internal sealed partial class JarvisApp
 
         var says = new List<string>();
         var trace = new List<ChatMessage>();
+        var failed = false;
         _stepLine = steps.Count > 1 ? $"0 of {steps.Count} done" : null;
         for (var i = 0; i < steps.Count; i++)
         {
@@ -230,12 +231,12 @@ internal sealed partial class JarvisApp
             trace.Add(new ChatMessage("assistant", "", [new ToolCall(step.Tool, step.Args)]));
             trace.Add(new ChatMessage("tool", (result.Ok ? "" : "FAILED: ") + result.Message, ToolName: step.Tool));
             says.Add(result.Ok ? result.Say ?? Short(result.Message) : result.Message);
-            if (!result.Ok) break; // later steps usually depend on this one
+            if (!result.Ok) { failed = true; break; } // later steps usually depend on this one
         }
         var said = string.Join(" ", says);
         _conversation.Record(text, said, now, trace);
         _log.Write($"JARVIS: \"{said}\" ({(DateTime.UtcNow - started).TotalMilliseconds:0} ms, {steps.Count} step(s), no model needed)");
-        return new TurnOutcome(text, said, null, Quick: trace.Count > 0);
+        return new TurnOutcome(text, said, null, Quick: trace.Count > 0, Failed: failed);
     }
 
     /// <summary>After every tool call: remember numbered lists for follow-ups, and show progress in the island.</summary>

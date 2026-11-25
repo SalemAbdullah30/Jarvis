@@ -67,6 +67,9 @@ internal sealed class PcTools
     /// <summary>The app JARVIS last acted on, for "it" and "that".</summary>
     public string? LastApp { get; private set; }
 
+    /// <summary>"It" now means this app.</summary>
+    public void NoteApp(string app) => LastApp = app;
+
     public IReadOnlyList<MonitorInfo> ListMonitors() => _desktop.Monitors();
 
     /// <summary>What's on screen right now, for the model's instructions (read-only).</summary>

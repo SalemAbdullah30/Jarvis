@@ -354,3 +354,23 @@ NOT RUN on the PC: all of batch B.
   youtube tool sent seconds/percent only for seek and set_volume, and the extension passed the
   missing values to executeScript as undefined, which Chrome refuses. The tool now always sends both
   (works with the installed extension as is); extension 1.6.1 also passes null instead of undefined.
+
+## 2026-11-25 08:10: faster commands, clearer island, screenshot and paste
+
+- Finish early (push_to_talk.finish_early): when the live words already make a plain command, were
+  heard after Salem's last loud buffer, and he has been quiet 450 ms, JARVIS stops listening and acts
+  on them at once (no 1.5 s silence wait, no second Whisper pass). Live words do one extra pass right
+  after he goes quiet so this can happen. Not used for conversation turns that need the voice check.
+- Island: a small label line (LISTENING · SAY "STAND BY" TO STOP / ON IT / WORKING ON IT / DONE /
+  JARVIS / COULDN'T DO THAT / GUIDE) above the text; width fits the text (300–640 px, two lines);
+  faster expand. Problems go through Core/Hud/Friendly (no error codes or API names, a hint what to
+  do); failed actions are also spoken in that wording. The island is excluded from screenshots and
+  recordings (WDA_EXCLUDEFROMCAPTURE).
+- Screenshot and paste (JarvisApp.Screenshot.cs, extension 1.7.0 / protocol 11): screenshot of the
+  screen in front, a monitor, a window or app, or an area (Windows' snipping overlay; he drags).
+  Saved to Pictures\Screenshots\JARVIS and put on the clipboard (bitmap + PNG). Delivered to: any
+  site in Brave (an open tab, or a known site opened first) by a paste event carrying the PNG into its
+  message box (drop / file input fallback), optionally with a message and Send; a folder (saved
+  there); a desktop app (brought forward; Salem presses Ctrl+V, since JARVIS never presses keys).
+  Tested in headless Chrome on a ChatGPT-like page: pasted, typed, Send clicked after upload.
+- Tests: 136 PASS.

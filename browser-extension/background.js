@@ -8,9 +8,9 @@
 // - It only answers JARVIS's authenticated requests and reads back actual browser/player state.
 if (typeof importScripts === "function") importScripts("config.js");
 const api = globalThis.browser || globalThis.chrome;
-// Protocol 10: "page" (visible items, click, scroll). Protocol 9: youtube_media reply fields. Bump it whenever a reply's fields change, so JARVIS
+// Protocol 11: "paste_image" (a screenshot pasted into a page Salem named). Protocol 10: "page" (visible items, click, scroll). Protocol 9: youtube_media reply fields. Bump it whenever a reply's fields change, so JARVIS
 // can tell an old connected copy from the current one.
-const PROTOCOL_VERSION = 10;
+const PROTOCOL_VERSION = 11;
 const EXTENSION_VERSION = (api.runtime.getManifest?.() || {}).version || "";
 
 let socket = null;
@@ -345,6 +345,63 @@ async function pageOperation(op, kind, number, text, direction, amount) {
   return { ok: false, error_code: "PAGE_BAD_REQUEST", error: "unknown page operation" };
 }
 
+// Serialized into the page by scripting.executeScript, only on sites Salem allowed. Pastes an image
+// into the page's message box the way a paste would (a paste event carrying the file), with a drop
+// or the page's own file picker as fallbacks. Optionally types a message and presses the page's Send.
+async function pasteImageInPage(base64, text, send) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const file = new File([bytes], `screenshot-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`, { type: "image/png" });
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 20 && r.height > 10 && getComputedStyle(el).visibility !== "hidden"; };
+  const editable = (el) => el && (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|)$/.test(el.type)));
+  let target = editable(document.activeElement) && visible(document.activeElement) ? document.activeElement : null;
+  if (!target) {
+    target = [...document.querySelectorAll("#prompt-textarea, [contenteditable='true'][role='textbox'], div.ProseMirror[contenteditable='true'], [contenteditable='true'], textarea:not([readonly]):not([disabled])")]
+      .find(visible) || null;
+  }
+  const transfer = () => { const dt = new DataTransfer(); dt.items.add(file); return dt; };
+  let how = null;
+  if (target) {
+    target.focus();
+    const paste = new ClipboardEvent("paste", { clipboardData: transfer(), bubbles: true, cancelable: true });
+    target.dispatchEvent(paste);
+    if (paste.defaultPrevented) how = "pasted";
+    if (!how) {
+      const drop = new DragEvent("drop", { dataTransfer: transfer(), bubbles: true, cancelable: true });
+      target.dispatchEvent(drop);
+      if (drop.defaultPrevented) how = "dropped";
+    }
+  }
+  if (!how) {
+    const input = [...document.querySelectorAll("input[type=file]")].find((i) => !i.disabled && (!i.accept || /image|\*/.test(i.accept)));
+    if (input) {
+      input.files = transfer().files;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      how = "attached";
+    }
+  }
+  if (!how) return { ok: false, error_code: "PASTE_NO_TARGET", error: "This page has no message box or upload button I can put the image in." };
+  if (text && target) {
+    await sleep(250);
+    target.focus();
+    document.execCommand("insertText", false, text);
+  }
+  let sent = false;
+  if (send) {
+    // Wait for the upload to finish (the Send button is disabled until then), at most 20 s.
+    for (let i = 0; i < 40 && !sent; i++) {
+      await sleep(500);
+      const button = [...document.querySelectorAll("button[data-testid='send-button'], button[aria-label='Send message'], button[aria-label='Send prompt'], button[aria-label*='Send' i], button[type=submit]")]
+        .find((b) => visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+      if (button) { button.click(); sent = true; }
+    }
+  }
+  return { ok: true, how, sent, site: location.hostname, title: document.title };
+}
+
 async function handle(action, args) {
   switch (action) {
     case "list": {
@@ -472,6 +529,29 @@ async function handle(action, args) {
         result.tab = after ? tabInfo(after) : null;
       }
       return result;
+    }
+    case "paste_image": {
+      if (!Number.isInteger(args.tabId) || typeof args.png !== "string" || args.png.length < 100) throw new Error("invalid paste request");
+      const tab = await api.tabs.get(args.tabId);
+      let url;
+      try { url = new URL(tab.url || ""); } catch { url = null; }
+      if (!url || !["http:", "https:"].includes(url.protocol)) {
+        return { ok: false, error_code: "PAGE_NOT_SUPPORTED", error: "That tab isn't a normal web page." };
+      }
+      const granted = await api.permissions.contains({ permissions: ["scripting"], origins: [`${url.origin}/*`] });
+      if (!granted) {
+        return { ok: false, error_code: "PAGE_PERMISSION_REQUIRED", site: url.hostname, error: `Page control isn't allowed on ${url.hostname} yet.` };
+      }
+      try {
+        const injected = await api.scripting.executeScript({
+          target: { tabId: args.tabId },
+          func: pasteImageInPage,
+          args: [args.png, typeof args.text === "string" ? args.text.slice(0, 2000) : null, args.send === true],
+        });
+        return injected?.[0]?.result || { ok: false, error_code: "PAGE_UNAVAILABLE", error: "The page returned nothing." };
+      } catch (error) {
+        return { ok: false, error_code: "PAGE_UNAVAILABLE", error: `The page didn't answer (${String(error?.message || error).slice(0, 160)}).` };
+      }
     }
     case "activate": {
       const tab = await api.tabs.update(args.tabId, { active: true });
