@@ -327,3 +327,23 @@ NOT RUN on the PC: all of batch B.
   voice check adds to data/voiceprint.json; after 3 recordings, "Jarvis" (last 1.6 s) and conversation
   turns in other voices are ignored (threshold 0.45). Push-to-talk always counts. Unloaded while gaming.
 - Tests: 130 PASS. NOT RUN on the PC.
+
+## 2026-11-25 07:45: "I'll do it" but nothing happens (log review)
+
+- Cause: after the helper upgrades the model saw 64 tool descriptions; with qwen3:8b that crowded
+  the context and it answered "I'll minimize the PowerShell window for you" without calling a tool.
+  The claim check only knew past tense ("minimized"), so it let promises through.
+- Fixes: ToolSelector offers ~15-30 tools per request (everyday window/app tools, the groups the
+  words point to, tools used in the last two turns). ClaimCheck treats "I'll / let me / I will + verb"
+  as a claim (nudge, then "I didn't actually do that"). The prompt size is logged as a warning above
+  90% of num_ctx. Persona: never promise, act or say you can't.
+- More plain commands run without the model: minimize / maximize / restore / close / focus <app or
+  "it">, move <app> to the Nth monitor, pause / play / resume (YouTube, falling back to other media),
+  next / previous song, volume up / down / to N / mute / unmute.
+- Speech-to-text was being stopped while Salem was still talking (keep-warm check ran with no
+  "last used" time); it's now never stopped while listening, and live words skip a pass once he goes
+  quiet (so the final pass doesn't wait) and run at most every 1.1 s.
+- Kokoro: up to 8 threads, and the last 60 short sentences are cached ("Minimized Steam.").
+  Video titles Kokoro can't read (Arabic, etc.) are spoken as "Opening it."
+- "Steve" finds Steam (fuzzy app names). Whisper vocabulary gets PowerShell, minimize, pause, tab.
+- Tests: 134 PASS.

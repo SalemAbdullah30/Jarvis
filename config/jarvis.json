@@ -59,7 +59,7 @@
     "threads": 8,
     "language": "en",
     // Names and words Whisper should expect, so they come out spelled right.
-    "vocabulary": "Jarvis, Salem, Halqa, KuwaitGates, ChatGPT, Claude, Steam, Brave, File Explorer."
+    "vocabulary": "Jarvis, Salem, Halqa, KuwaitGates, ChatGPT, Claude, Steam, Brave, File Explorer, PowerShell, YouTube, minimize, maximize, pause, monitor, tab."
   },
 
   "voice": {

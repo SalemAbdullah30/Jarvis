@@ -1,0 +1,64 @@
+using System.Text.RegularExpressions;
+
+namespace Jarvis.Core.Tools;
+
+/// <summary>
+/// Picks the tools the model sees for one request. Sixty-odd tool descriptions don't fit well in a
+/// small local model's context (it starts answering "I'll do it" without calling anything), so each
+/// request gets the everyday window and app tools, the groups its words point to, and whatever was
+/// used in the last turns (so "minimize it" still has its tool).
+/// </summary>
+public static partial class ToolSelector
+{
+    private static readonly string[] Always = ["focus_window", "window_action", "move_window", "open_app", "launch_game"];
+
+    private static readonly (Regex Trigger, string[] Tools)[] Groups =
+    [
+        (G(@"\b(tabs?|brave|browser|youtube|video|videos|page|scroll|click|link|result|search|google|website|site|go to)\b"),
+            ["brave_tabs", "brave_switch_tab", "brave_close_tab", "brave_new_tab", "brave_go", "brave_tab_to_new_window", "page_click", "page_items", "page_scroll", "youtube", "open_website"]),
+        (G(@"\b(volume|louder|quieter|loud|quiet|mute|unmute|sound|pause|play|resume|skip|next|previous|song|music|spotify|track|video|youtube)\b"),
+            ["volume", "media", "youtube"]),
+        (G(@"\b(ram|memory|cpu|gpu|slow|lag|temperature|hot|process|processes|kill|force|disk|space|storage|drive|drives|internet|wi-?fi|network|online|ping|installed|programs|admin|terminal|eating|using)\b"),
+            ["system_status", "top_processes", "kill_process", "disk_space", "biggest_folders", "biggest_files", "folder_size", "installed_apps", "network_status", "open_admin_terminal"]),
+        (G(@"\b(files?|folders?|pdf|docs?|document|downloads|desktop|documents|pictures|find|rename|delete|recycle|move .* to .*folder|read|explorer|newest|oldest|path)\b"),
+            ["search_files", "open_file", "read_file", "move_file", "rename_file", "recycle_file", "open_folder", "explorer_tabs", "explorer_switch_tab", "explorer_close_tab", "explorer_new_tab", "biggest_files", "folder_size"]),
+        (G(@"\b(timers?|remind|reminder|alarm|minutes?|hours?|seconds?|at \d|o'clock|pm|am|tonight|tomorrow)\b"),
+            ["set_timer", "list_timers", "cancel_timer", "reminder_at"]),
+        (G(@"\b(show me|how (do|to|can)|screen|see|look|read this|what does|error|button|press|do it|click it|for me|clipboard|copied|point|where is|guide|step)\b"),
+            ["guide", "show_me", "screen_controls", "do_it", "look_at_screen", "point_on_screen", "stop_guide", "read_clipboard"]),
+        (G(@"\b(preset|layout|side by side|next to each other|split|work mode|setup|set up)\b"),
+            ["start_preset", "save_preset", "list_presets", "side_by_side"]),
+        (G(@"\b(projects?|code|repo|git|tests?|commits?|changes|build)\b"),
+            ["list_projects", "project_changes", "run_project_tests"]),
+        (G(@"\b(remember|forget|recall|you know|my \w+ (is|are)|what do you know|note that)\b"),
+            ["remember", "recall", "forget"]),
+        (G(@"\b(mode|detail|detailed|brief|quiet|mute yourself|talk again|hud|dashboard|settings)\b"),
+            ["answer_mode", "open_hud"]),
+        (G(@"\b(windows?|apps?|open|close|minimi[sz]e|maximi[sz]e|restore|focus|monitor|screen|move|put|bring|switch to|what's open|running)\b"),
+            ["list_windows", "side_by_side", "open_folder", "open_website"]),
+        (G(@"\b(game|games|play|launch|steam|epic)\b"),
+            ["launch_game", "open_app"]),
+    ];
+
+    /// <summary>Tools to offer for this request. recent: tools used in the last turns. available: all registered names.</summary>
+    public static IReadOnlySet<string> For(string request, IEnumerable<string> recent, IEnumerable<string> available, int max = 30)
+    {
+        var have = available.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var chosen = new List<string>();
+        void Add(string name)
+        {
+            if (have.Contains(name) && !chosen.Contains(name, StringComparer.OrdinalIgnoreCase)) chosen.Add(name);
+        }
+        foreach (var t in Always) Add(t);
+        foreach (var t in recent) Add(t);
+        var text = request.ToLowerInvariant();
+        var matched = Groups.Where(g => g.Trigger.IsMatch(text)).ToList();
+        if (matched.Count == 0) matched = [Groups[0], Groups[1], Groups[2]]; // nothing obvious: the everyday groups
+        foreach (var (_, tools) in matched)
+            foreach (var t in tools)
+                Add(t);
+        return chosen.Take(max).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static Regex G(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+}

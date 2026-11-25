@@ -333,7 +333,8 @@ internal sealed class PcTools
                 var (result, problem) = await PageAsync(args, ct);
                 if (problem is not null) return problem;
                 var title = result!["clicked"]?["title"]?.GetValue<string>() ?? "it";
-                return ToolResult.Done($"Clicked \"{title}\" ({result["clicked"]?["href"]}).", $"Opening {Shorten(title)}.");
+                var readable = title.Count(char.IsAsciiLetter) >= title.Count(char.IsLetter) / 2 && title.Any(char.IsAsciiLetter);
+                return ToolResult.Done($"Clicked \"{title}\" ({result["clicked"]?["href"]}).", readable ? $"Opening {Shorten(title)}." : "Opening it.");
             }, QuickAction: true));
 
         r.Add(new ToolSpec("page_items",

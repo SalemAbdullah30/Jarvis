@@ -55,6 +55,7 @@ internal sealed partial class JarvisApp : IDisposable
     private volatile bool _livePending;
     private DateTime _liveNextAt;
     private DateTime _holdUntil;
+    private DateTime _lastLoud;
     private volatile bool _talkMode;      // after "Jarvis": keep listening after each answer until "stand by"
     private DateTime _rearmAfter;
     private bool _quietStart;
@@ -329,6 +330,7 @@ internal sealed partial class JarvisApp : IDisposable
         if (level is not null)
         {
             _micLevel = level.Value;
+            if (level.Value >= _config.Audio.SpeechThreshold) _lastLoud = DateTime.UtcNow;
             _ptt.AudioLevel(level.Value, DateTime.UtcNow);
             // Talking over him (in a conversation he listens while he speaks): stop his voice, keep recording.
             if (_ptt.State == PttState.Listening && _interruption is not null && _voice.IsSpeaking && _interruption.Hear(level.Value))
@@ -497,6 +499,7 @@ internal sealed partial class JarvisApp : IDisposable
 
         var screen = await _pc!.ContextAsync(ct).ConfigureAwait(false);
         var extra = HelperSituation(speech.Text);
+        var offered = ToolSelector.For(speech.Text, RecentTools(), _pc.Registry.All.Select(t => t.Name));
         var messages = _conversation.Build(speech.Text, now, $"{situation}\n{screen}{(extra.Length > 0 ? "\n" + extra : "")}").ToList();
         var stepNumber = 0;
         var agent = new Agent(_chat, _pc.Registry, maxRounds: 6, onStep: step =>
@@ -505,7 +508,10 @@ internal sealed partial class JarvisApp : IDisposable
             _log.Write($"Tool {step.Tool} {JsonText.Compact(step.Arguments)} → {(step.Result.Ok ? "OK" : "FAILED")}: {Short(step.Result.Message)}");
             RecordStep(step.Tool, step.Arguments, step.Result, ++stepNumber, 0);
         });
-        var reply = await agent.RunAsync(messages, keepAlive, ReplyTokens(speech.Text), ct).ConfigureAwait(false);
+        var reply = await agent.RunAsync(messages, keepAlive, ReplyTokens(speech.Text), ct, offered).ConfigureAwait(false);
+        NoteTools(reply.Steps.Select(st => st.Tool));
+        if (_chat.LastPromptTokens > _chat.ContextTokens * 0.9)
+            _log.Write($"Warning: the prompt used {_chat.LastPromptTokens} of {_chat.ContextTokens} context tokens; older parts may be cut off.");
         var totalMs = (DateTime.UtcNow - started).TotalMilliseconds;
         if (!reply.Ok) return new TurnOutcome(speech.Text, null, $"Model: {reply.Error}");
         ct.ThrowIfCancellationRequested();
@@ -553,8 +559,10 @@ internal sealed partial class JarvisApp : IDisposable
         var policy = PerformanceModes.Policy(_mode);
         _voice.Maintain(policy.Model == ModelResidency.OnDemand, TimeSpan.FromMinutes(_config.Model.KeepWarmMinutes));
         if (policy.Model == ModelResidency.OnDemand) _speaker?.Unload();
+        // Never stop speech-to-text while Salem is talking (live words use it) or a turn is under way.
+        var inUse = _busy || _ptt.State == PttState.Listening || _livePending || _capture is not null;
         if (SidecarPolicy.ShouldStop(policy.Model, _speechLastUsed, DateTime.UtcNow,
-                TimeSpan.FromMinutes(_config.Model.KeepWarmMinutes), _busy))
+                TimeSpan.FromMinutes(_config.Model.KeepWarmMinutes), inUse))
         {
             if (_whisper.IsRunning) _whisper.Stop(policy.Model == ModelResidency.OnDemand ? $"{policy.Label} mode" : "not used for a while");
         }
@@ -642,11 +650,15 @@ internal sealed partial class JarvisApp : IDisposable
         var now = DateTime.UtcNow;
         if (!_config.MiniHud.LiveWords || _companion is null || _mode == PerformanceMode.Gaming || _livePending || now < _liveNextAt) return;
         if (_whisper.MissingFiles() is not null) return;
+        // Skip a pass when Salem has gone quiet: he's probably about to stop, and the final pass
+        // shouldn't have to wait behind a live one.
+        if (_micLevel < _config.Audio.SpeechThreshold && now - _lastLoud > TimeSpan.FromMilliseconds(400)) return;
         var pcm = _mic!.Snapshot();
         var seconds = pcm.Length / 2.0 / _config.Audio.SampleRate;
         if (seconds < 0.7 || seconds > 20) return;
         _livePending = true;
-        _liveNextAt = now.AddMilliseconds(600);
+        _speechLastUsed = now;
+        _liveNextAt = now.AddMilliseconds(1100);
         var generation = _liveGeneration;
         var rate = _config.Audio.SampleRate;
         _ = Task.Run(async () =>

@@ -96,6 +96,42 @@ public static partial class QuickCommands
             });
         }
 
+        if (MoveApp().Match(t) is { Success: true } move && AppOk(move.Groups["app"].Value))
+        {
+            var monitor = move.Groups["mon"].Value switch
+            {
+                "first" or "one" or "1" => "1", "second" or "two" or "2" => "2", "third" or "three" or "3" => "3", var m => m,
+            };
+            return new QuickCommand("move_window", new JsonObject { ["app"] = move.Groups["app"].Value, ["monitor"] = monitor });
+        }
+        if (WindowVerb().Match(t) is { Success: true } win && AppOk(win.Groups["app"].Value))
+        {
+            var verb = win.Groups["verb"].Value;
+            var app = win.Groups["app"].Value;
+            return verb is "focus" or "switch to" or "bring up" or "go to"
+                ? new QuickCommand("focus_window", new JsonObject { ["app"] = app })
+                : new QuickCommand("window_action", new JsonObject
+                {
+                    ["action"] = verb.StartsWith("minimi") ? "minimize" : verb.StartsWith("maximi") ? "maximize" : verb == "restore" ? "restore" : "close",
+                    ["app"] = app,
+                });
+        }
+        if (VideoControl().Match(t) is { Success: true } video)
+            return new QuickCommand("youtube", new JsonObject { ["action"] = video.Groups["pause"].Success ? "pause" : "play" });
+        if (MusicControl().Match(t) is { Success: true } music)
+            return new QuickCommand("media", new JsonObject
+            {
+                ["action"] = music.Groups["next"].Success ? "next" : music.Groups["prev"].Success ? "previous" : "play_pause",
+            });
+        if (Volume().Match(t) is { Success: true } vol)
+        {
+            var args = new JsonObject();
+            if (vol.Groups["level"].Success) { args["action"] = "set"; args["percent"] = int.Parse(vol.Groups["level"].Value, System.Globalization.CultureInfo.InvariantCulture); }
+            else if (vol.Groups["mute"].Success) args["action"] = vol.Groups["mute"].Value;
+            else args["action"] = vol.Groups["dir"].Value is "up" or "louder" ? "up" : "down";
+            return new QuickCommand("volume", args);
+        }
+
         if (explorerInFront) return null; // page commands are for Brave
 
         if (Scroll().Match(t) is { Success: true } scroll)
@@ -119,6 +155,10 @@ public static partial class QuickCommands
         }
         return null;
     }
+
+    /// <summary>An app name worth trying: a few words, not a tab, page, video, timer or file.</summary>
+    private static bool AppOk(string app) =>
+        app.Length is > 0 and < 30 && app.Split(' ').Length <= 3 && !NotAnApp().IsMatch(app);
 
     private static int Position(string word)
     {
@@ -145,6 +185,24 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"\s*(?:,\s*and then|\s+and then|,\s*then|\s+then|,\s*and|\s+and|,)\s+")]
     private static partial Regex StepSplit();
+
+    [GeneratedRegex(@"\b(tabs?|page|video|videos|music|song|timers?|guide|link|result|me|how|everything|all|this one|that one)\b")]
+    private static partial Regex NotAnApp();
+
+    [GeneratedRegex(@"^(?<verb>minimi[sz]e|maximi[sz]e|restore|close|focus|switch to|bring up|go to)\s+(?:on\s+)?(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+(?:window|app))?$")]
+    private static partial Regex WindowVerb();
+
+    [GeneratedRegex(@"^(?:move|put|send|throw|drag)\s+(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+window)?\s+(?:back\s+)?(?:to|on|onto)\s+(?:the\s+)?(?:(?<mon>first|second|third|main|other|left|right|1|2|3)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>1|2|3|one|two|three))$")]
+    private static partial Regex MoveApp();
+
+    [GeneratedRegex(@"^(?:(?<pause>pause)|(?:play|resume|continue|unpause))(?:\s+(?:it|the video|this video|that video|the youtube video|youtube|the youtube))?$")]
+    private static partial Regex VideoControl();
+
+    [GeneratedRegex(@"^(?:(?:pause|play|resume)\s+(?:the\s+)?(?:music|song|spotify|track)|(?<next>next|skip)(?:\s+(?:this\s+|the\s+)?(?:song|track))?|(?<next>next song|skip this song)|(?<prev>previous|last)\s+(?:song|track))$")]
+    private static partial Regex MusicControl();
+
+    [GeneratedRegex(@"^(?:(?:turn\s+)?(?:the\s+)?volume\s+(?<dir>up|down)|turn it\s+(?<dir>up|down)|make it\s+(?<dir>louder|quieter)|(?<dir>louder|quieter)|(?:set\s+)?(?:the\s+)?volume\s+(?:to\s+)?(?<level>\d{1,3})(?:\s*(?:percent|%))?|(?<mute>mute|unmute)(?:\s+(?:the\s+)?(?:sound|volume|audio|pc|computer))?)$")]
+    private static partial Regex Volume();
 
     [GeneratedRegex(@"[^\w\s']")]
     private static partial Regex Punctuation();

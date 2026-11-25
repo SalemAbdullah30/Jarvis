@@ -40,6 +40,24 @@ internal sealed partial class JarvisApp
     private readonly List<string> _closedForGame = [];
 
     private string ModesFile => Path.Combine(_paths.Data, "modes.json");
+    private readonly Queue<string[]> _recentTools = new();
+
+    /// <summary>Tools used in the last two turns, so "minimize it" keeps the tool it needs.</summary>
+    private IEnumerable<string> RecentTools()
+    {
+        lock (_recentTools) return _recentTools.SelectMany(t => t).Distinct().ToList();
+    }
+
+    private void NoteTools(IEnumerable<string> tools)
+    {
+        var list = tools.Distinct().ToArray();
+        if (list.Length == 0) return;
+        lock (_recentTools)
+        {
+            _recentTools.Enqueue(list);
+            while (_recentTools.Count > 2) _recentTools.Dequeue();
+        }
+    }
 
     private void InitHelper()
     {
@@ -197,10 +215,18 @@ internal sealed partial class JarvisApp
                 if (resolved is null) { says.Add(problem!); break; }
                 step = resolved;
             }
-            if (_pc.Registry.Get(step.Tool) is not { } tool) return null;
+            if (_pc.Registry.Get(step.Tool) is null) return null;
             if (i > 0) await Task.Delay(450, ct).ConfigureAwait(false); // let the page or window settle between steps
-            var result = await tool.Handler(new ToolArgs(step.Args), ct).ConfigureAwait(false);
+            var result = await _pc.Registry.InvokeAsync(step.Tool, step.Args, ct).ConfigureAwait(false);
+            if (step.Tool == "youtube" && !result.Ok && result.Message.Contains("no YouTube tab", StringComparison.OrdinalIgnoreCase)
+                && _pc.Registry.Get("media") is not null)
+            {
+                // "Pause" with no YouTube open: pause whatever else is playing (Spotify and the like).
+                step = new QuickCommand("media", new JsonObject { ["action"] = "play_pause" });
+                result = await _pc.Registry.InvokeAsync("media", step.Args, ct).ConfigureAwait(false);
+            }
             RecordStep(step.Tool, step.Args, result, i + 1, steps.Count);
+            NoteTools([step.Tool]);
             trace.Add(new ChatMessage("assistant", "", [new ToolCall(step.Tool, step.Args)]));
             trace.Add(new ChatMessage("tool", (result.Ok ? "" : "FAILED: ") + result.Message, ToolName: step.Tool));
             says.Add(result.Ok ? result.Say ?? Short(result.Message) : result.Message);

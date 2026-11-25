@@ -20,6 +20,9 @@ internal sealed class KokoroEngine : IDisposable
     private IntPtr _tts;
     private HashSet<string>? _words;
     private DateTime _lastUsed = DateTime.MinValue;
+    // Short replies repeat a lot ("Minimized Steam.", "Scrolled down."): keep the last ones ready to play.
+    private readonly Dictionary<string, short[]> _cache = new(StringComparer.Ordinal);
+    private readonly Queue<string> _cacheOrder = new();
 
     public KokoroEngine(string folder, string nativeFolder, string extraLexicon, Action<string> log)
     {
@@ -61,8 +64,16 @@ internal sealed class KokoroEngine : IDisposable
             var prepared = KokoroText.Prepare(text, w => words.Contains(w));
             if (prepared.Text.Length == 0) return ([], null, prepared.Unknown);
             ct.ThrowIfCancellationRequested();
-            var samples = await Task.Run(() => Generate(prepared.Text, speaker, speed), ct).ConfigureAwait(false);
+            var key = $"{speaker}|{speed:0.00}|{prepared.Text}";
             _lastUsed = DateTime.UtcNow;
+            if (_cache.TryGetValue(key, out var cached)) return (cached, null, prepared.Unknown);
+            var samples = await Task.Run(() => Generate(prepared.Text, speaker, speed), ct).ConfigureAwait(false);
+            if (samples is not null && prepared.Text.Length <= 80)
+            {
+                _cache[key] = samples;
+                _cacheOrder.Enqueue(key);
+                while (_cacheOrder.Count > 60) _cache.Remove(_cacheOrder.Dequeue());
+            }
             return samples is null ? (null, "the Kokoro voice made no sound.", prepared.Unknown) : (samples, null, prepared.Unknown);
         }
         finally
@@ -112,7 +123,7 @@ internal sealed class KokoroEngine : IDisposable
             {
                 Model = new TtsModelConfig
                 {
-                    NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4),
+                    NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8),
                     Provider = s["cpu"],
                     Kokoro = new KokoroConfig
                     {
@@ -164,6 +175,8 @@ internal sealed class KokoroEngine : IDisposable
             SherpaOnnxDestroyOfflineTts(_tts);
             _tts = IntPtr.Zero;
             _words = null;
+            _cache.Clear();
+            _cacheOrder.Clear();
             _log($"Kokoro voice unloaded ({why}).");
         }
         finally

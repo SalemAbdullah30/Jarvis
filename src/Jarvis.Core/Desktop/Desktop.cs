@@ -103,6 +103,7 @@ public static class AppNames
         var distance = Levenshtein(key, n);
         if (key.Length >= 4 && distance <= 1) return 80;
         if (key.Length >= 7 && distance <= 2) return 75;
+        if (key.Length >= 5 && distance <= 2 && key[0] == n[0] && Math.Abs(key.Length - n.Length) <= 1) return 60; // "steve" → Steam (a mis-heard name)
         return 0;
     }
 

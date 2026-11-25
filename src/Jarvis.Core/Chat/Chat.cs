@@ -41,6 +41,10 @@ public interface IChatModel
 /// <summary>Asks the local model through Ollama's /api/chat. Never calls anything off this PC.</summary>
 public sealed partial class OllamaChat(HttpClient http, string model, bool? think = false, int contextTokens = 12288) : IChatModel
 {
+    /// <summary>How many tokens the last prompt used (Ollama's prompt_eval_count), to spot an over-full context.</summary>
+    public int LastPromptTokens { get; private set; }
+    public int ContextTokens => contextTokens;
+
     public async Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
         CancellationToken ct = default, JsonArray? tools = null)
     {
@@ -62,7 +66,9 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? thin
                 return new ChatResult(false, "", $"{model} isn't installed in Ollama.");
             if (!response.IsSuccessStatusCode)
                 return new ChatResult(false, "", $"Ollama answered {(int)response.StatusCode}: {Short(body)}");
-            var message = JsonNode.Parse(body)?["message"];
+            var root = JsonNode.Parse(body);
+            if (root?["prompt_eval_count"] is JsonValue pc && pc.TryGetValue<int>(out var promptTokens)) LastPromptTokens = promptTokens;
+            var message = root?["message"];
             var text = CleanReply(message?["content"]?.GetValue<string>() ?? "");
             var calls = ParseToolCalls(message?["tool_calls"] as JsonArray);
             if (calls.Count > 0) return new ChatResult(true, text, null, calls);

@@ -95,7 +95,8 @@ public sealed class ToolRegistry
 
     public ToolSpec? Get(string name) => _tools.GetValueOrDefault(name);
 
-    public JsonArray ToOllama() => new(_tools.Values.Select(t => (JsonNode)t.ToOllama()).ToArray());
+    public JsonArray ToOllama(IReadOnlySet<string>? only = null) =>
+        new(_tools.Values.Where(t => only is null || only.Contains(t.Name)).Select(t => (JsonNode)t.ToOllama()).ToArray());
 
     /// <summary>Runs a tool. Unknown tools, missing arguments and exceptions become plain failures.</summary>
     public async Task<ToolResult> InvokeAsync(string name, JsonObject? arguments, CancellationToken ct)
@@ -140,11 +141,12 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
         "If Salem asked for an action or for information about the PC, call the right tool now. " +
         "If no tool fits, say plainly that you can't do it. Do not claim anything you didn't get from a tool.";
 
-    public async Task<AgentReply> RunAsync(List<ChatMessage> messages, JsonNode keepAlive, int maxTokens, CancellationToken ct)
+    public async Task<AgentReply> RunAsync(List<ChatMessage> messages, JsonNode keepAlive, int maxTokens, CancellationToken ct,
+        IReadOnlySet<string>? only = null)
     {
         var steps = new List<AgentStep>();
         var seen = new HashSet<string>();
-        var toolList = tools.ToOllama();
+        var toolList = tools.ToOllama(only);
         var start = messages.Count;
         var nudged = false;
 
@@ -212,7 +214,9 @@ public static partial class ClaimCheck
         @"launch(ing|ed)|start(ing|ed)|kill(ing|ed)|mut(ing|ed)|unmut(ing|ed)|paus(ing|ed)|resum(ing|ed)|skipp(ing|ed)|" +
         @"cancel+(ing|ed)|search(ing|ed)|found|turn(ing|ed) (it )?(up|down)|done|is now|now (open|in front|on)|" +
         @"in front|in focus|already (open|closed|running|on)|timer (is )?set|set (a|the|your) \w+ timer|" +
-        @"volume (is|at|to|set)|\d+(\.\d+)? ?(gb|mb|gigs?|%|percent)|is (open|running|closed))\b",
+        @"volume (is|at|to|set)|\d+(\.\d+)? ?(gb|mb|gigs?|%|percent)|is (open|running|closed)|" +
+        // promises are claims too: "I'll minimize it for you" with no tool call means nothing happened
+        @"(i'll|i will|i'm going to|let me|i can do that|sure,? i'll)\s+(now\s+)?(\w+\s+)?(open|close|move|minimi[sz]e|maximi[sz]e|restore|focus|bring|launch|start|pause|play|resume|mute|unmute|skip|switch|scroll|click|set|turn|search|find|remember|put|show|look|check|take))\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex Claim();
 }

@@ -1718,6 +1718,60 @@ t.Test("game routine: general settings plus the game's own rule", () =>
     t.True(GameRoutinePlan.For(new GameRoutine(), "x").DoesAnything, "pause media by default");
 });
 
+t.Test("tool selection: everyday tools always, groups by the words, recent tools kept", () =>
+{
+    var all = new[] { "focus_window", "window_action", "move_window", "open_app", "launch_game", "brave_switch_tab", "page_click", "youtube",
+        "volume", "media", "system_status", "disk_space", "set_timer", "remember", "guide", "search_files", "list_windows" };
+    var tabs = ToolSelector.For("open the third tab", [], all);
+    t.True(tabs.Contains("brave_switch_tab") && tabs.Contains("window_action"));
+    t.False(tabs.Contains("set_timer"));
+    var timer = ToolSelector.For("set a timer for 10 minutes", [], all);
+    t.True(timer.Contains("set_timer"));
+    t.False(timer.Contains("page_click"));
+    t.True(ToolSelector.For("minimize it", ["guide"], all).Contains("guide"));
+    t.True(ToolSelector.For("what's eating my disk space", [], all).Contains("disk_space"));
+    t.True(ToolSelector.For("remember that my main game is Halo", [], all).Contains("remember"));
+    t.True(ToolSelector.For("hmm", [], all).Contains("youtube"), "nothing obvious: everyday groups");
+});
+t.Test("promises without a tool call count as claims", () =>
+{
+    t.True(ClaimCheck.LooksLikeClaim("I'll minimize the PowerShell window for you."));
+    t.True(ClaimCheck.LooksLikeClaim("I'll bring Brave to the front for you."));
+    t.True(ClaimCheck.LooksLikeClaim("I'll pause the YouTube video for you."));
+    t.True(ClaimCheck.LooksLikeClaim("Let me look at the second monitor."));
+    t.False(ClaimCheck.LooksLikeClaim("Let me know if you need anything else."));
+    t.False(ClaimCheck.LooksLikeClaim("It's a quarter past four."));
+});
+t.Test("quick commands: window actions, monitors, video, music and volume", () =>
+{
+    QuickCommand Q(string text) => QuickCommands.Match(text) ?? throw new Exception($"no match: {text}");
+    var min = Q("Minimize PowerShell.");
+    t.Equal("window_action", min.Tool);
+    t.Equal("minimize", min.Args["action"]!.GetValue<string>());
+    t.Equal("it", Q("Now minimize it.").Args["app"]!.GetValue<string>());
+    t.Equal("focus_window", Q("Focus Brave.").Tool);
+    t.Equal("close", Q("Close the File Explorer.").Args["action"]!.GetValue<string>());
+    t.Equal("file explorer", Q("Close the File Explorer.").Args["app"]!.GetValue<string>());
+    var move = Q("Move PowerShell to the second monitor.");
+    t.Equal("move_window", move.Tool);
+    t.Equal("2", move.Args["monitor"]!.GetValue<string>());
+    t.Equal("1", Q("put it on monitor one").Args["monitor"]!.GetValue<string>());
+    t.Equal("pause", Q("Pause the YouTube video.").Args["action"]!.GetValue<string>());
+    t.Equal("play", Q("resume").Args["action"]!.GetValue<string>());
+    t.Equal("next", Q("next song").Args["action"]!.GetValue<string>());
+    t.Equal(40, Q("set volume to 40").Args["percent"]!.GetValue<int>());
+    t.Equal("up", Q("turn it up").Args["action"]!.GetValue<string>());
+    t.Equal("mute", Q("mute").Args["action"]!.GetValue<string>());
+    t.Null(QuickCommands.Match("show me how to close it"));
+    t.Null(QuickCommands.Match("close everything"));
+    t.Null(QuickCommands.Match("Open Notepad."));
+    t.Equal(QuickCommand.Mode, Q("mute yourself").Tool);
+});
+t.Test("a mis-heard app name still finds the window", () =>
+{
+    t.True(AppNames.Score("steve", "Steam") > 0);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests
