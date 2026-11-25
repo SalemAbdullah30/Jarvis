@@ -374,3 +374,22 @@ NOT RUN on the PC: all of batch B.
   there); a desktop app (brought forward; Salem presses Ctrl+V, since JARVIS never presses keys).
   Tested in headless Chrome on a ChatGPT-like page: pasted, typed, Send clicked after upload.
 - Tests: 136 PASS.
+
+## 2026-11-25 08:30: "show me how" upgrade
+
+- Skipping fixed: a step moved on whenever the target's bounding box shifted 40 px (window moved,
+  hover, page scroll) or read as off-screen once. Now the target is followed as it moves (the arrow
+  follows), and the guide advances only after two missed checks in a row, never in the first second.
+  If the model picks the same control again in the same place, it keeps pointing quietly instead of
+  counting a new step. "Show me how / walk me through / guide me…" always starts the guide in code.
+- New look: no boxes. The island glides next to the target (above it, or below when there's no room),
+  shows "STEP n · TAP ME AND I'LL DO IT" and the step, and its eyes look at the target. A click-through
+  per-pixel-alpha layer draws a curved arrow with flowing dashes and an arrowhead from the island to the
+  target, plus two soft ripples on the spot. Tap the island = do it; right-click = stop; "do it",
+  "next", "stop" by voice. Kept out of screenshots. Without the island, the arrow carries its own caption.
+- Everything, not just close/minimize: the planner may answer {"open": "<app, site or ms-settings: page>"}
+  to get somewhere first (up to twice per guide), then continues there. On Brave pages, the page's own
+  buttons, links, tabs and fields come from the extension (1.8.0, protocol 12) with exact positions
+  (render widget rect × innerWidth scale) and are tagged so the arrow follows them as the page scrolls;
+  "do it" clicks them in the page. The goal's app (e.g. "…in Brave") is used if it's open.
+- Tests: 138 PASS. NOT RUN on the PC.

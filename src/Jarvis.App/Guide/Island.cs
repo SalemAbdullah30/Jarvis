@@ -45,6 +45,12 @@ internal sealed class Island : IDisposable
     private double _lookX, _lookY, _targetX, _targetY, _blink = 1, _scale = 1, _level;
     private DateTime _nextGlance = DateTime.UtcNow, _nextBlink = DateTime.UtcNow.AddSeconds(3), _blinkStart = DateTime.MinValue;
     private bool _pressed, _dragging;
+    // Guide mode: the island moves next to the thing to click, shows the step, and a tap does it.
+    private (string Label, string Caption)? _guide;
+    private ScreenRect? _guideTarget;
+    private int _guideCenterX, _guideTop;
+    private Action? _guideTap, _guideClose;
+    private double _drawX = double.NaN, _drawTop = double.NaN;
     private POINT _pressAt;
     private int _pressCenterX, _pressTop;
 
@@ -86,6 +92,50 @@ internal sealed class Island : IDisposable
     public bool Wanted { get => _wanted; set { _wanted = value; } }
 
     public void Update(IslandView view) => _view = view;
+
+    /// <summary>Guide mode: move beside the target (never over it), show the step, look at it.</summary>
+    public void Guide(string label, string caption, ScreenRect target, IReadOnlyList<MonitorInfo> monitors, Action tap, Action close)
+    {
+        _guide = (label, caption);
+        _guideTap = tap;
+        _guideClose = close;
+        _guideMonitors = monitors;
+        GuideTarget(target);
+        if (!_shown && _wanted)
+        {
+            _shown = true;
+            if (_centerX == int.MinValue) (_centerX, _top) = Position(monitors);
+            ShowWindow(_hwnd, SW_SHOWNA);
+            SetTimer(_hwnd, FrameTimer, 33, IntPtr.Zero);
+        }
+    }
+
+    private IReadOnlyList<MonitorInfo> _guideMonitors = [];
+
+    public void GuideTarget(ScreenRect target)
+    {
+        _guideTarget = target;
+        var monitor = _guideMonitors.FirstOrDefault(m => target.Left + target.Width / 2 >= m.Bounds.Left && target.Left + target.Width / 2 < m.Bounds.Right
+                                                         && target.Top + target.Height / 2 >= m.Bounds.Top && target.Top + target.Height / 2 < m.Bounds.Bottom)
+                      ?? _guideMonitors.FirstOrDefault();
+        var area = monitor?.Work ?? new ScreenRect(target.Left - 400, target.Top - 300, target.Right + 400, target.Bottom + 300);
+        var half = MaxWideW / 2;
+        _guideCenterX = Math.Clamp((target.Left + target.Right) / 2, area.Left + half + 8, Math.Max(area.Left + half + 8, area.Right - half - 8));
+        const int gap = 90;
+        _guideTop = target.Top - gap - WideH >= area.Top + 4 ? target.Top - gap - WideH : Math.Min(target.Bottom + gap, area.Bottom - WideH - 4);
+    }
+
+    public void EndGuide()
+    {
+        _guide = null;
+        _guideTarget = null;
+        _guideTap = _guideClose = null;
+    }
+
+    /// <summary>Where the island is drawn right now (screen pixels), for the arrow to start from. Null when hidden.</summary>
+    public ScreenRect? GuideRect =>
+        !_shown || double.IsNaN(_drawX) ? null
+        : new ScreenRect((int)(_drawX - _w / 2), (int)_drawTop, (int)(_drawX + _w / 2), (int)(_drawTop + _h));
 
     /// <summary>The current guide step (or null).</summary>
     public void Note(string? note) => _note = note;
@@ -153,10 +203,12 @@ internal sealed class Island : IDisposable
             case WM_MOUSEMOVE when _pressed:
                 GetCursorPos(out var now);
                 if (!_dragging && Math.Abs(now.X - _pressAt.X) + Math.Abs(now.Y - _pressAt.Y) > 5) _dragging = true;
-                if (_dragging)
+                if (_dragging && _guide is null)
                 {
                     _centerX = _pressCenterX + now.X - _pressAt.X;
                     _top = _pressTop + now.Y - _pressAt.Y;
+                    _drawX = _centerX;
+                    _drawTop = _top;
                     Render();
                 }
                 return IntPtr.Zero;
@@ -164,14 +216,17 @@ internal sealed class Island : IDisposable
                 var wasDrag = _dragging;
                 _pressed = _dragging = false;
                 ReleaseCapture();
-                if (wasDrag) SavePosition();
-                else _talk();
+                if (wasDrag && _guide is null) SavePosition();
+                else if (!wasDrag) (_guideTap ?? _talk)();
                 return IntPtr.Zero;
             case WM_CAPTURECHANGED:
                 _pressed = _dragging = false;
                 return IntPtr.Zero;
             case WM_LBUTTONDBLCLK:
                 _hud();
+                return IntPtr.Zero;
+            case WM_RBUTTONUP_ISLAND when _guideClose is not null:
+                _guideClose();
                 return IntPtr.Zero;
             case WM_RBUTTONUP_ISLAND:
                 _wanted = false;
@@ -206,8 +261,8 @@ internal sealed class Island : IDisposable
         _frame++;
         var now = DateTime.UtcNow;
         var state = _view.State;
-        text = _note is not null && state == "ready" ? _note : _view.Text;
-        dim = _view.Dim && _note is null;
+        text = _guide is { } g && state is "ready" or "speaking" ? g.Caption : _note is not null && state == "ready" ? _note : _view.Text;
+        dim = _view.Dim && _note is null && _guide is null;
         var wide = text is not null || state is "listening" or "thinking";
         var tw = wide ? WidthFor(text) : CompactW;
         var th = wide ? WideH : CompactH;
@@ -256,6 +311,11 @@ internal sealed class Island : IDisposable
                     _nextGlance = now.AddSeconds(1.5 + _random.NextDouble() * 3);
                 }
                 break;
+        }
+        if (_guideTarget is { } gt && !double.IsNaN(_drawX))
+        {
+            _targetX = Math.Clamp(((gt.Left + gt.Right) / 2.0 - _drawX) / 260, -1, 1);
+            _targetY = Math.Clamp(((gt.Top + gt.Bottom) / 2.0 - (_drawTop + 20)) / 160, -1, 1);
         }
         var follow = state == "thinking" ? 0.5 : 0.18;
         _lookX += (_targetX - _lookX) * follow;
@@ -345,7 +405,7 @@ internal sealed class Island : IDisposable
                 }
             }
             GdiFlush();
-            var label = _note is not null && _view.State == "ready" ? "GUIDE" : _view.Label;
+            var label = _guide is { } gl && _view.State is "ready" or "speaking" ? gl.Label : _note is not null && _view.State == "ready" ? "GUIDE" : _view.Label;
             if (label is not null)
             {
                 SelectObject(_memDc, _labelFont);
@@ -371,7 +431,14 @@ internal sealed class Island : IDisposable
             }
         }
 
-        var dst = new POINT { X = _centerX - w / 2, Y = _top };
+        // Glide to where it should be: home, or beside the guide's target.
+        var (goalX, goalTop) = _guide is not null ? (_guideCenterX, _guideTop) : (_centerX, _top);
+        if (double.IsNaN(_drawX)) (_drawX, _drawTop) = (goalX, goalTop);
+        _drawX += (goalX - _drawX) * 0.22;
+        _drawTop += (goalTop - _drawTop) * 0.22;
+        if (Math.Abs(goalX - _drawX) < 0.5) _drawX = goalX;
+        if (Math.Abs(goalTop - _drawTop) < 0.5) _drawTop = goalTop;
+        var dst = new POINT { X = (int)Math.Round(_drawX - w / 2.0), Y = (int)Math.Round(_drawTop) };
         var size = new SIZE { CX = w, CY = h };
         var src = new POINT { X = 0, Y = 0 };
         var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = 245, AlphaFormat = AC_SRC_ALPHA };

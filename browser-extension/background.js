@@ -8,9 +8,10 @@
 // - It only answers JARVIS's authenticated requests and reads back actual browser/player state.
 if (typeof importScripts === "function") importScripts("config.js");
 const api = globalThis.browser || globalThis.chrome;
+// Protocol 12: "guide" (the page's clickable things with their positions, for "show me how").
 // Protocol 11: "paste_image" (a screenshot pasted into a page Salem named). Protocol 10: "page" (visible items, click, scroll). Protocol 9: youtube_media reply fields. Bump it whenever a reply's fields change, so JARVIS
 // can tell an old connected copy from the current one.
-const PROTOCOL_VERSION = 11;
+const PROTOCOL_VERSION = 12;
 const EXTENSION_VERSION = (api.runtime.getManifest?.() || {}).version || "";
 
 let socket = null;
@@ -402,6 +403,55 @@ async function pasteImageInPage(base64, text, send) {
   return { ok: true, how, sent, site: location.hostname, title: document.title };
 }
 
+// Serialized into the page for "show me how": lists the clickable things now in view with their
+// positions (CSS pixels in the viewport), tags them so the guide can follow one as the page scrolls,
+// and clicks one on request ("do it for me"). Reads names only, never what's typed in fields.
+function guideInPage(op, n) {
+  const clean = (t) => (t || "").replace(/\s+/g, " ").trim().slice(0, 70);
+  const vw = innerWidth, vh = innerHeight;
+  if (op === "elements") {
+    document.querySelectorAll("[data-jarvis-guide]").forEach((el) => el.removeAttribute("data-jarvis-guide"));
+    const sel = "a[href], button, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch], " +
+      "input:not([type=hidden]), select, textarea, summary, [contenteditable=true], [tabindex]:not([tabindex='-1'])[aria-label]";
+    const out = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 6 || r.height < 6 || r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) continue;
+      const st = getComputedStyle(el);
+      if (st.visibility === "hidden" || st.display === "none" || Number(st.opacity) < 0.1) continue;
+      const tag = el.tagName.toLowerCase();
+      const type = (el.getAttribute("type") || "").toLowerCase();
+      const name = clean(el.getAttribute("aria-label") || (tag === "input" || tag === "textarea" ? el.getAttribute("placeholder") || (el.labels && el.labels[0] && el.labels[0].innerText) : "") ||
+        el.innerText || el.getAttribute("title") || el.getAttribute("alt") || (type === "submit" || type === "button" ? el.value : ""));
+      if (!name) continue;
+      const kind = tag === "a" || el.getAttribute("role") === "link" ? "link" : tag === "input" && /^(checkbox|radio)$/.test(type) ? "checkbox"
+        : tag === "input" || tag === "textarea" || el.isContentEditable ? "text box" : tag === "select" ? "dropdown"
+        : el.getAttribute("role") === "tab" ? "tab" : "button";
+      out.push({ el, name, kind, x: r.left, y: r.top, w: r.width, h: r.height });
+      if (out.length >= 70) break;
+    }
+    out.sort((a, b) => Math.round(a.y / 12) - Math.round(b.y / 12) || a.x - b.x);
+    return { ok: true, innerWidth: vw, innerHeight: vh, url: location.href, title: document.title,
+      items: out.map((o, i) => { o.el.setAttribute("data-jarvis-guide", String(i + 1));
+        return { n: i + 1, name: o.name, kind: o.kind, x: Math.round(o.x), y: Math.round(o.y), w: Math.round(o.w), h: Math.round(o.h) }; }) };
+  }
+  const el = document.querySelector(`[data-jarvis-guide="${Number(n)}"]`);
+  if (op === "rect") {
+    if (!el || !el.isConnected) return { ok: true, gone: true };
+    const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    const hidden = r.width < 2 || r.height < 2 || st.visibility === "hidden" || st.display === "none";
+    return { ok: true, gone: hidden, innerWidth: vw, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), url: location.href };
+  }
+  if (op === "click") {
+    if (!el) return { ok: false, error: "That item isn't on the page any more." };
+    if (el.isContentEditable || /^(input|textarea|select)$/i.test(el.tagName)) { el.focus(); return { ok: true, focused: true }; }
+    el.click();
+    return { ok: true };
+  }
+  return { ok: false, error: "unknown guide operation" };
+}
+
 async function handle(action, args) {
   switch (action) {
     case "list": {
@@ -529,6 +579,21 @@ async function handle(action, args) {
         result.tab = after ? tabInfo(after) : null;
       }
       return result;
+    }
+    case "guide": {
+      if (!Number.isInteger(args.tabId) || !["elements", "rect", "click"].includes(args.op)) throw new Error("invalid guide request");
+      const tab = await api.tabs.get(args.tabId);
+      let url;
+      try { url = new URL(tab.url || ""); } catch { url = null; }
+      if (!url || !["http:", "https:"].includes(url.protocol)) return { ok: false, error_code: "PAGE_NOT_SUPPORTED", error: "Not a web page." };
+      const granted = await api.permissions.contains({ permissions: ["scripting"], origins: [`${url.origin}/*`] });
+      if (!granted) return { ok: false, error_code: "PAGE_PERMISSION_REQUIRED", site: url.hostname, error: `Page control isn't allowed on ${url.hostname} yet.` };
+      try {
+        const injected = await api.scripting.executeScript({ target: { tabId: args.tabId }, func: guideInPage, args: [args.op, Number.isInteger(args.n) ? args.n : 0] });
+        return injected?.[0]?.result || { ok: false, error: "The page returned nothing." };
+      } catch (error) {
+        return { ok: false, error_code: "PAGE_UNAVAILABLE", error: `The page didn't answer (${String(error?.message || error).slice(0, 160)}).` };
+      }
     }
     case "paste_image": {
       if (!Number.isInteger(args.tabId) || typeof args.png !== "string" || args.png.length < 100) throw new Error("invalid paste request");

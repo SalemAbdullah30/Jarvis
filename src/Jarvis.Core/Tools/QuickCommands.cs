@@ -31,6 +31,12 @@ public static partial class QuickCommands
     /// <summary>"Stop", "never mind", "quiet": stop talking, do nothing, stay in the conversation.</summary>
     public static bool IsStop(string text) => Stop().IsMatch(Tidy(text));
 
+    /// <summary>While a guide is showing: "do it", "do it for me", "click it for me".</summary>
+    public static bool IsGuideDoIt(string text) => GuideDoIt().IsMatch(Tidy(text));
+
+    /// <summary>While a guide is showing: "next", "next step", "skip this step".</summary>
+    public static bool IsGuideNext(string text) => GuideNextStep().IsMatch(Tidy(text));
+
     /// <summary>"Stand by", "that's all", "go to sleep": ends a "Jarvis" conversation.</summary>
     public static bool IsStandBy(string text) => StandBy().IsMatch(Tidy(text));
 
@@ -56,6 +62,9 @@ public static partial class QuickCommands
     {
         var t = Tidy(text);
         if (t.Length == 0 || t.Length > 80) return null;
+
+        if (ShowMeHow().Match(t) is { Success: true } showHow)
+            return new QuickCommand("guide", new JsonObject { ["goal"] = showHow.Groups["goal"].Value });
 
         if (ModeChange().Match(t) is { Success: true } mode)
         {
@@ -200,6 +209,15 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30})$")]
     private static partial Regex PasteShot();
+
+    [GeneratedRegex(@"^(?:show me how|teach me how|walk me through(?: how)?|guide me(?: through)?(?: how)?|show me where|point me to)\s+(?:to\s+|i can\s+|i\s+)?(?<goal>.{3,})$")]
+    private static partial Regex ShowMeHow();
+
+    [GeneratedRegex(@"^(?:do it|do it for me|you do it|click it|click it for me|press it|press it for me|go ahead|go ahead and do it)$")]
+    private static partial Regex GuideDoIt();
+
+    [GeneratedRegex(@"^(?:next|next step|skip|skip it|skip this step|what's next)$")]
+    private static partial Regex GuideNextStep();
 
     [GeneratedRegex(@"\b(tabs?|page|video|videos|music|song|timers?|guide|link|result|me|how|everything|all|this one|that one)\b")]
     private static partial Regex NotAnApp();

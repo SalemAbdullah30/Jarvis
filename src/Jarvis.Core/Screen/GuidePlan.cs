@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace Jarvis.Core.Screen;
 
 /// <summary>The model's answer to "which control is next?": one control, or done.</summary>
-public sealed record GuideChoice(int? Number, string Caption, string? Detail, bool Done, string? Say);
+public sealed record GuideChoice(int? Number, string Caption, string? Detail, bool Done, string? Say, string? Open = null);
 
 /// <summary>
 /// One narrow question per step, so a small model doesn't have to chain tools: the goal, what was
@@ -21,7 +21,9 @@ public static partial class GuidePlan
 
         Which ONE control should he click next for that goal? Reply with ONLY a JSON object:
         {"{"}"number": <the control's number>, "caption": "<a few words, e.g. Click Don't save>", "detail": "<one short line>"{"}"}
-        If the goal is already reached, or none of these controls fits, reply {"{"}"done": true, "say": "<one short sentence for Salem>"{"}"}.
+        If what he needs isn't in this window but opening an app, a website or a Windows Settings page gets him there, reply
+        {"{"}"open": "<app name, website, or ms-settings: page such as ms-settings:personalization-background>", "caption": "<e.g. Open Settings>"{"}"}.
+        Never repeat a step already shown unless the screen changed. If the goal is already reached, reply {"{"}"done": true, "say": "<one short sentence for Salem>"{"}"}.
         """;
 
     public static GuideChoice? Parse(string reply)
@@ -33,6 +35,8 @@ public static partial class GuidePlan
             if (JsonNode.Parse(m.Value) is not JsonObject o) return null;
             if (o["done"] is JsonValue d && d.TryGetValue<bool>(out var done) && done)
                 return new GuideChoice(null, "", null, true, Text(o["say"]) ?? "That's it.");
+            if (Text(o["open"]) is { } open && open.Length > 1)
+                return new GuideChoice(null, Trim(Text(o["caption"]) ?? $"Opening {open}", 60), null, false, null, Trim(open, 120));
             var number = o["number"] is JsonValue n && n.TryGetValue<int>(out var i) ? i
                 : int.TryParse(Text(o["number"]), out var j) ? j : (int?)null;
             var caption = Text(o["caption"]);

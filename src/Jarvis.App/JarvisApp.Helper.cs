@@ -176,6 +176,17 @@ internal sealed partial class JarvisApp
             _log.Write("Stopped on request (nothing else done).");
             return new TurnOutcome(text, "", null);
         }
+        if (_guideTarget is not null && QuickCommands.IsGuideDoIt(text))
+        {
+            _ = OnUi(() => { OnGuideDoIt(); return true; });
+            return new TurnOutcome(text, "", null);
+        }
+        if (_guideGoal is not null && QuickCommands.IsGuideNext(text))
+        {
+            _ = OnUi(() => { GuideNext("Next step."); return true; });
+            return new TurnOutcome(text, "", null);
+        }
+
         if (QuickCommands.IsStandBy(text))
         {
             const string standing = "Standing by.";

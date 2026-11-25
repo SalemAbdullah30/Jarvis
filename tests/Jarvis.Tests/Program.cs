@@ -1762,7 +1762,7 @@ t.Test("quick commands: window actions, monitors, video, music and volume", () =
     t.Equal(40, Q("set volume to 40").Args["percent"]!.GetValue<int>());
     t.Equal("up", Q("turn it up").Args["action"]!.GetValue<string>());
     t.Equal("mute", Q("mute").Args["action"]!.GetValue<string>());
-    t.Null(QuickCommands.Match("show me how to close it"));
+    t.Equal("guide", QuickCommands.Match("show me how to close it")!.Tool);
     t.Null(QuickCommands.Match("close everything"));
     t.Null(QuickCommands.Match("Open Notepad."));
     t.Equal(QuickCommand.Mode, Q("mute yourself").Tool);
@@ -1793,6 +1793,31 @@ t.Test("quick commands: screenshots and pasting them", () =>
     t.Equal("claude", paste.Args["target"]!.GetValue<string>());
     t.Equal("https://chatgpt.com", Websites.KnownAddress("ChatGPT"));
     t.Null(Websites.KnownAddress("my homework"));
+});
+
+t.Test("guide plan: a control, done, or open an app or Settings page first", () =>
+{
+    var pick = GuidePlan.Parse("{\"number\": 3, \"caption\": \"Click Close\"}")!;
+    t.Equal(3, pick.Number!.Value);
+    t.Null(pick.Open);
+    var open = GuidePlan.Parse("Sure: {\"open\": \"ms-settings:personalization-background\", \"caption\": \"Open Settings\"}")!;
+    t.Equal("ms-settings:personalization-background", open.Open);
+    t.Equal("Open Settings", open.Caption);
+    t.False(open.Done);
+    t.True(GuidePlan.Parse("{\"done\": true, \"say\": \"All set.\"}")!.Done);
+    t.Contains("ms-settings", GuidePlan.Prompt("change my wallpaper", [], "Controls: 1. button: Start"));
+});
+
+t.Test("quick commands: 'show me how' always starts the guide", () =>
+{
+    var g = QuickCommands.Match("Show me how to close Notepad without saving.")!;
+    t.Equal("guide", g.Tool);
+    t.Equal("close notepad without saving", g.Args["goal"]!.GetValue<string>());
+    t.Equal("guide", QuickCommands.Match("Jarvis, walk me through changing my wallpaper")!.Tool);
+    t.Equal("guide", QuickCommands.Match("show me how to subscribe to this channel")!.Tool);
+    t.True(QuickCommands.IsGuideDoIt("do it for me"));
+    t.True(QuickCommands.IsGuideNext("next step"));
+    t.False(QuickCommands.IsGuideDoIt("do it later"));
 });
 
 return await t.Finish();

@@ -25,7 +25,8 @@ internal sealed class Uia
     }
 
     /// <summary>A live handle to an element, so "do it for me" acts on exactly what was shown.</summary>
-    public sealed record Found(UiElement Element, IUIAutomationElement Native);
+    /// <summary>WebTag/TabId: a thing on a Brave page (found through the extension; no UIA handle).</summary>
+    public sealed record Found(UiElement Element, IUIAutomationElement? Native, int WebTag = 0, int TabId = 0);
 
     public IReadOnlyList<Found> Elements(IntPtr window, ScreenRect within, int max = 80)
     {
@@ -60,6 +61,21 @@ internal sealed class Uia
             .OfType<Found>().ToList();
     }
 
+    /// <summary>Where the element is now, or null if it's gone or hidden (Salem clicked it, the dialog closed).</summary>
+    public static ScreenRect? CurrentRect(IUIAutomationElement e)
+    {
+        try
+        {
+            if (e.get_CurrentBoundingRectangle(out var r) != 0 || r.right - r.left <= 0 || r.bottom - r.top <= 0) return null;
+            if (e.get_CurrentIsOffscreen(out var off) == 0 && off != 0) return null;
+            return new ScreenRect(r.left, r.top, r.right, r.bottom);
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Still on screen where it was? (false once Salem clicked it and it went away)</summary>
     public static bool StillThere(IUIAutomationElement e, ScreenRect where)
     {
@@ -78,7 +94,7 @@ internal sealed class Uia
     /// <summary>"Do it for me": the element's own accessibility action (press, select, toggle, expand).</summary>
     public static (bool Ok, string Message) DoIt(Found found)
     {
-        var e = found.Native;
+        if (found.Native is not { } e) return (false, "That's on a web page; it's clicked through the browser.");
         var name = found.Element.Name;
         try
         {
@@ -98,7 +114,7 @@ internal sealed class Uia
     {
         try
         {
-            return Pattern<IUIAutomationSelectionItemPattern>(found.Native, SelectionItemPattern) is { } p
+            return found.Native is { } native && Pattern<IUIAutomationSelectionItemPattern>(native, SelectionItemPattern) is { } p
                    && p.get_CurrentIsSelected(out var selected) == 0 && selected != 0;
         }
         catch (COMException)

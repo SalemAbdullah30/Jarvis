@@ -7,43 +7,48 @@ namespace Jarvis.App.Guide;
 public sealed record GuideStep(int Number, string Caption, string Detail, ScreenRect Target, bool CanDoIt, bool Approximate);
 
 /// <summary>
-/// The on-screen guide: a click-through layer that rings the target and draws a line to it, and a
-/// small bubble with the step and its buttons (Do it for me, Next, close). Neither window ever takes
-/// focus, so Salem keeps typing and clicking in his app. UI thread only.
+/// The on-screen guide. The island (mini HUD) moves next to the thing to click and shows the step;
+/// this layer draws a live, flowing arrow from the island to it and a soft ripple on the spot — no
+/// boxes. The layer is click-through and never takes focus, so Salem clicks the real control
+/// himself (or taps the island: "Do it for me"). It follows the target if the window moves, and it's
+/// kept out of screenshots. UI thread only.
 /// </summary>
 internal sealed class GuideOverlay : IDisposable
 {
-    private const uint Key = 0x00010001; // RGB(1,0,1): painted pixels in this colour are see-through
-    private const int BubbleW = 420, BubbleH = 132;
+    private static readonly UIntPtr FrameTimer = 11;
+    private const int Pad = 48;
 
-    private readonly WndProc _layerProc, _bubbleProc;
-    private readonly IntPtr _layer, _bubble;
-    private readonly IntPtr _fontTitle, _fontText, _fontSmall;
-    private readonly Action _onDoIt, _onNext, _onClose;
+    private readonly WndProc _proc;
+    private readonly IntPtr _hwnd;
+    private readonly IntPtr _memDc;
+    private readonly IntPtr _font, _fontSmall;
+    private readonly Action _onDoIt, _onClose;
+    private readonly Func<Island?> _island;
+    private IntPtr _bitmap, _bits;
+    private int _bufW, _bufH;
     private GuideStep? _step;
-    private ScreenRect _virtual = new(0, 0, 0, 0);
-    private ScreenRect _bubbleRect = new(0, 0, 0, 0);
-    private RECT _btnDo, _btnNext, _btnClose;
+    private ScreenRect _target = new(0, 0, 0, 0);
+    private long _frame;
 
-    public GuideOverlay(Action onDoIt, Action onNext, Action onClose)
+    public GuideOverlay(Action onDoIt, Action onNext, Action onClose, Func<Island?> island)
     {
+        _ = onNext; // "next" is said, not clicked: the bubble with buttons is gone
         _onDoIt = onDoIt;
-        _onNext = onNext;
         _onClose = onClose;
-        _layerProc = LayerProc;
-        _bubbleProc = BubbleProc;
+        _island = island;
+        _proc = Proc;
         var instance = GetModuleHandleW(null);
-        Register("JarvisGuideLayer", _layerProc, instance);
-        Register("JarvisGuideBubble", _bubbleProc, instance);
-        _layer = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            "JarvisGuideLayer", "JARVIS guide", WS_POPUP, 0, 0, 1, 1, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
-        SetLayeredWindowAttributes(_layer, Key, 0, LWA_COLORKEY);
-        _bubble = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            "JarvisGuideBubble", "JARVIS guide step", WS_POPUP, 0, 0, BubbleW, BubbleH, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
-        SetLayeredWindowAttributes(_bubble, 0, 242, LWA_ALPHA);
-        _fontTitle = CreateFontW(-21, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
-        _fontText = CreateFontW(-15, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
-        _fontSmall = CreateFontW(-12, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
+        var wc = new WNDCLASSEX { cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(), lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_proc), hInstance = instance, lpszClassName = "JarvisGuideArrow" };
+        RegisterClassExW(ref wc);
+        _hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            "JarvisGuideArrow", "JARVIS guide", WS_POPUP, 0, 0, 1, 1, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
+        SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE);
+        var screen = GetDC(IntPtr.Zero);
+        _memDc = CreateCompatibleDC(screen);
+        ReleaseDC(IntPtr.Zero, screen);
+        _font = CreateFontW(-16, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
+        _fontSmall = CreateFontW(-11, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
+        SetBkMode(_memDc, TRANSPARENT);
     }
 
     public bool Visible => _step is not null;
@@ -52,188 +57,241 @@ internal sealed class GuideOverlay : IDisposable
     public void Show(GuideStep step, IReadOnlyList<MonitorInfo> monitors)
     {
         _step = step;
-        _virtual = new ScreenRect(GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
-            GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        _target = step.Target;
+        var island = _island();
+        island?.Guide($"Step {step.Number}{(step.CanDoIt ? " · tap me and I'll do it" : "")}", step.Caption, step.Target, monitors, _onDoIt, _onClose);
+        ShowWindow(_hwnd, SW_SHOWNA);
+        SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+        SetTimer(_hwnd, FrameTimer, 33, IntPtr.Zero);
+        Render();
+    }
 
-        // Bubble above the target when there's room on that monitor, otherwise below; never over it.
-        var t = step.Target;
-        var work = monitors.FirstOrDefault(m => t.Left >= m.Bounds.Left && t.Left < m.Bounds.Right && t.Top >= m.Bounds.Top && t.Top < m.Bounds.Bottom)?.Work
-                   ?? monitors.FirstOrDefault()?.Work ?? _virtual;
-        var x = Math.Clamp(t.Left + t.Width / 2 - BubbleW / 2 - 120, work.Left + 12, work.Right - BubbleW - 12);
-        var above = t.Top - 150 - BubbleH;
-        var y = above >= work.Top + 8 ? above : Math.Min(t.Bottom + 120, work.Bottom - BubbleH - 8);
-        _bubbleRect = new ScreenRect(x, y, x + BubbleW, y + BubbleH);
-
-        SetWindowPos(_layer, HWND_TOPMOST, _virtual.Left, _virtual.Top, _virtual.Width, _virtual.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        SetWindowPos(_bubble, HWND_TOPMOST, x, y, BubbleW, BubbleH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        InvalidateRect(_layer, IntPtr.Zero, true);
-        InvalidateRect(_bubble, IntPtr.Zero, true);
+    /// <summary>The target moved (window dragged, page scrolled): the arrow follows.</summary>
+    public void MoveTarget(ScreenRect target)
+    {
+        if (_step is null) return;
+        _target = target;
+        _island()?.GuideTarget(target);
     }
 
     public void Hide()
     {
+        if (_step is null) return;
         _step = null;
-        ShowWindow(_layer, SW_HIDE);
-        ShowWindow(_bubble, SW_HIDE);
+        KillTimer(_hwnd, FrameTimer);
+        ShowWindow(_hwnd, SW_HIDE);
+        _island()?.EndGuide();
     }
 
-    private IntPtr LayerProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    private IntPtr Proc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        if (msg != WM_PAINT) return DefWindowProcW(hwnd, msg, wParam, lParam);
-        var dc = BeginPaint(hwnd, out var ps);
-        try
+        if (msg == WM_TIMER && wParam == (IntPtr)FrameTimer)
         {
-            var all = new RECT { Left = 0, Top = 0, Right = _virtual.Width, Bottom = _virtual.Height };
-            var keyBrush = CreateSolidBrush(Key);
-            FillRect(dc, ref all, keyBrush);
-            DeleteObject(keyBrush);
-            if (_step is { } step)
+            Render();
+            return IntPtr.Zero;
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    private unsafe void Render()
+    {
+        if (_step is null) return;
+        _frame++;
+        var t = _target;
+        var island = _island()?.GuideRect;
+        // Where the arrow starts: the island's edge facing the target, or (no island) a point above it.
+        double sx, sy;
+        var tcx = (t.Left + t.Right) / 2.0;
+        var tcy = (t.Top + t.Bottom) / 2.0;
+        if (island is { } r)
+        {
+            sx = Math.Clamp(tcx, r.Left + 30, r.Right - 30);
+            sy = tcy < r.Top ? r.Top - 2 : r.Bottom + 2;
+        }
+        else
+        {
+            sx = tcx - 140;
+            sy = t.Top - 120;
+        }
+        // Where it ends: just outside the target, on the side facing the start.
+        var (ex, ey) = EdgePoint(t, sx, sy, 7);
+
+        var left = (int)Math.Min(Math.Min(sx, ex), t.Left) - Pad;
+        var top = (int)Math.Min(Math.Min(sy, ey), t.Top) - Pad;
+        var right = (int)Math.Max(Math.Max(sx, ex), t.Right) + Pad;
+        var bottom = (int)Math.Max(Math.Max(sy, ey), t.Bottom) + Pad;
+        if (island is null) { left = Math.Min(left, (int)sx - 200); top = Math.Min(top, (int)sy - 70); right = Math.Max(right, (int)sx + 200); }
+        var w = Math.Max(1, right - left);
+        var h = Math.Max(1, bottom - top);
+        EnsureBuffer(w, h);
+        var px = (uint*)_bits;
+        new Span<uint>(px, _bufW * _bufH).Clear();
+
+        var (ar, ag, ab) = ((byte)90, (byte)220, (byte)255);
+        // the spot: two soft ripples growing out of the target's centre
+        var radius = Math.Max(14, Math.Min(46, Math.Max(t.Width, t.Height) / 2.0 + 6));
+        for (var k = 0; k < 2; k++)
+        {
+            var phase = (_frame * 0.035 + k * 0.5) % 1.0;
+            var rr = radius * (0.7 + phase * 0.9);
+            var alpha = (1 - phase) * 0.85;
+            Ring(px, w, h, tcx - left, tcy - top, rr, 2.2, ar, ag, ab, alpha);
+        }
+        Disc(px, w, h, tcx - left, tcy - top, 4.5, ar, ag, ab, 0.9);
+
+        // the arrow: a gentle curve, dashes flowing toward the target, a glow, an arrowhead
+        var dx = ex - sx; var dy = ey - sy;
+        var len = Math.Sqrt(dx * dx + dy * dy);
+        if (len > 12)
+        {
+            var nx = -dy / len; var ny = dx / len;
+            var bend = Math.Min(80, len * 0.18) * (dx >= 0 ? 1 : -1);
+            var cx = (sx + ex) / 2 + nx * bend; var cy = (sy + ey) / 2 + ny * bend;
+            var steps = (int)(len * 1.2);
+            var flow = _frame * 1.6;
+            double travelled = 0, lx = sx, ly = sy;
+            for (var i = 0; i <= steps - 10; i++)
             {
-                var colour = step.Approximate ? Rgb(255, 200, 69) : Rgb(58, 215, 255);
-                var t = step.Target;
-                int L(int v) => v - _virtual.Left;
-                int T(int v) => v - _virtual.Top;
-                var pen = CreatePen(PS_SOLID, 4, colour);
-                var old = SelectObject(dc, pen);
-                var hollow = SelectObject(dc, GetStockObject(5)); // NULL_BRUSH
-                RoundRect(dc, L(t.Left) - 7, T(t.Top) - 7, L(t.Right) + 7, T(t.Bottom) + 7, 14, 14);
-                // the line: from the bubble's lower edge to the top (or bottom) of the target
-                var fromX = L(_bubbleRect.Left + BubbleW - 60);
-                var fromY = _bubbleRect.Top < t.Top ? T(_bubbleRect.Bottom) : T(_bubbleRect.Top);
-                var toX = L(t.Left + t.Width / 2);
-                var toY = _bubbleRect.Top < t.Top ? T(t.Top) - 9 : T(t.Bottom) + 9;
-                MoveToEx(dc, fromX, fromY, IntPtr.Zero);
-                LineTo(dc, toX, toY);
-                SelectObject(dc, hollow);
-                var dot = CreateSolidBrush(colour);
-                var oldBrush = SelectObject(dc, dot);
-                Ellipse(dc, toX - 7, toY - 7, toX + 7, toY + 7);
-                Ellipse(dc, fromX - 5, fromY - 5, fromX + 5, fromY + 5);
-                SelectObject(dc, oldBrush);
-                DeleteObject(dot);
-                SelectObject(dc, old);
-                DeleteObject(pen);
+                var u = i / (double)steps;
+                var x = (1 - u) * (1 - u) * sx + 2 * (1 - u) * u * cx + u * u * ex;
+                var y = (1 - u) * (1 - u) * sy + 2 * (1 - u) * u * cy + u * u * ey;
+                travelled += Math.Sqrt((x - lx) * (x - lx) + (y - ly) * (y - ly));
+                lx = x; ly = y;
+                if (i % 3 == 0) Disc(px, w, h, x - left, y - top, 4.5, ar, ag, ab, 0.12); // glow
+                if ((travelled - flow) % 22 is var d && (d < 0 ? d + 22 : d) < 13)
+                    Disc(px, w, h, x - left, y - top, 2.1, ar, ag, ab, 0.95);
             }
+            // arrowhead along the curve's last direction
+            var tx = ex - cx; var ty = ey - cy;
+            var tl = Math.Sqrt(tx * tx + ty * ty);
+            if (tl > 0.1) { tx /= tl; ty /= tl; }
+            var pulse = 1 + 0.12 * Math.Sin(_frame * 0.2);
+            Triangle(px, w, h,
+                ex - left, ey - top,
+                ex - left - tx * 16 * pulse + ty * 8 * pulse, ey - top - ty * 16 * pulse - tx * 8 * pulse,
+                ex - left - tx * 16 * pulse - ty * 8 * pulse, ey - top - ty * 16 * pulse + tx * 8 * pulse,
+                ar, ag, ab);
         }
-        finally
-        {
-            EndPaint(hwnd, ref ps);
-        }
-        return IntPtr.Zero;
+
+        if (island is null) Caption(px, w, h, sx - left, sy - top);
+
+        var dst = new POINT { X = left, Y = top };
+        var size = new SIZE { CX = w, CY = h };
+        var src = new POINT();
+        var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = 255, AlphaFormat = AC_SRC_ALPHA };
+        UpdateLayeredWindow(_hwnd, IntPtr.Zero, ref dst, ref size, _memDc, ref src, 0, ref blend, ULW_ALPHA);
     }
 
-    private IntPtr BubbleProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    /// <summary>Without the island: the step's text in a small dark pill where the arrow starts.</summary>
+    private unsafe void Caption(uint* px, int w, int h, double x, double y)
     {
-        switch (msg)
-        {
-            case WM_MOUSEACTIVATE:
-                return MA_NOACTIVATE; // clicking the bubble never takes focus from Salem's app
-            case WM_SETCURSOR:
-                SetCursor(LoadCursorW(IntPtr.Zero, IDC_HAND));
-                return 1;
-            case WM_LBUTTONUP:
-                var x = (short)((long)lParam & 0xFFFF);
-                var y = (short)(((long)lParam >> 16) & 0xFFFF);
-                if (Inside(_btnClose, x, y)) _onClose();
-                else if (_step?.CanDoIt == true && Inside(_btnDo, x, y)) _onDoIt();
-                else if (Inside(_btnNext, x, y)) _onNext();
-                return IntPtr.Zero;
-            case WM_PAINT:
-                PaintBubble(hwnd);
-                return IntPtr.Zero;
-            default:
-                return DefWindowProcW(hwnd, msg, wParam, lParam);
-        }
+        var text = _step!.Caption;
+        var cw = Math.Min(380, 40 + text.Length * 9);
+        var l = (int)Math.Clamp(x - cw / 2.0, 0, w - cw);
+        var tp = (int)Math.Clamp(y - 44, 0, h - 40);
+        for (var yy = tp; yy < tp + 40; yy++)
+            for (var xx = l; xx < l + cw; xx++)
+                px[yy * _bufW + xx] = 0xF00A0E14;
+        GdiFlush();
+        SelectObject(_memDc, _font);
+        SetTextColor(_memDc, Rgb(236, 246, 252));
+        var rect = new RECT { Left = l + 10, Top = tp, Right = l + cw - 10, Bottom = tp + 40 };
+        DrawTextW(_memDc, text, -1, ref rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        GdiFlush();
+        for (var yy = tp; yy < tp + 40; yy++)
+            for (var xx = l; xx < l + cw; xx++)
+                px[yy * _bufW + xx] |= 0xF0000000;
     }
 
-    private void PaintBubble(IntPtr hwnd)
+    private static (double X, double Y) EdgePoint(ScreenRect t, double fromX, double fromY, double gap)
     {
-        var dc = BeginPaint(hwnd, out var ps);
-        try
-        {
-            var all = new RECT { Left = 0, Top = 0, Right = BubbleW, Bottom = BubbleH };
-            var bg = CreateSolidBrush(Rgb(8, 18, 28));
-            FillRect(dc, ref all, bg);
-            DeleteObject(bg);
-            var accent = _step?.Approximate == true ? Rgb(255, 200, 69) : Rgb(58, 215, 255);
-            var border = CreatePen(PS_SOLID, 2, accent);
-            var oldPen = SelectObject(dc, border);
-            var oldBrush = SelectObject(dc, GetStockObject(5));
-            RoundRect(dc, 1, 1, BubbleW - 1, BubbleH - 1, 16, 16);
-            SetBkMode(dc, TRANSPARENT);
-            if (_step is { } step)
+        var cx = (t.Left + t.Right) / 2.0; var cy = (t.Top + t.Bottom) / 2.0;
+        var dx = fromX - cx; var dy = fromY - cy;
+        if (Math.Abs(dx) < 0.01 && Math.Abs(dy) < 0.01) return (cx, t.Top - gap);
+        var hw = t.Width / 2.0 + gap; var hh = t.Height / 2.0 + gap;
+        var scale = Math.Min(Math.Abs(dx) > 0.01 ? hw / Math.Abs(dx) : double.MaxValue, Math.Abs(dy) > 0.01 ? hh / Math.Abs(dy) : double.MaxValue);
+        return (cx + dx * scale, cy + dy * scale);
+    }
+
+    private void EnsureBuffer(int w, int h)
+    {
+        if (w <= _bufW && h <= _bufH && _bitmap != IntPtr.Zero) return;
+        if (_bitmap != IntPtr.Zero) DeleteObject(_bitmap);
+        _bufW = Math.Max(w, _bufW);
+        _bufH = Math.Max(h, _bufH);
+        var info = new BITMAPINFOHEADER { biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(), biWidth = _bufW, biHeight = -_bufH, biPlanes = 1, biBitCount = 32 };
+        _bitmap = CreateDIBSection(_memDc, ref info, DIB_RGB_COLORS, out _bits, IntPtr.Zero, 0);
+        SelectObject(_memDc, _bitmap);
+    }
+
+    /// <summary>Premultiplied "over" blend of one colour at a coverage.</summary>
+    private unsafe void Blend(uint* px, int w, int h, int x, int y, byte r, byte g, byte b, double a)
+    {
+        if (x < 0 || y < 0 || x >= w || y >= h || a <= 0.003) return;
+        a = Math.Min(1, a);
+        var i = y * _bufW + x;
+        var d = px[i];
+        double da = d >> 24, dr = (d >> 16) & 0xFF, dg = (d >> 8) & 0xFF, db = d & 0xFF;
+        var oa = a * 255 + da * (1 - a);
+        var or = r * a + dr * (1 - a);
+        var og = g * a + dg * (1 - a);
+        var ob = b * a + db * (1 - a);
+        px[i] = ((uint)oa << 24) | ((uint)or << 16) | ((uint)og << 8) | (uint)ob;
+    }
+
+    private unsafe void Disc(uint* px, int w, int h, double cx, double cy, double radius, byte r, byte g, byte b, double alpha)
+    {
+        for (var y = (int)(cy - radius - 1); y <= (int)(cy + radius + 1); y++)
+            for (var x = (int)(cx - radius - 1); x <= (int)(cx + radius + 1); x++)
             {
-                SelectObject(dc, _fontSmall);
-                SetTextColor(dc, accent);
-                var r = new RECT { Left = 16, Top = 10, Right = BubbleW - 40, Bottom = 28 };
-                DrawTextW(dc, step.Approximate ? $"STEP {step.Number} · APPROXIMATE" : $"STEP {step.Number}", -1, ref r, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
-                SelectObject(dc, _fontTitle);
-                SetTextColor(dc, Rgb(236, 246, 252));
-                r = new RECT { Left = 16, Top = 28, Right = BubbleW - 16, Bottom = 58 };
-                DrawTextW(dc, step.Caption, -1, ref r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-                SelectObject(dc, _fontText);
-                SetTextColor(dc, Rgb(140, 165, 182));
-                r = new RECT { Left = 16, Top = 58, Right = BubbleW - 16, Bottom = 82 };
-                DrawTextW(dc, step.Detail, -1, ref r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-
-                _btnDo = step.CanDoIt ? new RECT { Left = 16, Top = 92, Right = 156, Bottom = 120 } : default;
-                _btnNext = step.CanDoIt ? new RECT { Left = 166, Top = 92, Right = 246, Bottom = 120 } : new RECT { Left = 16, Top = 92, Right = 96, Bottom = 120 };
-                if (step.CanDoIt) Button(dc, _btnDo, "Do it for me", accent, filled: true);
-                Button(dc, _btnNext, "Next", accent, filled: false);
+                var d = Math.Sqrt((x + 0.5 - cx) * (x + 0.5 - cx) + (y + 0.5 - cy) * (y + 0.5 - cy));
+                var cover = Math.Clamp(radius + 0.5 - d, 0, 1);
+                if (cover > 0) Blend(px, w, h, x, y, r, g, b, cover * alpha);
             }
-            _btnClose = new RECT { Left = BubbleW - 34, Top = 8, Right = BubbleW - 10, Bottom = 32 };
-            SelectObject(dc, _fontText);
-            SetTextColor(dc, Rgb(140, 165, 182));
-            var c = _btnClose;
-            DrawTextW(dc, "✕", -1, ref c, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            SelectObject(dc, oldBrush);
-            SelectObject(dc, oldPen);
-            DeleteObject(border);
-        }
-        finally
-        {
-            EndPaint(hwnd, ref ps);
-        }
     }
 
-    private void Button(IntPtr dc, RECT r, string text, uint accent, bool filled)
+    private unsafe void Ring(uint* px, int w, int h, double cx, double cy, double radius, double thick, byte r, byte g, byte b, double alpha)
     {
-        var pen = CreatePen(PS_SOLID, 1, accent);
-        var brush = filled ? CreateSolidBrush(accent) : GetStockObject(5);
-        var oldPen = SelectObject(dc, pen);
-        var oldBrush = SelectObject(dc, brush);
-        RoundRect(dc, r.Left, r.Top, r.Right, r.Bottom, 10, 10);
-        SelectObject(dc, _fontSmall);
-        SetTextColor(dc, filled ? Rgb(3, 16, 24) : accent);
-        var t = r;
-        DrawTextW(dc, text, -1, ref t, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        SelectObject(dc, oldBrush);
-        SelectObject(dc, oldPen);
-        DeleteObject(pen);
-        if (filled) DeleteObject(brush);
+        var outer = radius + thick;
+        for (var y = (int)(cy - outer - 1); y <= (int)(cy + outer + 1); y++)
+            for (var x = (int)(cx - outer - 1); x <= (int)(cx + outer + 1); x++)
+            {
+                var d = Math.Abs(Math.Sqrt((x + 0.5 - cx) * (x + 0.5 - cx) + (y + 0.5 - cy) * (y + 0.5 - cy)) - radius);
+                var cover = Math.Clamp(thick / 2 + 0.5 - d, 0, 1);
+                if (cover > 0) Blend(px, w, h, x, y, r, g, b, cover * alpha);
+            }
     }
 
-    private static bool Inside(RECT r, int x, int y) => x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom;
-
-    private static void Register(string name, WndProc proc, IntPtr instance)
+    private unsafe void Triangle(uint* px, int w, int h, double x0, double y0, double x1, double y1, double x2, double y2, byte r, byte g, byte b)
     {
-        var wc = new WNDCLASSEX
+        var minX = (int)Math.Floor(Math.Min(x0, Math.Min(x1, x2))) - 1; var maxX = (int)Math.Ceiling(Math.Max(x0, Math.Max(x1, x2))) + 1;
+        var minY = (int)Math.Floor(Math.Min(y0, Math.Min(y1, y2))) - 1; var maxY = (int)Math.Ceiling(Math.Max(y0, Math.Max(y1, y2))) + 1;
+        static double Edge(double ax, double ay, double bx, double by, double px, double py)
         {
-            cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(),
-            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(proc),
-            hInstance = instance,
-            lpszClassName = name,
-        };
-        RegisterClassExW(ref wc);
+            var ex = bx - ax; var ey = by - ay;
+            var l = Math.Sqrt(ex * ex + ey * ey);
+            return l < 1e-6 ? 0 : ((px - ax) * ey - (py - ay) * ex) / l;
+        }
+        var sign = Edge(x0, y0, x1, y1, x2, y2) > 0 ? 1 : -1;
+        for (var y = minY; y <= maxY; y++)
+            for (var x = minX; x <= maxX; x++)
+            {
+                var cxp = x + 0.5; var cyp = y + 0.5;
+                var d = Math.Min(sign * Edge(x0, y0, x1, y1, cxp, cyp), Math.Min(sign * Edge(x1, y1, x2, y2, cxp, cyp), sign * Edge(x2, y2, x0, y0, cxp, cyp)));
+                var cover = Math.Clamp(d + 0.5, 0, 1);
+                if (cover > 0) Blend(px, w, h, x, y, r, g, b, cover);
+            }
     }
 
     public void Dispose()
     {
-        Hide();
-        DestroyWindow(_layer);
-        DestroyWindow(_bubble);
-        DeleteObject(_fontTitle);
-        DeleteObject(_fontText);
+        KillTimer(_hwnd, FrameTimer);
+        DestroyWindow(_hwnd);
+        DeleteDC(_memDc);
+        if (_bitmap != IntPtr.Zero) DeleteObject(_bitmap);
+        DeleteObject(_font);
         DeleteObject(_fontSmall);
     }
 }
