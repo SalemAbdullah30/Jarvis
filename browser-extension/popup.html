@@ -5,21 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JARVIS Tab Control</title>
   <style>
-    body { width: 300px; margin: 0; padding: 16px; color: #eef4f8; background: #111923;
+    body { width: 310px; margin: 0; padding: 16px; color: #eef4f8; background: #111923;
       font: 14px Segoe UI, sans-serif; }
     h1 { margin: 0 0 10px; font-size: 17px; }
     p { line-height: 1.4; color: #b9c7d4; }
+    small { color: #8193a3; }
     button { width: 100%; margin: 5px 0; padding: 9px; color: #fff; background: #176c83;
       border: 0; border-radius: 5px; cursor: pointer; }
+    button.quiet { background: #26343f; }
     button:disabled { color: #a9b3bc; background: #394652; cursor: default; }
   </style>
 </head>
 <body>
   <h1>JARVIS Tab Control</h1>
   <p id="origin">Checking this site…</p>
-  <p id="media-status" role="status" aria-live="polite"></p>
-  <button id="allow-media" disabled>Allow YouTube playback control on this site</button>
-  <button id="remove-media" disabled>Remove this site's YouTube permission</button>
+  <p id="status" role="status" aria-live="polite"></p>
+  <button id="allow-site" disabled>Allow JARVIS on this site</button>
+  <button id="allow-all" class="quiet">Allow JARVIS on every site</button>
+  <button id="remove-site" class="quiet" disabled>Remove this site</button>
+  <p><small>With permission, JARVIS can see which links, results and videos are on screen, click the one you name,
+    scroll, and control YouTube playback. It never moves your mouse, types, or reads what you type in forms.</small></p>
   <script src="popup.js"></script>
 </body>
 </html>

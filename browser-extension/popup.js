@@ -1,70 +1,54 @@
 const api = globalThis.browser || globalThis.chrome;
 const originLabel = document.getElementById("origin");
-const mediaStatusLabel = document.getElementById("media-status");
-const allowMediaButton = document.getElementById("allow-media");
-const removeMediaButton = document.getElementById("remove-media");
+const statusLabel = document.getElementById("status");
+const allowSite = document.getElementById("allow-site");
+const allowAll = document.getElementById("allow-all");
+const removeSite = document.getElementById("remove-site");
+const EVERY_SITE = ["https://*/*", "http://*/*"];
 let originPattern = "";
 let site = "";
-let youtubeSite = false;
 
 async function refresh() {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   let url;
   try { url = new URL(tab?.url || ""); } catch { url = null; }
+  const everywhere = await api.permissions.contains({ permissions: ["scripting"], origins: EVERY_SITE });
+  allowAll.disabled = everywhere;
+  allowAll.textContent = everywhere ? "Allowed on every site" : "Allow JARVIS on every site";
   if (!url || !["http:", "https:"].includes(url.protocol)) {
-    originLabel.textContent = "This browser page has no JARVIS controls.";
-    mediaStatusLabel.textContent = "YouTube controls are available only on an HTTPS YouTube page.";
+    originLabel.textContent = "This browser page can't be controlled.";
+    statusLabel.textContent = "";
+    allowSite.disabled = removeSite.disabled = true;
     return;
   }
   site = url.origin;
   originPattern = `${site}/*`;
-  originLabel.textContent = `Site: ${site}`;
-  youtubeSite = url.protocol === "https:" &&
-    (url.hostname === "youtube.com" || url.hostname.endsWith(".youtube.com"));
-  allowMediaButton.disabled = true;
-  removeMediaButton.disabled = true;
-  if (!youtubeSite) {
-    mediaStatusLabel.textContent = "YouTube controls are available only on an HTTPS YouTube page.";
-    return;
-  }
-  const mediaGranted = await api.permissions.contains({
-    permissions: ["scripting"], origins: [originPattern],
-  });
-  mediaStatusLabel.textContent = mediaGranted
-    ? `Playback control is enabled only for ${site}.`
-    : `Playback control is off for ${site}. JARVIS cannot control the player until you grant it.`;
-  allowMediaButton.disabled = mediaGranted;
-  removeMediaButton.disabled = !mediaGranted;
+  originLabel.textContent = `Site: ${url.hostname}`;
+  const granted = await api.permissions.contains({ permissions: ["scripting"], origins: [originPattern] });
+  statusLabel.textContent = granted
+    ? "JARVIS can click, scroll and control video on this site."
+    : "JARVIS can switch and close this tab, but can't click on this page until you allow it.";
+  allowSite.disabled = granted;
+  removeSite.disabled = !granted || everywhere;
 }
 
-allowMediaButton.addEventListener("click", async () => {
-  if (!youtubeSite || !site) return;
+async function change(request, okText, failText) {
   try {
-    const granted = await api.permissions.request({
-      permissions: ["scripting"], origins: [originPattern],
-    });
-    mediaStatusLabel.textContent = granted
-      ? `YouTube playback control granted only for ${site}.`
-      : `YouTube playback control was not granted for ${site}.`;
-    await refresh();
+    statusLabel.textContent = (await request()) ? okText : failText;
   } catch {
-    mediaStatusLabel.textContent = `The browser did not grant YouTube playback control for ${site}.`;
+    statusLabel.textContent = failText;
   }
-});
+  await refresh();
+}
 
-removeMediaButton.addEventListener("click", async () => {
-  if (!youtubeSite || !site) return;
-  try {
-    const removed = await api.permissions.remove({
-      permissions: ["scripting"], origins: [originPattern],
-    });
-    mediaStatusLabel.textContent = removed
-      ? `YouTube playback permission was removed for ${site}.`
-      : `YouTube playback permission could not be removed for ${site}.`;
-    await refresh();
-  } catch {
-    mediaStatusLabel.textContent = `The browser could not remove YouTube permission for ${site}.`;
-  }
-});
+allowSite.addEventListener("click", () => site && change(
+  () => api.permissions.request({ permissions: ["scripting"], origins: [originPattern] }),
+  `Allowed on ${site}.`, `Not allowed on ${site}.`));
+allowAll.addEventListener("click", () => change(
+  () => api.permissions.request({ permissions: ["scripting"], origins: EVERY_SITE }),
+  "Allowed on every site.", "Not allowed."));
+removeSite.addEventListener("click", () => site && change(
+  () => api.permissions.remove({ origins: [originPattern] }),
+  `Removed ${site}.`, `Couldn't remove ${site}.`));
 
-refresh().catch(() => { mediaStatusLabel.textContent = "Could not inspect this browser page."; });
+refresh().catch(() => { statusLabel.textContent = "Could not inspect this browser page."; });

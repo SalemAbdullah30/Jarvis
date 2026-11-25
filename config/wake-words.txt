@@ -1,0 +1,8 @@
+# Wake words for the "Jarvis" keyword spotter (models\kws, gigaspeech 3.3M).
+# Each line is a phrase written in the model's word pieces (from its bpe.model), then @ and a name.
+# Optional per-line tuning before the @: ":2.0" boosts a phrase, "#0.20" sets its own threshold
+# (lower = wakes more easily). The global threshold is wake_word.threshold in jarvis.json.
+▁JA R VI S @JARVIS
+▁JA R V IS @JARVIS
+▁HE Y ▁JA R VI S @HEY_JARVIS
+▁O K ▁JA R VI S @OK_JARVIS

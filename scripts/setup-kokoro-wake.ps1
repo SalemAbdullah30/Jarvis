@@ -1,0 +1,77 @@
+# One-time setup for the Kokoro "Fable" voice and the "Jarvis" wake word (sherpa-onnx, CPU only).
+# Skips anything already installed. Downloads come from the sherpa-onnx GitHub releases; the two
+# with published checksums are kept only if their SHA-256 matches.
+#   tools\sherpa    sherpa-onnx v2.0.3 DLLs (about 22 MB)
+#   models\kokoro   kokoro-int8-multi-lang-v1_0, English parts only (about 145 MB)
+#   models\kws      keyword spotter, gigaspeech 3.3M int8 (about 5 MB)
+#   powershell -ExecutionPolicy Bypass -File scripts\setup-kokoro-wake.ps1
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$root = Split-Path -Parent $PSScriptRoot
+$work = Join-Path $root 'tools\_download'
+$base = 'https://github.com/k2-fsa/sherpa-onnx/releases/download'
+
+function Get-Sha256($path) { (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+
+function Get-Archive($url, $name, $expected) {
+    New-Item -ItemType Directory -Force $work | Out-Null
+    $file = Join-Path $work $name
+    if (-not (Test-Path $file)) {
+        Write-Host "Downloading $name ..."
+        & curl.exe --fail --location --progress-bar --output "$file.download" $url
+        if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
+        Move-Item "$file.download" $file -Force
+    }
+    if ($expected -and (Get-Sha256 $file) -ne $expected) { Remove-Item $file -Force; throw "$name failed its checksum. Nothing was kept." }
+    Write-Host "Unpacking $name ..."
+    & tar.exe -xjf $file -C $work
+    if ($LASTEXITCODE -ne 0) { throw "Couldn't unpack $name." }
+    return $work
+}
+
+# sherpa-onnx DLLs
+$sherpa = Join-Path $root 'tools\sherpa'
+if (-not (Test-Path (Join-Path $sherpa 'sherpa-onnx-c-api.dll'))) {
+    $dir = Get-Archive "$base/v2.0.3/sherpa-onnx-v2.0.3-win-x64-shared-MD-Release.tar.bz2" 'sherpa.tar.bz2' 'dd1eea0b1f88733aefebd8397412b7f17d00fa1d44140f4c69d11f060c0156d5'
+    New-Item -ItemType Directory -Force $sherpa | Out-Null
+    $lib = Join-Path $dir 'sherpa-onnx-v2.0.3-win-x64-shared-MD-Release\lib'
+    foreach ($f in 'sherpa-onnx-c-api.dll', 'onnxruntime.dll', 'onnxruntime_providers_shared.dll') { Copy-Item (Join-Path $lib $f) $sherpa -Force }
+}
+Write-Host 'sherpa-onnx: ready.' -ForegroundColor Green
+
+# Kokoro voice
+$kokoro = Join-Path $root 'models\kokoro'
+if (-not (Test-Path (Join-Path $kokoro 'model.int8.onnx'))) {
+    $dir = Get-Archive "$base/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2" 'kokoro.tar.bz2' '72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653'
+    New-Item -ItemType Directory -Force $kokoro | Out-Null
+    $src = Join-Path $dir 'kokoro-int8-multi-lang-v1_0'
+    foreach ($f in 'model.int8.onnx', 'voices.bin', 'tokens.txt', 'lexicon-gb-en.txt', 'LICENSE', 'README.md') { Copy-Item (Join-Path $src $f) $kokoro -Force }
+    # Words the British list lacks, from the American list (so Kokoro skips fewer words).
+    $gb = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($line in [IO.File]::ReadLines((Join-Path $src 'lexicon-gb-en.txt'))) { [void]$gb.Add($line.Split(' ')[0]) }
+    $extra = [IO.File]::ReadLines((Join-Path $src 'lexicon-us-en.txt')) | Where-Object { -not $gb.Contains($_.Split(' ')[0]) }
+    [IO.File]::WriteAllLines((Join-Path $kokoro 'lexicon-us-extra.txt'), [string[]]$extra, (New-Object Text.UTF8Encoding $false))
+}
+Write-Host 'Kokoro voice: ready (bm_fable).' -ForegroundColor Green
+
+# Wake word
+$kws = Join-Path $root 'models\kws'
+if (-not (Test-Path (Join-Path $kws 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx'))) {
+    $dir = Get-Archive "$base/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2" 'kws.tar.bz2' $null
+    New-Item -ItemType Directory -Force $kws | Out-Null
+    $src = Join-Path $dir 'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01'
+    foreach ($f in 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx', 'decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx',
+                   'joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx', 'tokens.txt', 'README.md') { Copy-Item (Join-Path $src $f) $kws -Force }
+}
+Write-Host 'Wake word: ready ("Jarvis").' -ForegroundColor Green
+
+if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+
+# sherpa-onnx needs the Microsoft Visual C++ 2015-2022 runtime (most PCs with games already have it).
+$sys = Join-Path $env:WINDIR 'System32'
+if (-not ((Test-Path (Join-Path $sys 'msvcp140.dll')) -and (Test-Path (Join-Path $sys 'vcruntime140_1.dll')))) {
+    Write-Host 'The Microsoft Visual C++ runtime looks missing. Install "VC_redist.x64.exe" from https://aka.ms/vs/17/release/vc_redist.x64.exe' -ForegroundColor Yellow
+} else {
+    Write-Host 'Visual C++ runtime: present.' -ForegroundColor Green
+}
+Write-Host 'Done. Restart JARVIS (tray > Restart JARVIS).'

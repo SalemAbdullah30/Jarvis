@@ -5,9 +5,10 @@ using static Jarvis.App.Native;
 namespace Jarvis.App;
 
 /// <summary>
-/// Records 16-bit mono audio with the Windows waveIn API. The mic is opened only while
-/// push-to-talk is listening, so nothing is captured (and no CPU is used) the rest of the time.
-/// Buffers are allocated once and kept, so late driver messages can never touch freed memory.
+/// Records 16-bit mono audio with the Windows waveIn API. Without the wake word the mic is opened
+/// only while push-to-talk is listening. With the wake word on, it stays open and each buffer goes
+/// to the "Jarvis" spotter and is then dropped; only a turn's audio (plus the half second before
+/// it) is kept. Buffers are allocated once and kept, so late driver messages can never touch freed memory.
 /// </summary>
 internal sealed class Microphone : IDisposable
 {
@@ -24,8 +25,13 @@ internal sealed class Microphone : IDisposable
     private readonly byte[] _scratch;
     private readonly uint _headerSize = (uint)Marshal.SizeOf<WAVEHDR>();
     private readonly MemoryStream _pcm = new();
+    private readonly byte[] _preRoll;
+    private int _preRollEnd;
+    private bool _preRollFull;
     private IntPtr _handle;
     private bool _open;
+    private bool _recording;
+    private Action<ReadOnlySpan<byte>>? _wakeSink;
     private long _sequence;
 
     public Microphone(int sampleRate, string namePart)
@@ -34,6 +40,7 @@ internal sealed class Microphone : IDisposable
         _namePart = namePart;
         _bufferBytes = sampleRate * 2 * BufferMs / 1000;
         _scratch = new byte[_bufferBytes];
+        _preRoll = new byte[sampleRate * 2 / 2]; // the last half second
         for (var i = 0; i < BufferCount; i++)
         {
             _headers[i] = Marshal.AllocHGlobal((int)_headerSize);
@@ -42,6 +49,8 @@ internal sealed class Microphone : IDisposable
     }
 
     public bool IsOpen => _open;
+    public bool Recording => _recording;
+    public bool WakeOn => _wakeSink is not null;
     public int SampleRate => _sampleRate;
     /// <summary>The device used for the current or last turn.</summary>
     public string DeviceName { get; private set; } = "";
@@ -74,14 +83,49 @@ internal sealed class Microphone : IDisposable
         return index >= 0 ? ((uint)index, names[index]) : (WAVE_MAPPER, "Windows default microphone");
     }
 
-    /// <summary>Opens the mic and starts recording. Returns null on success, or a plain reason.</summary>
+    /// <summary>Starts a turn's recording. Returns null on success, or a plain reason.</summary>
     public string? Start(IntPtr window)
     {
-        if (_open) return null;
-        var (deviceId, deviceName) = ChooseDevice();
-        DeviceName = deviceName;
+        if (_recording) return null;
         Buffers = 0;
         Peak = 0;
+        _pcm.SetLength(0);
+        if (_open)
+        {
+            // Already listening for "Jarvis": keep the stream and start with the half second before now.
+            if (_preRollFull) _pcm.Write(_preRoll, _preRollEnd, _preRoll.Length - _preRollEnd);
+            _pcm.Write(_preRoll, 0, _preRollEnd);
+            _recording = true;
+            return null;
+        }
+        var problem = Open(window);
+        if (problem is null) _recording = true;
+        return problem;
+    }
+
+    /// <summary>Keeps the mic open and hands every buffer to the wake word spotter.</summary>
+    public string? StartWake(IntPtr window, Action<ReadOnlySpan<byte>> sink)
+    {
+        _wakeSink = sink;
+        if (_open) return null;
+        var problem = Open(window);
+        if (problem is not null) _wakeSink = null;
+        return problem;
+    }
+
+    /// <summary>Stops feeding the spotter, and closes the mic unless a turn is recording.</summary>
+    public void StopWake()
+    {
+        _wakeSink = null;
+        if (_open && !_recording) CloseNow();
+    }
+
+    private string? Open(IntPtr window)
+    {
+        var (deviceId, deviceName) = ChooseDevice();
+        DeviceName = deviceName;
+        _preRollEnd = 0;
+        _preRollFull = false;
         var format = new WAVEFORMATEX
         {
             wFormatTag = 1,
@@ -99,7 +143,6 @@ internal sealed class Microphone : IDisposable
             return $"\"{deviceName}\" couldn't be opened (waveIn error {result}). Is it plugged in and allowed in Windows privacy settings?";
         }
 
-        _pcm.SetLength(0);
         for (var i = 0; i < BufferCount; i++)
         {
             Marshal.StructureToPtr(new WAVEHDR { lpData = _data[i], dwBufferLength = (uint)_bufferBytes }, _headers[i], false);
@@ -129,16 +172,26 @@ internal sealed class Microphone : IDisposable
         return level;
     }
 
-    /// <summary>Stops recording and returns everything captured, including the last partial buffer.</summary>
+    /// <summary>Stops the turn's recording and returns everything captured.</summary>
     public byte[] Stop()
     {
-        if (!_open) return [];
-        _open = false;
+        if (!_recording) return [];
+        if (_wakeSink is null)
+        {
+            CloseNow(); // collects the last partial buffer too
+        }
+        _recording = false;
+        return _pcm.ToArray();
+    }
+
+    private void CloseNow()
+    {
+        if (!_open) return;
         waveInReset(_handle); // returns all queued buffers, marked done, with what they hold
         foreach (var index in Enumerable.Range(0, BufferCount).Where(i => _queued[i]).OrderBy(i => _queueOrder[i]))
             Consume(index);
+        _open = false;
         Close();
-        return _pcm.ToArray();
     }
 
     private float Consume(int index)
@@ -148,12 +201,34 @@ internal sealed class Microphone : IDisposable
         var count = (int)Math.Min(header.dwBytesRecorded, (uint)_bufferBytes);
         if (count == 0) return 0;
         Marshal.Copy(_data[index], _scratch, 0, count);
-        _pcm.Write(_scratch, 0, count);
         var level = AudioLevel.Rms(_scratch.AsSpan(0, count));
-        Buffers++;
-        if (level > Peak) Peak = level;
+        if (_recording)
+        {
+            _pcm.Write(_scratch, 0, count);
+            Buffers++;
+            if (level > Peak) Peak = level;
+        }
+        else
+        {
+            KeepPreRoll(_scratch.AsSpan(0, count));
+            _wakeSink?.Invoke(_scratch.AsSpan(0, count));
+        }
         return level;
     }
+
+    private void KeepPreRoll(ReadOnlySpan<byte> data)
+    {
+        foreach (var b in data)
+        {
+            _preRoll[_preRollEnd++] = b;
+            if (_preRollEnd < _preRoll.Length) continue;
+            _preRollEnd = 0;
+            _preRollFull = true;
+        }
+    }
+
+    /// <summary>The turn's audio so far (for live words on screen while Salem is still talking).</summary>
+    public byte[] Snapshot() => _recording ? _pcm.ToArray() : [];
 
     private void Queue(int index)
     {
@@ -178,7 +253,9 @@ internal sealed class Microphone : IDisposable
 
     public void Dispose()
     {
-        if (_open) Stop();
+        _wakeSink = null;
+        _recording = false;
+        CloseNow();
         Close();
         for (var i = 0; i < BufferCount; i++)
         {

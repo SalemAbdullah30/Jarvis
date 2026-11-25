@@ -1,14 +1,16 @@
 // JARVIS Tab Control (Brave / Chromium, Manifest V3).
 // - Talks ONLY to JARVIS on this PC: ws://127.0.0.1:<port>, with the secret token JARVIS
 //   wrote into config.js when it created this folder.
-// - "scripting" and the exact current site permission are optional and user-granted from the
-//   popup. Page scripts are limited to YouTube media controls after the user's separate grant.
+// - "scripting" and site permissions are optional and user-granted from the popup (one site at a
+//   time, or every site if the user chooses). With that grant JARVIS can read which links, results
+//   and videos are visible, click the one Salem names, and scroll — inside the page only. It never
+//   moves the mouse or types, and it never reads form fields or passwords.
 // - It only answers JARVIS's authenticated requests and reads back actual browser/player state.
 if (typeof importScripts === "function") importScripts("config.js");
 const api = globalThis.browser || globalThis.chrome;
-// Protocol 9: youtube_media reply fields. Bump it whenever a reply's fields change, so JARVIS
+// Protocol 10: "page" (visible items, click, scroll). Protocol 9: youtube_media reply fields. Bump it whenever a reply's fields change, so JARVIS
 // can tell an old connected copy from the current one.
-const PROTOCOL_VERSION = 9;
+const PROTOCOL_VERSION = 10;
 const EXTENSION_VERSION = (api.runtime.getManifest?.() || {}).version || "";
 
 let socket = null;
@@ -177,6 +179,172 @@ async function youtubeMediaOperation(action, seconds, percent) {
         error: "The YouTube player state did not match the requested action.", before, state: after };
 }
 
+// Serialized into the page by scripting.executeScript, only on sites Salem allowed. Finds what is
+// visible on screen right now (top to bottom, then left to right), clicks the one asked for, or
+// scrolls. Reads only titles and link addresses; never form fields.
+async function pageOperation(op, kind, number, text, direction, amount) {
+  const vh = window.innerHeight, vw = window.innerWidth;
+  const host = location.hostname;
+  const youtube = /(^|\.)youtube\.com$/.test(host);
+  const clean = (t) => (t || "").replace(/\s+/g, " ").trim();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Space hidden under a fixed header (YouTube's top bar and its chip row).
+  let topInset = 0;
+  for (const bar of document.querySelectorAll("#masthead-container, ytd-masthead, header, [role=banner], ytd-feed-filter-chip-bar-renderer, #chips-wrapper")) {
+    const st = getComputedStyle(bar);
+    if (st.position !== "fixed" && st.position !== "sticky") continue;
+    const r = bar.getBoundingClientRect();
+    if (r.top <= 4 && r.bottom < vh * 0.35 && r.width > vw * 0.5) topInset = Math.max(topInset, r.bottom);
+  }
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return 0;
+    const st = getComputedStyle(el);
+    if (st.visibility === "hidden" || st.display === "none" || Number(st.opacity) < 0.05) return 0;
+    const top = Math.max(topInset, r.top), bottom = Math.min(vh, r.bottom);
+    const left = Math.max(0, r.left), right = Math.min(vw, r.right);
+    if (bottom <= top || right <= left) return 0;
+    return ((bottom - top) * (right - left)) / (r.width * r.height);
+  };
+  const inChrome = (el) => !!el.closest("nav, header, footer, [role=navigation], [role=banner], [role=contentinfo], #guide, ytd-mini-guide-renderer, tp-yt-app-drawer");
+  const item = (el, target, title) => ({ el, target, title: clean(title).slice(0, 160), href: target.href || "" });
+
+  function videos() {
+    if (youtube) {
+      const cards = [...document.querySelectorAll(
+        "ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, " +
+        "ytd-playlist-video-renderer, ytd-reel-item-renderer, ytm-shorts-lockup-view-model, yt-lockup-view-model")]
+        .filter((c) => !c.closest("ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-video-renderer") &&
+                       !c.querySelector("ytd-ad-slot-renderer, ytd-display-ad-renderer, ytd-in-feed-ad-layout-renderer"));
+      const outer = cards.filter((c) => !cards.some((o) => o !== c && o.contains(c)));
+      return outer.map((card) => {
+        const link = card.querySelector("a#video-title-link, a#video-title, a.yt-lockup-metadata-view-model-wiz__title, " +
+          "a.yt-lockup-view-model-wiz__title, a[href*='/watch'], a[href*='/shorts/']");
+        if (!link) return null;
+        const titleEl = card.querySelector("#video-title, .yt-lockup-metadata-view-model-wiz__title, h3") || link;
+        return item(card, link, titleEl.getAttribute("title") || titleEl.textContent || link.getAttribute("aria-label"));
+      }).filter(Boolean);
+    }
+    return [...document.querySelectorAll("a[href]")]
+      .filter((a) => /\/watch|\/video|\/shorts\/|vimeo\.com\/\d+/i.test(a.href) && !inChrome(a))
+      .map((a) => item(a, a, a.textContent || a.getAttribute("aria-label") || a.title));
+  }
+
+  function results() {
+    let anchors = [];
+    if (/(^|\.)google\./.test(host)) anchors = [...document.querySelectorAll("#search a:has(h3), #rso a:has(h3)")];
+    else if (/bing\.com$/.test(host)) anchors = [...document.querySelectorAll("#b_results li.b_algo h2 a")];
+    else if (/duckduckgo\.com$/.test(host)) anchors = [...document.querySelectorAll("a[data-testid='result-title-a']")];
+    else if (/search\.brave\.com$/.test(host)) anchors = [...document.querySelectorAll("#results [data-type='web'] a[href^='http']:not([href*='search.brave.com']), #results .snippet a.heading-serpresult")]
+      .filter((a) => clean(a.textContent).length > 8);
+    if (anchors.length === 0) anchors = [...document.querySelectorAll("main a:has(h2), main a:has(h3), main h2 a, main h3 a, article h2 a, article h3 a")];
+    return anchors.filter((a) => !inChrome(a))
+      .map((a) => item(a, a, (a.querySelector("h3, h2, .title") || a).textContent));
+  }
+
+  function links() {
+    const found = results();
+    if (found.length) return found;
+    return [...document.querySelectorAll("a[href]")]
+      .filter((a) => /^https?:/.test(a.href) && clean(a.textContent).length >= 2 && !inChrome(a))
+      .map((a) => item(a, a, a.textContent || a.getAttribute("aria-label")));
+  }
+
+  function buttons() {
+    return [...document.querySelectorAll("button, [role=button], input[type=submit], input[type=button], [role=tab], [role=menuitem]")]
+      .filter((b) => !b.disabled && b.type !== "password")
+      .map((b) => item(b, b, b.getAttribute("aria-label") || b.value || b.textContent || b.title));
+  }
+
+  function collect(which) {
+    const list = which === "videos" ? videos() : which === "results" ? results() : which === "buttons" ? buttons()
+      : which === "any" ? [...links(), ...buttons()] : links();
+    const seen = new Set();
+    const shown = list.filter((i) => {
+      const key = i.href || i.title;
+      if (!i.title && !i.href) return false;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      i.fraction = visible(i.el);
+      return i.fraction >= 0.5;
+    });
+    shown.forEach((i) => { const r = i.el.getBoundingClientRect(); i.top = r.top; i.left = r.left; i.height = r.height; });
+    shown.sort((a, b) => a.top - b.top);
+    const rows = [];
+    for (const i of shown) {
+      const row = rows[rows.length - 1];
+      if (row && i.top < row.top + Math.min(row.height, i.height) * 0.5) row.items.push(i);
+      else rows.push({ top: i.top, height: i.height, items: [i] });
+    }
+    return rows.flatMap((r) => r.items.sort((a, b) => a.left - b.left));
+  }
+
+  function describe(list) {
+    return list.slice(0, 20).map((i, n) => ({ n: n + 1, title: i.title, href: i.href }));
+  }
+
+  if (op === "items") {
+    return { ok: true, url: location.href, kind, items: describe(collect(kind)), scrollY: Math.round(scrollY) };
+  }
+
+  if (op === "click") {
+    const list = collect(kind);
+    let chosen = null;
+    if (Number.isInteger(number) && number !== 0) {
+      chosen = number > 0 ? list[number - 1] : list[list.length + number];
+      if (!chosen) return { ok: false, error_code: "PAGE_NO_SUCH_ITEM", count: list.length,
+        error: `Only ${list.length} ${kind} are visible on screen right now.`, items: describe(list) };
+    } else if (text) {
+      const want = clean(text).toLowerCase();
+      const words = want.split(" ").filter((w) => w.length > 1);
+      const pool = list.length ? list : collect("any");
+      let best = 0;
+      for (const i of pool) {
+        const t = i.title.toLowerCase();
+        const score = t === want ? 100 : t.includes(want) ? 50 + want.length / Math.max(1, t.length) : words.filter((w) => t.includes(w)).length / Math.max(1, words.length) * 40;
+        if (score > best) { best = score; chosen = i; }
+      }
+      if (best < 20) return { ok: false, error_code: "PAGE_NO_SUCH_ITEM", error: `Nothing visible matches "${text}".`, items: describe(list) };
+    } else {
+      return { ok: false, error_code: "PAGE_BAD_REQUEST", error: "Say which one: a number or its words." };
+    }
+    const target = chosen.target;
+    const outline = target.style.outline, offset = target.style.outlineOffset;
+    target.style.outline = "3px solid #3ad7ff";
+    target.style.outlineOffset = "2px";
+    await sleep(350);
+    target.style.outline = outline;
+    target.style.outlineOffset = offset;
+    const before = location.href;
+    target.click();
+    return { ok: true, clicked: { title: chosen.title, href: chosen.href }, before };
+  }
+
+  if (op === "scroll") {
+    const screens = Math.min(Math.max(Number(amount) || 1, 0.25), 10);
+    let scroller = document.scrollingElement || document.documentElement;
+    if (scroller.scrollHeight <= scroller.clientHeight + 4) {
+      let el = document.elementFromPoint(vw / 2, vh / 2);
+      while (el && el !== document.body) {
+        const st = getComputedStyle(el);
+        if (/(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight + 4) { scroller = el; break; }
+        el = el.parentElement;
+      }
+    }
+    const beforeY = scroller.scrollTop;
+    const view = scroller === document.scrollingElement || scroller === document.documentElement ? vh : scroller.clientHeight;
+    if (direction === "top") scroller.scrollTo({ top: 0, behavior: "instant" });
+    else if (direction === "bottom") scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
+    else scroller.scrollBy({ top: (direction === "up" ? -1 : 1) * view * 0.8 * screens, behavior: "instant" });
+    await sleep(300);
+    const afterY = scroller.scrollTop;
+    return { ok: true, moved: Math.round(afterY - beforeY), atTop: afterY <= 2,
+             atBottom: afterY + view >= scroller.scrollHeight - 4 };
+  }
+  return { ok: false, error_code: "PAGE_BAD_REQUEST", error: "unknown page operation" };
+}
+
 async function handle(action, args) {
   switch (action) {
     case "list": {
@@ -258,6 +426,51 @@ async function handle(action, args) {
       }
       return { ...operation, tab: tabInfo(after),
         active_tab_preserved: true, focused_window_preserved: true };
+    }
+    case "page": {
+      const ops = new Set(["items", "click", "scroll"]);
+      const kinds = new Set(["links", "results", "videos", "buttons", "any"]);
+      if (!Number.isInteger(args.tabId) || !ops.has(args.op)) throw new Error("invalid page request");
+      const kind = kinds.has(args.kind) ? args.kind : "links";
+      const tab = await api.tabs.get(args.tabId);
+      let url;
+      try { url = new URL(tab.url || ""); } catch { url = null; }
+      if (!url || !["http:", "https:"].includes(url.protocol)) {
+        return { ok: false, error_code: "PAGE_NOT_SUPPORTED", error: "This tab isn't a normal web page." };
+      }
+      const granted = await api.permissions.contains({ permissions: ["scripting"], origins: [`${url.origin}/*`] });
+      if (!granted) {
+        return { ok: false, error_code: "PAGE_PERMISSION_REQUIRED", site: url.hostname,
+          error: `Page control isn't allowed on ${url.hostname} yet.` };
+      }
+      let injected;
+      try {
+        injected = await api.scripting.executeScript({
+          target: { tabId: args.tabId },
+          func: pageOperation,
+          args: [args.op, kind, Number.isInteger(args.number) ? args.number : null,
+                 typeof args.text === "string" ? args.text.slice(0, 200) : null,
+                 typeof args.direction === "string" ? args.direction : "down",
+                 typeof args.amount === "number" ? args.amount : 1],
+        });
+      } catch (error) {
+        return { ok: false, error_code: "PAGE_UNAVAILABLE",
+          error: `The page didn't answer (${String(error?.message || error).slice(0, 160)}).` };
+      }
+      const result = injected?.[0]?.result;
+      if (!result || typeof result !== "object") return { ok: false, error_code: "PAGE_UNAVAILABLE", error: "The page returned nothing." };
+      if (args.op === "click" && result.ok) {
+        // Give the click a moment; if a plain link didn't open, load its address in the same tab.
+        await new Promise((r) => setTimeout(r, 1200));
+        const after = await api.tabs.get(args.tabId).catch(() => null);
+        const href = result.clicked?.href || "";
+        if (after && after.url === result.before && /^https?:\/\//.test(href) && href !== result.before) {
+          await api.tabs.update(args.tabId, { url: href });
+          result.fallback = "navigated";
+        }
+        result.tab = after ? tabInfo(after) : null;
+      }
+      return result;
     }
     case "activate": {
       const tab = await api.tabs.update(args.tabId, { active: true });

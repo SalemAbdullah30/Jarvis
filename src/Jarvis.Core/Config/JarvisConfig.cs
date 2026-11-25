@@ -18,6 +18,7 @@ public sealed class JarvisConfig
     public GamingSettings Gaming { get; set; } = new();
     public AlertSettings Alerts { get; set; } = new();
     public MiniHudSettings MiniHud { get; set; } = new();
+    public WakeWordSettings WakeWord { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -98,6 +99,12 @@ public sealed class JarvisConfig
             problems.Add("voice.speed must be between 0.5 and 2.0.");
         if (Voice.Enabled && Voice.Voices.Count == 0)
             problems.Add("voice.voices is empty; add at least one Piper .onnx voice.");
+        if (Voice.Engine is not ("kokoro" or "piper"))
+            problems.Add($"voice.engine \"{Voice.Engine}\" must be kokoro or piper.");
+        if (!Jarvis.Core.Speech.KokoroVoices.TryGetId(Voice.KokoroVoice, out _))
+            problems.Add($"voice.kokoro_voice \"{Voice.KokoroVoice}\" isn't a Kokoro voice (try bm_fable, bm_george, bm_lewis or bm_daniel).");
+        if (WakeWord.Threshold is < 0.05 or > 0.6)
+            problems.Add("wake_word.threshold must be between 0.05 and 0.6.");
         if (!Jarvis.Core.Desktop.Monitors.IsValidOrder(Desktop.MonitorOrder))
             problems.Add($"desktop.monitor_order \"{Desktop.MonitorOrder}\" must be main_first, windows, left_to_right or right_to_left.");
         if (Browser.Port is < 1024 or > 65535)
@@ -170,6 +177,13 @@ public sealed class SpeechSettings
 public sealed class VoiceSettings
 {
     public bool Enabled { get; set; } = true;
+    /// <summary>kokoro (the Fable voice, kept loaded for quick replies) or piper. Piper is the fallback.</summary>
+    public string Engine { get; set; } = "kokoro";
+    /// <summary>A Kokoro voice name, e.g. bm_fable, bm_george, bm_lewis, bm_daniel, bf_emma.</summary>
+    public string KokoroVoice { get; set; } = "bm_fable";
+    public string KokoroFolder { get; set; } = @"models\kokoro";
+    /// <summary>sherpa-onnx's DLLs (Kokoro voice and wake word), from scripts\setup-kokoro-wake.ps1.</summary>
+    public string NativeFolder { get; set; } = @"tools\sherpa";
     public string EngineExe { get; set; } = @"tools\piper\piper.exe";
     public List<string> Voices { get; set; } =
     [
@@ -179,6 +193,16 @@ public sealed class VoiceSettings
     /// <summary>1.0 = normal; 1.1 = a little faster.</summary>
     public double Speed { get; set; } = 1.0;
     public bool ShowNotification { get; set; } = true;
+}
+
+/// <summary>Say "Jarvis" to start listening. Heard on this PC only; off while gaming.</summary>
+public sealed class WakeWordSettings
+{
+    public bool Enabled { get; set; } = true;
+    public string ModelFolder { get; set; } = @"models\kws";
+    public string KeywordsFile { get; set; } = @"config\wake-words.txt";
+    /// <summary>0.05–0.6. Lower hears "Jarvis" more easily (and wakes by mistake more often).</summary>
+    public double Threshold { get; set; } = 0.25;
 }
 
 public sealed class DesktopSettings
@@ -200,6 +224,8 @@ public sealed class BrowserSettings
 public sealed class MiniHudSettings
 {
     public bool Enabled { get; set; } = true;
+    /// <summary>Show your words while you're still speaking (a quick extra Whisper pass every second or so).</summary>
+    public bool LiveWords { get; set; } = true;
 }
 
 /// <summary>JARVIS speaks up on his own only for these, only when idle, never while gaming.</summary>

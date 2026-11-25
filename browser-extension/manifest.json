@@ -1,15 +1,17 @@
 {
   "manifest_version": 3,
   "name": "JARVIS Tab Control",
-  "version": "1.5.7",
-  "description": "Local JARVIS tab and YouTube media control.",
+  "version": "1.6.0",
+  "description": "Local JARVIS tab control, YouTube media control, and page clicking on sites you allow.",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "alarms"],
   "optional_permissions": ["scripting"],
   "optional_host_permissions": [
     "https://youtube.com/*",
     "https://www.youtube.com/*",
-    "https://music.youtube.com/*"
+    "https://music.youtube.com/*",
+    "https://*/*",
+    "http://*/*"
   ],
   "action": { "default_title": "JARVIS Tab Control", "default_popup": "popup.html" },
   "background": { "service_worker": "background.js" },

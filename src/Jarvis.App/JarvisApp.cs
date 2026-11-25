@@ -12,6 +12,7 @@ using Jarvis.Core.Speech;
 using Jarvis.Core.Tools;
 using Jarvis.App.Tools;
 using Jarvis.App.Guide;
+using Jarvis.App.Speech;
 using static Jarvis.App.Native;
 
 namespace Jarvis.App;
@@ -26,9 +27,9 @@ internal sealed partial class JarvisApp : IDisposable
     private static readonly UIntPtr GameTimer = 2;
     private static readonly UIntPtr TimerTick = 3;
     private const uint TurnDoneMessage = WM_APP + 2;
-    private const uint SpeakReadyMessage = WM_APP + 3;
+    private const uint WakeMessage = WM_APP + 3;
 
-    private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem, string? VoiceFile = null, string? VoiceProblem = null);
+    private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem);
 
     private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, OpenHud = 25, MiniHud = 26, OpenConfig = 30, OpenLogs, Restart = 98, Quit = 99 }
 
@@ -46,10 +47,17 @@ internal sealed partial class JarvisApp : IDisposable
     private readonly OllamaChat _chat;
     private readonly Conversation _conversation;
     private readonly WhisperSidecar _whisper;
-    private readonly PiperVoice _voice;
+    private readonly VoiceOut _voice;
+    private readonly WakeListener _wake;
+    private volatile string? _liveText;
+    private volatile int _liveGeneration;
+    private volatile bool _livePending;
+    private DateTime _liveNextAt;
+    private DateTime _holdUntil;
+    private DateTime _wakeQuietUntil = DateTime.MinValue;
+    private string? _wakeProblem;
     private readonly TimerBook _timers;
     private readonly ActionLog _actions;
-    private readonly ConcurrentQueue<string> _speakFiles = new();
     private PcTools? _pc;
     private BrowserBridge? _browser;
     private readonly ConcurrentQueue<TurnOutcome> _outcomes = new();
@@ -100,7 +108,9 @@ internal sealed partial class JarvisApp : IDisposable
         _chat = new OllamaChat(_http, config.Model.Name, think: false, contextTokens: config.Model.ContextTokens);
         _conversation = new Conversation(LoadPersona(), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
         _whisper = new WhisperSidecar(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model), _log.Write);
-        _voice = new PiperVoice(config.Voice, paths, _log.Write);
+        _voice = new VoiceOut(config.Voice, paths, _log.Write);
+        _wake = new WakeListener(config.WakeWord, paths, paths.Resolve(config.Voice.NativeFolder), _log.Write,
+            keyword => PostMessageW(_window, WakeMessage, IntPtr.Zero, IntPtr.Zero));
         _timers = new TimerBook(Path.Combine(paths.Data, "timers.json"));
         _timers.Load();
         _actions = new ActionLog(paths.Logs);
@@ -117,9 +127,7 @@ internal sealed partial class JarvisApp : IDisposable
         _log.Write(_whisper.MissingFiles() is { } missing
             ? $"Speech-to-text not ready: {missing}"
             : "Speech-to-text ready (whisper.cpp, starts on first use).");
-        _log.Write(_voice.MissingFiles() is { } noVoice
-            ? $"Voice not ready: {noVoice} Replies will show as text only."
-            : $"Voice ready: {_voice.VoiceName} (Piper).");
+        _log.Write(_voice.StartupReport());
     }
 
     public int Run()
@@ -131,9 +139,10 @@ internal sealed partial class JarvisApp : IDisposable
         _tray.Show();
         var protectedFile = Path.Combine(_paths.Root, "config", "protected_processes.json");
         if (_config.MiniHud.Enabled)
-            _companion = new Companion(Path.Combine(_paths.Data, "mini-hud.json"),
-                talk: () => Handle(_ptt.Toggle(DateTime.UtcNow)),
-                stop: () => { PiperVoice.StopSpeaking(); _speakingUntil = DateTime.MinValue; EndGuide(); Handle(_ptt.Cancel(DateTime.UtcNow)); RefreshTray(); },
+            _companion = new Island(Path.Combine(_paths.Data, "island.json"),
+                micLevel: () => _ptt.State == PttState.Listening ? _micLevel : 0,
+                voiceLevel: () => _voice.Level,
+                talk: IslandClick,
                 hud: OpenHud);
         _browser = StartBrowserBridge();
         _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write);
@@ -162,7 +171,8 @@ internal sealed partial class JarvisApp : IDisposable
         SetTimer(_window, GameTimer, (uint)(_config.Gaming.CheckSeconds * 1000), IntPtr.Zero);
         ApplyMode(force: true);
 
-        _log.Write($"JARVIS V3 ready. Push-to-talk: {_key.DisplayName}, {Describe(_ptt.Options.Mode)}.");
+        MaintainWakeWord();
+        _log.Write($"JARVIS V3 ready. Push-to-talk: {_key.DisplayName}, {Describe(_ptt.Options.Mode)}{(_wake.Running ? ", or say \"Jarvis\"" : "")}.");
         while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
         {
             TranslateMessage(ref msg);
@@ -223,19 +233,20 @@ internal sealed partial class JarvisApp : IDisposable
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)PttTimer:
                     Handle(_ptt.Tick(DateTime.UtcNow));
+                    if (_ptt.State == PttState.Listening) UpdateLiveWords();
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)GameTimer:
                     CheckGames();
                     MaintainSpeechServer();
+                    MaintainWakeWord();
                     CheckAlerts();
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)TimerTick:
                     CheckTimers();
                     RefreshCompanion();
                     return IntPtr.Zero;
-                case SpeakReadyMessage:
-                    while (_speakFiles.TryDequeue(out var spoken))
-                        if (_ptt.State == PttState.Idle) Speak(spoken);
+                case WakeMessage:
+                    OnWakeWord();
                     return IntPtr.Zero;
                 case UiWorkMessage:
                     while (_uiWork.TryDequeue(out var work)) work();
@@ -311,8 +322,7 @@ internal sealed partial class JarvisApp : IDisposable
         switch (e)
         {
             case ListeningStarted:
-                PiperVoice.StopSpeaking(); // talking over JARVIS cuts him off
-                _speakingUntil = DateTime.MinValue;
+                _voice.Stop(); // talking over JARVIS cuts him off
                 var problem = _mic!.Start(_window);
                 if (problem is not null)
                 {
@@ -323,6 +333,10 @@ internal sealed partial class JarvisApp : IDisposable
                     return;
                 }
                 _sounds!.Start();
+                _liveGeneration++;
+                _liveText = null;
+                _liveNextAt = DateTime.UtcNow.AddMilliseconds(700);
+                _lastProblem = null;
                 SetTimer(_window, PttTimer, 100, IntPtr.Zero);
                 _log.Write("Listening…");
                 RefreshTray();
@@ -330,6 +344,10 @@ internal sealed partial class JarvisApp : IDisposable
 
             case ListeningStopped stopped:
                 KillTimer(_window, PttTimer);
+                _wakeQuietUntil = DateTime.UtcNow.AddSeconds(1.5);
+                _liveGeneration++;
+                _lastHeard = _liveText; // shown while he thinks; replaced by the final words
+                _liveText = null;
                 _micLevel = 0;
                 var pcm = _mic!.Stop();
                 _sounds!.Stop();
@@ -424,6 +442,7 @@ internal sealed partial class JarvisApp : IDisposable
         }
         var sttMs = (DateTime.UtcNow - started).TotalMilliseconds;
         if (!speech.Ok) return new TurnOutcome(null, null, $"Speech-to-text: {speech.Error}");
+        if (typed is null) speech = speech with { Text = WakeWords.StripLeading(speech.Text) }; // "Jarvis, open Steam" → "Open Steam"
         if (speech.Text.Length == 0)
         {
             _log.Write($"Speech-to-text found no words ({sttMs:0} ms).");
@@ -431,6 +450,7 @@ internal sealed partial class JarvisApp : IDisposable
         }
         _log.Write(typed is null ? $"You: \"{speech.Text}\" ({sttMs:0} ms)" : $"You (typed): \"{speech.Text}\"");
         _lastHeard = speech.Text;
+        _ = OnUi(() => { RefreshCompanion(); return true; });
 
         var now = DateTime.Now;
 
@@ -439,8 +459,7 @@ internal sealed partial class JarvisApp : IDisposable
         {
             _conversation.Record(speech.Text, answered.Reply, now);
             _log.Write($"JARVIS: \"{answered.Reply}\"");
-            var (answerVoice, answerVoiceProblem) = await _voice.SynthesizeAsync(answered.Reply, ct).ConfigureAwait(false);
-            return new TurnOutcome(speech.Text, answered.Reply, null, answerVoice, answerVoiceProblem);
+            return new TurnOutcome(speech.Text, answered.Reply, null);
         }
 
         var screen = await _pc!.ContextAsync(ct).ConfigureAwait(false);
@@ -458,13 +477,13 @@ internal sealed partial class JarvisApp : IDisposable
         if (reply.Steps.Count == 0 && reply.Text == Agent.NotDone) _log.Write("The model claimed an action without calling a tool twice; told Salem it wasn't done.");
         _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model and tools, {reply.Steps.Count} tool call(s), {totalMs:0} ms so far)");
 
-        var (voiceFile, voiceProblem) = await _voice.SynthesizeAsync(reply.Text, ct).ConfigureAwait(false);
-        return new TurnOutcome(speech.Text, reply.Text, null, voiceFile, voiceProblem);
+        return new TurnOutcome(speech.Text, reply.Text, null);
     }
 
     private void OnTurnDone(TurnOutcome outcome)
     {
         _busy = false;
+        _holdUntil = DateTime.UtcNow.AddSeconds(8);
         _speechLastUsed = DateTime.UtcNow;
         _lastAt = DateTime.Now;
         _lastHeard = outcome.Heard;
@@ -478,9 +497,8 @@ internal sealed partial class JarvisApp : IDisposable
         }
         else if (outcome.Reply is not null)
         {
-            var spoke = outcome.VoiceFile is not null && Speak(outcome.VoiceFile);
-            if (outcome.VoiceProblem is not null) _log.Write($"Voice: {outcome.VoiceProblem}");
-            else if (outcome.VoiceFile is not null && !spoke) _log.Write("Voice: Windows refused to play the reply (no speaker/headset output?).");
+            var spoke = _voice.VoiceName is not null && _ptt.State == PttState.Idle;
+            if (spoke) _voice.Speak(outcome.Reply);
             if ((_config.Voice.ShowNotification || !spoke) && _tray?.ShowMessage($"You: {outcome.Heard}", outcome.Reply) == false)
                 _log.Write("Windows didn't accept the notification.");
         }
@@ -492,6 +510,7 @@ internal sealed partial class JarvisApp : IDisposable
     private void MaintainSpeechServer()
     {
         var policy = PerformanceModes.Policy(_mode);
+        _voice.Maintain(policy.Model == ModelResidency.OnDemand, TimeSpan.FromMinutes(_config.Model.KeepWarmMinutes));
         if (SidecarPolicy.ShouldStop(policy.Model, _speechLastUsed, DateTime.UtcNow,
                 TimeSpan.FromMinutes(_config.Model.KeepWarmMinutes), _busy))
         {
@@ -534,22 +553,77 @@ internal sealed partial class JarvisApp : IDisposable
         return bridge;
     }
 
+    /// <summary>Clicking the island: talk, or stop him if he's talking or listening.</summary>
+    private void IslandClick()
+    {
+        if (_voice.IsSpeaking || _busy)
+        {
+            _voice.Stop();
+            EndGuide();
+            _holdUntil = DateTime.MinValue;
+            RefreshTray();
+            return;
+        }
+        Handle(_ptt.Toggle(DateTime.UtcNow));
+    }
+
     private void RefreshCompanion()
     {
         if (_companion is null || _pc is null) return;
         var now = DateTime.UtcNow;
-        var state = !_ptt.Enabled ? "paused" : _ptt.State == PttState.Listening ? "listening" : _busy ? "thinking" : now < _speakingUntil ? "speaking" : "ready";
-        var line1 = state switch
+        var state = !_ptt.Enabled ? "paused" : _ptt.State == PttState.Listening ? "listening" : _busy ? "thinking" : _voice.IsSpeaking ? "speaking" : "ready";
+        if (state == "speaking") _holdUntil = now.AddSeconds(5);
+        var view = state switch
         {
-            "listening" => "Listening…",
-            "thinking" => "Thinking…",
-            "speaking" => "Speaking",
-            "paused" => "Push-to-talk paused",
-            _ => $"Ready · {_key.DisplayName.Split(' ')[0]} {_key.DisplayName.Split(' ').ElementAtOrDefault(1)}".Trim(),
+            "listening" => _liveText is { Length: > 0 } live ? new IslandView(state, live) : new IslandView(state, "Listening…", Dim: true),
+            "thinking" => new IslandView(state, _lastHeard is { Length: > 0 } heard ? $"“{heard}”" : "…", Dim: true),
+            "speaking" => new IslandView(state, _lastReply),
+            "paused" => new IslandView(state, null),
+            _ when now < _holdUntil && _lastProblem is { } problem => new IslandView(state, problem, Alert: true),
+            _ when now < _holdUntil && _lastReply is { Length: > 0 } reply => new IslandView(state, reply),
+            _ => new IslandView(state, null),
         };
-        var line2 = _lastProblem ?? _lastReply ?? (_lastHeard is { Length: > 0 } h ? $"You: {h}" : "Tap your key or click the orb to talk.");
-        _companion.Update(state, line1, line2);
+        _companion.Update(view);
         _companion.Refresh(_mode == PerformanceMode.Gaming, _pc.ListMonitors());
+    }
+
+    /// <summary>
+    /// Live words: while Salem talks, the audio so far is run through Whisper about once a second
+    /// and the island shows the words. One pass at a time; the final pass after he stops is what counts.
+    /// </summary>
+    private void UpdateLiveWords()
+    {
+        var now = DateTime.UtcNow;
+        if (!_config.MiniHud.LiveWords || _companion is null || _mode == PerformanceMode.Gaming || _livePending || now < _liveNextAt) return;
+        if (_whisper.MissingFiles() is not null) return;
+        var pcm = _mic!.Snapshot();
+        var seconds = pcm.Length / 2.0 / _config.Audio.SampleRate;
+        if (seconds < 0.7 || seconds > 20) return;
+        _livePending = true;
+        _liveNextAt = now.AddMilliseconds(600);
+        var generation = _liveGeneration;
+        var rate = _config.Audio.SampleRate;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (await _whisper.EnsureReadyAsync(CancellationToken.None).ConfigureAwait(false) is not null) return;
+                var result = await _whisper.Client.TranscribeAsync(WavFile.Build(pcm, rate), _config.Speech.Vocabulary, CancellationToken.None).ConfigureAwait(false);
+                if (result.Ok && generation == _liveGeneration)
+                {
+                    var words = WakeWords.StripLeading(result.Text);
+                    if (words.Length > 0) _liveText = words;
+                    _ = OnUi(() => { RefreshCompanion(); return true; });
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+            {
+            }
+            finally
+            {
+                _livePending = false;
+            }
+        });
     }
 
     /// <summary>Speaks finished timers, but only when JARVIS isn't listening or answering.</summary>
@@ -627,6 +701,7 @@ internal sealed partial class JarvisApp : IDisposable
         if (mode == PerformanceMode.Gaming && !policy.Hud) _hud?.Close("a game started");
         RefreshTray();
         MaintainSpeechServer();
+        MaintainWakeWord();
         _ = Task.Run(async () =>
         {
             var result = await _models.ApplyAsync(policy).ConfigureAwait(false);
@@ -710,6 +785,7 @@ internal sealed partial class JarvisApp : IDisposable
                 _ptt.Enabled = !_ptt.Enabled;
                 if (!_ptt.Enabled) Handle(_ptt.Cancel(DateTime.UtcNow));
                 _log.Write(_ptt.Enabled ? "Push-to-talk resumed." : "Push-to-talk paused.");
+                MaintainWakeWord();
                 RefreshTray();
                 break;
             case MenuId.OpenConfig:
@@ -735,10 +811,54 @@ internal sealed partial class JarvisApp : IDisposable
         }
     }
 
+    /// <summary>
+    /// Keeps the "Jarvis" listener on when it's wanted (setting on, push-to-talk not paused, no game)
+    /// and off otherwise, so a game gets the CPU and the mic is closed while gaming.
+    /// </summary>
+    private void MaintainWakeWord()
+    {
+        if (_mic is null || _window == IntPtr.Zero) return;
+        var wanted = _config.WakeWord.Enabled && _ptt.Enabled && _mode != PerformanceMode.Gaming;
+        if (wanted == _wake.Running) return;
+        if (!wanted)
+        {
+            _mic.StopWake();
+            _wake.Stop();
+            _log.Write(_mode == PerformanceMode.Gaming ? "Wake word off while gaming." : "Wake word off.");
+            return;
+        }
+        var problem = _wake.Start(_config.Audio.SampleRate)
+            ?? _mic.StartWake(_window, data => _wake.Feed(data));
+        if (problem is null)
+        {
+            _wakeProblem = null;
+            _log.Write($"Wake word on: say \"Jarvis\" (heard on this PC only, mic {_mic.DeviceName}).");
+            return;
+        }
+        _wake.Stop();
+        if (problem != _wakeProblem) _log.Write($"Wake word not available: {problem}");
+        _wakeProblem = problem;
+    }
+
+    private void OnWakeWord()
+    {
+        var now = DateTime.UtcNow;
+        var idle = _ptt.State == PttState.Idle;
+        if (!WakeWords.MayWake(_wake.Running, _ptt.Enabled, _mode == PerformanceMode.Gaming, idle, _busy, now, _wakeQuietUntil))
+        {
+            if (idle) _log.Write("Heard \"Jarvis\" while busy; ignored.");
+            return;
+        }
+        _log.Write("Heard \"Jarvis\".");
+        Handle(_ptt.Toggle(now));
+    }
+
     private static string Describe(PushToTalkMode mode) => mode == PushToTalkMode.Toggle ? "tap to talk" : "hold to talk";
 
     public void Dispose()
     {
+        _mic?.StopWake();
+        _wake.Dispose();
         if (_mic is { IsOpen: true }) _mic.Stop();
         _mic?.Dispose();
         _turnCancel?.Cancel();
@@ -749,6 +869,7 @@ internal sealed partial class JarvisApp : IDisposable
         _hudServer?.Dispose();
         _browser?.Dispose();
         _whisper.Dispose();
+        _voice.Dispose();
         _sounds?.Dispose();
         _tray?.Dispose();
         _http.Dispose();

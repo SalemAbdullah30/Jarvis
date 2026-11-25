@@ -441,9 +441,11 @@ async function openSettings() {
   $("s_saveclip").checked = v.audio.save_last_clip;
 
   $("s_voiceon").checked = v.voice.enabled;
+  $("s_wake").checked = v.wake_word.enabled;
+  $("s_wakethr").value = v.wake_word.threshold;
   const voices = o.voices || [];
-  const currentVoice = (v.voice.voices || []).map((p) => p.split(/[\\/]/).pop().replace(/\.onnx$/, "")).find((n) => voices.includes(n)) || voices[0] || "";
-  fillSelect("s_voice", voices, currentVoice);
+  const currentVoice = voices.includes(o.voice_current) ? o.voice_current : voices[0] || "";
+  fillSelect("s_voice", voices, currentVoice, voices.map(voiceLabel));
   $("s_speed").value = v.voice.speed;
   $("s_notify").checked = v.voice.show_notification;
 
@@ -523,10 +525,23 @@ function onCaptureMouse(e) {
   stopCapture();
 }
 
+const KOKORO_LABELS = {
+  bm_fable: "Fable", bm_george: "George", bm_lewis: "Lewis", bm_daniel: "Daniel", bf_emma: "Emma",
+  bf_isabella: "Isabella", bf_alice: "Alice", bf_lily: "Lily", am_michael: "Michael", am_adam: "Adam", af_heart: "Heart", af_bella: "Bella",
+};
+
+function voiceLabel(v) {
+  if (!v.startsWith("kokoro:")) return `${v} · Piper`;
+  const name = v.slice(7);
+  const who = name[0] === "b" ? "British" : "American";
+  return `${KOKORO_LABELS[name] || name} · ${who} ${name[1] === "m" ? "man" : "woman"} · Kokoro`;
+}
+
 function collectSettings() {
   const v = settings.values;
   const voice = $("s_voice").value;
-  const voices = voice ? [`models\\piper\\${voice}.onnx`, ...(v.voice.voices || []).filter((p) => !p.endsWith(`${voice}.onnx`))] : v.voice.voices;
+  const kokoro = voice.startsWith("kokoro:");
+  const voices = voice && !kokoro ? [`models\\piper\\${voice}.onnx`, ...(v.voice.voices || []).filter((p) => !p.endsWith(`${voice}.onnx`))] : v.voice.voices;
   const micFull = $("s_mic").value;
   return {
     start_mode: $("s_startmode").value,
@@ -539,7 +554,11 @@ function collectSettings() {
       speech_threshold: Number($("s_threshold").value), tones: $("s_tones").checked,
       tone_volume: Number($("s_tonevol").value), save_last_clip: $("s_saveclip").checked,
     },
-    voice: { enabled: $("s_voiceon").checked, voices, speed: Number($("s_speed").value), show_notification: $("s_notify").checked },
+    voice: {
+      enabled: $("s_voiceon").checked, voices, speed: Number($("s_speed").value), show_notification: $("s_notify").checked,
+      engine: kokoro ? "kokoro" : "piper", kokoro_voice: kokoro ? voice.slice(7) : v.voice.kokoro_voice,
+    },
+    wake_word: { enabled: $("s_wake").checked, threshold: Number($("s_wakethr").value) },
     model: {
       name: $("s_model").value, keep_warm_minutes: Number($("s_warm").value),
       memory_turns: Number($("s_memory").value), forget_after_minutes: Number($("s_forget").value),
@@ -638,6 +657,7 @@ function wire() {
     bindRange("s_silence", "o_silence", (v) => v.toFixed(1) + " s"),
     bindRange("s_nospeech", "o_nospeech", (v) => v + " s"),
     bindRange("s_max", "o_max", (v) => v + " s"),
+    bindRange("s_wakethr", "o_wakethr", (v) => v.toFixed(2)),
     bindRange("s_threshold", "o_threshold", (v) => v.toFixed(3)),
     bindRange("s_tonevol", "o_tonevol", (v) => Math.round(v * 100) + "%"),
     bindRange("s_speed", "o_speed", (v) => v.toFixed(2) + "×"),

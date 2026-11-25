@@ -246,8 +246,33 @@ NOT RUN on the PC: all of batch B.
   (games, full-screen video); right-click hides it; tray menu > Mini HUD toggles it.
 - Tests: 113 PASS. NOT RUN on the PC.
 
-## Next: batch C (wake word, Kokoro bm_fable, faster spoken replies)
+## 2026-11-25: batch C, the island, browser clicking
 
-## Later: Kokoro bm_fable
-
-- The voice Salem chose before. Needs Kokoro's ONNX model and a phonemizer; needs his approval.
+- Voice: Kokoro v1.0 int8 (bm_fable, speaker 25) through sherpa-onnx v2.0.3's C API, in-process
+  (Speech/KokoroEngine.cs), kept loaded; unloaded in Gaming/Standby after speaking and after
+  keep_warm_minutes idle. sherpa 2.x has no espeak: it reads only lexicon words and skips the rest,
+  so Core/Speech/KokoroText turns numbers, times, money and symbols into words, spells short unknown
+  words (PC, GPU), splits compounds, and logs words it still can't say (add them to
+  config/kokoro-words.txt). Lexicons: lexicon-gb-en + US-only extras + kokoro-words.txt.
+- Faster replies: SpeechChunks plays the first sentence as soon as it's made; the rest is queued
+  gaplessly through waveOut (Speech/WavePlayer.cs), which also gives the voice level for the eyes.
+  Piper stays as the fallback (whole reply, same player).
+- Wake word: sherpa keyword spotter (gigaspeech 3.3M int8, 1 thread) on its own thread. With it on,
+  the mic stays open; buffers go to the spotter and are dropped, keeping only the last 0.5 s as
+  pre-roll for a turn. Off while gaming or paused. "Jarvis" is stripped from the start of what was
+  heard. Phrases in config/wake-words.txt (BPE pieces made with the model's bpe.model).
+- Struct layouts checked against c-api.h with gcc (x86-64): TtsConfig 456, GenerationConfig 104,
+  KeywordSpotterConfig 184, OnlineModelConfig 136, KeywordResult 56: C# matches.
+- Island (Guide/Island.cs) replaces the corner panel: per-pixel-alpha pill at the top centre of the
+  main screen, two dot eyes (idle glances and blinks, bounce with the mic, look side to side while
+  thinking, pulse with the voice), widens to show live words (a Whisper pass about once a second
+  while talking, mini_hud.live_words) then the reply, shrinks back after ~5 s. Click = talk/stop,
+  double-click = HUD, drag to move (data/island.json), right-click hides.
+- Browser clicking (extension 1.6.0, protocol 10): "page" action with items / click / scroll, run in
+  the page only on sites Salem allowed from the extension popup (this site or every site). Counts
+  only what is at least half visible below fixed headers, rows top to bottom then left to right;
+  YouTube cards (ads skipped), search results (Google, Bing, DuckDuckGo, Brave Search, generic),
+  links, buttons. Clicks with element.click() after a short highlight; if a plain link didn't open
+  in 1.2 s the tab loads its address. Tools: page_click, page_items, page_scroll. Tested in headless
+  Chrome on a YouTube-like grid (scroll then "second video" picked the right card).
+- Tests: 120 PASS. NOT RUN on the PC yet.

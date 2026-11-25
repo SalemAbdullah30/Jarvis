@@ -30,7 +30,7 @@ internal sealed partial class JarvisApp
     private string? _guideGoal;
     private readonly List<string> _guideShown = [];
     private IntPtr _guideWindow;
-    private Companion? _companion;
+    private Island? _companion;
 
     private string PresetsFile => Path.Combine(_paths.Root, "config", "presets.json");
 
@@ -490,21 +490,14 @@ internal sealed partial class JarvisApp
     {
         if (chime) _sounds!.Start();
         _tray?.ShowMessage("JARVIS", text);
-        _ = Task.Run(async () =>
-        {
-            var (file, problem) = await _voice.SynthesizeAsync(text, CancellationToken.None).ConfigureAwait(false);
-            if (problem is not null) _log.Write($"Voice: {problem}");
-            if (file is null) return;
-            _speakFiles.Enqueue(file);
-            PostMessageW(_window, SpeakReadyMessage, IntPtr.Zero, IntPtr.Zero);
-        });
+        if (_ptt.State == Jarvis.Core.Input.PttState.Idle) _voice.Speak(text);
     }
 
     /// <summary>High memory and frozen apps. Read-only checks; JARVIS never closes anything without a yes.</summary>
     private void CheckAlerts()
     {
         if (!_config.Alerts.Enabled || Interlocked.Exchange(ref _alertBusy, 1) == 1) return;
-        var quiet = _busy || _ptt.State != Jarvis.Core.Input.PttState.Idle || _mode == PerformanceMode.Gaming || DateTime.UtcNow < _speakingUntil;
+        var quiet = _busy || _ptt.State != Jarvis.Core.Input.PttState.Idle || _mode == PerformanceMode.Gaming || _voice.IsSpeaking;
         _ = Task.Run(() =>
         {
             try

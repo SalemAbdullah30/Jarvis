@@ -154,6 +154,9 @@
       <div class="field"><label>Stop after silence <output id="o_silence"></output></label><input type="range" id="s_silence" min="0.5" max="4" step="0.1"></div>
       <div class="field"><label>Give up if nothing is said <output id="o_nospeech"></output></label><input type="range" id="s_nospeech" min="3" max="20" step="1"></div>
       <div class="field"><label>Longest turn <output id="o_max"></output></label><input type="range" id="s_max" min="10" max="120" step="5"></div>
+      <label class="switch-row"><span>Wake word: say "Jarvis"</span><input type="checkbox" id="s_wake"><i></i></label>
+      <div class="field"><label>Wake sensitivity <output id="o_wakethr"></output></label><input type="range" id="s_wakethr" min="0.05" max="0.6" step="0.01">
+        <small>Lower hears "Jarvis" more easily, and wakes by mistake more often. Off while gaming.</small></div>
     </section>
 
     <section>

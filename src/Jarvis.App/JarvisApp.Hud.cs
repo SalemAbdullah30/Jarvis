@@ -34,7 +34,6 @@ internal sealed partial class JarvisApp
     private volatile string? _lastProblem;
     private DateTime _lastAt = DateTime.MinValue;
     private float _micLevel;
-    private DateTime _speakingUntil = DateTime.MinValue;
     private long _cpuIdle, _cpuTotal;
     private double _cpuPercent;
     private (DateTime At, JsonObject Data)? _slowSystem;
@@ -73,14 +72,6 @@ internal sealed partial class JarvisApp
             _log.Write($"HUD: {problem}");
             _tray?.ShowMessage("JARVIS", problem);
         }
-    }
-
-    /// <summary>Plays a reply and remembers how long it lasts, so the HUD can show "speaking".</summary>
-    private bool Speak(string file)
-    {
-        var ok = PiperVoice.Play(file);
-        if (ok) _speakingUntil = DateTime.UtcNow + PiperVoice.Duration(file);
-        return ok;
     }
 
     private Task<T> OnUi<T>(Func<T> work)
@@ -168,8 +159,7 @@ internal sealed partial class JarvisApp
                 await OnUi(() => { StartTurn(null, text); return true; });
                 return Ok();
             case ("POST", "/api/stop-speaking"):
-                PiperVoice.StopSpeaking();
-                _speakingUntil = DateTime.MinValue;
+                _voice.Stop();
                 return Ok();
             case ("POST", "/api/mode"):
                 if (!PerformanceModes.TryParse(S("mode"), out var mode) || mode == PerformanceMode.Gaming)
@@ -248,7 +238,7 @@ internal sealed partial class JarvisApp
         var state = !_ptt.Enabled ? "paused"
             : _ptt.State == PttState.Listening ? "listening"
             : _busy ? "thinking"
-            : now < _speakingUntil ? "speaking"
+            : _voice.IsSpeaking ? "speaking"
             : "ready";
         return new JsonObject
         {
@@ -419,7 +409,8 @@ internal sealed partial class JarvisApp
             ["options"] = new JsonObject
             {
                 ["microphones"] = new JsonArray(Microphone.DeviceNames().Select(n => (JsonNode)n).ToArray()),
-                ["voices"] = new JsonArray(_voice.AvailableVoices(_paths).Select(n => (JsonNode)n).ToArray()),
+                ["voices"] = new JsonArray(_voice.AvailableVoices().Select(n => (JsonNode)n).ToArray()),
+                ["voice_current"] = _voice.CurrentListName,
                 ["models"] = installed is null ? null : new JsonArray(installed.Select(n => (JsonNode)n).ToArray()),
                 ["monitors"] = new JsonArray(_pc!.ListMonitors().Select(m => (JsonNode)m.Describe(_pc.ListMonitors())).ToArray()),
             },
@@ -446,13 +437,11 @@ internal sealed partial class JarvisApp
 
     private async Task<(int, JsonNode)> VoicePreview(string? voice, CancellationToken ct)
     {
-        var name = voice ?? _voice.VoiceName;
-        if (name is null || name.Contains('/') || name.Contains('\\') || name.Contains(".."))
+        var name = voice ?? _voice.CurrentListName;
+        if (string.IsNullOrEmpty(name) || name.Contains('/') || name.Contains('\\') || name.Contains("..") || !_voice.AvailableVoices().Contains(name))
             return (400, new JsonObject { ["ok"] = false, ["message"] = "Pick a voice." });
-        var model = _paths.Resolve($@"models\piper\{name}.onnx");
-        var (file, problem) = await _voice.SynthesizeAsync("Good evening, Salem. This is how I sound.", ct, model).ConfigureAwait(false);
-        if (file is null) return (400, new JsonObject { ["ok"] = false, ["message"] = problem ?? "No sound." });
-        await OnUi(() => Speak(file));
+        ct.ThrowIfCancellationRequested();
+        await OnUi(() => { _voice.Speak("Good evening, Salem. This is how I sound.", name); return true; }).ConfigureAwait(false);
         return (200, new JsonObject { ["ok"] = true });
     }
 }

@@ -1449,6 +1449,96 @@ t.Test("event log writes one line per message", () =>
     t.True(lines[1].EndsWith("  world", StringComparison.Ordinal));
 });
 
+// ---------- Batch C: Kokoro text, chunks, wake word ----------
+t.Test("numbers read as British words", () =>
+{
+    t.Equal("one hundred and five", NumberWords.Cardinal(105));
+    t.Equal("two thousand and five", NumberWords.Cardinal(2005));
+    t.Equal("twenty one", NumberWords.Cardinal(21));
+    t.Equal("one million two hundred thousand", NumberWords.Cardinal(1_200_000));
+    t.Equal("zero", NumberWords.Cardinal(0));
+    t.Equal("minus seven", NumberWords.Cardinal(-7));
+    t.Equal("twenty second", NumberWords.Ordinal(22));
+    t.Equal("first", NumberWords.Ordinal(1));
+    t.Equal("twentieth", NumberWords.Ordinal(20));
+    t.Equal("twenty twenty six", NumberWords.Year(2026));
+    t.Equal("nineteen oh five", NumberWords.Year(1905));
+    t.Equal("three o'clock", NumberWords.Time(3, 0, null));
+    t.Equal("three oh five p m", NumberWords.Time(3, 5, "pm"));
+    t.Equal("fifteen forty five", NumberWords.Time(15, 45, null));
+});
+var lexicon = new HashSet<string>(["it's", "now", "the", "time", "is", "o'clock", "three", "forty", "five", "p", "m", "a", "c", "g", "u", "s", "ram", "at",
+    "percent", "eighty", "two", "your", "is", "using", "hub", "git", "point", "dollars", "nineteen", "ninety", "nine", "and", "opening", "steam", "jarvis", "salem", "t", "minus", "degrees", "one", "of", "o", "k", "b"]);
+t.Test("Kokoro text: times, percentages, money, decimals", () =>
+{
+    var r = KokoroText.Prepare("It's now 3:45 PM. RAM is at 82%.", lexicon.Contains);
+    t.Equal("it's now three forty five p m. ram is at eighty two percent.", r.Text);
+    t.Equal(0, r.Unknown.Count);
+    t.Equal("nineteen dollars and ninety nine", KokoroText.Prepare("$19 and 99", lexicon.Contains).Text.Replace("  ", " "));
+    t.Equal("one point five", KokoroText.Prepare("1.5", lexicon.Contains).Text);
+    t.Equal("minus five degrees", KokoroText.Prepare("-5°", lexicon.Contains).Text);
+});
+t.Test("Kokoro text: unknown short words are spelled, compounds split, the rest reported", () =>
+{
+    var r = KokoroText.Prepare("Your GPU is using GitHub, Salem's PC and Qwenly stuff", lexicon.Contains);
+    t.Contains("your g p u is using git hub, salem p c", r.Text);
+    t.True(r.Unknown.Contains("qwenly"), string.Join(",", r.Unknown));
+    t.True(r.Unknown.Contains("stuff"));
+    t.Equal("opening steam", KokoroText.Prepare("**Opening** `Steam`", lexicon.Contains).Text);
+});
+t.Test("speech chunks: first sentence alone, short ones grouped, long ones cut at commas", () =>
+{
+    var chunks = SpeechChunks.Split("Done. The window is on monitor two. It's maximised. Anything else?");
+    t.Equal("Done.", chunks[0]);
+    t.Equal("The window is on monitor two. It's maximised.", chunks[1]);
+    t.Equal("Anything else?", chunks[2]);
+    var longOne = string.Join(", ", Enumerable.Repeat("this part of the sentence keeps going", 10)) + ".";
+    var cut = SpeechChunks.Split(longOne);
+    t.True(cut[0].Length <= 140, cut[0].Length.ToString());
+    t.True(cut[0].EndsWith(','), cut[0]);
+    t.True(cut.All(c => c.Length <= 260));
+    t.Equal(longOne.Replace(" ", ""), string.Concat(cut).Replace(" ", ""));
+    t.Equal(0, SpeechChunks.Split("  ").Count);
+});
+t.Test("Kokoro voices map to the model's speaker numbers", () =>
+{
+    t.True(KokoroVoices.TryGetId("bm_fable", out var fable)); t.Equal(25, fable);
+    t.True(KokoroVoices.TryGetId("kokoro:BM_GEORGE", out var george)); t.Equal(26, george);
+    t.False(KokoroVoices.TryGetId("en_GB-alan-medium", out _));
+    t.True(KokoroVoices.IsListName("kokoro:bm_fable"));
+    t.Equal("kokoro:bm_lewis", KokoroVoices.ListName("bm_lewis"));
+});
+t.Test("wake word list, gate and transcript tidying", () =>
+{
+    t.Equal("▁JA R VI S @JARVIS\n▁HE Y ▁JA R VI S", WakeWords.Keywords("# comment\n▁JA R VI S @JARVIS\r\n\n  ▁HE Y ▁JA R VI S  \n"));
+    t.Equal("Open Steam", WakeWords.StripLeading("Jarvis, open Steam"));
+    t.Equal("What time is it?", WakeWords.StripLeading("Hey Jarvis what time is it?"));
+    t.Equal("", WakeWords.StripLeading("Jarvis."));
+    t.Equal("Tell Jarvis hi", WakeWords.StripLeading("Tell Jarvis hi"));
+    var now = t0;
+    t.True(WakeWords.MayWake(true, true, false, true, false, now, now));
+    t.False(WakeWords.MayWake(true, true, true, true, false, now, now), "gaming");
+    t.False(WakeWords.MayWake(true, true, false, true, true, now, now), "thinking");
+    t.False(WakeWords.MayWake(true, true, false, false, false, now, now), "already listening");
+    t.False(WakeWords.MayWake(true, true, false, true, false, now, now.AddSeconds(1)), "cooldown");
+    t.False(WakeWords.MayWake(true, false, false, true, false, now, now), "paused");
+});
+t.Test("voice and wake word settings validate", () =>
+{
+    var c = new JarvisConfig();
+    t.Equal("kokoro", c.Voice.Engine);
+    t.Equal("bm_fable", c.Voice.KokoroVoice);
+    t.Equal(0, c.Validate().Count(p => p.Contains("voice.") || p.Contains("wake_word")));
+    c.Voice.Engine = "espeak"; c.Voice.KokoroVoice = "nobody"; c.WakeWord.Threshold = 0.9;
+    var problems = c.Validate();
+    t.True(problems.Any(p => p.Contains("voice.engine")));
+    t.True(problems.Any(p => p.Contains("kokoro_voice")));
+    t.True(problems.Any(p => p.Contains("wake_word.threshold")));
+    var parsed = JarvisConfig.Parse("{\"voice\":{\"kokoro_voice\":\"bm_george\"},\"wake_word\":{\"enabled\":false}}");
+    t.Equal("bm_george", parsed.Voice.KokoroVoice);
+    t.False(parsed.WakeWord.Enabled);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

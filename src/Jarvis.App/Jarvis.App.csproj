@@ -7,6 +7,8 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <AutoreleasePoolSupport>false</AutoreleasePoolSupport>
+    <!-- sherpa-onnx (voice, wake word) is called with LibraryImport, which needs this. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Jarvis.Core\Jarvis.Core.csproj" />

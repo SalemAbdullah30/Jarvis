@@ -63,9 +63,15 @@
   },
 
   "voice": {
-    // JARVIS speaks his replies with Piper (CPU only). Voices come from scripts\setup-voice.ps1.
-    // The first file in this list that exists is used: put your favourite first.
+    // JARVIS speaks with Kokoro (the British "Fable" voice), kept loaded so the first sentence plays
+    // while the rest is still being made. It unloads during games and after keep_warm_minutes idle.
+    // Kokoro files come from scripts\setup-kokoro-wake.ps1. Piper is the fallback.
     "enabled": true,
+    "engine": "kokoro",          // "kokoro" or "piper"
+    "kokoro_voice": "bm_fable",  // bm_fable, bm_george, bm_lewis, bm_daniel, bf_emma, bf_isabella, ...
+    "kokoro_folder": "models\\kokoro",
+    "native_folder": "tools\\sherpa",
+    // Piper (fallback): the first file in this list that exists is used.
     "engine_exe": "tools\\piper\\piper.exe",
     "voices": [
       "models\\piper\\en_GB-jarvis-high.onnx",
@@ -91,9 +97,21 @@
   },
 
   "mini_hud": {
-    // The small corner panel (orb, last answer or guide step, Talk / Stop / HUD). Drag it anywhere;
-    // right-click hides it (tray menu > Mini HUD brings it back). Hidden during games and full-screen video.
-    "enabled": true
+    // The island at the top of the main screen: two dot eyes that react while you talk and while he
+    // speaks; it widens to show your words live, then his answer. Click = talk / stop, double-click =
+    // HUD, drag to move, right-click hides it (tray menu > Mini HUD brings it back).
+    // Hidden during games and full-screen video.
+    "enabled": true,
+    "live_words": true          // show your words while you're still talking
+  },
+
+  "wake_word": {
+    // Say "Jarvis" (or "Hey Jarvis") to start listening, like tapping your key. Checked on this PC only
+    // and thrown away; the mic stays open for it (Windows shows the mic icon). Off while gaming.
+    "enabled": true,
+    "model_folder": "models\\kws",
+    "keywords_file": "config\\wake-words.txt",
+    "threshold": 0.25           // 0.05-0.6: lower = hears "Jarvis" more easily, more false wakes
   },
 
   "alerts": {

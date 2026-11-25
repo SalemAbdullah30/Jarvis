@@ -117,6 +117,39 @@ internal sealed class PiperVoice
         }
     }
 
+    /// <summary>The 16-bit mono samples and rate of a .wav Piper made (null if it isn't one).</summary>
+    public static (short[] Samples, int Rate)? ReadPcm(string file)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(file);
+            if (bytes.Length < 44 || Encoding.ASCII.GetString(bytes, 0, 4) != "RIFF") return null;
+            var rate = BitConverter.ToInt32(bytes, 24);
+            var channels = BitConverter.ToInt16(bytes, 22);
+            var bits = BitConverter.ToInt16(bytes, 34);
+            if (channels != 1 || bits != 16) return null;
+            var at = 12;
+            while (at + 8 <= bytes.Length)
+            {
+                var id = Encoding.ASCII.GetString(bytes, at, 4);
+                var size = BitConverter.ToInt32(bytes, at + 4);
+                if (id == "data")
+                {
+                    var count = Math.Min(size, bytes.Length - at - 8) / 2;
+                    var samples = new short[count];
+                    Buffer.BlockCopy(bytes, at + 8, samples, 0, count * 2);
+                    return (samples, rate);
+                }
+                at += 8 + size + (size & 1);
+            }
+            return null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Plays without blocking. A new turn stops it.</summary>
     public static bool Play(string file) => PlaySoundFile(file, IntPtr.Zero, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
 

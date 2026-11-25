@@ -315,6 +315,57 @@ internal sealed class PcTools
                 return ToolResult.Done($"Moved {Label(t)} into a new window.", $"{Label(t)} is in its own window now.");
             }), QuickAction: true));
 
+        var kind = new ToolParam("kind", "string", "What to count: videos, results (search results), links, buttons, or any.",
+            Choices: ["videos", "results", "links", "buttons", "any"]);
+        r.Add(new ToolSpec("page_click",
+            "Click something on the web page showing in Brave right now. Numbers count only what is visible on screen at this moment, " +
+            "top to bottom then left to right (\"the second video\" = number 2, \"the last one\" = -1). Or give words from its title. " +
+            "Never scroll first unless Salem asked to scroll.",
+            [kind, new ToolParam("number", "number", "1 = first visible, 2 = second, -1 = last.", Required: false),
+             new ToolParam("text", "string", "Words from the title or button label, if he named it instead of a number.", Required: false)],
+            Risk.Change,
+            async (a, ct) =>
+            {
+                var number = a.Number("number") is { } n ? (int)Math.Round(n) : (int?)null;
+                var args = new JsonObject { ["op"] = "click", ["kind"] = a.Text("kind") ?? "links" };
+                if (number is not null) args["number"] = number;
+                if (a.Text("text") is { } words) args["text"] = words;
+                var (result, problem) = await PageAsync(args, ct);
+                if (problem is not null) return problem;
+                var title = result!["clicked"]?["title"]?.GetValue<string>() ?? "it";
+                return ToolResult.Done($"Clicked \"{title}\" ({result["clicked"]?["href"]}).", $"Opening {Shorten(title)}.");
+            }, QuickAction: true));
+
+        r.Add(new ToolSpec("page_items",
+            "List what is visible on the Brave page right now (videos, search results, links or buttons), numbered the way page_click counts them.",
+            [kind], Risk.Read,
+            async (a, ct) =>
+            {
+                var (result, problem) = await PageAsync(new JsonObject { ["op"] = "items", ["kind"] = a.Text("kind") ?? "links" }, ct);
+                if (problem is not null) return problem;
+                var items = result!["items"]?.AsArray() ?? [];
+                if (items.Count == 0) return ToolResult.Done($"No {a.Text("kind")} are visible on screen right now.");
+                return ToolResult.Done(string.Join("\n", items.Select(i => $"{i?["n"]}. {i?["title"]}")));
+            }));
+
+        r.Add(new ToolSpec("page_scroll", "Scroll the Brave page: down or up (by screens), or to the top or bottom.",
+            [new ToolParam("direction", "string", "Which way.", Choices: ["down", "up", "top", "bottom"]),
+             new ToolParam("screens", "number", "How far, in screens (default 1; \"a bit\" = 0.5).", Required: false)],
+            Risk.Change,
+            async (a, ct) =>
+            {
+                var direction = a.Text("direction") ?? "down";
+                var (result, problem) = await PageAsync(new JsonObject
+                {
+                    ["op"] = "scroll", ["direction"] = direction, ["amount"] = Math.Clamp(a.Number("screens") ?? 1, 0.25, 10),
+                }, ct);
+                if (problem is not null) return problem;
+                var moved = result!["moved"]?.GetValue<int>() ?? 0;
+                if (moved == 0 && direction is "down" or "bottom" && result["atBottom"]?.GetValue<bool>() == true) return ToolResult.Done("Already at the bottom of the page.", "That's the bottom of the page.");
+                if (moved == 0 && direction is "up" or "top") return ToolResult.Done("Already at the top of the page.", "That's the top.");
+                return ToolResult.Done($"Scrolled {direction} {Math.Abs(moved)} pixels.", direction switch { "top" => "Back to the top.", "bottom" => "At the bottom.", "up" => "Scrolled up.", _ => "Scrolled down." });
+            }, QuickAction: true));
+
         r.Add(new ToolSpec("youtube", "Control the YouTube video in Brave: play, pause, skip forward/back, its own volume, mute, or status.",
             [
                 new ToolParam("action", "string", "What to do.", Choices: ["play", "pause", "seek_forward", "seek_backward", "set_volume", "mute", "unmute", "status"]),
@@ -358,6 +409,38 @@ internal sealed class PcTools
                 };
                 return ToolResult.Done(message, say);
             }, QuickAction: true));
+    }
+
+    /// <summary>Runs a page operation in the tab Salem is looking at (the active tab of Brave's front window).</summary>
+    private async Task<(JsonNode? Result, ToolResult? Problem)> PageAsync(JsonObject args, CancellationToken ct)
+    {
+        if (_browser is null) return (null, ToolResult.Fail("Brave control is turned off in jarvis.json."));
+        var windows = await Tabs(ct).ConfigureAwait(false);
+        var tab = windows.FirstOrDefault()?.Tabs.FirstOrDefault(t => t.Active);
+        if (tab is null) return (null, ToolResult.Fail("Brave isn't open, or the extension isn't connected."));
+        if (_browser.ExtensionProtocol < 10)
+            return (null, ToolResult.Fail("The Brave extension needs its update for page clicking: run scripts\\setup-browser.ps1, then press reload on JARVIS Tab Control in brave://extensions."));
+        args["tabId"] = tab.Id;
+        var result = await _browser.SendAsync("page", args, ct, 8000).ConfigureAwait(false);
+        if (result?["ok"]?.GetValue<bool>() == true)
+        {
+            LastApp = "Brave";
+            return (result, null);
+        }
+        var code = result?["error_code"]?.GetValue<string>();
+        var error = result?["error"]?.GetValue<string>() ?? "The page didn't respond.";
+        if (code == "PAGE_PERMISSION_REQUIRED")
+            return (null, ToolResult.Fail($"{error} Salem needs to click the JARVIS extension icon in Brave once and choose Allow (this site or every site)."));
+        if (code == "PAGE_NO_SUCH_ITEM" && result?["items"] is JsonArray items && items.Count > 0)
+            error += " Visible now: " + string.Join("; ", items.Take(8).Select(i => $"{i?["n"]}. {i?["title"]}"));
+        return (null, ToolResult.Fail(error));
+    }
+
+    private static string Shorten(string title)
+    {
+        if (title.Length <= 60) return title;
+        var cut = title.LastIndexOf(' ', 57);
+        return title[..(cut > 20 ? cut : 57)] + "…";
     }
 
     private async Task<IReadOnlyList<BrowserWindow>> Tabs(CancellationToken ct)

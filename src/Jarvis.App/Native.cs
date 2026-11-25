@@ -326,5 +326,37 @@ internal static partial class Native
     [DllImport("winmm.dll", EntryPoint = "PlaySoundW", CharSet = CharSet.Unicode)]
     public static extern bool PlaySoundFile(string file, IntPtr module, uint flags);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MMTIME
+    {
+        public uint wType;
+        public uint value;
+        public uint pad;
+    }
+
+    public const uint TIME_SAMPLES = 0x0002;
+
+    [DllImport("winmm.dll")]
+    public static extern uint waveOutOpen(out IntPtr handle, uint deviceId, ref WAVEFORMATEX format,
+        IntPtr callback, IntPtr instance, uint flags);
+
+    [DllImport("winmm.dll")]
+    public static extern uint waveOutPrepareHeader(IntPtr handle, IntPtr header, uint size);
+
+    [DllImport("winmm.dll")]
+    public static extern uint waveOutUnprepareHeader(IntPtr handle, IntPtr header, uint size);
+
+    [DllImport("winmm.dll")]
+    public static extern uint waveOutWrite(IntPtr handle, IntPtr header, uint size);
+
+    [DllImport("winmm.dll")]
+    public static extern uint waveOutReset(IntPtr handle);
+
+    [DllImport("winmm.dll")]
+    public static extern uint waveOutClose(IntPtr handle);
+
+    [DllImport("winmm.dll")]
+    public static extern uint waveOutGetPosition(IntPtr handle, ref MMTIME time, uint size);
+
     public static int LowWord(IntPtr value) => (int)((long)value & 0xFFFF);
 }
