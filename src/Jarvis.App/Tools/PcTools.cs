@@ -381,9 +381,14 @@ internal sealed class PcTools
                             ?? all.FirstOrDefault(t => t.Site == "youtube");
                 if (video is null) return ToolResult.Fail("There's no YouTube tab open in Brave.");
                 var action = a.Text("action")!.ToLowerInvariant();
-                var args = new JsonObject { ["tabId"] = video.Id, ["windowId"] = video.WindowId, ["action"] = action };
-                if (action.StartsWith("seek", StringComparison.Ordinal)) args["seconds"] = (int)Math.Clamp(Math.Round(a.Number("seconds") ?? 10), 1, 600);
-                if (action == "set_volume") args["percent"] = (int)Math.Clamp(Math.Round(a.Number("percent") ?? 50), 0, 100);
+                // Always send seconds and percent: extension 1.6.0 and older pass them straight to
+                // executeScript, which rejects missing (undefined) values. They're ignored unless needed.
+                var args = new JsonObject
+                {
+                    ["tabId"] = video.Id, ["windowId"] = video.WindowId, ["action"] = action,
+                    ["seconds"] = (int)Math.Clamp(Math.Round(a.Number("seconds") ?? 10), 1, 600),
+                    ["percent"] = (int)Math.Clamp(Math.Round(a.Number("percent") ?? 50), 0, 100),
+                };
                 var result = await _browser!.SendAsync("youtube_media", args, ct, 8000);
                 if (result?["ok"]?.GetValue<bool>() != true)
                 {

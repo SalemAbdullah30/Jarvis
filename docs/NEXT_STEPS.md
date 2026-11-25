@@ -347,3 +347,10 @@ NOT RUN on the PC: all of batch B.
   Video titles Kokoro can't read (Arabic, etc.) are spoken as "Opening it."
 - "Steve" finds Steam (fuzzy app names). Whisper vocabulary gets PowerShell, minimize, pause, tab.
 - Tests: 134 PASS.
+
+## 2026-11-25 07:40: YouTube pause/play failed
+
+- "The browser rejected script execution (Error in invocation of scripting.executeScript…)": the
+  youtube tool sent seconds/percent only for seek and set_volume, and the extension passed the
+  missing values to executeScript as undefined, which Chrome refuses. The tool now always sends both
+  (works with the installed extension as is); extension 1.6.1 also passes null instead of undefined.

@@ -394,7 +394,8 @@ async function handle(action, args) {
         injected = await api.scripting.executeScript({
           target: { tabId: args.tabId },
           func: youtubeMediaOperation,
-          args: [args.action, args.seconds, args.percent],
+          // executeScript refuses undefined arguments, so absent values go as null.
+          args: [args.action, args.seconds ?? null, args.percent ?? null],
         });
       } catch (error) {
         const detail = String(error?.message || error);
