@@ -1,0 +1,524 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Jarvis.App.Speech;
+using Jarvis.App.Tools;
+using Jarvis.Core.Chat;
+using Jarvis.Core.Gaming;
+using Jarvis.Core.Hud;
+using Jarvis.Core.Input;
+using Jarvis.Core.Modes;
+using Jarvis.Core.Speech;
+using Jarvis.Core.Tools;
+using Microsoft.Win32;
+using static Jarvis.App.Native;
+
+namespace Jarvis.App;
+
+/// <summary>
+/// The daily-helper upgrades: follow-ups on lists, answer modes (detailed / quiet / mute, quiet in
+/// calls), several commands in one sentence, long-term memory, PC info, game routines, the voice
+/// check and "your voice only".
+/// </summary>
+internal sealed partial class JarvisApp
+{
+    private enum ListenSource { Key, Wake, Conversation }
+
+    private static readonly UIntPtr CaptureTimer = 5;
+    private readonly ResultMemory _results = new();
+    private ReplyModes _modes = new();
+    private LongTermMemory? _memory;
+    private SpeakerCheck? _speaker;
+    private ListenSource _nextSource = ListenSource.Key;
+    private ListenSource _turnSource = ListenSource.Key;
+    private volatile string? _stepLine;
+    private volatile bool _wakeChecking;
+    private TaskCompletionSource<byte[]>? _capture;
+    private TaskCompletionSource<double?>? _wakeTest;
+    private string? _gameRoutineFor;
+    private int? _volumeBeforeGame;
+    private readonly List<string> _closedForGame = [];
+
+    private string ModesFile => Path.Combine(_paths.Data, "modes.json");
+
+    private void InitHelper()
+    {
+        _modes = ReplyModes.Load(ModesFile);
+        _memory = new LongTermMemory(Path.Combine(_paths.Data, "memory.json"));
+        _speaker = new SpeakerCheck(_config.VoiceOnly, _paths, _paths.Resolve(_config.Voice.NativeFolder), _log.Write);
+        _log.Write($"Answers: {_modes.Summary()}. Memory: {_memory.All().Count} fact(s). " +
+            (_speaker.Print.Ready ? "Your voice only: on." : "Your voice only: not set up yet (HUD > Settings > Voice check)."));
+    }
+
+    // ------------------------------------------------------------ tools
+
+    private void RegisterHelperTools(ToolRegistry r)
+    {
+        r.Add(new ToolSpec("remember", "Remember a fact Salem tells you to remember (a preference, where something is, a name). Kept on this PC.",
+            [new ToolParam("fact", "string", "The fact in his words, e.g. \"my Steam games are on the D drive\".")], Risk.Change,
+            (a, _) =>
+            {
+                var (ok, message) = _memory!.Add(a.Text("fact")!, DateTime.Now);
+                return Task.FromResult(ok ? ToolResult.Done(message, message.StartsWith("Updated", StringComparison.Ordinal) ? "Updated." : "I'll remember that.") : ToolResult.Fail(message));
+            }, QuickAction: true));
+        r.Add(new ToolSpec("recall", "What Salem has asked you to remember, all of it or about a topic.",
+            [new ToolParam("topic", "string", "A topic, or \"everything\".", Required: false)], Risk.Read,
+            (a, _) =>
+            {
+                var topic = a.Text("topic");
+                var facts = topic is null or "everything" or "all" ? _memory!.All() : _memory!.Relevant(topic, 12);
+                return Task.FromResult(ToolResult.Done(facts.Count == 0 ? "Nothing remembered about that." : string.Join("\n", facts.Select(f => "- " + f.Text))));
+            }));
+        r.Add(new ToolSpec("forget", "Forget remembered facts about something (or \"everything\").",
+            [new ToolParam("what", "string", "Words from the fact.")], Risk.Change,
+            (a, _) =>
+            {
+                var gone = _memory!.Forget(a.Text("what")!);
+                return Task.FromResult(gone.Count == 0 ? ToolResult.Fail($"I don't have anything remembered about \"{a.Text("what")}\".")
+                    : ToolResult.Done($"Forgot: {string.Join("; ", gone.Select(f => f.Text))}", gone.Count == 1 ? "Forgotten." : $"Forgot {gone.Count} things."));
+            }, QuickAction: true));
+
+        r.Add(new ToolSpec("disk_space", "Free and used space on each drive.", [], Risk.Read,
+            (_, _) => Task.FromResult(ToolResult.Done(PcInfo.DiskSpace()))));
+        r.Add(new ToolSpec("biggest_folders", "Which folders take the most space (inside a folder; default his user folder). Use with disk_space for \"what's eating my disk space\".",
+            [new ToolParam("folder", "string", "A folder path or name like \"Downloads\"; empty for his user folder.", Required: false)], Risk.Read,
+            async (a, ct) => ToolResult.Done(await Task.Run(() => PcInfo.BiggestFolders(FolderPath(a.Text("folder"))), ct))));
+        r.Add(new ToolSpec("biggest_files", "The biggest files on the PC or in one folder (Everything).",
+            [new ToolParam("folder", "string", "A folder path or name; empty for the whole PC.", Required: false),
+             new ToolParam("count", "number", "How many (default 10).", Required: false)], Risk.Read,
+            async (a, ct) =>
+            {
+                var (ok, message) = await Task.Run(() => PcInfo.BiggestFiles(FolderPath(a.Text("folder")), (int)(a.Number("count") ?? 10)), ct);
+                if (ok) _results.RememberFromTool("search_files", [], message, DateTime.UtcNow);
+                return ok ? ToolResult.Done(message) : ToolResult.Fail(message);
+            }));
+        r.Add(new ToolSpec("folder_size", "How big one folder is.",
+            [new ToolParam("folder", "string", "A folder path or name like \"Downloads\".")], Risk.Read,
+            async (a, ct) => ToolResult.Done(await Task.Run(() => PcInfo.FolderSize(FolderPath(a.Text("folder")) ?? ""), ct))));
+        r.Add(new ToolSpec("installed_apps", "Installed programs: search by name, or the biggest ones.",
+            [new ToolParam("filter", "string", "Words from the name; empty for the biggest.", Required: false)], Risk.Read,
+            (a, _) => Task.FromResult(ToolResult.Done(PcInfo.InstalledApps(a.Text("filter"))))));
+        r.Add(new ToolSpec("network_status", "Internet and Wi-Fi: connected or not, network name, signal, speed of the link, how fast the router and internet answer.", [], Risk.Read,
+            async (_, ct) => ToolResult.Done(await PcInfo.NetworkAsync(ct))));
+        r.Add(new ToolSpec("answer_mode", "Change how JARVIS answers: detailed or brief answers, quiet (chimes for done actions), mute (no voice), or talk (voice back on).",
+            [new ToolParam("mode", "string", "Which.", Choices: ["detailed", "brief", "quiet", "mute", "talk"])], Risk.Change,
+            (a, _) =>
+            {
+                var say = ApplyMode(a.Text("mode")!);
+                return Task.FromResult(ToolResult.Done(say, say));
+            }, QuickAction: true));
+    }
+
+    private string ApplyMode(string mode)
+    {
+        var say = _modes.Apply(mode);
+        _modes.Save(ModesFile);
+        _log.Write($"Answers: {_modes.Summary()}.");
+        return say;
+    }
+
+    /// <summary>"Downloads" → the real Downloads path; a path stays a path; empty stays empty.</summary>
+    private string? FolderPath(string? spoken)
+    {
+        if (string.IsNullOrWhiteSpace(spoken)) return null;
+        if (Directory.Exists(spoken)) return spoken;
+        return KnownFolderPath(spoken) ?? spoken;
+    }
+
+    private static string? KnownFolderPath(string spoken)
+    {
+        var s = spoken.Trim().ToLowerInvariant().Replace("my ", "").Replace(" folder", "");
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return s switch
+        {
+            "downloads" => Path.Combine(profile, "Downloads"),
+            "desktop" => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            "documents" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "pictures" => Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            "videos" => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+            "music" => Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+            "appdata" or "app data" => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "c drive" or "c" or "c:" => @"C:\",
+            "d drive" or "d" or "d:" => @"D:\",
+            _ => null,
+        };
+    }
+
+    // ------------------------------------------------------------ quick paths before the model
+
+    /// <summary>
+    /// "Stop", "stand by", answer modes, follow-ups on the last list, and plain commands (one or several)
+    /// are done here without the model. Returns null when the model should handle the request.
+    /// </summary>
+    private async Task<TurnOutcome?> TryQuickAsync(string text, DateTime now, DateTime started, CancellationToken ct)
+    {
+        if (QuickCommands.IsStop(text))
+        {
+            _ = OnUi(() => { _voice.Stop(); EndGuide(); return true; });
+            _log.Write("Stopped on request (nothing else done).");
+            return new TurnOutcome(text, "", null);
+        }
+        if (QuickCommands.IsStandBy(text))
+        {
+            const string standing = "Standing by.";
+            _ = OnUi(() => { EndTalkMode("Salem said stand by"); return true; });
+            _conversation.Record(text, standing, now);
+            _log.Write($"JARVIS: \"{standing}\"");
+            return new TurnOutcome(text, standing, null);
+        }
+
+        var explorer = _pc!.ForegroundApp() is "File Explorer" or "Explorer";
+        var steps = QuickCommands.Steps(text, explorer) is { } several ? several
+            : QuickCommands.Match(text, explorer) is { } one ? [one] : null;
+        if (steps is null) return null;
+
+        var says = new List<string>();
+        var trace = new List<ChatMessage>();
+        _stepLine = steps.Count > 1 ? $"0 of {steps.Count} done" : null;
+        for (var i = 0; i < steps.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var step = steps[i];
+            if (step.Tool == QuickCommand.Mode)
+            {
+                says.Add(ApplyMode(step.Args["mode"]!.GetValue<string>()));
+                continue;
+            }
+            if (step.Tool == QuickCommand.FollowUp)
+            {
+                var list = _results.Current(DateTime.UtcNow);
+                if (list is null || step.Args["it"]?.GetValue<bool>() == true && list.Value.Count != 1)
+                {
+                    if (steps.Count == 1) return null; // "open it" with no clear list: let the model work out what "it" is
+                    says.Add("I wasn't sure which one you meant.");
+                    break;
+                }
+                var (resolved, problem) = _results.Resolve(step.Args["action"]!.GetValue<string>(), step.Args["position"]!.GetValue<int>(), DateTime.UtcNow);
+                if (resolved is null) { says.Add(problem!); break; }
+                step = resolved;
+            }
+            if (_pc.Registry.Get(step.Tool) is not { } tool) return null;
+            if (i > 0) await Task.Delay(450, ct).ConfigureAwait(false); // let the page or window settle between steps
+            var result = await tool.Handler(new ToolArgs(step.Args), ct).ConfigureAwait(false);
+            RecordStep(step.Tool, step.Args, result, i + 1, steps.Count);
+            trace.Add(new ChatMessage("assistant", "", [new ToolCall(step.Tool, step.Args)]));
+            trace.Add(new ChatMessage("tool", (result.Ok ? "" : "FAILED: ") + result.Message, ToolName: step.Tool));
+            says.Add(result.Ok ? result.Say ?? Short(result.Message) : result.Message);
+            if (!result.Ok) break; // later steps usually depend on this one
+        }
+        var said = string.Join(" ", says);
+        _conversation.Record(text, said, now, trace);
+        _log.Write($"JARVIS: \"{said}\" ({(DateTime.UtcNow - started).TotalMilliseconds:0} ms, {steps.Count} step(s), no model needed)");
+        return new TurnOutcome(text, said, null, Quick: trace.Count > 0);
+    }
+
+    /// <summary>After every tool call: remember numbered lists for follow-ups, and show progress in the island.</summary>
+    private void RecordStep(string tool, JsonObject args, ToolResult result, int number, int total)
+    {
+        _results.RememberFromTool(tool, args, result.Message, DateTime.UtcNow);
+        if (total > 1 || number > 1)
+        {
+            var mark = result.Ok ? "✓" : "✗";
+            var what = result.Ok ? result.Say ?? Short(result.Message) : Short(result.Message);
+            _stepLine = $"{mark} {number}{(total > 1 ? $"/{total}" : "")} {what}";
+            _ = OnUi(() => { RefreshCompanion(); return true; });
+        }
+    }
+
+    /// <summary>Extra lines for the model: answer style, remembered facts, the last list.</summary>
+    private string HelperSituation(string request)
+    {
+        var lines = new List<string>();
+        if (_modes.Detailed || ReplyModes.WantsDetail(request))
+            lines.Add("Salem wants a detailed answer: up to eight clear spoken sentences, no lists or markdown.");
+        if (_memory?.Note(request) is { } note) lines.Add(note);
+        if (_results.Describe(DateTime.UtcNow) is { } last) lines.Add(last);
+        return string.Join("\n", lines);
+    }
+
+    private int ReplyTokens(string request) =>
+        _modes.Detailed || ReplyModes.WantsDetail(request) ? _config.Model.MaxReplyTokens * 3 : _config.Model.MaxReplyTokens;
+
+    // ------------------------------------------------------------ calls: quiet and no wake word
+
+    private const string MicConsentKey = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+
+    private void CheckCalls()
+    {
+        if (!_config.Calls.AutoQuiet && !_config.Calls.PauseWakeWord) return;
+        string? app;
+        try
+        {
+            app = CallDetector.InCall(MicUsers(), _config.Calls.Apps);
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return;
+        }
+        if (app == _modes.CallApp) return;
+        _modes.CallApp = app;
+        _log.Write(app is null ? "Call or recording over: normal answers again." : $"{app} is using the mic (a call or recording): JARVIS goes quiet and stops listening for \"Jarvis\".");
+        if (app is not null) EndTalkMode($"{app} is using the mic");
+        MaintainWakeWord();
+        RefreshTray();
+    }
+
+    private static IEnumerable<(string Key, long Start, long Stop)> MicUsers()
+    {
+        using var root = Registry.CurrentUser.OpenSubKey(MicConsentKey);
+        if (root is null) yield break;
+        foreach (var (parent, name) in root.GetSubKeyNames().Where(n => n != "NonPackaged").Select(n => (root, n))
+                     .Concat((root.OpenSubKey("NonPackaged")?.GetSubKeyNames() ?? []).Select(n => (root.OpenSubKey("NonPackaged")!, n))))
+        {
+            using var key = parent.OpenSubKey(name);
+            if (key is null) continue;
+            var start = key.GetValue("LastUsedTimeStart") is long s ? s : 0;
+            var stop = key.GetValue("LastUsedTimeStop") is long e ? e : 0;
+            yield return (name, start, stop);
+        }
+    }
+
+    // ------------------------------------------------------------ game routine
+
+    private void StartGameRoutine(string gamePath)
+    {
+        var routine = _config.Gaming.Routine;
+        if (!routine.Enabled || _pc is null || _gameRoutineFor is not null) return;
+        var plan = GameRoutinePlan.For(routine, gamePath);
+        if (!plan.DoesAnything) return;
+        _gameRoutineFor = gamePath;
+        var ramBefore = SystemTools.Memory().UsedGb;
+        var pc = _pc;
+        _ = Task.Run(async () =>
+        {
+            var done = new List<string>();
+            if (plan.PauseMedia && pc.Registry.Get("youtube") is { } youtube && _browser is { Connected: true })
+            {
+                var r = await youtube.Handler(new ToolArgs(new JsonObject { ["action"] = "pause" }), CancellationToken.None).ConfigureAwait(false);
+                if (r.Ok) done.Add("paused YouTube");
+            }
+            if (plan.VolumePercent is { } volume)
+            {
+                var (ok, now) = pc.Sound.Volume("get", null);
+                if (ok && Regex.Match(now, @"(\d+)%") is { Success: true } m) _volumeBeforeGame = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                if (pc.Sound.Volume("set", volume).Ok) done.Add($"volume {volume}%");
+            }
+            foreach (var app in plan.CloseApps)
+            {
+                var window = pc.Desktop.Windows().FirstOrDefault(w => w.App.Contains(app, StringComparison.OrdinalIgnoreCase));
+                if (window is null || pc.Registry.Get("window_action") is not { } close) continue;
+                var r = await close.Handler(new ToolArgs(new JsonObject { ["action"] = "close", ["app"] = window.App }), CancellationToken.None).ConfigureAwait(false);
+                if (!r.Ok) continue;
+                lock (_closedForGame) _closedForGame.Add(window.App);
+                done.Add($"closed {window.App}");
+            }
+            await Task.Delay(3000).ConfigureAwait(false);
+            var freed = ramBefore - SystemTools.Memory().UsedGb;
+            _log.Write($"Game routine for {Path.GetFileNameWithoutExtension(gamePath)}: {(done.Count == 0 ? "nothing needed" : string.Join(", ", done))}" +
+                (freed > 0.1 ? $"; {freed:0.0} GB of RAM freed." : "."));
+        });
+    }
+
+    private void EndGameRoutine()
+    {
+        if (_gameRoutineFor is null || _pc is null) return;
+        _gameRoutineFor = null;
+        var pc = _pc;
+        var volume = _volumeBeforeGame;
+        _volumeBeforeGame = null;
+        List<string> reopen;
+        lock (_closedForGame) { reopen = _config.Gaming.Routine.ReopenApps ? _closedForGame.ToList() : []; _closedForGame.Clear(); }
+        _ = Task.Run(() =>
+        {
+            var done = new List<string>();
+            if (volume is { } v && pc.Sound.Volume("set", v).Ok) done.Add($"volume back to {v}%");
+            foreach (var app in reopen)
+            {
+                var (ok, _, _) = pc.OpenAppOrGame(app);
+                if (ok) done.Add($"reopened {app}");
+            }
+            if (done.Count > 0) _log.Write($"Game over: {string.Join(", ", done)}.");
+        });
+    }
+
+    // ------------------------------------------------------------ your voice only
+
+    /// <summary>"Jarvis" heard: with a voiceprint, check it's Salem's voice first (the last 1.6 s include the word).</summary>
+    private void WakeWithVoiceCheck(Action proceed)
+    {
+        if (_speaker is not { Active: true } || _mic is null)
+        {
+            proceed();
+            return;
+        }
+        if (_wakeChecking) return;
+        _wakeChecking = true;
+        var audio = _mic.RecentAudio(1.6);
+        var rate = _config.Audio.SampleRate;
+        _ = Task.Run(async () =>
+        {
+            var (salem, score) = await _speaker.CheckAsync(audio, rate).ConfigureAwait(false);
+            await OnUi(() =>
+            {
+                _wakeChecking = false;
+                if (salem) proceed();
+                else _log.Write($"Heard \"Jarvis\" in another voice (match {score:0.00}); ignored.");
+                return true;
+            }).ConfigureAwait(false);
+        });
+    }
+
+    /// <summary>A conversation turn (no key pressed): only Salem's voice counts.</summary>
+    private void StartTurnIfSalem(byte[] pcm)
+    {
+        var wav = Jarvis.Core.Audio.WavFile.Build(pcm, _config.Audio.SampleRate);
+        if (_turnSource != ListenSource.Conversation || _speaker is not { Active: true })
+        {
+            StartTurn(wav, null);
+            return;
+        }
+        var rate = _config.Audio.SampleRate;
+        _ = Task.Run(async () =>
+        {
+            var (salem, score) = await _speaker.CheckAsync(pcm, rate).ConfigureAwait(false);
+            await OnUi(() =>
+            {
+                if (salem) StartTurn(wav, null);
+                else _log.Write($"Someone else spoke (voice match {score:0.00}); ignored.");
+                return true;
+            }).ConfigureAwait(false);
+        });
+    }
+
+    // ------------------------------------------------------------ voice check (HUD)
+
+    /// <summary>Records a few seconds straight from the mic, outside any turn.</summary>
+    private async Task<byte[]?> CaptureAsync(double seconds)
+    {
+        var tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = await OnUi(() =>
+        {
+            if (_capture is not null || _ptt.State != PttState.Idle || _busy || _mic is null) return false;
+            _voice.Stop();
+            if (_mic.Start(_window) is not null) return false;
+            _capture = tcs;
+            SetTimer(_window, CaptureTimer, (uint)(seconds * 1000), IntPtr.Zero);
+            return true;
+        }).ConfigureAwait(false);
+        return started ? await tcs.Task.ConfigureAwait(false) : null;
+    }
+
+    private void FinishCapture()
+    {
+        KillTimer(_window, CaptureTimer);
+        var tcs = _capture;
+        _capture = null;
+        tcs?.TrySetResult(_mic!.Stop());
+    }
+
+    private static double Level(byte[] pcm) => pcm.Length < 2 ? 0 : Jarvis.Core.Audio.AudioLevel.Rms(pcm);
+
+    private async Task<(int, JsonNode)?> HelperHudAsync(string method, string path, JsonObject body, CancellationToken ct)
+    {
+        (int, JsonNode) Fail(string message) => (400, new JsonObject { ["ok"] = false, ["message"] = message });
+        switch (method, path)
+        {
+            case ("GET", "/api/helper"):
+                return (200, new JsonObject
+                {
+                    ["modes"] = new JsonObject { ["detailed"] = _modes.Detailed, ["quiet"] = _modes.Quiet, ["muted"] = _modes.Muted, ["call"] = _modes.CallApp },
+                    ["memory"] = new JsonArray(_memory!.All().Select(f => (JsonNode)new JsonObject { ["id"] = f.Id, ["text"] = f.Text }).ToArray()),
+                    ["voiceprint"] = _speaker!.Print.Samples,
+                    ["voice_only_ready"] = _speaker.MissingFiles() is null,
+                    ["talk_mode"] = _talkMode,
+                });
+            case ("POST", "/api/answer-mode"):
+                var mode = body["mode"]?.GetValue<string>();
+                if (mode is not ("detailed" or "brief" or "quiet" or "mute" or "talk")) return Fail("Unknown mode.");
+                return (200, new JsonObject { ["ok"] = true, ["message"] = await OnUi(() => ApplyMode(mode)) });
+            case ("POST", "/api/memory/forget"):
+                var id = body["id"]?.GetValue<string>() ?? "";
+                return _memory!.Forget(id).Count > 0 ? (200, new JsonObject { ["ok"] = true }) : Fail("Not found.");
+            case ("POST", "/api/memory/add"):
+                var (added, said) = _memory!.Add(body["text"]?.GetValue<string>() ?? "", DateTime.Now);
+                return added ? (200, new JsonObject { ["ok"] = true, ["message"] = said }) : Fail(said);
+
+            case ("POST", "/api/voice-check/noise"):
+            {
+                var pcm = await CaptureAsync(2.5).ConfigureAwait(false);
+                return pcm is null ? Fail("Busy right now; try again in a moment.") : (200, new JsonObject { ["ok"] = true, ["noise"] = Math.Round(Level(pcm), 4) });
+            }
+            case ("POST", "/api/voice-check/speech"):
+            {
+                var noise = body["noise"] is JsonValue nv && nv.TryGetValue<double>(out var n) ? n : 0.003;
+                var pcm = await CaptureAsync(5).ConfigureAwait(false);
+                if (pcm is null) return Fail("Busy right now; try again in a moment.");
+                var speech = SpeechLevel(pcm);
+                var (threshold, verdict) = ThresholdAdvice.Suggest(noise, speech);
+                string? heard = null;
+                if (await _whisper.EnsureReadyAsync(ct).ConfigureAwait(false) is null)
+                {
+                    var r = await _whisper.Client.TranscribeAsync(Jarvis.Core.Audio.WavFile.Build(pcm, _config.Audio.SampleRate), _config.Speech.Vocabulary, ct).ConfigureAwait(false);
+                    heard = r.Ok ? r.Text : null;
+                }
+                var (samples, problem) = _config.VoiceOnly.Enabled ? await _speaker!.EnrollAsync(pcm, _config.Audio.SampleRate).ConfigureAwait(false) : (0, null);
+                return (200, new JsonObject
+                {
+                    ["ok"] = true, ["device"] = _mic!.DeviceName, ["speech"] = Math.Round(speech, 4), ["threshold"] = threshold,
+                    ["current_threshold"] = _config.Audio.SpeechThreshold, ["verdict"] = verdict, ["heard"] = heard,
+                    ["voiceprint"] = samples, ["voiceprint_problem"] = problem,
+                });
+            }
+            case ("POST", "/api/voice-check/voice"):
+                await OnUi(() => { _voice.Speak("Good evening, Salem. If you can hear this clearly, my voice is working."); return true; }).ConfigureAwait(false);
+                return (200, new JsonObject { ["ok"] = true });
+            case ("POST", "/api/voice-check/wake"):
+            {
+                if (!_wake.Running) return Fail("The wake word is off (gaming, paused, in a call, or turned off in settings).");
+                var tcs = _wakeTest = new TaskCompletionSource<double?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var finished = await Task.WhenAny(tcs.Task, Task.Delay(10000, ct)).ConfigureAwait(false);
+                _wakeTest = null;
+                if (finished != tcs.Task) return (200, new JsonObject { ["ok"] = true, ["heard"] = false });
+                return (200, new JsonObject { ["ok"] = true, ["heard"] = true, ["match"] = tcs.Task.Result is { } m ? Math.Round(m, 2) : null });
+            }
+            case ("POST", "/api/voice-check/reset-voiceprint"):
+                _speaker!.Reset();
+                return (200, new JsonObject { ["ok"] = true });
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>Level of the loud part (the top fifth of 100 ms blocks), so pauses don't drag it down.</summary>
+    private double SpeechLevel(byte[] pcm)
+    {
+        var block = _config.Audio.SampleRate / 10 * 2;
+        var levels = new List<double>();
+        for (var at = 0; at + block <= pcm.Length; at += block) levels.Add(Jarvis.Core.Audio.AudioLevel.Rms(pcm.AsSpan(at, block)));
+        if (levels.Count == 0) return 0;
+        levels.Sort();
+        return levels.Skip(levels.Count * 4 / 5).Average();
+    }
+
+    /// <summary>The voice check's "say Jarvis" step: report the voice match instead of starting a turn.</summary>
+    private bool WakeTestCatches()
+    {
+        var test = _wakeTest;
+        if (test is null) return false;
+        if (_speaker is { Print.Ready: true } && _mic is not null)
+        {
+            var audio = _mic.RecentAudio(1.6);
+            var rate = _config.Audio.SampleRate;
+            _ = Task.Run(async () =>
+            {
+                var embedding = await _speaker.EmbedAsync(audio, rate).ConfigureAwait(false);
+                test.TrySetResult(embedding is null ? null : _speaker.Print.Similarity(embedding));
+            });
+        }
+        else
+        {
+            test.TrySetResult(null);
+        }
+        return true;
+    }
+}

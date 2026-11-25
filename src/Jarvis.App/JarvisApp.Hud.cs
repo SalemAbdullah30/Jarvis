@@ -222,7 +222,7 @@ internal sealed partial class JarvisApp
                 _ = Task.Delay(300).ContinueWith(_ => OnUi(() => DestroyWindow(_window)));
                 return Ok();
             default:
-                return (404, new JsonObject { ["error"] = "unknown API" });
+                return await HelperHudAsync(request.Method, request.Path, b, ct) ?? (404, new JsonObject { ["error"] = "unknown API" });
         }
     }
 

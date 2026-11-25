@@ -201,6 +201,35 @@ internal static partial class SherpaNative
     [LibraryImport(Dll)]
     public static partial void SherpaOnnxDestroyKeywordResult(IntPtr result);
 
+    // ------------------------------------------------------------ speaker embeddings ("your voice only")
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SpeakerEmbeddingConfig { public IntPtr Model; public int NumThreads; public int Debug; public IntPtr Provider; }
+
+    [LibraryImport(Dll)]
+    public static partial IntPtr SherpaOnnxCreateSpeakerEmbeddingExtractor(ref SpeakerEmbeddingConfig config);
+
+    [LibraryImport(Dll)]
+    public static partial void SherpaOnnxDestroySpeakerEmbeddingExtractor(IntPtr extractor);
+
+    [LibraryImport(Dll)]
+    public static partial int SherpaOnnxSpeakerEmbeddingExtractorDim(IntPtr extractor);
+
+    [LibraryImport(Dll)]
+    public static partial IntPtr SherpaOnnxSpeakerEmbeddingExtractorCreateStream(IntPtr extractor);
+
+    [LibraryImport(Dll)]
+    public static partial int SherpaOnnxSpeakerEmbeddingExtractorIsReady(IntPtr extractor, IntPtr stream);
+
+    [LibraryImport(Dll)]
+    public static partial IntPtr SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(IntPtr extractor, IntPtr stream);
+
+    [LibraryImport(Dll)]
+    public static partial void SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(IntPtr embedding);
+
+    [LibraryImport(Dll)]
+    public static partial void SherpaOnnxOnlineStreamInputFinished(IntPtr stream);
+
     /// <summary>UTF-8 strings that live until disposed (the C side only reads them during a call).</summary>
     public sealed class Utf8Strings : IDisposable
     {

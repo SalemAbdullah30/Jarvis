@@ -1592,6 +1592,132 @@ t.Test("talking over JARVIS stops him only after a clear 0.3 s of voice", () =>
     t.False(QuickCommands.IsStop("stop the timer"));
 });
 
+// ---------- Daily helper upgrades ----------
+t.Test("follow-ups: 'open the second one' uses whatever the last list was", () =>
+{
+    var memory = new ResultMemory();
+    t.NotNull(memory.Resolve("open", 2, t0).Problem);
+    memory.RememberFromTool("search_files", new JsonObject(), "Found 3 (newest first):\n1. C:\\a.pdf\n2. C:\\b.pdf\n3. C:\\c.pdf", t0);
+    var (cmd, _) = memory.Resolve("open", 2, t0);
+    t.Equal("open_file", cmd!.Tool);
+    t.Equal("2", cmd.Args["path_or_number"]!.GetValue<string>());
+    t.Equal("3", memory.Resolve("open", -1, t0).Command!.Args["path_or_number"]!.GetValue<string>());
+    t.NotNull(memory.Resolve("open", 4, t0).Problem);
+    t.NotNull(memory.Resolve("open", 1, t0.AddMinutes(11)).Problem);
+    memory.RememberFromTool("brave_tabs", new JsonObject(), "Brave window 1 (the one in use):\n  1. Mail (gmail)\n  2. Docs (google)\nBrave window 2:\n  1. Other (x)", t0);
+    t.Equal(2, memory.Current(t0)!.Value.Count);
+    t.Equal("brave_close_tab", memory.Resolve("close", 2, t0).Command!.Tool);
+    memory.RememberFromTool("list_windows", new JsonObject(), "1. Brave: \"Mail\" (monitor 1)\n2. Steam: \"Steam\" (monitor 2)", t0);
+    var focus = memory.Resolve("open", 2, t0).Command!;
+    t.Equal("focus_window", focus.Tool);
+    t.Equal("Steam", focus.Args["app"]!.GetValue<string>());
+    memory.RememberFromTool("page_items", new JsonObject { ["kind"] = "videos" }, "1. Cats\n2. Dogs", t0);
+    var video = memory.Resolve("open", 2, t0).Command!;
+    t.Equal("page_click", video.Tool);
+    t.Equal("Dogs", video.Args["text"]!.GetValue<string>());
+    memory.RememberFromTool("list_projects", new JsonObject(), "Projects:\n1. Jarvis (C:\\Users\\s\\Desktop\\Jarvis)", t0);
+    t.Equal("C:\\Users\\s\\Desktop\\Jarvis", memory.Resolve("open", 1, t0).Command!.Args["folder"]!.GetValue<string>());
+    t.Null(memory.Resolve("close", 1, t0).Command);
+});
+t.Test("quick commands: follow-ups, modes and several steps in one sentence", () =>
+{
+    var f = QuickCommands.Match("Open the second one.")!;
+    t.Equal(QuickCommand.FollowUp, f.Tool);
+    t.Equal(2, f.Args["position"]!.GetValue<int>());
+    t.Equal(1, QuickCommands.Match("open the newest one")!.Args["position"]!.GetValue<int>());
+    t.Equal(-1, QuickCommands.Match("the oldest file")!.Args["position"]!.GetValue<int>());
+    t.Equal("close", QuickCommands.Match("close the third one")!.Args["action"]!.GetValue<string>());
+    t.True(QuickCommands.Match("open it")!.Args["it"]!.GetValue<bool>());
+    t.Equal("detailed", QuickCommands.Match("Detailed mode")!.Args["mode"]!.GetValue<string>());
+    t.Equal("mute", QuickCommands.Match("Jarvis, mute yourself")!.Args["mode"]!.GetValue<string>());
+    t.Equal("talk", QuickCommands.Match("you can talk again")!.Args["mode"]!.GetValue<string>());
+    var steps = QuickCommands.Steps("Open the first tab, scroll down and then click the second video")!;
+    t.Equal(3, steps.Count);
+    t.Equal("page_click", steps[2].Tool);
+    t.Null(QuickCommands.Steps("search YouTube for tom and jerry"));
+    t.Null(QuickCommands.Steps("scroll down"));
+});
+t.Test("reply modes: commands, per-request detail, saved across restarts", () =>
+{
+    var dir = Path.Combine(Path.GetTempPath(), "jarvis-modes-" + Guid.NewGuid().ToString("N"));
+    var file = Path.Combine(dir, "modes.json");
+    var m = new ReplyModes();
+    t.Contains("Detailed", m.Apply("detailed"));
+    m.Apply("mute");
+    t.True(m.Muted);
+    m.Save(file);
+    var back = ReplyModes.Load(file);
+    t.True(back.Detailed && back.Muted);
+    back.Apply("talk");
+    t.False(back.Muted || back.Quiet);
+    back.CallApp = "Discord";
+    t.True(back.EffectivelyQuiet);
+    t.Contains("Discord", back.Summary());
+    t.True(ReplyModes.WantsDetail("explain how RAM works"));
+    t.False(ReplyModes.WantsDetail("open steam"));
+    Directory.Delete(dir, true);
+});
+t.Test("call detection reads Windows' mic records, ignoring always-on mic tools", () =>
+{
+    var apps = CallDetector.DefaultCallApps;
+    t.Equal("discord", CallDetector.AppName(@"C:#Users#me#AppData#Local#Discord#app-1.0.9#Discord.exe"));
+    t.Equal("msteams", CallDetector.AppName("MSTeams_8wekyb3d8bbwe"));
+    t.Equal("Discord", CallDetector.InCall([(@"C:#x#Discord.exe", 5, 0)], apps));
+    t.Null(CallDetector.InCall([(@"C:#x#Discord.exe", 5, 9)], apps));
+    t.Null(CallDetector.InCall([(@"C:#x#SteelSeriesSonar.exe", 5, 0), (@"C:#x#Voicemod.exe", 5, 0)], apps));
+    t.Null(CallDetector.InCall([(@"C:#x#Obsidian.exe", 5, 0)], apps));
+    t.Null(CallDetector.InCall([(@"C:#Users#me#Desktop#Jarvis#src#JARVIS.exe", 5, 0)], apps));
+    t.Equal("Teams", CallDetector.InCall([("MSTeams_8wekyb3d8bbwe", 5, 0)], apps));
+    t.Equal("WhatsApp", CallDetector.InCall([("5319275A.WhatsAppDesktop_cv1g1gvanyjgm", 5, 0)], apps));
+});
+t.Test("long-term memory: remember, update, refuse secrets, find what's relevant, forget", () =>
+{
+    var file = Path.Combine(Path.GetTempPath(), "jarvis-mem-" + Guid.NewGuid().ToString("N") + ".json");
+    var m = new LongTermMemory(file);
+    t.True(m.Add("Remember that my main game is Call of Duty", t0).Ok);
+    t.Equal("My main game is Call of Duty", m.All()[0].Text);
+    t.Contains("Updated", m.Add("my main game is Halo", t0).Message);
+    t.Equal(1, m.All().Count);
+    t.False(m.Add("my wifi password is hunter2", t0).Ok);
+    t.False(m.Add("card 4111111111111111", t0).Ok);
+    for (var i = 0; i < 12; i++) m.Add($"filler fact number {i} about cooking", t0);
+    m.Add("My Steam games are on the D drive", t0);
+    var relevant = m.Relevant("where are my steam games installed?");
+    t.True(relevant.Any(f => f.Text.Contains("Steam")));
+    t.False(relevant.Any(f => f.Text.Contains("cooking")));
+    t.Contains("Steam", new LongTermMemory(file).Note("steam games")!);
+    t.Equal(1, m.Forget("steam games").Count);
+    t.Equal(13, m.All().Count);
+    File.Delete(file);
+});
+t.Test("voiceprint: average of samples, same voice close, other voice far", () =>
+{
+    var print = new VoicePrint();
+    var salem = new float[] { 1, 0.2f, 0, 0.1f };
+    print.Add(salem, t0); print.Add([0.9f, 0.25f, 0.05f, 0.1f], t0);
+    t.False(print.Ready);
+    t.True(print.IsSalem([0, 0, 1, 0], 0.45), "not enrolled yet: everyone passes");
+    print.Add([1.1f, 0.15f, 0, 0.12f], t0);
+    t.True(print.Ready);
+    t.True(print.Similarity(salem) > 0.95);
+    t.False(print.IsSalem([0, 0, 1, 0], 0.45));
+    var (thr, _) = ThresholdAdvice.Suggest(0.003, 0.06);
+    t.True(thr > 0.003 && thr < 0.06, thr.ToString());
+    t.Contains("barely", ThresholdAdvice.Suggest(0.001, 0.002).Verdict);
+});
+t.Test("game routine: general settings plus the game's own rule", () =>
+{
+    var routine = new GameRoutine { VolumePercent = 40, CloseApps = ["Claude"] };
+    routine.PerGame.Add(new GameRule { Match = "call of duty", VolumePercent = 25, CloseApps = ["Brave", "claude"] });
+    var cod = GameRoutinePlan.For(routine, @"D:\SteamLibrary\steamapps\common\Call of Duty\cod.exe");
+    t.Equal(25, cod.VolumePercent!.Value);
+    t.Equal(2, cod.CloseApps.Count);
+    var other = GameRoutinePlan.For(routine, @"C:\Games\Halo\halo.exe");
+    t.Equal(40, other.VolumePercent!.Value);
+    t.Equal(1, other.CloseApps.Count);
+    t.True(GameRoutinePlan.For(new GameRoutine(), "x").DoesAnything, "pause media by default");
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

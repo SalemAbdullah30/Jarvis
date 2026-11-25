@@ -417,6 +417,83 @@ function fillSelect(id, values, current, labels) {
   s.value = current;
 }
 
+// ---------------------------------------------------------------- answers, memory, voice check
+
+let vcNoise = null, vcThreshold = null;
+
+async function loadHelper() {
+  let h;
+  try { h = await api("helper"); } catch { return; }
+  $("m_detailed").checked = h.modes.detailed;
+  $("m_quiet").checked = h.modes.quiet;
+  $("m_muted").checked = h.modes.muted;
+  $("m_call").textContent = h.modes.call ? `${h.modes.call} is using the mic: JARVIS is quiet and not listening for "Jarvis" until it stops.` : "";
+  const list = $("memList");
+  list.replaceChildren(...(h.memory.length ? h.memory.map((f) => el("li", {},
+    el("span", { text: f.text }),
+    el("button", { type: "button", text: "Forget", onclick: async () => { await api("memory/forget", { id: f.id }); loadHelper(); } }))) : [el("li", { text: "Nothing yet." })]));
+  $("vcPrint").textContent = !h.voice_only_ready ? "Voice recognition files are missing: run scripts\\setup-kokoro-wake.ps1."
+    : h.voiceprint >= 3 ? `Your voice only: on (${h.voiceprint} recordings). Other voices can't wake JARVIS or talk in a conversation.`
+    : `Your voice only: ${h.voiceprint} of 3 recordings. Do step 2 ${3 - h.voiceprint} more time(s) to turn it on.`;
+}
+
+function bindHelper() {
+  const mode = (id, on, off) => $(id).addEventListener("change", async (e) => {
+    try { const r = await api("answer-mode", { mode: e.target.checked ? on : off }); toast(r.message); } catch (err) { toast(err.message, true); }
+    loadHelper();
+  });
+  mode("m_detailed", "detailed", "brief");
+  mode("m_quiet", "quiet", "talk");
+  mode("m_muted", "mute", "talk");
+  $("memAddBtn").addEventListener("click", async () => {
+    const text = $("memAdd").value.trim();
+    if (!text) return;
+    try { const r = await api("memory/add", { text }); toast(r.message); $("memAdd").value = ""; } catch (err) { toast(err.message, true); }
+    loadHelper();
+  });
+  const out = $("vcOut");
+  const step = async (button, wait, fn) => {
+    const b = $(button);
+    b.disabled = true;
+    out.textContent = wait;
+    try { out.textContent = await fn(); } catch (err) { out.textContent = err.message; }
+    b.disabled = false;
+    loadHelper();
+  };
+  $("vcNoise").addEventListener("click", () => step("vcNoise", "Listening to the room for 2 seconds… stay quiet.", async () => {
+    const r = await api("voice-check/noise", {});
+    vcNoise = r.noise;
+    return `Room noise: ${r.noise.toFixed(4)}. Now step 2.`;
+  }));
+  $("vcSpeech").addEventListener("click", () => step("vcSpeech",
+    "Read this out loud now (5 seconds):\n“Jarvis, open Steam and show me the weather for this weekend.”", async () => {
+    const r = await api("voice-check/speech", { noise: vcNoise ?? 0.003 });
+    vcThreshold = r.threshold;
+    $("vcApply").disabled = Math.abs(r.threshold - r.current_threshold) < 0.0005;
+    return `Mic: ${r.device}\nYour voice: ${r.speech.toFixed(4)}  ·  suggested threshold ${r.threshold.toFixed(3)} (now ${r.current_threshold.toFixed(3)})\n${r.verdict}` +
+      (r.heard ? `\nHeard: “${r.heard}”` : "\nSpeech-to-text didn't answer.") +
+      (r.voiceprint_problem ? `\nVoiceprint: ${r.voiceprint_problem}` : r.voiceprint ? `\nVoiceprint: ${r.voiceprint} recording(s).` : "");
+  }));
+  $("vcVoice").addEventListener("click", () => step("vcVoice", "Speaking…", async () => {
+    await api("voice-check/voice", {});
+    return "Did you hear him clearly? If not, check the output device in Windows sound settings.";
+  }));
+  $("vcWake").addEventListener("click", () => step("vcWake", "Say “Jarvis” now (10 seconds)…", async () => {
+    const r = await api("voice-check/wake", {});
+    if (!r.heard) return "I didn't hear “Jarvis”. Try a little louder, or lower the wake sensitivity slider.";
+    return r.match == null ? "Heard “Jarvis”." : `Heard “Jarvis”. Voice match ${r.match} (${r.match >= 0.45 ? "that's you" : "below the bar: do step 2 again"}).`;
+  }));
+  $("vcApply").addEventListener("click", async () => {
+    if (vcThreshold == null) return;
+    try { await api("settings", { audio: { speech_threshold: vcThreshold } }); toast("Saved. JARVIS is restarting…"); restarting(); } catch (err) { toast(err.message, true); }
+  });
+  $("vcReset").addEventListener("click", async () => {
+    await api("voice-check/reset-voiceprint", {});
+    toast("Forgot your voice. Anyone can wake JARVIS until you record it again.");
+    loadHelper();
+  });
+}
+
 async function openSettings() {
   try {
     settings = await api("settings");
@@ -440,6 +517,7 @@ async function openSettings() {
   $("s_tonevol").value = v.audio.tone_volume;
   $("s_saveclip").checked = v.audio.save_last_clip;
 
+  loadHelper();
   $("s_voiceon").checked = v.voice.enabled;
   $("s_wake").checked = v.wake_word.enabled;
   $("s_wakethr").value = v.wake_word.threshold;
@@ -673,6 +751,7 @@ function wire() {
   $("restartBtn").addEventListener("click", () => act("restart", {}, null).then(() => restarting()));
   $("quitBtn").addEventListener("click", () => act("quit", {}, null).then(() => restarting("JARVIS has quit. You can close this window.")));
   $("saveSettings").addEventListener("click", saveSettings);
+  bindHelper();
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && drawerOpen && !$("keyCapture").classList.contains("waiting")) closeSettings(); });
   // Mouse side buttons would navigate this window back/forward; it has nowhere to go.
   window.addEventListener("mouseup", (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });

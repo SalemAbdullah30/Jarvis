@@ -1,0 +1,148 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Jarvis.Core.Chat;
+
+public sealed record MemoryFact(string Id, string Text, DateTime Created);
+
+/// <summary>
+/// Things Salem asks JARVIS to remember ("my Steam games are on D:", "my main game is Call of Duty").
+/// Kept in data/memory.json on this PC only. The facts that matter for a request are given to the
+/// model with it, so they shape what he does. Passwords, keys and card numbers are refused.
+/// </summary>
+public sealed partial class LongTermMemory
+{
+    public const int MaxFacts = 300;
+    private readonly string _file;
+    private readonly object _lock = new();
+    private List<MemoryFact> _facts = [];
+
+    public LongTermMemory(string file)
+    {
+        _file = file;
+        try
+        {
+            if (File.Exists(file)) _facts = JsonSerializer.Deserialize<List<MemoryFact>>(File.ReadAllText(file)) ?? [];
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            _facts = [];
+        }
+    }
+
+    public IReadOnlyList<MemoryFact> All()
+    {
+        lock (_lock) return _facts.ToList();
+    }
+
+    public (bool Ok, string Message) Add(string text, DateTime now)
+    {
+        var fact = Tidy(text);
+        if (fact.Length < 3) return (false, "There's nothing to remember there.");
+        if (fact.Length > 300) return (false, "That's too long to remember as one fact; say it shorter.");
+        if (Secret().IsMatch(fact)) return (false, "I won't keep passwords, keys, codes or card numbers. Use a password manager for those.");
+        lock (_lock)
+        {
+            var same = _facts.FirstOrDefault(f => string.Equals(f.Text, fact, StringComparison.OrdinalIgnoreCase));
+            if (same is not null) return (true, $"I already know that: {same.Text}");
+            // A newer fact about the same thing replaces the older one ("my main game is X" → "… is Y").
+            var replaced = _facts.FirstOrDefault(f => SameSubject(f.Text, fact));
+            if (replaced is not null) _facts.Remove(replaced);
+            if (_facts.Count >= MaxFacts) _facts.RemoveAt(0);
+            _facts.Add(new MemoryFact(Guid.NewGuid().ToString("N")[..10], fact, now));
+            Save();
+            return (true, replaced is null ? $"Remembered: {fact}" : $"Updated: {fact} (was: {replaced.Text})");
+        }
+    }
+
+    /// <summary>Removes the facts that match. Returns what was removed.</summary>
+    public IReadOnlyList<MemoryFact> Forget(string what)
+    {
+        lock (_lock)
+        {
+            var gone = what.Trim().Equals("everything", StringComparison.OrdinalIgnoreCase)
+                ? _facts.ToList()
+                : _facts.Where(f => f.Id == what.Trim() || Score(f.Text, Words(what)) >= Math.Max(1, Words(what).Count * 0.6)).ToList();
+            foreach (var f in gone) _facts.Remove(f);
+            if (gone.Count > 0) Save();
+            return gone;
+        }
+    }
+
+    /// <summary>The facts worth giving the model for this request (all of them while there are only a few).</summary>
+    public IReadOnlyList<MemoryFact> Relevant(string request, int max = 8)
+    {
+        lock (_lock)
+        {
+            if (_facts.Count <= max) return _facts.ToList();
+            var words = Words(request);
+            return _facts.Select(f => (Fact: f, Score: Score(f.Text, words)))
+                .Where(x => x.Score > 0)
+                .OrderByDescending(x => x.Score).ThenByDescending(x => x.Fact.Created)
+                .Take(max).Select(x => x.Fact).ToList();
+        }
+    }
+
+    /// <summary>The model's note: what Salem asked JARVIS to remember that bears on this request.</summary>
+    public string? Note(string request)
+    {
+        var facts = Relevant(request);
+        return facts.Count == 0 ? null
+            : "Things Salem told you to remember (use them when they apply):\n" + string.Join("\n", facts.Select(f => "- " + f.Text));
+    }
+
+    private void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+            File.WriteAllText(_file, JsonSerializer.Serialize(_facts, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private static string Tidy(string text)
+    {
+        var t = Leading().Replace(text.Trim(), "");
+        t = t.Trim().TrimEnd('.');
+        return t.Length > 0 ? char.ToUpperInvariant(t[0]) + t[1..] : t;
+    }
+
+    /// <summary>"My main game is Call of Duty" and "My main game is Halo" are about the same thing.</summary>
+    private static bool SameSubject(string a, string b)
+    {
+        var ma = Subject().Match(a);
+        var mb = Subject().Match(b);
+        return ma.Success && mb.Success && string.Equals(ma.Groups[1].Value, mb.Groups[1].Value, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static double Score(string fact, IReadOnlyCollection<string> words)
+    {
+        var factWords = Words(fact);
+        return words.Count(w => factWords.Contains(w) || factWords.Any(f => f.Length > 4 && w.Length > 4 && (f.StartsWith(w[..4]) || w.StartsWith(f[..4]))));
+    }
+
+    private static HashSet<string> Words(string text) =>
+        WordPattern().Matches(text.ToLowerInvariant()).Select(m => m.Value).Where(w => w.Length > 2 && !Stop.Contains(w)).ToHashSet();
+
+    private static readonly HashSet<string> Stop =
+    [
+        "the", "and", "for", "you", "your", "are", "was", "that", "this", "with", "what", "when", "where", "which", "who", "how",
+        "can", "could", "would", "should", "please", "jarvis", "remember", "about", "have", "has", "from", "into", "out", "its",
+        "his", "her", "him", "they", "them", "there", "here", "just", "like", "want", "need", "tell", "know", "open", "my",
+    ];
+
+    [GeneratedRegex(@"^(?:(?:please|jarvis|okay|ok|hey)[\s,]+)*(?:remember|note|keep in mind|don't forget)(?:\s+that)?[\s,:]+", RegexOptions.IgnoreCase)]
+    private static partial Regex Leading();
+
+    [GeneratedRegex(@"\b(?:password|passcode|passwd|pin code|pin number|api key|secret key|private key|access token|auth token|recovery code|seed phrase|social security|ssn|credit card|card number|cvv|bank account|routing number)\b|\b\d{12,19}\b|\b(?:sk|pk|ghp|xox[bp])[-_][A-Za-z0-9]{10,}", RegexOptions.IgnoreCase)]
+    private static partial Regex Secret();
+
+    [GeneratedRegex(@"^(my\s+[\w\s']{2,40}?)\s+(?:is|are|=)\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex Subject();
+
+    [GeneratedRegex(@"[a-z0-9']+")]
+    private static partial Regex WordPattern();
+}

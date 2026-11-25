@@ -488,8 +488,12 @@ internal sealed partial class JarvisApp
     /// <summary>Speaks a short line that isn't a reply (timers, alerts), only when idle.</summary>
     private void SpeakAside(string text, bool chime)
     {
-        if (chime) _sounds!.Start();
         _tray?.ShowMessage("JARVIS", text);
+        _lastReply = text;
+        _holdUntil = DateTime.UtcNow.AddSeconds(8);
+        if (_modes.Muted) return; // shown in the island only
+        if (_modes.EffectivelyQuiet) { if (chime) _sounds!.Start(); return; }
+        if (chime) _sounds!.Start();
         if (_ptt.State == Jarvis.Core.Input.PttState.Idle) _voice.Speak(text);
     }
 

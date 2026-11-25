@@ -19,6 +19,8 @@ public sealed class JarvisConfig
     public AlertSettings Alerts { get; set; } = new();
     public MiniHudSettings MiniHud { get; set; } = new();
     public WakeWordSettings WakeWord { get; set; } = new();
+    public CallSettings Calls { get; set; } = new();
+    public VoiceOnlySettings VoiceOnly { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -103,6 +105,10 @@ public sealed class JarvisConfig
             problems.Add($"voice.engine \"{Voice.Engine}\" must be kokoro or piper.");
         if (!Jarvis.Core.Speech.KokoroVoices.TryGetId(Voice.KokoroVoice, out _))
             problems.Add($"voice.kokoro_voice \"{Voice.KokoroVoice}\" isn't a Kokoro voice (try bm_fable, bm_george, bm_lewis or bm_daniel).");
+        if (VoiceOnly.Threshold is < 0.2 or > 0.8)
+            problems.Add("voice_only.threshold must be between 0.2 and 0.8.");
+        if (Gaming.Routine.VolumePercent is < 0 or > 100 || Gaming.Routine.PerGame.Any(g => g.VolumePercent is < 0 or > 100))
+            problems.Add("gaming.routine volume_percent must be 0-100.");
         if (WakeWord.Threshold is < 0.05 or > 0.6)
             problems.Add("wake_word.threshold must be between 0.05 and 0.6.");
         if (!Jarvis.Core.Desktop.Monitors.IsValidOrder(Desktop.MonitorOrder))
@@ -206,6 +212,8 @@ public sealed class WakeWordSettings
     /// <summary>In a conversation, he keeps listening while he talks, and talking over him stops him.
     /// Best with a headset: with speakers he could hear himself.</summary>
     public bool Interrupt { get; set; } = true;
+    /// <summary>Say "Yes, sir?" (or similar) when "Jarvis" starts a conversation.</summary>
+    public bool Acknowledge { get; set; } = true;
 }
 
 public sealed class DesktopSettings
@@ -251,4 +259,44 @@ public sealed class GamingSettings
         @"C:\Program Files\EA Games",
         @"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games",
     ];
+    public GameRoutine Routine { get; set; } = new();
+}
+
+/// <summary>What JARVIS does when a game starts, undone when it closes. Apps are closed politely (like their X), never killed.</summary>
+public sealed class GameRoutine
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>Pause YouTube in Brave and whatever else is playing.</summary>
+    public bool PauseMedia { get; set; } = true;
+    /// <summary>Speaker volume during games (null = leave it). Put back when the game closes.</summary>
+    public int? VolumePercent { get; set; }
+    /// <summary>Apps to close while gaming, e.g. "Brave", "Claude". Reopened when the game closes if reopen_apps is on.</summary>
+    public List<string> CloseApps { get; set; } = [];
+    public bool ReopenApps { get; set; } = true;
+    /// <summary>Rules for one game (matched by words in its exe or folder name), on top of the ones above.</summary>
+    public List<GameRule> PerGame { get; set; } = [];
+}
+
+public sealed class GameRule
+{
+    public string Match { get; set; } = "";
+    public int? VolumePercent { get; set; }
+    public List<string> CloseApps { get; set; } = [];
+}
+
+/// <summary>In a call or recording (another app using the mic), JARVIS goes quiet and stops listening for "Jarvis".</summary>
+public sealed class CallSettings
+{
+    public bool AutoQuiet { get; set; } = true;
+    public bool PauseWakeWord { get; set; } = true;
+    public List<string> Apps { get; set; } = [.. Jarvis.Core.Modes.CallDetector.DefaultCallApps];
+}
+
+/// <summary>"Your voice only": after the voice check records a voiceprint, "Jarvis" and conversation turns from other voices are ignored.</summary>
+public sealed class VoiceOnlySettings
+{
+    public bool Enabled { get; set; } = true;
+    public string Model { get; set; } = @"models\speaker\wespeaker_en_voxceleb_resnet34_LM.onnx";
+    /// <summary>0.2–0.8. Higher = stricter about it being you.</summary>
+    public double Threshold { get; set; } = 0.45;
 }

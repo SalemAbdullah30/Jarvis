@@ -40,7 +40,7 @@ internal sealed class Microphone : IDisposable
         _namePart = namePart;
         _bufferBytes = sampleRate * 2 * BufferMs / 1000;
         _scratch = new byte[_bufferBytes];
-        _preRoll = new byte[sampleRate * 2 / 2]; // the last half second
+        _preRoll = new byte[sampleRate * 2 * 2]; // the last two seconds (half a second starts a turn; the rest checks the voice)
         for (var i = 0; i < BufferCount; i++)
         {
             _headers[i] = Marshal.AllocHGlobal((int)_headerSize);
@@ -93,8 +93,8 @@ internal sealed class Microphone : IDisposable
         if (_open)
         {
             // Already listening for "Jarvis": keep the stream and start with the half second before now.
-            if (_preRollFull) _pcm.Write(_preRoll, _preRollEnd, _preRoll.Length - _preRollEnd);
-            _pcm.Write(_preRoll, 0, _preRollEnd);
+            var before = RecentAudio(0.5);
+            _pcm.Write(before, 0, before.Length);
             _recording = true;
             return null;
         }
@@ -225,6 +225,17 @@ internal sealed class Microphone : IDisposable
             _preRollEnd = 0;
             _preRollFull = true;
         }
+    }
+
+    /// <summary>The last few seconds heard while waiting for "Jarvis" (up to two), oldest first.</summary>
+    public byte[] RecentAudio(double seconds)
+    {
+        var all = new MemoryStream();
+        if (_preRollFull) all.Write(_preRoll, _preRollEnd, _preRoll.Length - _preRollEnd);
+        all.Write(_preRoll, 0, _preRollEnd);
+        var bytes = all.ToArray();
+        var want = Math.Min(bytes.Length, (int)(seconds * _sampleRate) * 2);
+        return bytes[^want..];
     }
 
     /// <summary>The turn's audio so far (for live words on screen while Salem is still talking).</summary>

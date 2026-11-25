@@ -51,7 +51,7 @@ internal sealed partial class JarvisApp
 
         var project = new ToolParam("project", "string", "The project folder's name, e.g. \"Jarvis\", \"KuwaitGates\".");
         r.Add(new ToolSpec("list_projects", "List Salem's code projects (git folders on the Desktop, Documents and source\\repos).", [], Risk.Read,
-            (_, _) => Task.FromResult(ToolResult.Done("Projects: " + string.Join(", ", Projects().Select(Path.GetFileName))))));
+            (_, _) => Task.FromResult(ToolResult.Done("Projects:\n" + string.Join("\n", Projects().Select((p, i) => $"{i + 1}. {Path.GetFileName(p)} ({p})"))))));
         r.Add(new ToolSpec("project_changes", "A project's uncommitted changes and last commits (read-only git).", [project], Risk.Read,
             async (a, ct) => await ProjectChanges(a.Text("project")!, ct)));
         r.Add(new ToolSpec("run_project_tests", "Run a project's own test suite (npm test, pytest or dotnet test, from its files) and report the result. Can take minutes.",

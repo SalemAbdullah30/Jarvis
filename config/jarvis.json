@@ -113,7 +113,27 @@
     "model_folder": "models\\kws",
     "keywords_file": "config\\wake-words.txt",
     "threshold": 0.25,          // 0.05-0.6: lower = hears "Jarvis" more easily, more false wakes
-    "interrupt": true           // in a conversation, talk over him to stop him (best with a headset)
+    "interrupt": true,          // in a conversation, talk over him to stop him (best with a headset)
+    "acknowledge": true         // say "Yes, sir?" when "Jarvis" starts a conversation
+  },
+
+  "calls": {
+    // When a call or recording app uses the mic (Discord, Teams, Zoom, OBS, a Meet call in a browser…),
+    // JARVIS goes quiet (chimes for done actions, no speaking up) and stops listening for "Jarvis".
+    // Push-to-talk still works. Read from Windows' own mic-privacy records; mic tools like Sonar and
+    // Voicemod are not on the list, so they don't count.
+    "auto_quiet": true,
+    "pause_wake_word": true,
+    "apps": ["discord", "teams", "msteams", "zoom", "slack", "skype", "whatsapp", "telegram", "signal", "webex",
+             "obs64", "obs", "streamlabs", "brave", "chrome", "msedge", "firefox", "facetime", "messenger"]
+  },
+
+  "voice_only": {
+    // After the HUD's Voice check records your voice 3 times, "Jarvis" and conversation turns in other
+    // voices are ignored (push-to-talk always works). The voiceprint is numbers in data\voiceprint.json.
+    "enabled": true,
+    "model": "models\\speaker\\wespeaker_en_voxceleb_resnet34_LM.onnx",
+    "threshold": 0.45           // 0.2-0.8: higher = stricter
   },
 
   "alerts": {
@@ -133,6 +153,18 @@
       "C:\\XboxGames",
       "C:\\Program Files\\EA Games",
       "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games"
-    ]
+    ],
+    // What JARVIS does when a game starts (undone when it closes). Apps close like clicking their X.
+    "routine": {
+      "enabled": true,
+      "pause_media": true,      // pause YouTube in Brave
+      "volume_percent": null,   // e.g. 40 to set the volume while gaming; put back afterwards
+      "close_apps": [],         // e.g. ["Claude", "Brave"] to free RAM while gaming
+      "reopen_apps": true,      // open them again when the game closes
+      // Rules for one game, matched by words in its file or folder name:
+      "per_game": [
+        // { "match": "call of duty", "volume_percent": 30, "close_apps": ["Brave"] }
+      ]
+    }
   }
 }

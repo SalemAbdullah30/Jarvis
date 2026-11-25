@@ -298,3 +298,32 @@ NOT RUN on the PC: all of batch B.
   what Salem says becomes the next command (wake_word.interrupt; best with a headset). Tapping the
   key or saying "Jarvis" still cuts him off immediately. "Stop" / "never mind" / "quiet" stops him
   and does nothing else, without ending the conversation. Tests: 123 PASS.
+
+## 2026-11-25 07:30: daily-helper upgrades
+
+- Follow-ups (Core/Tools/ResultMemory): the last numbered list (files, Brave tabs, windows, videos /
+  results / links on screen, projects, biggest files) is kept 10 minutes; "open the second one",
+  "the newest one", "close the third one" turn into the right tool for that kind of list, in code.
+- Answer modes (Core/Modes/ReplyModes, data/modes.json): detailed / brief, quiet (done-actions get a
+  chime, no speaking up), mute (island only), by voice, tray or HUD. "Explain…", "in detail" get a
+  longer answer for that request (3x reply tokens). Calls: Windows' mic consent records
+  (HKCU\...\CapabilityAccessManager\ConsentStore\microphone, LastUsedTimeStop = 0) on a call-app list
+  (Sonar/Voicemod excluded) make JARVIS quiet and pause the wake word; the conversation ends.
+- Several commands in one sentence: if every part is a plain command they run in code in order
+  (450 ms apart, stop at the first failure); otherwise the model plans (up to 6 rounds). The island
+  shows "✓ 2/3 …" as each step finishes.
+- Memory (Core/Chat/LongTermMemory, data/memory.json): remember / recall / forget tools; "my X is Y"
+  replaces an older "my X is …"; passwords, keys, card numbers refused; relevant facts (all, while
+  there are 8 or fewer) go to the model with each request. HUD list with Forget and Add.
+- PC info (Tools/PcInfo): disk_space, biggest_folders (12 s cap, junctions skipped), biggest_files
+  (Everything sorted by size), folder_size, installed_apps (Uninstall keys), network_status (adapters,
+  Wi-Fi name/signal via netsh, router and 1.1.1.1 ping).
+- "Yes, sir?" (wake_word.acknowledge) when "Jarvis" starts a conversation, instead of the chime.
+- Game routine (gaming.routine): pause YouTube, set volume, close listed apps politely; per-game rules;
+  undone when the game closes (volume back, apps reopened); RAM freed is logged.
+- Voice check (HUD > Settings): room noise, a read sentence (level, transcript, suggested threshold
+  with one-click apply), JARVIS's voice, "Jarvis" with the voice match score.
+- Your voice only (Speech/SpeakerCheck, wespeaker ResNet34 26 MB in models/speaker): step 2 of the
+  voice check adds to data/voiceprint.json; after 3 recordings, "Jarvis" (last 1.6 s) and conversation
+  turns in other voices are ignored (threshold 0.45). Push-to-talk always counts. Unloaded while gaming.
+- Tests: 130 PASS. NOT RUN on the PC.

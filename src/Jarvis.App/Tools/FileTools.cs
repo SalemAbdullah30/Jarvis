@@ -135,7 +135,7 @@ internal sealed class FileTools(AppPaths paths)
             : Environment.ExpandEnvironmentVariables(value);
     }
 
-    private static string? FindEs()
+    internal static string? FindEs()
     {
         var candidates = new List<string>
         {

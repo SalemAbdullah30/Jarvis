@@ -202,6 +202,38 @@
     </section>
 
     <section>
+      <h3>Answers <small>(change at once, no restart)</small></h3>
+      <label class="switch-row"><span>Detailed answers</span><input type="checkbox" id="m_detailed"><i></i></label>
+      <label class="switch-row"><span>Quiet mode: chime when something's done</span><input type="checkbox" id="m_quiet"><i></i></label>
+      <label class="switch-row"><span>Mute JARVIS's voice</span><input type="checkbox" id="m_muted"><i></i></label>
+      <small id="m_call"></small>
+    </section>
+
+    <section>
+      <h3>Memory</h3>
+      <small>What you asked JARVIS to remember. Kept on this PC only. Say "remember that…" or add one here.</small>
+      <div class="row" style="margin-top:8px"><input type="text" id="memAdd" maxlength="300" placeholder="e.g. my Steam games are on D:"><button type="button" id="memAddBtn">Add</button></div>
+      <ul class="memory-list" id="memList"></ul>
+    </section>
+
+    <section>
+      <h3>Voice check</h3>
+      <small>Checks your mic, sets the speech threshold for your room, tests the voice and "Jarvis", and teaches JARVIS your voice so other people can't wake him.</small>
+      <div class="row wrap" style="margin-top:8px">
+        <button type="button" id="vcNoise">1 · Stay quiet</button>
+        <button type="button" id="vcSpeech">2 · Read a sentence</button>
+        <button type="button" id="vcVoice">3 · Hear JARVIS</button>
+        <button type="button" id="vcWake">4 · Say "Jarvis"</button>
+      </div>
+      <p class="vc-out" id="vcOut">Start with step 1.</p>
+      <div class="row wrap">
+        <button type="button" id="vcApply" disabled>Use the suggested threshold</button>
+        <button type="button" id="vcReset" class="danger">Forget my voice</button>
+      </div>
+      <small id="vcPrint"></small>
+    </section>
+
+    <section>
       <h3>Start-up and browser</h3>
       <label class="switch-row"><span>Start JARVIS when I sign in</span><input type="checkbox" id="s_startup"><i></i></label>
       <div class="field"><label>Mode at start</label>

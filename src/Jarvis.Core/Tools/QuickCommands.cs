@@ -4,7 +4,13 @@ using System.Text.RegularExpressions;
 namespace Jarvis.Core.Tools;
 
 /// <summary>A short command JARVIS can do straight away, without asking the model.</summary>
-public sealed record QuickCommand(string Tool, JsonObject Args);
+public sealed record QuickCommand(string Tool, JsonObject Args)
+{
+    /// <summary>"Open the second one": resolved against the last list (ResultMemory) by the app.</summary>
+    public const string FollowUp = "@follow_up";
+    /// <summary>"Detailed mode", "quiet mode", "mute yourself": changes how JARVIS answers.</summary>
+    public const string Mode = "@mode";
+}
 
 /// <summary>
 /// Plain commands with one clear meaning ("open the first tab", "scroll down", "click the second
@@ -28,11 +34,36 @@ public static partial class QuickCommands
     /// <summary>"Stand by", "that's all", "go to sleep": ends a "Jarvis" conversation.</summary>
     public static bool IsStandBy(string text) => StandBy().IsMatch(Tidy(text));
 
+    /// <summary>
+    /// "Open the first tab and scroll down, then click the second video": several plain commands in one
+    /// sentence, in order. Null unless every part is a plain command (then the model plans it instead).
+    /// </summary>
+    public static IReadOnlyList<QuickCommand>? Steps(string text, bool explorerInFront = false)
+    {
+        var parts = StepSplit().Split(text.Trim().TrimEnd('.', '!', '?')).Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
+        if (parts.Count < 2 || parts.Count > 6) return null;
+        var steps = new List<QuickCommand>();
+        foreach (var part in parts)
+        {
+            if (Match(part, explorerInFront) is not { } step) return null;
+            steps.Add(step);
+        }
+        return steps;
+    }
+
     /// <summary>The command, or null. explorerInFront: "the second tab" then means File Explorer's tabs.</summary>
     public static QuickCommand? Match(string text, bool explorerInFront = false)
     {
         var t = Tidy(text);
         if (t.Length == 0 || t.Length > 80) return null;
+
+        if (ModeChange().Match(t) is { Success: true } mode)
+        {
+            var g = mode.Groups;
+            var which = g["detailed"].Success ? "detailed" : g["brief"].Success ? "brief" : g["quiet"].Success ? "quiet"
+                : g["mute"].Success ? "mute" : "talk";
+            return new QuickCommand(QuickCommand.Mode, new JsonObject { ["mode"] = which });
+        }
 
         if (TabSwitch().Match(t) is { Success: true } sw)
         {
@@ -47,6 +78,24 @@ public static partial class QuickCommands
             var tab = which is "this" or "the current" or "current" or "" ? "current" : Position(which) is var n && n == -1 ? "last" : n.ToString(System.Globalization.CultureInfo.InvariantCulture);
             return new QuickCommand(explorerInFront ? "explorer_close_tab" : "brave_close_tab", new JsonObject { ["tab"] = tab });
         }
+        if (FollowUpOne().Match(t) is { Success: true } follow)
+        {
+            var verb = follow.Groups["verb"].Value;
+            var which = follow.Groups["which"].Value;
+            var position = which switch
+            {
+                "newest" or "latest" or "most recent" or "top" or "it" or "that" or "that one" or "this one" => 1,
+                "oldest" or "bottom" => -1,
+                _ => Position(which),
+            };
+            return new QuickCommand(QuickCommand.FollowUp, new JsonObject
+            {
+                ["action"] = verb is "close" or "shut" ? "close" : "open",
+                ["position"] = position,
+                ["it"] = which is "it" or "that" or "that one" or "this one",
+            });
+        }
+
         if (explorerInFront) return null; // page commands are for Brave
 
         if (Scroll().Match(t) is { Success: true } scroll)
@@ -87,6 +136,15 @@ public static partial class QuickCommands
         t = Trail().Replace(t, "");
         return t.Trim();
     }
+
+    [GeneratedRegex(@"^(?:(?<detailed>detailed mode|detail mode|be more detailed|give me more detail|talk more|longer answers|explain more)|(?<brief>brief mode|short mode|keep it short|shorter answers|be brief|less detail)|(?<quiet>quiet mode|be quiet mode|only chime|just chime)|(?<mute>mute yourself|mute jarvis|silent mode|stop talking for now|don't talk|text only)|(?<talk>unmute yourself|unmute jarvis|you can talk again|talk to me again|speak again|voice on|loud mode|normal voice))$")]
+    private static partial Regex ModeChange();
+
+    [GeneratedRegex(@"^(?:(?<verb>open|play|show|show me|switch to|go to|pick|choose|select|use|focus|close|shut|click|watch)\s+)?(?:the\s+)?(?:(?<which>" + Ordinal + @"|newest|latest|most recent|oldest|top|bottom)\s+(?:one|1|file|project|item)|(?<which>it|that|that one|this one))$")]
+    private static partial Regex FollowUpOne();
+
+    [GeneratedRegex(@"\s*(?:,\s*and then|\s+and then|,\s*then|\s+then|,\s*and|\s+and|,)\s+")]
+    private static partial Regex StepSplit();
 
     [GeneratedRegex(@"[^\w\s']")]
     private static partial Regex Punctuation();

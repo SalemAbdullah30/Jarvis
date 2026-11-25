@@ -4,6 +4,7 @@
 #   tools\sherpa    sherpa-onnx v2.0.3 DLLs (about 22 MB)
 #   models\kokoro   kokoro-int8-multi-lang-v1_0, English parts only (about 145 MB)
 #   models\kws      keyword spotter, gigaspeech 3.3M int8 (about 5 MB)
+#   models\speaker  voice recognition for "your voice only" (about 26 MB)
 #   powershell -ExecutionPolicy Bypass -File scripts\setup-kokoro-wake.ps1
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -64,6 +65,20 @@ if (-not (Test-Path (Join-Path $kws 'encoder-epoch-12-avg-2-chunk-16-left-64.int
                    'joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx', 'tokens.txt', 'README.md') { Copy-Item (Join-Path $src $f) $kws -Force }
 }
 Write-Host 'Wake word: ready ("Jarvis").' -ForegroundColor Green
+
+# "Your voice only": speaker embeddings (wespeaker ResNet34, about 26 MB)
+$speaker = Join-Path $root 'models\speaker'
+$speakerFile = Join-Path $speaker 'wespeaker_en_voxceleb_resnet34_LM.onnx'
+$speakerSha = 'e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012'
+if (-not ((Test-Path $speakerFile) -and (Get-Sha256 $speakerFile) -eq $speakerSha)) {
+    New-Item -ItemType Directory -Force $speaker | Out-Null
+    Write-Host 'Downloading the voice recognition model ...'
+    & curl.exe --fail --location --progress-bar --output "$speakerFile.download" "$base/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"
+    if ($LASTEXITCODE -ne 0) { throw 'Download failed: voice recognition model' }
+    if ((Get-Sha256 "$speakerFile.download") -ne $speakerSha) { Remove-Item "$speakerFile.download" -Force; throw 'The voice recognition model failed its checksum. Nothing was kept.' }
+    Move-Item "$speakerFile.download" $speakerFile -Force
+}
+Write-Host 'Your voice only: model ready (record your voice in HUD > Settings > Voice check).' -ForegroundColor Green
 
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 
