@@ -31,7 +31,6 @@ internal sealed class JarvisApp : IDisposable
     private readonly byte[] _rawBytes = new byte[256];
     private readonly HttpClient _http;
     private readonly ModelCoordinator _models;
-    private readonly string _micDescription;
 
     private IntPtr _window;
     private uint _taskbarCreated;
@@ -70,16 +69,15 @@ internal sealed class JarvisApp : IDisposable
         _http = new HttpClient { BaseAddress = new Uri(config.Model.OllamaUrl.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(60) };
         _models = new ModelCoordinator(new OllamaServer(_http), config.Model.Name, config.Model.KeepWarmMinutes);
 
-        var (deviceId, description) = Microphone.ChooseDevice(config.Audio.MicrophoneName);
-        _micDescription = description;
-        _mic = new Microphone(config.Audio.SampleRate, deviceId);
-        _sounds = new Sounds(config.Audio.Tones, config.Audio.ToneVolume);
+        _mic = new Microphone(config.Audio.SampleRate, config.Audio.MicrophoneName);
+        _sounds = new Sounds(config.Audio.Tones, config.Audio.ToneVolume, _log.Write);
 
         foreach (var problem in configProblems) _log.Write($"Config: {problem}");
         _log.Write($"Microphones: {string.Join(" | ", Microphone.DeviceNames())}");
+        var (deviceId, deviceName) = _mic.ChooseDevice();
         if (!string.IsNullOrWhiteSpace(config.Audio.MicrophoneName) && deviceId == WAVE_MAPPER)
             _log.Write($"No microphone name contains \"{config.Audio.MicrophoneName}\"; using the Windows default.");
-        _log.Write($"Using: {description}");
+        _log.Write($"Using microphone: {deviceName}");
     }
 
     public int Run()
@@ -257,6 +255,7 @@ internal sealed class JarvisApp : IDisposable
     /// </summary>
     private void OnUtterance(ListeningStopped stopped, byte[] pcm)
     {
+        var mic = _mic!;
         var seconds = pcm.Length / 2.0 / _config.Audio.SampleRate;
         var why = stopped.Reason switch
         {
@@ -266,30 +265,39 @@ internal sealed class JarvisApp : IDisposable
             StopReason.NoSpeech => "no speech heard",
             _ => "cancelled",
         };
-        var peak = $"peak level {stopped.PeakLevel:0.000}, speech threshold {_config.Audio.SpeechThreshold:0.000}";
+        var levels = $"mic \"{mic.DeviceName}\", {mic.Buffers} buffers, peak level {mic.Peak:0.0000}, speech threshold {_config.Audio.SpeechThreshold:0.000}";
+        var saved = SaveClip(pcm);
 
-        if (!stopped.HeardSpeech || stopped.Duration.TotalSeconds < _config.PushToTalk.MinSpeechSeconds)
+        var micProblem = MicDiagnosis.Problem(mic.Buffers, mic.Peak, mic.DeviceName);
+        if (micProblem is not null)
         {
-            _log.Write($"Stopped ({why}) after {seconds:0.0} s; no speech heard ({peak}). Nothing to do.");
+            _log.Write($"Stopped ({why}) after {seconds:0.0} s. MICROPHONE PROBLEM: {micProblem} ({levels}){saved}");
+            _sounds!.Error();
             return;
         }
-
-        var saved = "";
-        if (_config.Audio.SaveLastClip)
+        if (!stopped.HeardSpeech || stopped.Duration.TotalSeconds < _config.PushToTalk.MinSpeechSeconds)
         {
-            try
-            {
-                Directory.CreateDirectory(_paths.Recordings);
-                var file = Path.Combine(_paths.Recordings, "last.wav");
-                File.WriteAllBytes(file, WavFile.Build(pcm, _config.Audio.SampleRate));
-                saved = $" Saved to {file}.";
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                saved = $" Couldn't save the clip: {ex.Message}";
-            }
+            _log.Write($"Stopped ({why}) after {seconds:0.0} s; nothing loud enough to count as speech ({levels}).{saved}");
+            return;
         }
-        _log.Write($"Heard {seconds:0.0} s ({why}; {peak}).{saved} Not transcribed yet: speech-to-text is milestone 2.");
+        _log.Write($"Heard {seconds:0.0} s ({why}; {levels}).{saved} Not transcribed yet: speech-to-text is milestone 2.");
+    }
+
+    /// <summary>Keeps the last turn as data/recordings/last.wav (overwritten each time) so the mic can be checked by ear.</summary>
+    private string SaveClip(byte[] pcm)
+    {
+        if (!_config.Audio.SaveLastClip || pcm.Length == 0) return "";
+        try
+        {
+            Directory.CreateDirectory(_paths.Recordings);
+            var file = Path.Combine(_paths.Recordings, "last.wav");
+            File.WriteAllBytes(file, WavFile.Build(pcm, _config.Audio.SampleRate));
+            return $" Saved to {file}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $" Couldn't save the clip: {ex.Message}";
+        }
     }
 
     private void CheckGames()

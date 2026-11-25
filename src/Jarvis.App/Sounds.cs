@@ -8,13 +8,16 @@ namespace Jarvis.App;
 internal sealed class Sounds : IDisposable
 {
     private readonly bool _enabled;
+    private readonly Action<string> _log;
+    private bool _reportedFailure;
     private readonly IntPtr _start;
     private readonly IntPtr _stop;
     private readonly IntPtr _error;
 
-    public Sounds(bool enabled, float volume)
+    public Sounds(bool enabled, float volume, Action<string> log)
     {
         _enabled = enabled;
+        _log = log;
         _start = Pin(ToneGenerator.Start(volume));
         _stop = Pin(ToneGenerator.Stop(volume));
         _error = Pin(ToneGenerator.Error(volume));
@@ -26,7 +29,12 @@ internal sealed class Sounds : IDisposable
 
     private void Play(IntPtr wav)
     {
-        if (_enabled) PlaySoundW(wav, IntPtr.Zero, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+        if (!_enabled) return;
+        if (!PlaySoundW(wav, IntPtr.Zero, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) && !_reportedFailure)
+        {
+            _reportedFailure = true; // say it once, not on every chime
+            _log("Windows refused to play the chime (no default speaker/headset output?).");
+        }
     }
 
     // Async playback reads the memory after the call returns, so each chime lives in fixed memory.

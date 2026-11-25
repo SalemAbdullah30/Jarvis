@@ -22,10 +22,10 @@
   "audio": {
     // Part of your microphone's name, e.g. "Arctis". Empty = the Windows default microphone.
     // The log lists every microphone name at start-up.
-    "microphone_name": "",
+    "microphone_name": "Arctis Nova 7",
     "sample_rate": 16000,
     // How loud counts as speech (0..1). The log shows the peak level of each turn to help you tune it.
-    "speech_threshold": 0.02,
+    "speech_threshold": 0.01,
     "tones": true,
     "tone_volume": 0.2,
     // Keep the last turn as data\recordings\last.wav (overwritten every time) to check the mic.

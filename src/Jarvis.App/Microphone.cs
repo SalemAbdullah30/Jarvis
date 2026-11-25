@@ -15,7 +15,7 @@ internal sealed class Microphone : IDisposable
     private const int BufferMs = 100;
 
     private readonly int _sampleRate;
-    private readonly uint _deviceId;
+    private readonly string _namePart;
     private readonly int _bufferBytes;
     private readonly IntPtr[] _headers = new IntPtr[BufferCount];
     private readonly IntPtr[] _data = new IntPtr[BufferCount];
@@ -28,10 +28,10 @@ internal sealed class Microphone : IDisposable
     private bool _open;
     private long _sequence;
 
-    public Microphone(int sampleRate, uint deviceId)
+    public Microphone(int sampleRate, string namePart)
     {
         _sampleRate = sampleRate;
-        _deviceId = deviceId;
+        _namePart = namePart;
         _bufferBytes = sampleRate * 2 * BufferMs / 1000;
         _scratch = new byte[_bufferBytes];
         for (var i = 0; i < BufferCount; i++)
@@ -43,6 +43,12 @@ internal sealed class Microphone : IDisposable
 
     public bool IsOpen => _open;
     public int SampleRate => _sampleRate;
+    /// <summary>The device used for the current or last turn.</summary>
+    public string DeviceName { get; private set; } = "";
+    /// <summary>Buffers received in the current or last turn (0 = the mic sent nothing).</summary>
+    public int Buffers { get; private set; }
+    /// <summary>Loudest buffer of the current or last turn, from the very first sample.</summary>
+    public float Peak { get; private set; }
 
     /// <summary>Names of the recording devices, in Windows' order. Index = device id.</summary>
     public static List<string> DeviceNames()
@@ -57,22 +63,25 @@ internal sealed class Microphone : IDisposable
         return names;
     }
 
-    /// <summary>Picks the first device whose name contains <paramref name="namePart"/>; otherwise the Windows default.</summary>
-    public static (uint Id, string Description) ChooseDevice(string namePart)
+    /// <summary>
+    /// Resolves the configured name to a device each time, because Windows renumbers devices when
+    /// one is plugged in or removed.
+    /// </summary>
+    public (uint Id, string Name) ChooseDevice()
     {
         var names = DeviceNames();
-        if (!string.IsNullOrWhiteSpace(namePart))
-        {
-            var index = names.FindIndex(n => n.Contains(namePart.Trim(), StringComparison.OrdinalIgnoreCase));
-            if (index >= 0) return ((uint)index, names[index]);
-        }
-        return (WAVE_MAPPER, "Windows default microphone");
+        var index = MicDiagnosis.Choose(names, _namePart);
+        return index >= 0 ? ((uint)index, names[index]) : (WAVE_MAPPER, "Windows default microphone");
     }
 
     /// <summary>Opens the mic and starts recording. Returns null on success, or a plain reason.</summary>
     public string? Start(IntPtr window)
     {
         if (_open) return null;
+        var (deviceId, deviceName) = ChooseDevice();
+        DeviceName = deviceName;
+        Buffers = 0;
+        Peak = 0;
         var format = new WAVEFORMATEX
         {
             wFormatTag = 1,
@@ -83,11 +92,11 @@ internal sealed class Microphone : IDisposable
             wBitsPerSample = 16,
             cbSize = 0,
         };
-        var result = waveInOpen(out _handle, _deviceId, ref format, window, IntPtr.Zero, CALLBACK_WINDOW);
+        var result = waveInOpen(out _handle, deviceId, ref format, window, IntPtr.Zero, CALLBACK_WINDOW);
         if (result != 0)
         {
             _handle = IntPtr.Zero;
-            return $"the microphone couldn't be opened (waveIn error {result}). Is it plugged in and allowed in Windows privacy settings?";
+            return $"\"{deviceName}\" couldn't be opened (waveIn error {result}). Is it plugged in and allowed in Windows privacy settings?";
         }
 
         _pcm.SetLength(0);
@@ -140,7 +149,10 @@ internal sealed class Microphone : IDisposable
         if (count == 0) return 0;
         Marshal.Copy(_data[index], _scratch, 0, count);
         _pcm.Write(_scratch, 0, count);
-        return AudioLevel.Rms(_scratch.AsSpan(0, count));
+        var level = AudioLevel.Rms(_scratch.AsSpan(0, count));
+        Buffers++;
+        if (level > Peak) Peak = level;
+        return level;
     }
 
     private void Queue(int index)

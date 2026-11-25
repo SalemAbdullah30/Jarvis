@@ -25,6 +25,18 @@ Known limits:
 - Gaming detection uses install folders, as in the Python version. A game outside Steam libraries
   and the listed folders needs its folder added to `gaming.game_folders`.
 
+## 2026-11-25: first live run on Salem's PC
+
+- PASS (from logs/jarvis-2026-11-25.log): JARVIS.exe started, found 5 microphones and 5 Steam libraries,
+  and Mouse 5 started and stopped listening (tap to stop and the 8 s no-speech stop both worked).
+- FAIL: every turn recorded a peak level of exactly 0.000. The Windows default microphone was a
+  virtual mic sending pure silence (Voicemod or Sonar). The old Python JARVIS used
+  "Microphone (Arctis Nova 7)" through MME, the same API V3 uses.
+- Fixed: `audio.microphone_name` is now "Arctis Nova 7"; the mic is chosen by name on every turn
+  (Windows renumbers devices); each turn logs the mic, buffer count and peak; a silent or dead
+  mic is reported in plain words with an error chime; `last.wav` is saved for every turn;
+  speech threshold lowered to 0.01 (the old min_rms 250 was about 0.008). NOT RUN on the PC yet.
+
 ## Milestone 2 (needs Salem's approval first)
 
 - Speech-to-text with whisper.cpp. Needs a ggml Whisper model download (e.g. `ggml-base.en`,

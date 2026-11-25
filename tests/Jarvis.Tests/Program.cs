@@ -235,6 +235,23 @@ t.Test("chimes are short, valid and respect volume", () =>
     t.True(ToneGenerator.Build([(440, 100)], 0f).AsSpan(44).ToArray().All(b => b == 0));
 });
 
+t.Test("mic diagnosis: no audio, pure silence, or fine", () =>
+{
+    t.Contains("no audio at all", MicDiagnosis.Problem(0, 0f, "Mic")!);
+    t.Contains("pure silence", MicDiagnosis.Problem(80, 0f, "Microphone (Voicemod)")!);
+    t.Null(MicDiagnosis.Problem(80, 0.003f, "Microphone (Arctis Nova 7)"));
+});
+t.Test("mic choice by name part, as Windows lists them", () =>
+{
+    string[] names = ["Microphone (Voicemod)", "Microphone (Steam Streaming Mic", "SteelSeries Sonar - Microphone ",
+        "Microphone (Arctis Nova 7)", "Microphone (e2eSoft iVCam)"];
+    t.Equal(3, MicDiagnosis.Choose(names, "Arctis Nova 7"));
+    t.Equal(3, MicDiagnosis.Choose(names, " arctis "));
+    t.Equal(2, MicDiagnosis.Choose(names, "Sonar"));
+    t.Equal(-1, MicDiagnosis.Choose(names, ""));
+    t.Equal(-1, MicDiagnosis.Choose(names, "Blue Yeti"));
+});
+
 // ---------- Tray orb ----------
 t.Test("orb icon resource has the right layout", () =>
 {

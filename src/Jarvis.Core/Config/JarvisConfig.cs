@@ -99,7 +99,7 @@ public sealed class AudioSettings
     public string MicrophoneName { get; set; } = "";
     public int SampleRate { get; set; } = 16000;
     /// <summary>Loudness (RMS, 0..1) that counts as speech. Raise it if background noise keeps it listening.</summary>
-    public float SpeechThreshold { get; set; } = 0.02f;
+    public float SpeechThreshold { get; set; } = 0.01f;
     public bool Tones { get; set; } = true;
     public float ToneVolume { get; set; } = 0.2f;
     /// <summary>Keep the last clip as data/recordings/last.wav (overwritten each time) for checking the mic.</summary>
