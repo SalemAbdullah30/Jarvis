@@ -138,6 +138,7 @@ internal sealed partial class JarvisApp : IDisposable
                 return ok ? ToolResult.Done("The HUD is open.", "Here's the HUD.") : ToolResult.Fail("The HUD couldn't open; see the log.");
             }, QuickAction: true));
         RegisterBatchATools(_pc.Registry);
+        RegisterBatchBTools(_pc.Registry);
         _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
         var monitors = _pc.ListMonitors();
         _log.Write($"Monitors ({_config.Desktop.MonitorOrder}): " + string.Join("; ", monitors.Select(m => $"{m.Describe(monitors)} [{m.Device}]")));
@@ -425,6 +426,16 @@ internal sealed partial class JarvisApp : IDisposable
         _lastHeard = speech.Text;
 
         var now = DateTime.Now;
+
+        // A yes or no to a file action that's waiting is decided here in code, never by the model.
+        if (AnswerPending(speech.Text) is { } answered)
+        {
+            _conversation.Record(speech.Text, answered.Reply, now);
+            _log.Write($"JARVIS: \"{answered.Reply}\"");
+            var (answerVoice, answerVoiceProblem) = await _voice.SynthesizeAsync(answered.Reply, ct).ConfigureAwait(false);
+            return new TurnOutcome(speech.Text, answered.Reply, null, answerVoice, answerVoiceProblem);
+        }
+
         var screen = await _pc!.ContextAsync(ct).ConfigureAwait(false);
         var messages = _conversation.Build(speech.Text, now, $"{situation}\n{screen}").ToList();
         var agent = new Agent(_chat, _pc.Registry, maxRounds: 4, onStep: step =>

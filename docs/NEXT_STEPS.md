@@ -214,8 +214,24 @@ launching a real game.
 
 NOT RUN on the PC: all of batch A. Biggest risk: the hand-written UI Automation vtables.
 
-## Next: batch B (file actions with a yes, File Explorer tabs, project tools) and batch C
-(wake word, Kokoro bm_fable, faster spoken replies)
+## 2026-11-25: batch B
+
+- Files: move_file, rename_file, recycle_file only propose; the yes is checked in code
+  (Answer.YesNo on Salem's next words, within a minute) and anything else drops the request.
+  Recycle uses SHFileOperation with FOF_ALLOWUNDO (Recycle Bin, never permanent). Layer 1
+  ProtectedPaths refuses drive roots, Windows/Program Files/ProgramData/boot folders, system
+  files, JARVIS's own folder and secrets, even with a yes; checked again at execution. No overwrite.
+  read_file reads text files up to 300 KB (secrets refused). Every change is in the action log.
+- File Explorer tabs through UI Automation: list, switch (SelectionItem), close (the tab's own
+  close button), new tab ("Add New Tab"). Explorer's English button names are assumed.
+- Projects: git folders on the Desktop, Desktop\Coding, Documents, Documents\GitHub and
+  source\repos. project_changes runs read-only git status/log (secret-looking names counted, not
+  listed). run_project_tests runs the project's own npm/pytest/dotnet test, no shell, 5-minute cap.
+- Tests: 111 PASS. SHFILEOPSTRUCT 56 bytes as on Windows x64.
+
+NOT RUN on the PC: all of batch B.
+
+## Next: batch C (wake word, Kokoro bm_fable, faster spoken replies)
 
 ## Later: Kokoro bm_fable
 

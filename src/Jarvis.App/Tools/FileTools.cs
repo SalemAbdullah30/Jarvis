@@ -67,6 +67,35 @@ internal sealed class FileTools(AppPaths paths)
             : (true, $"Found {results.Count} (newest first):\n{FileSearch.Numbered(results)}");
     }
 
+    /// <summary>A full path, or the path of result N from the last search.</summary>
+    public string? Resolve(string pathOrNumber)
+    {
+        if (int.TryParse(pathOrNumber.Trim().TrimEnd('.'), out var n))
+            lock (_lock) return n >= 1 && n <= _lastResults.Count ? _lastResults[n - 1] : null;
+        var p = pathOrNumber.Trim().Trim('"');
+        return File.Exists(p) || Directory.Exists(p) ? p : null;
+    }
+
+    /// <summary>A destination folder as said ("Downloads", "D drive") or a full path.</summary>
+    public string? Folder(string spoken)
+    {
+        var key = KnownFolders.Key(spoken);
+        var path = key switch
+        {
+            null => spoken.Trim().Trim('"'),
+            "desktop" => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            "documents" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "pictures" => Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            "music" => Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+            "videos" => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+            "downloads" => Downloads(),
+            "home" => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            _ when key.Length == 3 && key[1] == ':' => key,
+            _ => null,
+        };
+        return path is not null && Directory.Exists(path) ? path : null;
+    }
+
     /// <summary>Opens a path, or a number from the last search ("open the first one").</summary>
     public (bool Ok, string Message) Open(string pathOrNumber)
     {

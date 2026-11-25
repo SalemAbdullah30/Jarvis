@@ -94,6 +94,19 @@ internal sealed class Uia
         }
     }
 
+    public static bool IsSelected(Found found)
+    {
+        try
+        {
+            return Pattern<IUIAutomationSelectionItemPattern>(found.Native, SelectionItemPattern) is { } p
+                   && p.get_CurrentIsSelected(out var selected) == 0 && selected != 0;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
+
     private static bool HasAction(IUIAutomationElement e) =>
         new[] { InvokePattern, SelectionItemPattern, TogglePattern, ExpandCollapsePattern }.Any(p => e.GetCurrentPattern(p, out var o) == 0 && o is not null);
 
@@ -167,6 +180,9 @@ internal sealed class Uia
     private interface IUIAutomationSelectionItemPattern
     {
         [PreserveSig] int Select();
+        void _AddToSelection();
+        void _RemoveFromSelection();
+        [PreserveSig] int get_CurrentIsSelected(out int selected);
     }
 
     [ComImport, Guid("94CF8058-9B8D-4AB9-8BFD-4CD0A33C8C70"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

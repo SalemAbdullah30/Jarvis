@@ -48,6 +48,7 @@ internal sealed class PcTools
     public SoundControl Sound => _sound;
     public BrowserBridge? Browser => _browser;
     public TimerBook Timers => _timers;
+    public FileTools Files => _files;
     public (bool Ok, string Message, string? Say) LaunchGame(string name) => _games.Launch(name, null);
 
     /// <summary>Opens an app; if no app has that name, an installed game with it.</summary>
