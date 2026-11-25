@@ -230,6 +230,13 @@ internal sealed partial class JarvisApp
             if (_pc.Registry.Get(step.Tool) is null) return null;
             if (i > 0) await Task.Delay(450, ct).ConfigureAwait(false); // let the page or window settle between steps
             var result = await _pc.Registry.InvokeAsync(step.Tool, step.Args, ct).ConfigureAwait(false);
+            if (!result.Ok && step.ModelIfFails && i == 0)
+            {
+                // "Open Kuwait Gates" wasn't an app after all: let the model look at it instead of failing.
+                _log.Write($"Quick try {step.Tool} {JsonText.Compact(step.Args)} didn't work ({Short(result.Message)}); asking the model.");
+                _stepLine = null;
+                return null;
+            }
             if (step.Tool == "youtube" && !result.Ok && result.Message.Contains("no YouTube tab", StringComparison.OrdinalIgnoreCase)
                 && _pc.Registry.Get("media") is not null)
             {
@@ -407,12 +414,12 @@ internal sealed partial class JarvisApp
     }
 
     /// <summary>A conversation turn (no key pressed): only Salem's voice counts.</summary>
-    private void StartTurnIfSalem(byte[] pcm)
+    private void StartTurnIfSalem(byte[] pcm, Task<string?>? live = null)
     {
         var wav = Jarvis.Core.Audio.WavFile.Build(pcm, _config.Audio.SampleRate);
         if (_turnSource != ListenSource.Conversation || _speaker is not { Active: true })
         {
-            StartTurn(wav, null);
+            StartTurn(wav, null, live: live);
             return;
         }
         var rate = _config.Audio.SampleRate;
@@ -421,7 +428,7 @@ internal sealed partial class JarvisApp
             var (salem, score) = await _speaker.CheckAsync(pcm, rate).ConfigureAwait(false);
             await OnUi(() =>
             {
-                if (salem) StartTurn(wav, null);
+                if (salem) StartTurn(wav, null, live: live);
                 else _log.Write($"Someone else spoke (voice match {score:0.00}); ignored.");
                 return true;
             }).ConfigureAwait(false);

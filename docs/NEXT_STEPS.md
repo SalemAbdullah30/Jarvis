@@ -431,3 +431,25 @@ NOT RUN on the PC: all of batch B.
   - `kuwaitgates.com` is in the vocabulary hint.
   - A site name one or two letters off a site JARVIS knows (a dropped s, a split word) opens the known site.
 - **Voice:** Kokoro uses `models\kokoro\model.onnx` (full precision, clearer) when it's there, and falls back to the int8 model otherwise. `setup-kokoro-wake.ps1 -Full` downloads it (about 350 MB, only with Salem's go-ahead).
+
+## 2026-11-25 — Fast when it can be, careful when it needs to be
+
+- **Instant, no model:** these now run straight away:
+  - "open Steam", "launch Spotify", "open kuwaitgates.com", "go to X dot com"
+  - "search for X (on YouTube)", "search YouTube for X", "open YouTube and search for X"
+  - "new tab", "play <game>", "scroll down two times"
+  - "make Steam smaller / bigger / normal size / the left half"
+  If an instant try fails (not an app, not a site), the model gets a go instead of a failure message. Files, folders, settings and presets still go to the model.
+- **Speech-to-text once, not twice:** when the live words already heard everything, they are used as the final words. This saves about a second on every request. Turn it off with `push_to_talk.reuse_live_words`.
+- **Model warmed while you talk:** a cold model (unused for 10+ minutes) starts loading the moment JARVIS starts listening. The 5.6 s "Open Brave" was a cold model. Not done while gaming.
+- **Three speeds for the model:**
+  - Quick: short commands; small reply, 4 rounds.
+  - Normal.
+  - Deep: why, explain, compare, troubleshoot, "not working", plans, long requests. JARVIS says "One moment, sir.", the island shows "Thinking it through", and qwen3 thinks before acting (up to 10 rounds).
+  - Settings: `model.think_when_needed`, `thinking_tokens`, `thinking_line`.
+  - The log line shows which speed was used.
+- **Fewer wrong actions:**
+  - New `resize_window` tool, after "make them smaller" minimized them three times.
+  - Persona rule: never swap in a different action.
+  - "Pause, minimize, Brave." (odd commas) now works as two steps.
+  - "Open a new tab and search for X" opens one tab, not two.

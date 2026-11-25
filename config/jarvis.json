@@ -41,6 +41,11 @@
     // Gaming and Standby unload both right after each reply.
     "keep_warm_minutes": 10,
     "max_reply_tokens": 300,
+    // Plain commands never wait for the model to think. Questions, troubleshooting and long plans get
+    // "One moment, sir." and the model thinks first (a few seconds, fewer mistakes).
+    "think_when_needed": true,
+    "thinking_tokens": 2048,
+    "thinking_line": "One moment, sir.",
     // The model's context window (Ollama's default ~4,000 is too small for JARVIS's tools and instructions).
     "context_tokens": 12288,
     // For "what's on my screen" and pointing where apps don't share their controls. Must be installed in Ollama.
@@ -58,8 +63,9 @@
     "port": 8178,
     "threads": 8,
     "language": "en",
-    // Names and words Whisper should expect, so they come out spelled right.
+    // Words Whisper keeps getting wrong: heard → meant.
     "corrections": { "kuwaitgate.com": "kuwaitgates.com", "kuwait gate.com": "kuwaitgates.com", "kuwait gates.com": "kuwaitgates.com", "kuwait gate": "KuwaitGates", "kuwait gates": "KuwaitGates", "kuwaitgate": "KuwaitGates" },
+    // Names and words Whisper should expect, so they come out spelled right.
     "vocabulary": "Jarvis, Salem, Halqa, KuwaitGates, kuwaitgates.com, ChatGPT, Claude, Steam, Brave, File Explorer, PowerShell, YouTube, minimize, maximize, pause, monitor, tab."
   },
 

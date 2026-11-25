@@ -4,7 +4,9 @@ using System.Text.RegularExpressions;
 namespace Jarvis.Core.Tools;
 
 /// <summary>A short command JARVIS can do straight away, without asking the model.</summary>
-public sealed record QuickCommand(string Tool, JsonObject Args)
+/// <param name="ModelIfFails">If the tool fails, let the model try instead of reporting the failure
+/// ("open Kuwait Gates" may be a site, an app or a folder; the model can look around).</param>
+public sealed record QuickCommand(string Tool, JsonObject Args, bool ModelIfFails = false)
 {
     /// <summary>"Open the second one": resolved against the last list (ResultMemory) by the app.</summary>
     public const string FollowUp = "@follow_up";
@@ -49,10 +51,26 @@ public static partial class QuickCommands
         var parts = StepSplit().Split(text.Trim().TrimEnd('.', '!', '?')).Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
         if (parts.Count < 2 || parts.Count > 6) return null;
         var steps = new List<QuickCommand>();
-        foreach (var part in parts)
+        for (var i = 0; i < parts.Count; i++)
         {
-            if (Match(part, explorerInFront) is not { } step) return null;
-            steps.Add(step);
+            if (Match(parts[i], explorerInFront) is { } step) { steps.Add(step); continue; }
+            // Speech-to-text puts commas in odd places: "Pause, minimize, Brave." → "minimize Brave".
+            if (i + 1 < parts.Count && Match(parts[i] + " " + parts[i + 1], explorerInFront) is { } joined) { steps.Add(joined); i++; continue; }
+            return null;
+        }
+        // "Open a new tab and search for X": one new tab with the search, not two tabs.
+        for (var i = steps.Count - 2; i >= 0; i--)
+        {
+            if (steps[i].Tool != "brave_new_tab" || steps[i + 1].Tool != "brave_new_tab") continue;
+            var (first, next) = (steps[i].Args, steps[i + 1].Args);
+            if (first.Count == 0) steps.RemoveAt(i);
+            // "Open YouTube and search for lo-fi": one YouTube search.
+            else if (first["site"]?.GetValue<string>() is { } site && first["search"] is null && next["search"] is not null && next["site"] is null
+                     && SearchSites().IsMatch(site))
+            {
+                steps[i] = steps[i] with { Args = new JsonObject { ["site"] = site, ["search"] = next["search"]!.GetValue<string>() } };
+                steps.RemoveAt(i + 1);
+            }
         }
         return steps;
     }
@@ -62,6 +80,7 @@ public static partial class QuickCommands
     {
         var t = Tidy(text);
         if (t.Length == 0 || t.Length > 80) return null;
+        var loose = Loose(text); // keeps dots and "on YouTube"
 
         if (ShowMeHow().Match(t) is { Success: true } showHow)
             return new QuickCommand("guide", new JsonObject { ["goal"] = showHow.Groups["goal"].Value });
@@ -114,6 +133,8 @@ public static partial class QuickCommands
         if (PasteShot().Match(t) is { Success: true } paste)
             return new QuickCommand("paste_screenshot", new JsonObject { ["target"] = paste.Groups["target"].Value });
 
+        if (OpenSite().Match(loose) is { Success: true } siteFirst) // "go to kuwaitgates.com" is a site, not a window
+            return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = siteFirst.Groups["host"].Value }, ModelIfFails: true);
         if (MoveApp().Match(t) is { Success: true } move && AppOk(move.Groups["app"].Value))
         {
             var monitor = move.Groups["mon"].Value switch
@@ -127,12 +148,28 @@ public static partial class QuickCommands
             var verb = win.Groups["verb"].Value;
             var app = win.Groups["app"].Value;
             return verb is "focus" or "switch to" or "bring up" or "go to"
-                ? new QuickCommand("focus_window", new JsonObject { ["app"] = app })
+                ? new QuickCommand("focus_window", new JsonObject { ["app"] = app }, ModelIfFails: true)
                 : new QuickCommand("window_action", new JsonObject
                 {
                     ["action"] = verb.StartsWith("minimi") ? "minimize" : verb.StartsWith("maximi") ? "maximize" : verb == "restore" ? "restore" : "close",
                     ["app"] = app,
                 });
+        }
+        if (Opening(t, loose, explorerInFront) is { } opening) return opening;
+        if (Resize().Match(t) is { Success: true } resize && AppOk(resize.Groups["app"].Value) && resize.Groups["app"].Value is not ("them" or "both" or "it" or "all"))
+        {
+            var size = resize.Groups["size"].Value switch
+            {
+                "smaller" or "shrink" => "smaller",
+                "bigger" or "larger" or "enlarge" => "bigger",
+                "full screen" or "fullscreen" => "maximize",
+                var h when h.StartsWith("half", StringComparison.Ordinal) || h.StartsWith("left", StringComparison.Ordinal) => "left_half",
+                var h when h.StartsWith("right", StringComparison.Ordinal) => "right_half",
+                _ => "normal",
+            };
+            return size == "maximize"
+                ? new QuickCommand("window_action", new JsonObject { ["action"] = "maximize", ["app"] = resize.Groups["app"].Value })
+                : new QuickCommand("resize_window", new JsonObject { ["app"] = resize.Groups["app"].Value, ["size"] = size });
         }
         if (VideoControl().Match(t) is { Success: true } video)
             return new QuickCommand("youtube", new JsonObject { ["action"] = video.Groups["pause"].Success ? "pause" : "play" });
@@ -156,6 +193,8 @@ public static partial class QuickCommands
         {
             var how = scroll.Groups["how"].Value;
             var screens = how switch { "a bit" or "a little" or "a little bit" or "slightly" => 0.5, "a lot" or "more" => 2.0, _ => 1.0 };
+            if (scroll.Groups["times"].Success)
+                screens *= scroll.Groups["times"].Value.Split(' ')[0] switch { "twice" or "two" or "2" => 2, "three" or "3" => 3, "four" or "4" => 4, "five" or "5" => 5, _ => 1 };
             return new QuickCommand("page_scroll", new JsonObject { ["direction"] = scroll.Groups["dir"].Value, ["screens"] = screens });
         }
         if (ScrollEnd().Match(t) is { Success: true } end)
@@ -172,6 +211,54 @@ public static partial class QuickCommands
             return new QuickCommand("page_click", new JsonObject { ["kind"] = kind, ["number"] = Position(click.Groups["which"].Value) });
         }
         return null;
+    }
+
+    /// <summary>
+    /// "Open Steam", "open kuwaitgates.com", "search for X on YouTube", "new tab", "play Call of Duty": done
+    /// straight away. If it fails (not installed, not a site), the model gets a go instead.
+    /// </summary>
+    private static QuickCommand? Opening(string t, string loose, bool explorerInFront)
+    {
+        if (NewTab().IsMatch(t))
+            return new QuickCommand(explorerInFront ? "explorer_new_tab" : "brave_new_tab", new JsonObject());
+        if (Search().Match(loose) is { Success: true } search)
+        {
+            var q = search.Groups["q"].Value.Trim().TrimEnd('.', '!', '?');
+            if (q.Length is < 2 or > 60 || q is "it" or "that" or "this") return null;
+            if (Domain().IsMatch(q)) // "search for kuwaitgates.com" means go there
+                return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = q }, ModelIfFails: true);
+            var args = new JsonObject { ["search"] = q };
+            if (search.Groups["site"].Success && search.Groups["site"].Value != "google") args["site"] = search.Groups["site"].Value;
+            return new QuickCommand("brave_new_tab", args, ModelIfFails: true);
+        }
+        if (OpenSite().Match(loose) is { Success: true } site)
+            return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = site.Groups["host"].Value }, ModelIfFails: true);
+        if (PlayGame().Match(t) is { Success: true } play && NameOk(play.Groups["name"].Value))
+            return new QuickCommand("launch_game", new JsonObject { ["game"] = play.Groups["name"].Value }, ModelIfFails: true);
+        if (OpenThing().Match(t) is { Success: true } open)
+        {
+            var name = open.Groups["name"].Value;
+            if (name is "file explorer" or "explorer" or "the file explorer")
+                return new QuickCommand("open_app", new JsonObject { ["name"] = "File Explorer" }, ModelIfFails: true);
+            if (!NameOk(name) || FileWords().IsMatch(name)) return null;
+            if (Jarvis.Core.Desktop.Websites.KnownAddress(name) is not null)
+                return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = name }, ModelIfFails: true);
+            return new QuickCommand("open_app", new JsonObject { ["name"] = name }, ModelIfFails: true);
+        }
+        return null;
+    }
+
+    private static bool NameOk(string name) =>
+        AppOk(name) && !OrdinalStart().IsMatch(name) && name is not ("it" or "that" or "this" or "them" or "something" or "anything" or "one");
+
+    /// <summary>Lower case and without "Jarvis, please, can you", but keeping dots and "on YouTube".</summary>
+    private static string Loose(string text)
+    {
+        var t = text.ToLowerInvariant().Trim().TrimEnd('.', '!', '?', ' ');
+        t = DotWord().Replace(t, ".");
+        t = LoosePunctuation().Replace(t, " ");
+        t = Spaces().Replace(t, " ").Trim();
+        return Lead().Replace(t, "").Trim();
     }
 
     /// <summary>An app name worth trying: a few words, not a tab, page, video, timer or file.</summary>
@@ -261,7 +348,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^close\s+(?:the\s+)?(?<which>" + Ordinal + @"|this|current|the current)\s+tab$|^close\s+tab\s+(?:number\s+)?(?<which>\d{1,2})$")]
     private static partial Regex TabClose();
 
-    [GeneratedRegex(@"^(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?$")]
+    [GeneratedRegex(@"^(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?$")]
     private static partial Regex Scroll();
 
     [GeneratedRegex(@"^(?:scroll|go|jump)\s+(?:back\s+)?(?:up\s+)?to\s+the\s+(?<dir>top|bottom)(?:\s+of\s+the\s+page)?$")]
@@ -269,4 +356,40 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:click|click on|open|play|watch|tap|press|select|go to|pick)\s+(?:on\s+)?(?:the\s+)?(?<which>" + Ordinal + @")\s+(?<kind>video|videos|result|results|search result|search results|link|links|button|buttons)$")]
     private static partial Regex ClickNth();
+
+    [GeneratedRegex(@"^(?:open|make|create|start|add)\s+(?:a\s+|another\s+|the\s+)?new\s+tab$")]
+    private static partial Regex NewTab();
+
+    [GeneratedRegex(@"^(?:search\s+(?<site>youtube|google|amazon|github|reddit|maps)\s+for\s+(?<q>.+)|(?:search|look up|google)\s+(?:for\s+)?(?<q>.+?)(?:\s+(?:on|in)\s+(?<site>youtube|google|amazon|github|reddit|maps))?|(?:open\s+|go to\s+)?(?<site>youtube|amazon|reddit)\s+and\s+search\s+(?:for\s+)?(?<q>.+))$")]
+    private static partial Regex Search();
+
+    [GeneratedRegex(@"^(?:open|go to|take me to|pull up|visit|load)\s+(?:up\s+)?(?:the\s+)?(?:website\s+|site\s+)?(?<host>[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,6})$")]
+    private static partial Regex OpenSite();
+
+    [GeneratedRegex(@"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|ai|co|gov|edu|tv|me|app|dev|uk|kw|us|gg)$")]
+    private static partial Regex Domain();
+
+    [GeneratedRegex(@"^(?:open|launch|run|fire up|load up|pull up)\s+(?:up\s+)?(?:the\s+|my\s+)?(?<name>[\w' -]{2,30}?)(?:\s+(?:app|application|program))?$")]
+    private static partial Regex OpenThing();
+
+    [GeneratedRegex(@"^(?:play|launch the game|start the game)\s+(?:the\s+game\s+)?(?<name>[\w' -]{2,30}?)$")]
+    private static partial Regex PlayGame();
+
+    [GeneratedRegex(@"\b(files?|folders?|downloads|documents|desktop|pictures|photos|videos?|music|songs?|pdf|docs?|document|recent|newest|latest|last|screenshot|clipboard|hud|dashboard|settings|preset|layout|work|mode|new)\b")]
+    private static partial Regex FileWords();
+
+    [GeneratedRegex(@"^(?:" + Ordinal + @"|next|previous)\b")]
+    private static partial Regex OrdinalStart();
+
+    [GeneratedRegex(@"^(?:make|set|resize|turn)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:a\s+)?(?:(?:little\s+)?bit\s+|lot\s+)?(?<size>smaller|bigger|larger|normal size|normal|regular size|default size|half (?:the )?screen|half size|left half|right half|full screen|fullscreen)$|^(?<size>shrink|enlarge)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?$|^(?:put|snap|move)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:on|to)\s+the\s+(?<size>left half|right half)(?:\s+of\s+the\s+screen)?$")]
+    private static partial Regex Resize();
+
+    [GeneratedRegex(@"^(?:youtube|google|amazon|github|reddit|maps)$")]
+    private static partial Regex SearchSites();
+
+    [GeneratedRegex(@"\s+dot\s+(?=[a-z]{2,6}\b)")]
+    private static partial Regex DotWord();
+
+    [GeneratedRegex(@"[^\w\s'.-]|(?<!\w)\.|\.(?!\w)")]
+    private static partial Regex LoosePunctuation();
 }

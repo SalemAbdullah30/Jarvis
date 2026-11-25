@@ -60,6 +60,9 @@ internal sealed partial class JarvisApp : IDisposable
     private bool _lastQuick;
     private DateTime _liveSnapshotAt;
     private DateTime _liveTextAt;
+    /// <summary>The live-words pass under way, and when its audio was taken.</summary>
+    private (Task<string?> Task, DateTime At)? _livePass;
+    private volatile bool _deepThinking;
     private bool _lastFailed;
     private volatile bool _talkMode;      // after "Jarvis": keep listening after each answer until "stand by"
     private DateTime _rearmAfter;
@@ -118,7 +121,7 @@ internal sealed partial class JarvisApp : IDisposable
             Timeout = TimeSpan.FromSeconds(config.Model.TimeoutSeconds),
         };
         _models = new ModelCoordinator(new OllamaServer(_http), config.Model.Name, config.Model.KeepWarmMinutes);
-        _chat = new OllamaChat(_http, config.Model.Name, think: false, contextTokens: config.Model.ContextTokens);
+        _chat = new OllamaChat(_http, config.Model.Name, defaultThink: false, contextTokens: config.Model.ContextTokens);
         _conversation = new Conversation(LoadPersona(), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
         _whisper = new WhisperSidecar(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model), _log.Write);
         _voice = new VoiceOut(config.Voice, paths, _log.Write);
@@ -377,6 +380,7 @@ internal sealed partial class JarvisApp : IDisposable
                 _lastProblem = null;
                 SetTimer(_window, PttTimer, 100, IntPtr.Zero);
                 _log.Write("Listening…");
+                _models.Warm(PerformanceModes.Policy(_mode), DateTime.UtcNow); // a cold model loads while he talks
                 RefreshTray();
                 break;
 
@@ -384,6 +388,7 @@ internal sealed partial class JarvisApp : IDisposable
                 KillTimer(_window, PttTimer);
                 _interruption = null;
                 _wakeQuietUntil = DateTime.UtcNow.AddSeconds(1.5);
+                var live = ReusableLiveWords();
                 _liveGeneration++;
                 _lastHeard = _liveText; // shown while he thinks; replaced by the final words
                 _liveText = null;
@@ -391,7 +396,7 @@ internal sealed partial class JarvisApp : IDisposable
                 var pcm = _mic!.Stop();
                 _sounds!.Stop();
                 RefreshTray();
-                OnUtterance(stopped, pcm);
+                OnUtterance(stopped, pcm, live);
                 break;
         }
     }
@@ -400,7 +405,7 @@ internal sealed partial class JarvisApp : IDisposable
     /// One finished push-to-talk turn. Milestone 1 saves and logs it honestly; speech-to-text and the
     /// model reply are milestone 2 (they need Salem's approval to download the Whisper model).
     /// </summary>
-    private void OnUtterance(ListeningStopped stopped, byte[] pcm)
+    private void OnUtterance(ListeningStopped stopped, byte[] pcm, Task<string?>? live = null)
     {
         var mic = _mic!;
         var seconds = pcm.Length / 2.0 / _config.Audio.SampleRate;
@@ -428,11 +433,24 @@ internal sealed partial class JarvisApp : IDisposable
             return;
         }
         _log.Write($"Heard {seconds:0.0} s ({why}; {levels}).{saved}");
-        StartTurnIfSalem(pcm);
+        StartTurnIfSalem(pcm, live);
+    }
+
+    /// <summary>
+    /// The live words already cover everything Salem said when their audio was taken after his last word
+    /// (plus a quarter second for its tail). Then the turn uses them, or waits for that pass to finish,
+    /// instead of running Whisper over the whole clip a second time: about a second saved on every request.
+    /// </summary>
+    private Task<string?>? ReusableLiveWords()
+    {
+        if (!_config.PushToTalk.ReuseLiveWords) return null;
+        var heardAll = _lastLoud.AddMilliseconds(250);
+        if (_liveText is { Length: > 0 } ready && _liveTextAt > heardAll) return Task.FromResult<string?>(ready);
+        return _livePass is { } pass && pass.At > heardAll ? pass.Task : null;
     }
 
     /// <summary>Speech to text, then the model's reply, off the UI thread. A newer turn cancels an older one.</summary>
-    private void StartTurn(byte[]? wav, string? typed, bool early = false)
+    private void StartTurn(byte[]? wav, string? typed, bool early = false, Task<string?>? live = null)
     {
         _turnCancel?.Cancel();
         var cancel = _turnCancel = new CancellationTokenSource();
@@ -449,7 +467,7 @@ internal sealed partial class JarvisApp : IDisposable
             TurnOutcome outcome;
             try
             {
-                outcome = await RunTurnAsync(wav, typed, keepAlive, situation, cancel.Token, early).ConfigureAwait(false);
+                outcome = await RunTurnAsync(wav, typed, keepAlive, situation, cancel.Token, early, live).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -465,13 +483,30 @@ internal sealed partial class JarvisApp : IDisposable
         });
     }
 
-    private async Task<TurnOutcome> RunTurnAsync(byte[]? wav, string? typed, System.Text.Json.Nodes.JsonNode keepAlive, string situation, CancellationToken ct, bool early = false)
+    private async Task<TurnOutcome> RunTurnAsync(byte[]? wav, string? typed, System.Text.Json.Nodes.JsonNode keepAlive, string situation, CancellationToken ct, bool early = false,
+        Task<string?>? live = null)
     {
         var started = DateTime.UtcNow;
         SpeechResult speech;
+        string? reused = null;
+        if (typed is null && live is not null)
+        {
+            try
+            {
+                reused = await live.WaitAsync(TimeSpan.FromSeconds(4), ct).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+            }
+        }
         if (typed is not null)
         {
             speech = new SpeechResult(true, typed.Trim());
+        }
+        else if (reused is { Length: > 0 })
+        {
+            speech = new SpeechResult(true, reused.Trim());
+            early = true;
         }
         else
         {
@@ -487,7 +522,7 @@ internal sealed partial class JarvisApp : IDisposable
             _log.Write($"Speech-to-text found no words ({sttMs:0} ms).");
             return new TurnOutcome("", null, null);
         }
-        _log.Write(typed is null ? $"You: \"{speech.Text}\" ({sttMs:0} ms)" : early ? $"You: \"{speech.Text}\" (live words)" : $"You (typed): \"{speech.Text}\"");
+        _log.Write(early ? $"You: \"{speech.Text}\" (live words, {sttMs:0} ms)" : typed is null ? $"You: \"{speech.Text}\" ({sttMs:0} ms)" : $"You (typed): \"{speech.Text}\"");
         _lastHeard = speech.Text;
         _ = OnUi(() => { RefreshCompanion(); return true; });
 
@@ -503,18 +538,47 @@ internal sealed partial class JarvisApp : IDisposable
 
         if (await TryQuickAsync(speech.Text, now, started, ct).ConfigureAwait(false) is { } quickOutcome) return quickOutcome;
 
+        // Plain actions go fast; questions, troubleshooting and long plans get "one moment" and time to think.
+        var effort = _config.Model.ThinkWhenNeeded ? EffortGuess.For(speech.Text) : Effort.Normal;
+        if (effort == Effort.Deep)
+        {
+            _deepThinking = true;
+            _ = OnUi(() =>
+            {
+                RefreshCompanion();
+                if (!_modes.Muted && !_modes.EffectivelyQuiet && _mode != PerformanceMode.Gaming && _voice.VoiceName is not null && _ptt.State == PttState.Idle)
+                    _voice.Speak(_config.Model.ThinkingLine);
+                return true;
+            });
+        }
         var screen = await _pc!.ContextAsync(ct).ConfigureAwait(false);
         var extra = HelperSituation(speech.Text);
+        if (effort == Effort.Deep)
+            extra += (extra.Length > 0 ? "\n" : "") + "This needs care: work out every step Salem asked for, use tools to get real facts, check each result, then answer briefly.";
         var offered = ToolSelector.For(speech.Text, RecentTools(), _pc.Registry.All.Select(t => t.Name));
         var messages = _conversation.Build(speech.Text, now, $"{situation}\n{screen}{(extra.Length > 0 ? "\n" + extra : "")}").ToList();
         var stepNumber = 0;
-        var agent = new Agent(_chat, _pc.Registry, maxRounds: 6, onStep: step =>
+        var agent = new Agent(_chat, _pc.Registry, maxRounds: effort switch { Effort.Quick => 4, Effort.Deep => 10, _ => 6 }, onStep: step =>
         {
             _actions.Write(step.Tool, step.Arguments, step.Result.Ok, step.Result.Message);
             _log.Write($"Tool {step.Tool} {JsonText.Compact(step.Arguments)} → {(step.Result.Ok ? "OK" : "FAILED")}: {Short(step.Result.Message)}");
             RecordStep(step.Tool, step.Arguments, step.Result, ++stepNumber, 0);
         });
-        var reply = await agent.RunAsync(messages, keepAlive, ReplyTokens(speech.Text), ct, offered).ConfigureAwait(false);
+        var tokens = effort switch
+        {
+            Effort.Quick => Math.Min(ReplyTokens(speech.Text), 200),
+            Effort.Deep => Math.Max(ReplyTokens(speech.Text), _config.Model.ThinkingTokens), // thinking uses tokens too
+            _ => ReplyTokens(speech.Text),
+        };
+        AgentReply reply;
+        try
+        {
+            reply = await agent.RunAsync(messages, keepAlive, tokens, ct, offered, think: effort == Effort.Deep ? true : null).ConfigureAwait(false);
+        }
+        finally
+        {
+            _deepThinking = false;
+        }
         NoteTools(reply.Steps.Select(st => st.Tool));
         if (_chat.LastPromptTokens > _chat.ContextTokens * 0.9)
             _log.Write($"Warning: the prompt used {_chat.LastPromptTokens} of {_chat.ContextTokens} context tokens; older parts may be cut off.");
@@ -523,7 +587,7 @@ internal sealed partial class JarvisApp : IDisposable
         ct.ThrowIfCancellationRequested();
         _conversation.Record(speech.Text, reply.Text, now, reply.Trace);
         if (reply.Steps.Count == 0 && reply.Text == Agent.NotDone) _log.Write("The model claimed an action without calling a tool twice; told Salem it wasn't done.");
-        _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model and tools, {reply.Steps.Count} tool call(s), {totalMs:0} ms so far)");
+        _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model and tools, {reply.Steps.Count} tool call(s), {effort.ToString().ToLowerInvariant()}, {totalMs:0} ms so far)");
 
         var quickOnly = reply.Steps.Count > 0 && reply.Steps.All(st => st.Result.Ok && _pc.Registry.Get(st.Tool)?.QuickAction == true);
         var failedStep = reply.Steps.LastOrDefault(st => !st.Result.Ok);
@@ -641,7 +705,7 @@ internal sealed partial class JarvisApp : IDisposable
             "listening" when _voice.IsSpeaking => new IslandView(state, "Yes, sir?", Label: label),
             "listening" => new IslandView(state, "Go ahead, I'm listening…", Dim: true, Label: label),
             "thinking" when _stepLine is { } stepLine => new IslandView(state, stepLine, Label: "Working on it"),
-            "thinking" => new IslandView(state, _lastHeard is { Length: > 0 } heard ? $"“{heard}”" : "…", Dim: true, Label: "On it"),
+            "thinking" => new IslandView(state, _lastHeard is { Length: > 0 } heard ? $"“{heard}”" : "…", Dim: true, Label: _deepThinking ? "Thinking it through" : "On it"),
             "speaking" => new IslandView(state, _lastReply, Label: _lastQuick ? "Done" : "JARVIS"),
             "paused" => new IslandView(state, null),
             _ when now < _holdUntil && _lastProblem is { } problem => new IslandView(state, Friendly.Problem(problem), Alert: true, Label: "Couldn't do that"),
@@ -676,15 +740,16 @@ internal sealed partial class JarvisApp : IDisposable
         _liveNextAt = now.AddMilliseconds(quietPass ? 300 : 1100);
         var generation = _liveGeneration;
         var rate = _config.Audio.SampleRate;
-        _ = Task.Run(async () =>
+        var pass = Task.Run(async () =>
         {
             try
             {
-                if (await _whisper.EnsureReadyAsync(CancellationToken.None).ConfigureAwait(false) is not null) return;
+                if (await _whisper.EnsureReadyAsync(CancellationToken.None).ConfigureAwait(false) is not null) return null;
                 var result = await _whisper.Client.TranscribeAsync(WavFile.Build(pcm, rate), _config.Speech.Vocabulary, CancellationToken.None).ConfigureAwait(false);
-                if (result.Ok && generation == _liveGeneration)
+                if (!result.Ok) return null;
+                var words = Corrections.Apply(WakeWords.StripLeading(result.Text), _config.Speech.Corrections);
+                if (generation == _liveGeneration)
                 {
-                    var words = Corrections.Apply(WakeWords.StripLeading(result.Text), _config.Speech.Corrections);
                     if (words.Length > 0)
                     {
                         _liveText = words;
@@ -692,15 +757,18 @@ internal sealed partial class JarvisApp : IDisposable
                     }
                     _ = OnUi(() => { RefreshCompanion(); TryFinishEarly(); return true; });
                 }
+                return words;
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
             {
+                return (string?)null;
             }
             finally
             {
                 _livePending = false;
             }
         });
+        _livePass = (pass, now);
     }
 
     /// <summary>

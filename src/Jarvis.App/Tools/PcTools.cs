@@ -139,6 +139,31 @@ internal sealed class PcTools
                 return ok ? ToolResult.Done(message, message) : ToolResult.Fail(message);
             })), QuickAction: true));
 
+        r.Add(new ToolSpec("resize_window",
+            "Make an open app's window smaller or bigger, a normal size in the middle of its monitor, or the left or right half of it. " +
+            "This is NOT minimize (which hides it) or maximize.",
+            [app, new ToolParam("size", "string", "How big.", Choices: ["smaller", "bigger", "normal", "left_half", "right_half"])], Risk.Change,
+            (a, _) => Task.FromResult(WithWindow(a.Text("app")!, w =>
+            {
+                var size = (a.Text("size") ?? "normal").ToLowerInvariant().Replace(' ', '_');
+                var monitors = _desktop.Monitors();
+                var monitor = monitors.FirstOrDefault(m => m.Number == w.Monitor) ?? monitors.FirstOrDefault(m => m.Primary) ?? monitors.FirstOrDefault();
+                if (monitor is null) return ToolResult.Fail("Windows didn't report any monitors.");
+                var fills = w.State != WindowState.Normal;
+                var target = Layout.Resized(size, fills ? monitor.Work : DesktopControl.RectOf(w.Handle), monitor.Work, fills);
+                if (target is null) return ToolResult.Fail($"I don't know the size \"{size}\". Use smaller, bigger, normal, left_half or right_half.");
+                if (!_desktop.PlaceIn(w, target)) return ToolResult.Fail($"Windows didn't let me resize {w.App}. If it runs as administrator, Windows blocks that.");
+                var said = size switch
+                {
+                    "smaller" => $"Made {w.App} smaller.",
+                    "bigger" => $"Made {w.App} bigger.",
+                    "left_half" => $"{w.App} is on the left half.",
+                    "right_half" => $"{w.App} is on the right half.",
+                    _ => $"{w.App} is back to a normal size.",
+                };
+                return ToolResult.Done($"{said} It's now {target.Width}x{target.Height} on monitor {monitor.Number}.", said);
+            })), QuickAction: true));
+
         r.Add(new ToolSpec("open_app", "Start an installed app by name (anything in Start, plus Settings, Task Manager, Terminal...). Not for games: use launch_game.",
             [new ToolParam("name", "string", "The app's name as Salem said it.")], Risk.Change,
             (a, _) =>

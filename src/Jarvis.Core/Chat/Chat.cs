@@ -34,20 +34,22 @@ public sealed record ChatResult(bool Ok, string Text, string? Error = null, IRea
 
 public interface IChatModel
 {
+    /// <param name="think">Let the model think before answering (slower, more careful). Null: the model's default.</param>
     Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
-        CancellationToken ct = default, JsonArray? tools = null);
+        CancellationToken ct = default, JsonArray? tools = null, bool? think = null);
 }
 
 /// <summary>Asks the local model through Ollama's /api/chat. Never calls anything off this PC.</summary>
-public sealed partial class OllamaChat(HttpClient http, string model, bool? think = false, int contextTokens = 12288) : IChatModel
+public sealed partial class OllamaChat(HttpClient http, string model, bool? defaultThink = false, int contextTokens = 12288) : IChatModel
 {
     /// <summary>How many tokens the last prompt used (Ollama's prompt_eval_count), to spot an over-full context.</summary>
     public int LastPromptTokens { get; private set; }
     public int ContextTokens => contextTokens;
 
     public async Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
-        CancellationToken ct = default, JsonArray? tools = null)
+        CancellationToken ct = default, JsonArray? tools = null, bool? think = null)
     {
+        var useThink = think ?? defaultThink;
         var payload = new JsonObject
         {
             ["model"] = model,
@@ -57,7 +59,7 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? thin
             ["options"] = new JsonObject { ["num_predict"] = maxTokens, ["temperature"] = 0.2, ["num_ctx"] = contextTokens },
         };
         if (tools is { Count: > 0 }) payload["tools"] = tools.DeepClone();
-        if (think is not null) payload["think"] = think.Value;
+        if (useThink is not null) payload["think"] = useThink.Value;
         try
         {
             using var response = await http.PostAsJsonAsync("api/chat", payload, ct).ConfigureAwait(false);

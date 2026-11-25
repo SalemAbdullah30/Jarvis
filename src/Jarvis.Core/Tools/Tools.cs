@@ -142,7 +142,7 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
         "If no tool fits, say plainly that you can't do it. Do not claim anything you didn't get from a tool.";
 
     public async Task<AgentReply> RunAsync(List<ChatMessage> messages, JsonNode keepAlive, int maxTokens, CancellationToken ct,
-        IReadOnlySet<string>? only = null)
+        IReadOnlySet<string>? only = null, bool? think = null)
     {
         var steps = new List<AgentStep>();
         var seen = new HashSet<string>();
@@ -152,7 +152,7 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
 
         for (var round = 0; round < maxRounds; round++)
         {
-            var answer = await model.AskAsync(messages, keepAlive, maxTokens, ct, toolList).ConfigureAwait(false);
+            var answer = await model.AskAsync(messages, keepAlive, maxTokens, ct, toolList, think).ConfigureAwait(false);
             if (!answer.Ok) return Reply(false, "", steps, messages, start, answer.Error);
             if (answer.Calls.Count == 0)
             {
@@ -190,7 +190,7 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
         }
 
         // Out of rounds: one last answer from what was found, without more tools.
-        var final = await model.AskAsync(messages, keepAlive, maxTokens, ct).ConfigureAwait(false);
+        var final = await model.AskAsync(messages, keepAlive, maxTokens, ct, think: think).ConfigureAwait(false);
         return final.Ok
             ? Reply(true, final.Text, steps, messages, start)
             : Reply(false, "", steps, messages, start, final.Error);

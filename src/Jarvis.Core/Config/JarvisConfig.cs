@@ -137,6 +137,8 @@ public sealed class PushToTalkSettings
     /// <summary>When the live words already make a plain command ("minimize Steam") and you've stopped
     /// for half a second, act on them at once instead of waiting for the full silence and a second pass.</summary>
     public bool FinishEarly { get; set; } = true;
+    /// <summary>Use the live words as the final words when they already heard everything (skips a second Whisper pass).</summary>
+    public bool ReuseLiveWords { get; set; } = true;
 }
 
 public sealed class AudioSettings
@@ -167,6 +169,12 @@ public sealed class ModelSettings
     public int MemoryTurns { get; set; } = 6;
     /// <summary>Forget the conversation after this many quiet minutes.</summary>
     public int ForgetAfterMinutes { get; set; } = 5;
+    /// <summary>Let the model think first on questions, troubleshooting and long plans (plain commands never wait for it).</summary>
+    public bool ThinkWhenNeeded { get; set; } = true;
+    /// <summary>Token budget for a request that thinks first (the thinking counts).</summary>
+    public int ThinkingTokens { get; set; } = 2048;
+    /// <summary>Said at once when a request needs thinking, so the wait isn't silent.</summary>
+    public string ThinkingLine { get; set; } = "One moment, sir.";
 }
 
 /// <summary>Speech-to-text with whisper.cpp's server, on the CPU so games keep the whole GPU.</summary>

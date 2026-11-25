@@ -50,6 +50,35 @@ public static class Layout
         var mid = work.Left + work.Width / 2;
         return (new ScreenRect(work.Left, work.Top, mid, work.Bottom), new ScreenRect(mid, work.Top, work.Right, work.Bottom));
     }
+
+    /// <summary>
+    /// Where a window goes for "make Steam smaller / bigger / a normal size / the left half". Smaller and bigger
+    /// keep its centre; a maximized or minimized window starts from the whole work area. Null for an unknown size.
+    /// </summary>
+    public static ScreenRect? Resized(string size, ScreenRect current, ScreenRect work, bool fillsArea)
+    {
+        var (left, right) = Halves(work);
+        ScreenRect Centred(int w, int h, int cx, int cy)
+        {
+            w = Math.Clamp(w, Math.Min(480, work.Width), work.Width);
+            h = Math.Clamp(h, Math.Min(360, work.Height), work.Height);
+            var x = Math.Clamp(cx - w / 2, work.Left, work.Right - w);
+            var y = Math.Clamp(cy - h / 2, work.Top, work.Bottom - h);
+            return new ScreenRect(x, y, x + w, y + h);
+        }
+        var from = fillsArea || current.Width <= 0 || current.Height <= 0 ? work : current;
+        var cx = from.Left + from.Width / 2;
+        var cy = from.Top + from.Height / 2;
+        return size switch
+        {
+            "smaller" => Centred(from.Width * 3 / 4, from.Height * 3 / 4, cx, cy),
+            "bigger" => Centred(from.Width * 5 / 4, from.Height * 5 / 4, cx, cy),
+            "normal" => Centred(work.Width * 7 / 10, work.Height * 3 / 4, work.Left + work.Width / 2, work.Top + work.Height / 2),
+            "left_half" => left,
+            "right_half" => right,
+            _ => null,
+        };
+    }
 }
 
 /// <summary>One step of a workspace preset: an app, a website or a folder, optionally on a monitor.</summary>

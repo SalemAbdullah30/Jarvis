@@ -124,4 +124,17 @@ public sealed class ModelCoordinator(IModelServer server, string model, int keep
             _gate.Release();
         }
     }
+
+    private DateTime _warmedAt = DateTime.MinValue;
+
+    /// <summary>
+    /// Starts loading the model while Salem is still talking, so a cold model (unused for a while) is ready
+    /// by the time his words are. Not while gaming: plain commands there never need the model.
+    /// </summary>
+    public void Warm(ModePolicy policy, DateTime now)
+    {
+        if (policy.Model == ModelResidency.OnDemand || now - _warmedAt < TimeSpan.FromSeconds(45)) return;
+        _warmedAt = now;
+        _ = server.LoadAsync(model, KeepAliveFor(policy));
+    }
 }

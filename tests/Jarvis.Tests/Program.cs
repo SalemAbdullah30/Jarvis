@@ -1341,7 +1341,7 @@ t.Test("vision pointing: 0-1000 answers become screen positions; nonsense is ref
 t.Test("chat: images, context size and an optional think flag are sent as Ollama expects", async () =>
 {
     var handler = new FakeHandler(_ => """{"message":{"content":"A Notepad window."}}""");
-    var vision = new OllamaChat(new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1:11434/") }, "qwen3-vl:8b", think: null, contextTokens: 8192);
+    var vision = new OllamaChat(new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1:11434/") }, "qwen3-vl:8b", defaultThink: null, contextTokens: 8192);
     await vision.AskAsync([new ChatMessage("user", "what is this", Images: ["AAAA"])], JsonValue.Create(0), 100);
     var sent = JsonNode.Parse(handler.LastBody!)!;
     t.Equal("AAAA", sent["messages"]![0]!["images"]![0]!.GetValue<string>());
@@ -1631,7 +1631,7 @@ t.Test("quick commands: follow-ups, modes and several steps in one sentence", ()
     t.Equal("detailed", QuickCommands.Match("Detailed mode")!.Args["mode"]!.GetValue<string>());
     t.Equal("mute", QuickCommands.Match("Jarvis, mute yourself")!.Args["mode"]!.GetValue<string>());
     t.Equal("talk", QuickCommands.Match("you can talk again")!.Args["mode"]!.GetValue<string>());
-    var steps = QuickCommands.Steps("Open the first tab, scroll down and then click the second video")!;
+    var steps = (QuickCommands.Steps("Open the first tab, scroll down and then click the second video") ?? throw new Exception("no steps: " + "Open the first tab, scroll down and then click the second video"));
     t.Equal(3, steps.Count);
     t.Equal("page_click", steps[2].Tool);
     t.Null(QuickCommands.Steps("search YouTube for tom and jerry"));
@@ -1764,7 +1764,7 @@ t.Test("quick commands: window actions, monitors, video, music and volume", () =
     t.Equal("mute", Q("mute").Args["action"]!.GetValue<string>());
     t.Equal("guide", QuickCommands.Match("show me how to close it")!.Tool);
     t.Null(QuickCommands.Match("close everything"));
-    t.Null(QuickCommands.Match("Open Notepad."));
+    t.Equal("open_app", QuickCommands.Match("Open Notepad.")!.Tool);
     t.Equal(QuickCommand.Mode, Q("mute yourself").Tool);
 });
 t.Test("a mis-heard app name still finds the window", () =>
@@ -1793,6 +1793,86 @@ t.Test("quick commands: screenshots and pasting them", () =>
     t.Equal("claude", paste.Args["target"]!.GetValue<string>());
     t.Equal("https://chatgpt.com", Websites.KnownAddress("ChatGPT"));
     t.Null(Websites.KnownAddress("my homework"));
+});
+
+t.Test("fast lane: opening apps, sites, searches and games without the model", () =>
+{
+    QuickCommand M(string x) => QuickCommands.Match(x) ?? throw new Exception("no match: " + x);
+    t.Equal("open_app", M("Open Steam.").Tool);
+    t.True(M("Open Steam.").ModelIfFails);
+    t.Equal("steam", M("Jarvis, open Steam please").Args["name"]!.GetValue<string>());
+    t.Equal("File Explorer", M("open file explorer").Args["name"]!.GetValue<string>());
+    t.Equal("brave_new_tab", M("Open YouTube").Tool);
+    t.Equal("kuwaitgates.com", M("Open kuwaitgates.com.").Args["site"]!.GetValue<string>());
+    t.Equal("kuwaitgates.com", M("go to kuwaitgates dot com").Args["site"]!.GetValue<string>());
+    t.Equal("kuwaitgates.com", M("Search for kuwaitgates.com.").Args["site"]!.GetValue<string>());
+    var yt = M("Search for lo-fi beats on YouTube");
+    t.Equal("lo-fi beats", yt.Args["search"]!.GetValue<string>());
+    t.Equal("youtube", yt.Args["site"]!.GetValue<string>());
+    t.Equal("best gaming mouse", M("search youtube for best gaming mouse").Args["search"]!.GetValue<string>());
+    t.Null(M("google the weather in Kuwait").Args["site"]);
+    t.Equal("brave_new_tab", M("open a new tab").Tool);
+    t.Equal(0, M("open a new tab").Args.Count);
+    t.Equal("launch_game", M("Play Call of Duty.").Tool);
+    t.Equal("call of duty", M("Play Call of Duty.").Args["game"]!.GetValue<string>());
+    t.Equal("youtube", M("play the video").Tool); // still the video
+    t.Equal("page_click", M("play the second video").Tool);
+    t.Null(QuickCommands.Match("open my downloads folder")); // files and folders: the model
+    t.Null(QuickCommands.Match("open the newest pdf"));
+    t.Null(QuickCommands.Match("play some music"));
+    t.Equal(2.0, M("Scroll down two times.").Args["screens"]!.GetValue<double>());
+    // Several steps: a new tab and a search is one tab; commas in odd places still work.
+    var steps = (QuickCommands.Steps("Open a new tab and search for kuwaitgates.com.") ?? throw new Exception("no steps: " + "Open a new tab and search for kuwaitgates.com."));
+    t.Equal(1, steps.Count);
+    t.Equal("kuwaitgates.com", steps[0].Args["site"]!.GetValue<string>());
+    var ytSteps = (QuickCommands.Steps("open youtube and search for lo-fi") ?? throw new Exception("no steps: " + "open youtube and search for lo-fi"));
+    t.Equal(1, ytSteps.Count);
+    t.Equal("youtube", ytSteps[0].Args["site"]!.GetValue<string>());
+    var split = (QuickCommands.Steps("Pause, minimize, Brave.") ?? throw new Exception("no steps: " + "Pause, minimize, Brave."));
+    t.Equal(2, split.Count);
+    t.Equal("minimize", split[1].Args["action"]!.GetValue<string>());
+    t.Equal("brave", split[1].Args["app"]!.GetValue<string>());
+});
+
+t.Test("resize: smaller, bigger, normal and halves, never minimize", () =>
+{
+    var r = QuickCommands.Match("make Steam smaller")!;
+    t.Equal("resize_window", r.Tool);
+    t.Equal("smaller", r.Args["size"]!.GetValue<string>());
+    t.Equal("bigger", QuickCommands.Match("make the PowerShell window a bit bigger")!.Args["size"]!.GetValue<string>());
+    t.Equal("normal", QuickCommands.Match("make Steam normal size")!.Args["size"]!.GetValue<string>());
+    t.Equal("right_half", QuickCommands.Match("put Brave on the right half of the screen")!.Args["size"]!.GetValue<string>());
+    t.Equal("maximize", QuickCommands.Match("make Brave full screen")!.Args["action"]!.GetValue<string>());
+    t.Null(QuickCommands.Match("make them smaller")); // which ones: the model
+    var work = new ScreenRect(0, 0, 1920, 1040);
+    var smaller = Layout.Resized("smaller", new ScreenRect(100, 100, 1100, 900), work, false)!;
+    t.Equal(750, smaller.Width);
+    t.Equal(600, smaller.Height);
+    t.Equal(600, smaller.Left + smaller.Width / 2); // same centre
+    var normal = Layout.Resized("normal", work, work, true)!;
+    t.Equal(1344, normal.Width);
+    var bigger = Layout.Resized("bigger", new ScreenRect(0, 0, 1800, 1000), work, false)!;
+    t.True(bigger.Right <= 1920 && bigger.Bottom <= 1040);
+    t.Null(Layout.Resized("tiny", work, work, true));
+});
+
+t.Test("effort: plain actions are quick, questions and plans think first", () =>
+{
+    t.Equal(Effort.Quick, EffortGuess.For("Minimize Claude and then maximize Brave."));
+    t.Equal(Effort.Quick, EffortGuess.For("Open a new tab and search for kuwaitgates.com."));
+    t.Equal(Effort.Normal, EffortGuess.For("What's the weather like?"));
+    t.Equal(Effort.Deep, EffortGuess.For("Why is my PC so slow today?"));
+    t.Equal(Effort.Deep, EffortGuess.For("My internet is not working, can you check it"));
+    t.Equal(Effort.Deep, EffortGuess.For("compare the two biggest folders on my D drive"));
+    t.Equal(Effort.Deep, EffortGuess.For("open Steam, then put it on monitor 2, then mute Spotify, then open Brave"));
+});
+
+t.Test("agent: passes the think choice to the model", async () =>
+{
+    var model = new ScriptedModel(new ChatResult(true, "Hello."));
+    var agent = new Agent(model, new ToolRegistry());
+    await agent.RunAsync([new ChatMessage("user", "hi")], JsonValue.Create(0), 100, CancellationToken.None, think: true);
+    t.Equal(true, model.LastThink);
 });
 
 t.Test("speech fixes: a dropped s in a known site, and transcript corrections", () =>
@@ -1890,11 +1970,13 @@ namespace Jarvis.Tests
     {
         public int Calls { get; private set; }
         public JsonArray? LastTools { get; private set; }
+        public bool? LastThink { get; private set; }
 
         public Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
-            CancellationToken ct = default, JsonArray? tools = null)
+            CancellationToken ct = default, JsonArray? tools = null, bool? think = null)
         {
             LastTools = tools;
+            LastThink = think;
             var answer = answers[Math.Min(Calls, answers.Length - 1)];
             Calls++;
             return Task.FromResult(answer);
