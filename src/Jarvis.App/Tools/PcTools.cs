@@ -26,6 +26,9 @@ internal sealed class PcTools
 
     public ToolRegistry Registry { get; }
 
+    /// <summary>Reads the installed-app list ahead of time (it takes a few seconds the first time).</summary>
+    public void WarmUp() => _apps.Names();
+
     /// <summary>The app JARVIS last acted on, for "it" and "that".</summary>
     public string? LastApp { get; private set; }
 

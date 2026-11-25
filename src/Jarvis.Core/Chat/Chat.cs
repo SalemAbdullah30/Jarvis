@@ -49,7 +49,7 @@ public sealed partial class OllamaChat(HttpClient http, string model) : IChatMod
             ["stream"] = false,
             ["think"] = false,
             ["keep_alive"] = keepAlive.DeepClone(),
-            ["options"] = new JsonObject { ["num_predict"] = maxTokens, ["temperature"] = 0.4 },
+            ["options"] = new JsonObject { ["num_predict"] = maxTokens, ["temperature"] = 0.2 },
         };
         if (tools is { Count: > 0 }) payload["tools"] = tools.DeepClone();
         try
@@ -141,26 +141,34 @@ public sealed partial class OllamaChat(HttpClient http, string model) : IChatMod
 /// </summary>
 public sealed class Conversation(string persona, int maxTurns, TimeSpan forgetAfter)
 {
-    private readonly List<ChatMessage> _history = [];
+    private const int MaxToolTextInHistory = 400;
+    private readonly List<List<ChatMessage>> _turns = [];
     private DateTime _lastTurn = DateTime.MinValue;
 
-    public int Turns => _history.Count / 2;
+    public int Turns => _turns.Count;
 
     public IReadOnlyList<ChatMessage> Build(string userText, DateTime nowLocal, string situation)
     {
-        if (nowLocal - _lastTurn > forgetAfter) _history.Clear();
+        if (nowLocal - _lastTurn > forgetAfter) _turns.Clear();
         var clock = nowLocal.ToString("dddd d MMMM yyyy, h:mm tt", CultureInfo.InvariantCulture);
         var system = $"{persona.Trim()}\n\nCurrent local time (read from the PC clock): {clock}.\n{situation}";
-        return [new ChatMessage("system", system), .. _history, new ChatMessage("user", userText)];
+        return [new ChatMessage("system", system), .. _turns.SelectMany(t => t), new ChatMessage("user", userText)];
     }
 
-    public void Record(string userText, string reply, DateTime nowLocal)
+    /// <summary>
+    /// Keeps the whole turn, tool calls and their real results included. A small model copies what it
+    /// sees: if history held only "Opening Brave." it would learn to claim actions without doing them.
+    /// </summary>
+    public void Record(string userText, string reply, DateTime nowLocal, IEnumerable<ChatMessage>? toolTrace = null)
     {
-        _history.Add(new ChatMessage("user", userText));
-        _history.Add(new ChatMessage("assistant", reply));
-        while (_history.Count > maxTurns * 2) _history.RemoveRange(0, 2);
+        var turn = new List<ChatMessage> { new("user", userText) };
+        foreach (var m in toolTrace ?? [])
+            turn.Add(m.Role == "tool" && m.Content.Length > MaxToolTextInHistory ? m with { Content = m.Content[..MaxToolTextInHistory] + "…" } : m);
+        turn.Add(new ChatMessage("assistant", reply));
+        _turns.Add(turn);
+        while (_turns.Count > maxTurns) _turns.RemoveAt(0);
         _lastTurn = nowLocal;
     }
 
-    public void Forget() => _history.Clear();
+    public void Forget() => _turns.Clear();
 }

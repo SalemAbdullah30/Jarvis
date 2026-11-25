@@ -111,7 +111,9 @@ internal sealed class DesktopControl
         }
         else
         {
-            // Maximized or minimized: move its normal position (workspace coordinates) and keep its state.
+            // Maximized or minimized: move its normal (restored) position to the target, in workspace
+            // coordinates. A maximized window is then shown normal there without activation and
+            // maximized again, so it maximizes on the new monitor.
             var primary = monitors.First(m => m.Primary);
             var dx = primary.Work.Left - primary.Bounds.Left;
             var dy = primary.Work.Top - primary.Bounds.Top;
@@ -120,16 +122,27 @@ internal sealed class DesktopControl
             var normalFrom = monitors.FirstOrDefault(m => Overlaps(m.Work, normal)) ?? from;
             var to = Jarvis.Core.Desktop.Monitors.Move(normal, normalFrom.Work, target.Work);
             placement.rcNormalPosition = new RECT { Left = to.Left - dx, Top = to.Top - dy, Right = to.Right - dx, Bottom = to.Bottom - dy };
-            placement.showCmd = window.State == WindowState.Maximized ? (uint)SW_SHOWMAXIMIZED : SW_SHOWMINNOACTIVE;
-            SetWindowPlacement(hwnd, ref placement);
+            if (window.State == WindowState.Minimized)
+            {
+                placement.showCmd = SW_SHOWMINNOACTIVE;
+                SetWindowPlacement(hwnd, ref placement);
+            }
+            else
+            {
+                placement.showCmd = SW_SHOWNOACTIVATE;
+                SetWindowPlacement(hwnd, ref placement);
+                Thread.Sleep(80);
+                ShowWindowAsync(hwnd, SW_SHOWMAXIMIZED);
+            }
         }
 
-        Thread.Sleep(200);
+        Thread.Sleep(300);
         GetWindowRect(hwnd, out var after);
         var now = Jarvis.Core.Desktop.Monitors.NumberAt(monitors, (after.Left + after.Right) / 2, (after.Top + after.Bottom) / 2);
         if (window.State == WindowState.Minimized || now == target.Number)
             return (true, $"Moved {window.App} to monitor {target.Number}.");
-        return (false, $"I asked Windows to move {window.App} to monitor {target.Number}, but it's still on monitor {now}. It may be running as administrator, which blocks moving it.");
+        return (false, $"I asked Windows to move {window.App} to monitor {target.Number}, but it's still on monitor {now} " +
+                       $"(it was {window.State.ToString().ToLowerInvariant()}). If {window.App} runs as administrator, Windows blocks moving it.");
     }
 
     public (bool Ok, string Message) SetState(WindowInfo window, string action)

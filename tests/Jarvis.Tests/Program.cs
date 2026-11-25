@@ -562,7 +562,8 @@ t.Test("shipped persona.md exists and states the honest limits", () =>
     var file = AppPaths.Find(AppContext.BaseDirectory).PersonaFile;
     t.True(File.Exists(file), file);
     var persona = File.ReadAllText(file);
-    t.Contains("Only say something happened if a tool result says so", persona);
+    t.Contains("Only say something happened if a tool result in this turn says so", persona);
+    t.Contains("needs a tool call in that same turn", persona);
     t.Contains("Never pretend", persona);
     t.Contains("Never guess it", persona);
     t.Contains("You can't yet", persona);
@@ -873,6 +874,73 @@ t.Test("chat: tools are sent, and tool calls are read back with object or text a
     t.Equal(3, sent["tools"]!.AsArray().Count);
     t.Equal("system_status", sent["messages"]![1]!["tool_calls"]![0]!["function"]!["name"]!.GetValue<string>());
     t.Equal("system_status", sent["messages"]![2]!["tool_name"]!.GetValue<string>());
+});
+
+// ---------- Honesty: no claimed action without a tool ----------
+t.Test("claim check: every false claim from the 04:04-04:06 log is caught", () =>
+{
+    string[] claims =
+    [
+        "Closing Brave.", "Brave is already closed. Would you like me to open it again or do something else?",
+        "Opening Brave.", "Brave is now open on monitor 2.", "Brave is now in focus.", "File Explorer is now in focus.",
+        "Moving File Explorer to the second monitor.",
+        "Your RAM is at 65% usage. The top users are: 1) Chrome (2.1GB), 2) System (1.8GB), 3) File Explorer (450MB).",
+        "Done.", "Timer set for 5 minutes.", "Volume is at 40.",
+    ];
+    foreach (var c in claims) t.True(ClaimCheck.LooksLikeClaim(c), c);
+    string[] fine =
+    [
+        "It's 3:41 AM on Wednesday, 25 November 2026.", "Which monitor do you mean?", "Hello Salem, how can I help?",
+        "I can't switch browser tabs yet.", "A gigabyte is a thousand megabytes, roughly.", "Sure. How long should the timer be?",
+    ];
+    foreach (var f in fine) t.False(ClaimCheck.LooksLikeClaim(f), f);
+});
+t.Test("agent: a claim without a tool gets one nudge, then the real tool runs", async () =>
+{
+    var calls = new List<string>();
+    var model = new ScriptedModel(
+        new ChatResult(true, "Moving Brave to the second monitor."),
+        new ChatResult(true, "", null, [new ToolCall("move_window", new JsonObject { ["app"] = "brave", ["monitor"] = "2" })]));
+    var messages = new List<ChatMessage> { new("user", "move it to the second monitor") };
+    var reply = await new Agent(model, Registry(calls)).RunAsync(messages, JsonValue.Create(0), 100, CancellationToken.None);
+    t.Equal("Moved Brave to monitor 2.", reply.Text);
+    t.Equal("move brave 2", calls.Single());
+    t.Contains("CHECK", messages.Single(m => m.Role == "user" && m.Content.StartsWith("CHECK", StringComparison.Ordinal)).Content);
+    t.Equal(2, reply.Trace.Count); // the tool call and its result; not the nudge or the false claim
+    t.False(reply.Trace.Any(m => m.Content.StartsWith("CHECK", StringComparison.Ordinal)));
+});
+t.Test("agent: claiming twice without a tool is reported as not done", async () =>
+{
+    var model = new ScriptedModel(new ChatResult(true, "Closing Brave."), new ChatResult(true, "Brave is closed."));
+    var reply = await new Agent(model, Registry([])).RunAsync([new ChatMessage("user", "close brave")], JsonValue.Create(0), 100, CancellationToken.None);
+    t.Equal(Agent.NotDone, reply.Text);
+    t.Equal(0, reply.Steps.Count);
+});
+t.Test("agent: ordinary talk passes straight through, no nudge", async () =>
+{
+    var model = new ScriptedModel(new ChatResult(true, "Hello Salem."));
+    var reply = await new Agent(model, Registry([])).RunAsync([new ChatMessage("user", "hi")], JsonValue.Create(0), 100, CancellationToken.None);
+    t.Equal("Hello Salem.", reply.Text);
+    t.Equal(1, model.Calls);
+});
+t.Test("conversation history keeps the real tool calls, so the model sees how actions were done", () =>
+{
+    var c = new Conversation("p", maxTurns: 2, forgetAfter: TimeSpan.FromMinutes(5));
+    var at = new DateTime(2026, 11, 25, 9, 0, 0);
+    var trace = new List<ChatMessage>
+    {
+        new("assistant", "", [new ToolCall("open_app", new JsonObject { ["name"] = "Brave" })]),
+        new("tool", "Started Brave. " + new string('x', 1000), ToolName: "open_app"),
+    };
+    c.Record("open brave", "Opening Brave.", at, trace);
+    var next = c.Build("move it", at.AddSeconds(10), "");
+    t.Equal(6, next.Count); // system, user, tool call, tool result, reply, new user
+    t.Equal("open_app", next[2].ToolCalls![0].Name);
+    t.True(next[3].Content.Length < 420);
+    c.Record("a", "b", at);
+    c.Record("c", "d", at);
+    t.Equal(2, c.Turns);
+    t.Equal(6, c.Build("e", at.AddSeconds(20), "").Count); // the turn with the trace was dropped first
 });
 
 // ---------- Paths and log ----------

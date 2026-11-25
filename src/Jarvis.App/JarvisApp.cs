@@ -131,6 +131,8 @@ internal sealed class JarvisApp : IDisposable
         _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _log.Write);
         _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
         SetTimer(_window, TimerTick, 1000, IntPtr.Zero);
+        var pc = _pc;
+        _ = Task.Run(pc.WarmUp);
 
         if (_config.Gaming.Detect)
         {
@@ -403,7 +405,8 @@ internal sealed class JarvisApp : IDisposable
         var totalMs = (DateTime.UtcNow - started).TotalMilliseconds;
         if (!reply.Ok) return new TurnOutcome(speech.Text, null, $"Model: {reply.Error}");
         ct.ThrowIfCancellationRequested();
-        _conversation.Record(speech.Text, reply.Text, now);
+        _conversation.Record(speech.Text, reply.Text, now, reply.Trace);
+        if (reply.Steps.Count == 0 && reply.Text == Agent.NotDone) _log.Write("The model claimed an action without calling a tool twice; told Salem it wasn't done.");
         _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model and tools, {reply.Steps.Count} tool call(s), {totalMs:0} ms so far)");
 
         var (voiceFile, voiceProblem) = await _voice.SynthesizeAsync(reply.Text, ct).ConfigureAwait(false);

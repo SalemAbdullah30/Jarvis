@@ -118,6 +118,25 @@ YouTube controls, project tools (code search, git changes, tests), file move/rec
 capture/vision, workspace presets, large files/folder size, installed apps list, network info,
 hung-app alerts, arranging two apps side by side, the wake word.
 
+## 2026-11-25 04:06: first live test of PC control: false claims
+
+From the log: only "Open Brave" (open_app, OK) and the first "move it to the other monitor"
+(move_window, FAILED honestly) ran tools. Every later turn ran no tool, yet JARVIS said
+"Closing Brave", "Brave is now in focus", "Moving File Explorer to the second monitor", and made up
+RAM numbers. Cause: history held only his short replies ("Opening Brave."), so qwen3:8b copied
+them without calling tools. The move failed because Brave was maximized and SetWindowPlacement
+alone kept it maximized on the old monitor. The first open_app took 5 s loading the app list.
+
+Fixed (NOT RUN on the PC yet):
+- History keeps each turn's real tool calls and results, so the model sees how actions are done.
+- ClaimCheck: a reply that claims an action or quotes PC numbers with no tool call in that turn
+  gets one nudge to call the tool; if it claims again, JARVIS says plainly it didn't do it.
+- Persona: every PC request needs a tool call in that same turn; no "would you like me to".
+- Temperature 0.2 for steadier tool choice.
+- Maximized windows: restored on the target monitor without activation, then maximized there.
+- App list loaded in the background at start-up.
+- Tests: 79 PASS, including every false claim from the log.
+
 ## Later: Kokoro bm_fable
 
 - The voice Salem chose before. Needs Kokoro's ONNX model and a phonemizer; needs his approval.

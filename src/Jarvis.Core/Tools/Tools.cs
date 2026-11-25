@@ -121,7 +121,11 @@ public sealed class ToolRegistry
 
 public sealed record AgentStep(string Tool, JsonObject Arguments, ToolResult Result);
 
-public sealed record AgentReply(bool Ok, string Text, IReadOnlyList<AgentStep> Steps, string? Error = null);
+public sealed record AgentReply(bool Ok, string Text, IReadOnlyList<AgentStep> Steps, string? Error = null)
+{
+    /// <summary>The tool calls and results of this turn, for the conversation history.</summary>
+    public IReadOnlyList<ChatMessage> Trace { get; init; } = [];
+}
 
 /// <summary>
 /// The model leads: it picks tools, JARVIS runs them and hands back the real results, and the model
@@ -129,17 +133,38 @@ public sealed record AgentReply(bool Ok, string Text, IReadOnlyList<AgentStep> S
 /// </summary>
 public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 4, Action<AgentStep>? onStep = null)
 {
+    public const string NotDone = "Sorry, I didn't actually do that. I couldn't work out which tool to use; please say it again.";
+
+    public const string Nudge =
+        "CHECK: you replied without calling any tool, so nothing happened on the PC and you have no real data. " +
+        "If Salem asked for an action or for information about the PC, call the right tool now. " +
+        "If no tool fits, say plainly that you can't do it. Do not claim anything you didn't get from a tool.";
+
     public async Task<AgentReply> RunAsync(List<ChatMessage> messages, JsonNode keepAlive, int maxTokens, CancellationToken ct)
     {
         var steps = new List<AgentStep>();
         var seen = new HashSet<string>();
         var toolList = tools.ToOllama();
+        var start = messages.Count;
+        var nudged = false;
 
         for (var round = 0; round < maxRounds; round++)
         {
             var answer = await model.AskAsync(messages, keepAlive, maxTokens, ct, toolList).ConfigureAwait(false);
-            if (!answer.Ok) return new AgentReply(false, "", steps, answer.Error);
-            if (answer.Calls.Count == 0) return new AgentReply(true, answer.Text, steps);
+            if (!answer.Ok) return Reply(false, "", steps, messages, start, answer.Error);
+            if (answer.Calls.Count == 0)
+            {
+                // No tool ran this turn, yet the reply says something was done or quotes PC data: don't believe it.
+                if (steps.Count == 0 && ClaimCheck.LooksLikeClaim(answer.Text))
+                {
+                    if (nudged) return Reply(true, NotDone, steps, messages, start);
+                    nudged = true;
+                    messages.Add(new ChatMessage("assistant", answer.Text));
+                    messages.Add(new ChatMessage("user", Nudge));
+                    continue;
+                }
+                return Reply(true, answer.Text, steps, messages, start);
+            }
 
             messages.Add(new ChatMessage("assistant", answer.Text, answer.Calls));
             var says = new List<string>();
@@ -158,15 +183,37 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
                 if (quick) says.Add(result.Say!);
                 allQuick &= quick;
             }
-            if (allQuick && says.Count > 0) return new AgentReply(true, string.Join(" ", says), steps);
+            if (allQuick && says.Count > 0) return Reply(true, string.Join(" ", says), steps, messages, start);
         }
 
         // Out of rounds: one last answer from what was found, without more tools.
         var final = await model.AskAsync(messages, keepAlive, maxTokens, ct).ConfigureAwait(false);
         return final.Ok
-            ? new AgentReply(true, final.Text, steps)
-            : new AgentReply(false, "", steps, final.Error);
+            ? Reply(true, final.Text, steps, messages, start)
+            : Reply(false, "", steps, messages, start, final.Error);
     }
+
+    // The trace keeps only real tool calls and their results (not the nudge or a rejected claim).
+    private static AgentReply Reply(bool ok, string text, List<AgentStep> steps, List<ChatMessage> messages, int start, string? error = null) =>
+        new(ok, text, steps, error)
+        {
+            Trace = messages.Skip(start).Where(m => m.Role == "tool" || m.ToolCalls is { Count: > 0 }).ToList(),
+        };
+}
+
+/// <summary>Spots replies that claim an action or quote PC facts, which must come from a tool.</summary>
+public static partial class ClaimCheck
+{
+    public static bool LooksLikeClaim(string reply) => Claim().IsMatch(reply);
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"\b(open(ing|ed)|clos(ing|ed)|mov(ing|ed)|minimi[sz](ing|ed)|maximi[sz](ing|ed)|restor(ing|ed)|focus(ing|ed)|" +
+        @"launch(ing|ed)|start(ing|ed)|kill(ing|ed)|mut(ing|ed)|unmut(ing|ed)|paus(ing|ed)|resum(ing|ed)|skipp(ing|ed)|" +
+        @"cancel+(ing|ed)|search(ing|ed)|found|turn(ing|ed) (it )?(up|down)|done|is now|now (open|in front|on)|" +
+        @"in front|in focus|already (open|closed|running|on)|timer (is )?set|set (a|the|your) \w+ timer|" +
+        @"volume (is|at|to|set)|\d+(\.\d+)? ?(gb|mb|gigs?|%|percent)|is (open|running|closed))\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex Claim();
 }
 
 /// <summary>Durations spoken the way people say them.</summary>
