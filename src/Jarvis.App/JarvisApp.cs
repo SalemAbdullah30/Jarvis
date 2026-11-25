@@ -96,7 +96,7 @@ internal sealed partial class JarvisApp : IDisposable
             Timeout = TimeSpan.FromSeconds(config.Model.TimeoutSeconds),
         };
         _models = new ModelCoordinator(new OllamaServer(_http), config.Model.Name, config.Model.KeepWarmMinutes);
-        _chat = new OllamaChat(_http, config.Model.Name);
+        _chat = new OllamaChat(_http, config.Model.Name, think: false, contextTokens: config.Model.ContextTokens);
         _conversation = new Conversation(LoadPersona(), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
         _whisper = new WhisperSidecar(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model), _log.Write);
         _voice = new PiperVoice(config.Voice, paths, _log.Write);
@@ -137,6 +137,7 @@ internal sealed partial class JarvisApp : IDisposable
                 var ok = await OnUi(() => { OpenHud(); return _hud?.IsOpen == true; }).ConfigureAwait(false);
                 return ok ? ToolResult.Done("The HUD is open.", "Here's the HUD.") : ToolResult.Fail("The HUD couldn't open; see the log.");
             }, QuickAction: true));
+        RegisterBatchATools(_pc.Registry);
         _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
         var monitors = _pc.ListMonitors();
         _log.Write($"Monitors ({_config.Desktop.MonitorOrder}): " + string.Join("; ", monitors.Select(m => $"{m.Describe(monitors)} [{m.Device}]")));
@@ -219,6 +220,7 @@ internal sealed partial class JarvisApp : IDisposable
                 case WM_TIMER when wParam == (IntPtr)GameTimer:
                     CheckGames();
                     MaintainSpeechServer();
+                    CheckAlerts();
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)TimerTick:
                     CheckTimers();
@@ -524,16 +526,7 @@ internal sealed partial class JarvisApp : IDisposable
             ? $"Salem, your {due[0].Label} timer is done."
             : $"Salem, these timers are done: {string.Join(", ", due.Select(t => t.Label))}.";
         _log.Write($"Timer done: {string.Join(", ", due.Select(t => t.Label))}.");
-        _sounds!.Start();
-        _tray?.ShowMessage("JARVIS", text);
-        _ = Task.Run(async () =>
-        {
-            var (file, problem) = await _voice.SynthesizeAsync(text, CancellationToken.None).ConfigureAwait(false);
-            if (problem is not null) _log.Write($"Voice: {problem}");
-            if (file is null) return;
-            _speakFiles.Enqueue(file);
-            PostMessageW(_window, SpeakReadyMessage, IntPtr.Zero, IntPtr.Zero);
-        });
+        SpeakAside(text, chime: true);
     }
 
     private static string Short(string text)
@@ -706,6 +699,8 @@ internal sealed partial class JarvisApp : IDisposable
         if (_mic is { IsOpen: true }) _mic.Stop();
         _mic?.Dispose();
         _turnCancel?.Cancel();
+        _guideWatch?.Cancel();
+        _overlay?.Dispose();
         _hud?.Close("JARVIS closing");
         _hudServer?.Dispose();
         _browser?.Dispose();

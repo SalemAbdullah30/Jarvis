@@ -1,0 +1,183 @@
+using System.Runtime.InteropServices;
+using Jarvis.Core.Desktop;
+using Jarvis.Core.Screen;
+
+namespace Jarvis.App.Guide;
+
+/// <summary>
+/// Windows UI Automation (the accessibility interface): reads the names and positions of buttons,
+/// tabs and menu items, and can press them through their own accessibility actions. No mouse
+/// movement, no synthetic clicks or keys, no focus change.
+/// </summary>
+internal sealed class Uia
+{
+    private const int TreeScopeDescendants = 4;
+    private const int InvokePattern = 10000, SelectionItemPattern = 10010, TogglePattern = 10015, ExpandCollapsePattern = 10005;
+    private const int ControlTypeProperty = 30003;
+
+    private readonly IUIAutomation _automation;
+    private readonly IUIAutomationCondition _all;
+
+    public Uia()
+    {
+        _automation = (IUIAutomation)new CUIAutomation();
+        Check(_automation.CreateTrueCondition(out _all));
+    }
+
+    /// <summary>A live handle to an element, so "do it for me" acts on exactly what was shown.</summary>
+    public sealed record Found(UiElement Element, IUIAutomationElement Native);
+
+    public IReadOnlyList<Found> Elements(IntPtr window, ScreenRect within, int max = 80)
+    {
+        if (_automation.ElementFromHandle(window, out var root) != 0 || root is null) return [];
+        if (root.FindAll(TreeScopeDescendants, _all, out var array) != 0 || array is null) return [];
+        array.get_Length(out var count);
+        var raw = new List<(string, int, ScreenRect, bool)>();
+        var natives = new Dictionary<ScreenRect, IUIAutomationElement>();
+        var deadline = DateTime.UtcNow.AddSeconds(3); // huge pages (browsers) are cut off, not waited on
+        for (var i = 0; i < count && i < 4000 && DateTime.UtcNow < deadline; i++)
+        {
+            if (array.GetElement(i, out var e) != 0 || e is null) continue;
+            try
+            {
+                if (e.get_CurrentControlType(out var type) != 0 || UiElements.Kind(type) is null) continue;
+                if (e.get_CurrentIsOffscreen(out var off) == 0 && off != 0) continue;
+                if (e.get_CurrentIsEnabled(out var enabled) == 0 && enabled == 0) continue;
+                e.get_CurrentName(out var name);
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                e.get_CurrentBoundingRectangle(out var r);
+                var rect = new ScreenRect(r.left, r.top, r.right, r.bottom);
+                var canDo = HasAction(e);
+                raw.Add((name, type, rect, canDo));
+                if (canDo || !natives.ContainsKey(rect)) natives[rect] = e;
+            }
+            catch (COMException)
+            {
+            }
+        }
+        return UiElements.Tidy(raw, within, max)
+            .Select(el => natives.TryGetValue(el.Rect, out var n) ? new Found(el, n) : null)
+            .OfType<Found>().ToList();
+    }
+
+    /// <summary>Still on screen where it was? (false once Salem clicked it and it went away)</summary>
+    public static bool StillThere(IUIAutomationElement e, ScreenRect where)
+    {
+        try
+        {
+            if (e.get_CurrentBoundingRectangle(out var r) != 0) return false;
+            if (e.get_CurrentIsOffscreen(out var off) == 0 && off != 0) return false;
+            return r.right - r.left > 0 && Math.Abs(r.left - where.Left) < 40 && Math.Abs(r.top - where.Top) < 40;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>"Do it for me": the element's own accessibility action (press, select, toggle, expand).</summary>
+    public static (bool Ok, string Message) DoIt(Found found)
+    {
+        var e = found.Native;
+        var name = found.Element.Name;
+        try
+        {
+            if (Pattern<IUIAutomationInvokePattern>(e, InvokePattern) is { } invoke && invoke.Invoke() == 0) return (true, $"Pressed \"{name}\".");
+            if (Pattern<IUIAutomationSelectionItemPattern>(e, SelectionItemPattern) is { } select && select.Select() == 0) return (true, $"Selected \"{name}\".");
+            if (Pattern<IUIAutomationTogglePattern>(e, TogglePattern) is { } toggle && toggle.Toggle() == 0) return (true, $"Switched \"{name}\".");
+            if (Pattern<IUIAutomationExpandCollapsePattern>(e, ExpandCollapsePattern) is { } expand && expand.Expand() == 0) return (true, $"Opened \"{name}\".");
+            return (false, $"\"{name}\" doesn't offer an action I can trigger without clicking; please click it yourself.");
+        }
+        catch (COMException ex)
+        {
+            return (false, $"\"{name}\" refused the action ({ex.Message}).");
+        }
+    }
+
+    private static bool HasAction(IUIAutomationElement e) =>
+        new[] { InvokePattern, SelectionItemPattern, TogglePattern, ExpandCollapsePattern }.Any(p => e.GetCurrentPattern(p, out var o) == 0 && o is not null);
+
+    private static T? Pattern<T>(IUIAutomationElement e, int id) where T : class =>
+        e.GetCurrentPattern(id, out var o) == 0 ? o as T : null;
+
+    private static void Check(int hr)
+    {
+        if (hr != 0) Marshal.ThrowExceptionForHR(hr);
+    }
+
+    // ---- COM declarations (UIAutomationClient.h). Placeholder methods keep the vtable order. ----
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct UiaRect { public int left, top, right, bottom; }
+
+    [ComImport, Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E")]
+    private class CUIAutomation;
+
+    [ComImport, Guid("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomation
+    {
+        void _CompareElements(); void _CompareRuntimeIds(); void _GetRootElement();
+        [PreserveSig] int ElementFromHandle(IntPtr hwnd, out IUIAutomationElement element);
+        void _ElementFromPoint(); void _GetFocusedElement(); void _GetRootElementBuildCache(); void _ElementFromHandleBuildCache();
+        void _ElementFromPointBuildCache(); void _GetFocusedElementBuildCache(); void _CreateTreeWalker(); void _ControlViewWalker();
+        void _ContentViewWalker(); void _RawViewWalker(); void _RawViewCondition(); void _ControlViewCondition(); void _ContentViewCondition();
+        void _CreateCacheRequest();
+        [PreserveSig] int CreateTrueCondition(out IUIAutomationCondition condition);
+    }
+
+    [ComImport, Guid("352FFBA8-0973-437C-A61F-F64CAFD81DF9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IUIAutomationCondition;
+
+    [ComImport, Guid("14314595-B4BC-4055-95F2-58F2E42C9855"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IUIAutomationElementArray
+    {
+        [PreserveSig] int get_Length(out int length);
+        [PreserveSig] int GetElement(int index, out IUIAutomationElement element);
+    }
+
+    [ComImport, Guid("D22108AA-8AC5-49A5-837B-37BBB3D7591E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IUIAutomationElement
+    {
+        void _SetFocus(); void _GetRuntimeId(); void _FindFirst();
+        [PreserveSig] int FindAll(int scope, IUIAutomationCondition condition, out IUIAutomationElementArray found);
+        void _FindFirstBuildCache(); void _FindAllBuildCache(); void _BuildUpdatedCache(); void _GetCurrentPropertyValue();
+        void _GetCurrentPropertyValueEx(); void _GetCachedPropertyValue(); void _GetCachedPropertyValueEx(); void _GetCurrentPatternAs();
+        void _GetCachedPatternAs();
+        [PreserveSig] int GetCurrentPattern(int patternId, [MarshalAs(UnmanagedType.IUnknown)] out object? pattern);
+        void _GetCachedPattern(); void _GetCachedParent(); void _GetCachedChildren(); void _CurrentProcessId();
+        [PreserveSig] int get_CurrentControlType(out int type);
+        void _CurrentLocalizedControlType();
+        [PreserveSig] int get_CurrentName([MarshalAs(UnmanagedType.BStr)] out string name);
+        void _CurrentAcceleratorKey(); void _CurrentAccessKey(); void _CurrentHasKeyboardFocus(); void _CurrentIsKeyboardFocusable();
+        [PreserveSig] int get_CurrentIsEnabled(out int enabled);
+        void _CurrentAutomationId(); void _CurrentClassName(); void _CurrentHelpText(); void _CurrentCulture(); void _CurrentIsControlElement();
+        void _CurrentIsContentElement(); void _CurrentIsPassword(); void _CurrentNativeWindowHandle(); void _CurrentItemType();
+        [PreserveSig] int get_CurrentIsOffscreen(out int offscreen);
+        void _CurrentOrientation(); void _CurrentFrameworkId(); void _CurrentIsRequiredForForm(); void _CurrentItemStatus();
+        [PreserveSig] int get_CurrentBoundingRectangle(out UiaRect rect);
+    }
+
+    [ComImport, Guid("FB377FBE-8EA6-46D5-9C73-6499642D3059"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationInvokePattern
+    {
+        [PreserveSig] int Invoke();
+    }
+
+    [ComImport, Guid("A8EFA66A-0FDA-421A-9194-38021F3578EA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationSelectionItemPattern
+    {
+        [PreserveSig] int Select();
+    }
+
+    [ComImport, Guid("94CF8058-9B8D-4AB9-8BFD-4CD0A33C8C70"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationTogglePattern
+    {
+        [PreserveSig] int Toggle();
+    }
+
+    [ComImport, Guid("619BE086-1F4E-4EE4-BAFA-210128738730"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationExpandCollapsePattern
+    {
+        [PreserveSig] int Expand();
+    }
+}

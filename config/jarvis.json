@@ -41,6 +41,10 @@
     // Gaming and Standby unload both right after each reply.
     "keep_warm_minutes": 10,
     "max_reply_tokens": 300,
+    // The model's context window (Ollama's default ~4,000 is too small for JARVIS's tools and instructions).
+    "context_tokens": 12288,
+    // For "what's on my screen" and pointing where apps don't share their controls. Must be installed in Ollama.
+    "vision_model": "qwen3-vl:8b",
     "timeout_seconds": 60,
     "memory_turns": 6,           // back-and-forth turns remembered for follow-ups
     "forget_after_minutes": 5    // a new conversation starts after this long without talking
@@ -84,6 +88,13 @@
     "enabled": true,
     "port": 47801,
     "token_file": "%LOCALAPPDATA%\\SalemJarvis\\browser\\tokens\\brave"
+  },
+
+  "alerts": {
+    // JARVIS speaks up on his own only for these, only when idle, never while you're gaming.
+    "enabled": true,
+    "ram_percent": 90,       // memory above this for about 15 seconds
+    "frozen_apps": true      // an app window stops responding
   },
 
   "gaming": {

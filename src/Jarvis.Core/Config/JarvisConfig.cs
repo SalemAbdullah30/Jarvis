@@ -16,6 +16,7 @@ public sealed class JarvisConfig
     public DesktopSettings Desktop { get; set; } = new();
     public BrowserSettings Browser { get; set; } = new();
     public GamingSettings Gaming { get; set; } = new();
+    public AlertSettings Alerts { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -80,6 +81,8 @@ public sealed class JarvisConfig
             problems.Add("model.keep_warm_minutes must be between 1 and 240.");
         if (Model.MaxReplyTokens is < 32 or > 4096)
             problems.Add("model.max_reply_tokens must be between 32 and 4096.");
+        if (Model.ContextTokens is < 4096 or > 65536)
+            problems.Add("model.context_tokens must be between 4096 and 65536.");
         if (Model.TimeoutSeconds is < 5 or > 300)
             problems.Add("model.timeout_seconds must be between 5 and 300.");
         if (Model.MemoryTurns is < 0 or > 20)
@@ -98,6 +101,8 @@ public sealed class JarvisConfig
             problems.Add($"desktop.monitor_order \"{Desktop.MonitorOrder}\" must be main_first, windows, left_to_right or right_to_left.");
         if (Browser.Port is < 1024 or > 65535)
             problems.Add("browser.port must be between 1024 and 65535.");
+        if (Alerts.RamPercent is < 50 or > 99)
+            problems.Add("alerts.ram_percent must be between 50 and 99.");
         if (Gaming.CheckSeconds is < 2 or > 60)
             problems.Add("gaming.check_seconds must be between 2 and 60.");
         return problems;
@@ -136,6 +141,10 @@ public sealed class ModelSettings
     public string Name { get; set; } = "qwen3:8b";
     public int KeepWarmMinutes { get; set; } = 10;
     public int MaxReplyTokens { get; set; } = 300;
+    /// <summary>The model's context window. Ollama's default (about 4,000) is too small for JARVIS's tools and instructions.</summary>
+    public int ContextTokens { get; set; } = 12288;
+    /// <summary>For "what's on my screen" and pointing where accessibility can't. Must already be in Ollama.</summary>
+    public string VisionModel { get; set; } = "qwen3-vl:8b";
     public int TimeoutSeconds { get; set; } = 60;
     /// <summary>How many back-and-forth turns JARVIS remembers for follow-ups.</summary>
     public int MemoryTurns { get; set; } = 6;
@@ -184,6 +193,14 @@ public sealed class BrowserSettings
     public int Port { get; set; } = 47801;
     /// <summary>The secret shared with the extension; the extension folder's config.js holds the same value.</summary>
     public string TokenFile { get; set; } = @"%LOCALAPPDATA%\SalemJarvis\browser\tokens\brave";
+}
+
+/// <summary>JARVIS speaks up on his own only for these, only when idle, never while gaming.</summary>
+public sealed class AlertSettings
+{
+    public bool Enabled { get; set; } = true;
+    public int RamPercent { get; set; } = 90;
+    public bool FrozenApps { get; set; } = true;
 }
 
 public sealed class GamingSettings

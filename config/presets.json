@@ -1,0 +1,9 @@
+{
+  "_comment": "Workspace presets: say \"start work\" and JARVIS opens exactly these. Each step is one of app, site, folder or game, with an optional monitor. You can also say \"save this as work\" to save what's open now.",
+  "_example": [
+    { "app": "Brave", "monitor": 1 },
+    { "app": "Claude", "monitor": 2 },
+    { "site": "github.com" },
+    { "folder": "Downloads" }
+  ]
+}

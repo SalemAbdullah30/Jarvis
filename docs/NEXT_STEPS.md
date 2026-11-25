@@ -193,6 +193,30 @@ HUD (hud/ + JarvisApp.Hud.cs + Hud/HudServer.cs + Hud/HudWindow.cs):
 NOT RUN on the PC: the HUD window, every HUD control, restart after saving, Start with Windows,
 launching a real game.
 
+## 2026-11-25 04:55: batch A of "do everything" (Salem approved all, including Do it for me)
+
+- Screen guide: screen_controls reads an app's buttons/tabs/menu items through Windows UI
+  Automation (COM, declared by hand in Guide/Uia.cs); show_me draws a click-through highlight and a
+  line from a small bubble ("STEP n", caption, Do it for me / Next / ✕). Neither window takes focus.
+  When the highlighted control disappears (Salem clicked it), JARVIS moves to the next step itself;
+  at most 8 steps. Do it for me / do_it use the control's own Invoke, Select, Toggle or Expand
+  pattern: no mouse, keys or focus. Delete/uninstall/erase/reset buttons are only pointed at.
+- Screen reading: look_at_screen takes a GDI screenshot of the front monitor (or an app window),
+  encodes a PNG (own encoder, ≤1280 px) and asks the local vision model (model.vision_model,
+  qwen3-vl:8b) through Ollama; point_on_screen asks it for a 0-1000 position and shows an
+  "approximate" (gold) guide. The vision model must already be installed; JARVIS never downloads it.
+- reminder_at ("at 6 pm"), side_by_side (DWM frame-aware halves), read_clipboard, start_preset /
+  save_preset / list_presets (config/presets.json), spoken alerts for RAM ≥ 90% (~15 s) and frozen
+  apps (IsHungAppWindow), only when idle and never while gaming, with cooldowns.
+- Found and fixed: Ollama's default context (~4k tokens) would cut off JARVIS's 31 tools and
+  instructions; num_ctx is now 12288 (model.context_tokens).
+- Tests: 106 PASS. PAINTSTRUCT 72 and BITMAPINFOHEADER 40 bytes as on Windows x64.
+
+NOT RUN on the PC: all of batch A. Biggest risk: the hand-written UI Automation vtables.
+
+## Next: batch B (file actions with a yes, File Explorer tabs, project tools) and batch C
+(wake word, Kokoro bm_fable, faster spoken replies)
+
 ## Later: Kokoro bm_fable
 
 - The voice Salem chose before. Needs Kokoro's ONNX model and a phonemizer; needs his approval.

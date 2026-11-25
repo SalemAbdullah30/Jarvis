@@ -146,6 +146,31 @@ internal sealed class DesktopControl(string monitorOrder)
                        $"(it was {window.State.ToString().ToLowerInvariant()}). If {window.App} runs as administrator, Windows blocks moving it.");
     }
 
+    /// <summary>Puts a window exactly on a screen area (e.g. half a monitor), without activating it.</summary>
+    public bool PlaceIn(WindowInfo window, ScreenRect area)
+    {
+        var hwnd = (IntPtr)window.Handle;
+        if (IsIconic(hwnd) || IsZoomed(hwnd))
+        {
+            ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+            Thread.Sleep(150);
+        }
+        // Windows 10/11 windows have invisible resize borders; widen the target so the visible edge lands on it.
+        GetWindowRect(hwnd, out var outer);
+        var (l, t, r, b) = (0, 0, 0, 0);
+        if (DwmGetWindowRect(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out var frame, Marshal.SizeOf<RECT>()) == 0)
+            (l, t, r, b) = (frame.Left - outer.Left, frame.Top - outer.Top, outer.Right - frame.Right, outer.Bottom - frame.Bottom);
+        return SetWindowPos(hwnd, IntPtr.Zero, area.Left - l, area.Top - t, area.Width + l + r, area.Height + t + b, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    public bool IsHung(WindowInfo window) => IsHungAppWindow((IntPtr)window.Handle);
+
+    public static ScreenRect RectOf(long handle)
+    {
+        GetWindowRect((IntPtr)handle, out var r);
+        return Rect(r);
+    }
+
     public (bool Ok, string Message) SetState(WindowInfo window, string action)
     {
         var hwnd = (IntPtr)window.Handle;

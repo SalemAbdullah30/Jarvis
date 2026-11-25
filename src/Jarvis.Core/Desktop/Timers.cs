@@ -41,6 +41,18 @@ public sealed class TimerBook(string file)
         return timer;
     }
 
+    /// <summary>A reminder at a clock time ("at 6 pm").</summary>
+    public JarvisTimer AddAt(DateTime dueUtc, string label, DateTime nowUtc)
+    {
+        var timer = new JarvisTimer(string.IsNullOrWhiteSpace(label) ? "reminder" : label.Trim(), dueUtc, (int)Math.Max(1, (dueUtc - nowUtc).TotalSeconds));
+        lock (_lock)
+        {
+            _timers.Add(timer);
+            Save();
+        }
+        return timer;
+    }
+
     public IReadOnlyList<JarvisTimer> List()
     {
         lock (_lock) return _timers.OrderBy(t => t.DueUtc).ToList();

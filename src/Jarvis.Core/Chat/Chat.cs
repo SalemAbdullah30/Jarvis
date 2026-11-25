@@ -8,11 +8,13 @@ using System.Text.RegularExpressions;
 namespace Jarvis.Core.Chat;
 
 /// <summary>One message. Assistant messages may carry tool calls; tool messages name their tool.</summary>
-public sealed record ChatMessage(string Role, string Content, IReadOnlyList<ToolCall>? ToolCalls = null, string? ToolName = null)
+public sealed record ChatMessage(string Role, string Content, IReadOnlyList<ToolCall>? ToolCalls = null, string? ToolName = null,
+    IReadOnlyList<string>? Images = null)
 {
     public JsonObject ToJson()
     {
         var json = new JsonObject { ["role"] = Role, ["content"] = Content };
+        if (Images is { Count: > 0 }) json["images"] = new JsonArray(Images.Select(i => (JsonNode)i).ToArray());
         if (ToolCalls is { Count: > 0 })
             json["tool_calls"] = new JsonArray(ToolCalls.Select(c => (JsonNode)new JsonObject
             {
@@ -37,7 +39,7 @@ public interface IChatModel
 }
 
 /// <summary>Asks the local model through Ollama's /api/chat. Never calls anything off this PC.</summary>
-public sealed partial class OllamaChat(HttpClient http, string model) : IChatModel
+public sealed partial class OllamaChat(HttpClient http, string model, bool? think = false, int contextTokens = 12288) : IChatModel
 {
     public async Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
         CancellationToken ct = default, JsonArray? tools = null)
@@ -47,11 +49,11 @@ public sealed partial class OllamaChat(HttpClient http, string model) : IChatMod
             ["model"] = model,
             ["messages"] = new JsonArray(messages.Select(m => (JsonNode)m.ToJson()).ToArray()),
             ["stream"] = false,
-            ["think"] = false,
             ["keep_alive"] = keepAlive.DeepClone(),
-            ["options"] = new JsonObject { ["num_predict"] = maxTokens, ["temperature"] = 0.2 },
+            ["options"] = new JsonObject { ["num_predict"] = maxTokens, ["temperature"] = 0.2, ["num_ctx"] = contextTokens },
         };
         if (tools is { Count: > 0 }) payload["tools"] = tools.DeepClone();
+        if (think is not null) payload["think"] = think.Value;
         try
         {
             using var response = await http.PostAsJsonAsync("api/chat", payload, ct).ConfigureAwait(false);
