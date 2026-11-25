@@ -16,9 +16,26 @@ public static class Websites
         ["facebook"] = "https://www.facebook.com", ["canvas"] = "https://canvas.oregonstate.edu", ["drive"] = "https://drive.google.com",
     };
 
+    /// <summary>
+    /// A known site whose name is one or two letters off what was heard ("kuwaitgate", "kuwait gate.com"):
+    /// speech-to-text often drops a final s or splits a name in two.
+    /// </summary>
+    private static string? CloseKnown(string host)
+    {
+        var name = host.ToLowerInvariant();
+        if (name.StartsWith("www.", StringComparison.Ordinal)) name = name[4..];
+        var dot = name.IndexOf('.');
+        if (dot > 0) name = name[..dot];
+        name = AppNames.Normalize(name);
+        if (name.Length < 6) return null;
+        foreach (var (key, url) in Known)
+            if (key.Length >= 6 && key != name && AppNames.Levenshtein(key, name) <= (name.Length >= 9 ? 2 : 1)) return url;
+        return null;
+    }
+
     /// <summary>The address of a site JARVIS knows by name ("ChatGPT", "Gmail"), or null.</summary>
     public static string? KnownAddress(string? site) =>
-        site is not null && Known.TryGetValue(AppNames.Normalize(site), out var url) ? url : null;
+        site is null ? null : Known.TryGetValue(AppNames.Normalize(site), out var url) ? url : CloseKnown(site.Replace(" ", ""));
 
     /// <summary>Returns the address, or null if it can't make one.</summary>
     public static string? Address(string? site, string? search)
@@ -43,6 +60,7 @@ public static class Websites
             return Uri.TryCreate(s, UriKind.Absolute, out _) ? s : null;
         if (Known.TryGetValue(siteKey, out var known)) return known;
         var host = s.Replace(" dot ", ".", StringComparison.OrdinalIgnoreCase).Replace(" ", "");
+        if (CloseKnown(host) is { } near) return near; // "kuwaitgate.com" (a dropped s) → kuwaitgates.com
         if (host.Contains('.') && Uri.TryCreate("https://" + host, UriKind.Absolute, out var uri)) return uri.ToString();
         return $"https://www.google.com/search?q={Uri.EscapeDataString(s)}";
     }

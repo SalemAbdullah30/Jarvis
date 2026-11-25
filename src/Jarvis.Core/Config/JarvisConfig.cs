@@ -179,7 +179,13 @@ public sealed class SpeechSettings
     public int Threads { get; set; } = 8;
     public string Language { get; set; } = "en";
     /// <summary>Words Whisper should expect, so names come out spelled right.</summary>
-    public string Vocabulary { get; set; } = "Jarvis, Salem, Halqa, KuwaitGates, ChatGPT, Claude, Steam, Brave, File Explorer.";
+    public string Vocabulary { get; set; } = "Jarvis, Salem, Halqa, KuwaitGates, kuwaitgates.com, ChatGPT, Claude, Steam, Brave, File Explorer.";
+    /// <summary>Fixes for words speech-to-text keeps getting wrong: heard → meant (whole words, any case).</summary>
+    public Dictionary<string, string> Corrections { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["kuwaitgate.com"] = "kuwaitgates.com", ["kuwait gate.com"] = "kuwaitgates.com", ["kuwait gates.com"] = "kuwaitgates.com",
+        ["kuwait gate"] = "KuwaitGates", ["kuwait gates"] = "KuwaitGates", ["kuwaitgate"] = "KuwaitGates",
+    };
 }
 
 /// <summary>JARVIS's spoken voice: Piper, on the CPU. The first voice file that exists is used.</summary>

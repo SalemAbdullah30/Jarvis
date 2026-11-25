@@ -59,7 +59,8 @@
     "threads": 8,
     "language": "en",
     // Names and words Whisper should expect, so they come out spelled right.
-    "vocabulary": "Jarvis, Salem, Halqa, KuwaitGates, ChatGPT, Claude, Steam, Brave, File Explorer, PowerShell, YouTube, minimize, maximize, pause, monitor, tab."
+    "corrections": { "kuwaitgate.com": "kuwaitgates.com", "kuwait gate.com": "kuwaitgates.com", "kuwait gates.com": "kuwaitgates.com", "kuwait gate": "KuwaitGates", "kuwait gates": "KuwaitGates", "kuwaitgate": "KuwaitGates" },
+    "vocabulary": "Jarvis, Salem, Halqa, KuwaitGates, kuwaitgates.com, ChatGPT, Claude, Steam, Brave, File Explorer, PowerShell, YouTube, minimize, maximize, pause, monitor, tab."
   },
 
   "voice": {

@@ -1795,6 +1795,19 @@ t.Test("quick commands: screenshots and pasting them", () =>
     t.Null(Websites.KnownAddress("my homework"));
 });
 
+t.Test("speech fixes: a dropped s in a known site, and transcript corrections", () =>
+{
+    t.Equal("https://kuwaitgates.com", Websites.Address("KuwaitGate.com", null));
+    t.Equal("https://kuwaitgates.com", Websites.Address("kuwait gate dot com", null));
+    t.Equal("https://kuwaitgates.com", Websites.KnownAddress("kuwait gate"));
+    t.Equal("https://example.com/", Websites.Address("example.com", null));
+    var fixes = new JarvisConfig().Speech.Corrections;
+    t.Equal("Open a new tab and search for kuwaitgates.com.", Corrections.Apply("Open a new tab and search for KuwaitGate.com.", fixes));
+    t.Equal("open KuwaitGates", Corrections.Apply("open Kuwait Gate", fixes));
+    t.Equal("open kuwaitgates.com", Corrections.Apply("open kuwaitgates.com", fixes));
+    t.Equal("open Kuwait Airways", Corrections.Apply("open Kuwait Airways", fixes));
+});
+
 t.Test("guide plan: a control, done, or open an app or Settings page first", () =>
 {
     var pick = GuidePlan.Parse("{\"number\": 3, \"caption\": \"Click Close\"}")!;

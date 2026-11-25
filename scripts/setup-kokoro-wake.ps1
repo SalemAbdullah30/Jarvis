@@ -6,6 +6,8 @@
 #   models\kws      keyword spotter, gigaspeech 3.3M int8 (about 5 MB)
 #   models\speaker  voice recognition for "your voice only" (about 26 MB)
 #   powershell -ExecutionPolicy Bypass -File scripts\setup-kokoro-wake.ps1
+#   add -Full for the full-precision Kokoro model (clearer voice, about 350 MB download, kept only at its exact size)
+param([switch]$Full)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -54,6 +56,24 @@ if (-not (Test-Path (Join-Path $kokoro 'model.int8.onnx'))) {
     [IO.File]::WriteAllLines((Join-Path $kokoro 'lexicon-us-extra.txt'), [string[]]$extra, (New-Object Text.UTF8Encoding $false))
 }
 Write-Host 'Kokoro voice: ready (bm_fable).' -ForegroundColor Green
+
+# Optional: the full-precision Kokoro model. JARVIS uses models\kokoro\model.onnx whenever it's there.
+if ($Full -and -not (Test-Path (Join-Path $kokoro 'model.onnx'))) {
+    New-Item -ItemType Directory -Force $work | Out-Null
+    $file = Join-Path $work 'kokoro-full.tar.bz2'
+    if (-not (Test-Path $file)) {
+        Write-Host 'Downloading kokoro-multi-lang-v1_0 (about 350 MB) ...'
+        & curl.exe --fail --location --progress-bar --output "$file.download" "$base/tts-models/kokoro-multi-lang-v1_0.tar.bz2"
+        if ($LASTEXITCODE -ne 0) { throw 'Download failed: kokoro-multi-lang-v1_0' }
+        Move-Item "$file.download" $file -Force
+    }
+    if ((Get-Item $file).Length -ne 349886476) { Remove-Item $file -Force; throw 'kokoro-multi-lang-v1_0 is not the expected size. Nothing was kept.' }
+    Write-Host "SHA-256 (for the record): $(Get-Sha256 $file)"
+    & tar.exe -xjf $file -C $work 'kokoro-multi-lang-v1_0/model.onnx'
+    if ($LASTEXITCODE -ne 0) { throw "Couldn't unpack the full Kokoro model." }
+    Move-Item (Join-Path $work 'kokoro-multi-lang-v1_0\model.onnx') (Join-Path $kokoro 'model.onnx') -Force
+    Write-Host 'Kokoro full model: ready. Restart JARVIS to use it.' -ForegroundColor Green
+}
 
 # Wake word
 $kws = Join-Path $root 'models\kws'

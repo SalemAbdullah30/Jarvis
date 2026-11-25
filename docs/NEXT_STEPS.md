@@ -423,3 +423,11 @@ NOT RUN on the PC: all of batch B.
   goal ends after that click ("That's it."); "close … without saving" continues to the dialog. The
   planner can't "open" something else for a window-button goal.
 - Tests: 141 PASS.
+
+## 2026-11-25 — "kuwaitgates.com" and a clearer voice
+
+- **Heard wrong:** speech-to-text kept writing "KuwaitGate.com". Three fixes:
+  - `speech.corrections` in config/jarvis.json fixes words it keeps getting wrong (heard → meant). This applies to both the final words and the live words. It starts with the KuwaitGates spellings, and you can add your own.
+  - `kuwaitgates.com` is in the vocabulary hint.
+  - A site name one or two letters off a site JARVIS knows (a dropped s, a split word) opens the known site.
+- **Voice:** Kokoro uses `models\kokoro\model.onnx` (full precision, clearer) when it's there, and falls back to the int8 model otherwise. `setup-kokoro-wake.ps1 -Full` downloads it (about 350 MB, only with Salem's go-ahead).

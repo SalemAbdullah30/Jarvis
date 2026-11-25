@@ -36,7 +36,9 @@ internal sealed class KokoroEngine : IDisposable
     public int SampleRate { get; private set; } = 24000;
     public DateTime LastUsed => _lastUsed;
 
-    private string ModelFile => Path.Combine(_folder, "model.int8.onnx");
+    /// <summary>The full-precision model sounds clearer; the small int8 one is the fallback.</summary>
+    private string ModelFile => File.Exists(Path.Combine(_folder, "model.onnx")) ? Path.Combine(_folder, "model.onnx") : Path.Combine(_folder, "model.int8.onnx");
+    public bool FullModel => ModelFile.EndsWith("model.onnx", StringComparison.OrdinalIgnoreCase) && !ModelFile.EndsWith(".int8.onnx", StringComparison.OrdinalIgnoreCase);
 
     private IEnumerable<string> Lexicons()
     {
@@ -48,7 +50,8 @@ internal sealed class KokoroEngine : IDisposable
 
     public string? MissingFiles()
     {
-        foreach (var name in new[] { "model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-gb-en.txt" })
+        if (!File.Exists(ModelFile)) return $"{ModelFile} is missing. Run scripts\\setup-kokoro-wake.ps1 once.";
+        foreach (var name in new[] { "voices.bin", "tokens.txt", "lexicon-gb-en.txt" })
             if (!File.Exists(Path.Combine(_folder, name))) return $"{Path.Combine(_folder, name)} is missing. Run scripts\\setup-kokoro-wake.ps1 once.";
         return SherpaNative.Prepare(_nativeFolder);
     }

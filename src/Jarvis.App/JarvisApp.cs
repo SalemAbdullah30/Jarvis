@@ -481,7 +481,7 @@ internal sealed partial class JarvisApp : IDisposable
         }
         var sttMs = (DateTime.UtcNow - started).TotalMilliseconds;
         if (!speech.Ok) return new TurnOutcome(null, null, $"Speech-to-text: {speech.Error}");
-        if (typed is null) speech = speech with { Text = WakeWords.StripLeading(speech.Text) }; // "Jarvis, open Steam" → "Open Steam"
+        if (typed is null) speech = speech with { Text = Corrections.Apply(WakeWords.StripLeading(speech.Text), _config.Speech.Corrections) }; // "Jarvis, open Steam" → "Open Steam"
         if (speech.Text.Length == 0)
         {
             _log.Write($"Speech-to-text found no words ({sttMs:0} ms).");
@@ -684,7 +684,7 @@ internal sealed partial class JarvisApp : IDisposable
                 var result = await _whisper.Client.TranscribeAsync(WavFile.Build(pcm, rate), _config.Speech.Vocabulary, CancellationToken.None).ConfigureAwait(false);
                 if (result.Ok && generation == _liveGeneration)
                 {
-                    var words = WakeWords.StripLeading(result.Text);
+                    var words = Corrections.Apply(WakeWords.StripLeading(result.Text), _config.Speech.Corrections);
                     if (words.Length > 0)
                     {
                         _liveText = words;
