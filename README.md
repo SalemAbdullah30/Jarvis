@@ -21,7 +21,10 @@ notification area and stays out of the way of games.
   thinking. It remembers the last few turns for follow-ups and forgets after 5 quiet minutes.
 - Personality and speaking style: `config\persona.md`.
 
-Not yet: the spoken voice (milestone 3) and PC control (milestone 4). See `docs/NEXT_STEPS.md`.
+- **Speaks the answer** with Piper (your old JARVIS voices; JARVIS High first, then Alan).
+  Tap Mouse 5 while he talks to cut him off.
+
+Not yet: PC control (milestone 4). See `docs/NEXT_STEPS.md`.
 
 ## First run
 
@@ -29,6 +32,7 @@ Not yet: the spoken voice (milestone 3) and PC control (milestone 4). See `docs/
    `winget install Microsoft.DotNet.SDK.10`
 2. Download the speech model once (about 466 MB, checksum-verified):
    `powershell -ExecutionPolicy Bypass -File scripts\setup-speech.ps1`
+   and the voice once: `powershell -ExecutionPolicy Bypass -File scripts\setup-voice.ps1`
 3. Build and test:
    `powershell -ExecutionPolicy Bypass -File scripts\build.ps1`
 4. Start it:

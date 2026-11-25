@@ -12,6 +12,7 @@ public sealed class JarvisConfig
     public AudioSettings Audio { get; set; } = new();
     public ModelSettings Model { get; set; } = new();
     public SpeechSettings Speech { get; set; } = new();
+    public VoiceSettings Voice { get; set; } = new();
     public GamingSettings Gaming { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
@@ -87,6 +88,10 @@ public sealed class JarvisConfig
             problems.Add("speech.threads must be between 1 and 32.");
         if (string.IsNullOrWhiteSpace(Speech.ServerExe) || string.IsNullOrWhiteSpace(Speech.Model))
             problems.Add("speech.server_exe and speech.model must both be set.");
+        if (Voice.Speed is < 0.5 or > 2.0)
+            problems.Add("voice.speed must be between 0.5 and 2.0.");
+        if (Voice.Enabled && Voice.Voices.Count == 0)
+            problems.Add("voice.voices is empty; add at least one Piper .onnx voice.");
         if (Gaming.CheckSeconds is < 2 or > 60)
             problems.Add("gaming.check_seconds must be between 2 and 60.");
         return problems;
@@ -143,6 +148,21 @@ public sealed class SpeechSettings
     public string Language { get; set; } = "en";
     /// <summary>Words Whisper should expect, so names come out spelled right.</summary>
     public string Vocabulary { get; set; } = "Jarvis, Salem, Halqa, KuwaitGates, ChatGPT, Claude, Steam, Brave, File Explorer.";
+}
+
+/// <summary>JARVIS's spoken voice: Piper, on the CPU. The first voice file that exists is used.</summary>
+public sealed class VoiceSettings
+{
+    public bool Enabled { get; set; } = true;
+    public string EngineExe { get; set; } = @"tools\piper\piper.exe";
+    public List<string> Voices { get; set; } =
+    [
+        @"models\piper\en_GB-jarvis-high.onnx",
+        @"models\piper\en_GB-alan-medium.onnx",
+    ];
+    /// <summary>1.0 = normal; 1.1 = a little faster.</summary>
+    public double Speed { get; set; } = 1.0;
+    public bool ShowNotification { get; set; } = true;
 }
 
 public sealed class GamingSettings

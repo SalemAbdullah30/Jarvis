@@ -65,7 +65,25 @@ JOBOBJECT_EXTENDED_LIMIT_INFORMATION is 144 bytes as on Windows x64.
 NOT RUN (needs the PC): the model download, whisper-server starting, real transcription quality
 and speed on the i7-13700K, the reply from qwen3:8b, the notification, Gaming unloading both.
 
-## Milestone 3: JARVIS's voice
+- PASS (log, 03:40-03:41): "What time is it?" heard correctly four times; the reply gave the real
+  time. First turn 11.4 s (speech server start 0.5 s, model load ~7.5 s); later turns about 1.3 s
+  (speech-to-text ~1.05 s, model ~0.2 s).
+- FAIL: Salem saw no reply. The tray notification never appeared (cause unknown: possibly Focus
+  Assist at night, or NIIF_RESPECT_QUIET_TIME). Notification now sent without that flag, and a
+  refused notification is logged.
 
-- Kokoro bm_fable (the voice Salem chose) through ONNX Runtime, or Piper as a fallback.
-  Needs a model download and Salem's approval.
+## 2026-11-25: milestone 3 (spoken replies), brought forward
+
+Piper, the engine the Python JARVIS used, so his existing voices work:
+- `tools/piper`: Piper 2023.11.14-2 Windows build from GitHub (no published digest for that
+  release; SHA-256 f3c58906...1efcea recorded in tools/piper/SOURCE.txt and checked by the script).
+- `scripts/setup-voice.ps1` copies the old JARVIS voices from %LOCALAPPDATA%\SalemJarvis\models\piper
+  (read only). If none exist, it downloads Alan (en_GB-alan-medium) with Hugging Face's checksum.
+- `PiperVoice` writes the reply to a .wav in a hidden process, then plays it. Talking (Mouse 5)
+  cuts JARVIS off. The first existing file in `voice.voices` is used: JARVIS High, then Alan.
+
+NOT RUN: setup-voice.ps1 on the PC, how the voice sounds, its speed.
+
+## Later: Kokoro bm_fable
+
+- The voice Salem chose before. Needs Kokoro's ONNX model and a phonemizer; needs his approval.

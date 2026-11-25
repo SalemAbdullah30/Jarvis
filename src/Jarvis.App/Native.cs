@@ -323,5 +323,8 @@ internal static class Native
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
     public static extern bool PlaySoundW(IntPtr sound, IntPtr module, uint flags);
 
+    [DllImport("winmm.dll", EntryPoint = "PlaySoundW", CharSet = CharSet.Unicode)]
+    public static extern bool PlaySoundFile(string file, IntPtr module, uint flags);
+
     public static int LowWord(IntPtr value) => (int)((long)value & 0xFFFF);
 }

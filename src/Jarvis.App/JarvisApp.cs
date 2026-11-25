@@ -22,7 +22,7 @@ internal sealed class JarvisApp : IDisposable
     private static readonly UIntPtr GameTimer = 2;
     private const uint TurnDoneMessage = WM_APP + 2;
 
-    private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem);
+    private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem, string? VoiceFile = null, string? VoiceProblem = null);
 
     private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, OpenConfig = 30, OpenLogs, Quit = 99 }
 
@@ -40,6 +40,7 @@ internal sealed class JarvisApp : IDisposable
     private readonly OllamaChat _chat;
     private readonly Conversation _conversation;
     private readonly WhisperSidecar _whisper;
+    private readonly PiperVoice _voice;
     private readonly ConcurrentQueue<TurnOutcome> _outcomes = new();
     private CancellationTokenSource? _turnCancel;
     private bool _busy;
@@ -88,6 +89,7 @@ internal sealed class JarvisApp : IDisposable
         _chat = new OllamaChat(_http, config.Model.Name);
         _conversation = new Conversation(LoadPersona(), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
         _whisper = new WhisperSidecar(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model), _log.Write);
+        _voice = new PiperVoice(config.Voice, paths, _log.Write);
 
         _mic = new Microphone(config.Audio.SampleRate, config.Audio.MicrophoneName);
         _sounds = new Sounds(config.Audio.Tones, config.Audio.ToneVolume, _log.Write);
@@ -101,6 +103,9 @@ internal sealed class JarvisApp : IDisposable
         _log.Write(_whisper.MissingFiles() is { } missing
             ? $"Speech-to-text not ready: {missing}"
             : "Speech-to-text ready (whisper.cpp, starts on first use).");
+        _log.Write(_voice.MissingFiles() is { } noVoice
+            ? $"Voice not ready: {noVoice} Replies will show as text only."
+            : $"Voice ready: {_voice.VoiceName} (Piper).");
     }
 
     public int Run()
@@ -252,6 +257,7 @@ internal sealed class JarvisApp : IDisposable
         switch (e)
         {
             case ListeningStarted:
+                PiperVoice.StopSpeaking(); // talking over JARVIS cuts him off
                 var problem = _mic!.Start(_window);
                 if (problem is not null)
                 {
@@ -369,8 +375,10 @@ internal sealed class JarvisApp : IDisposable
         if (!reply.Ok) return new TurnOutcome(speech.Text, null, $"Model: {reply.Error}");
         ct.ThrowIfCancellationRequested();
         _conversation.Record(speech.Text, reply.Text, now);
-        _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model, {totalMs:0} ms total)");
-        return new TurnOutcome(speech.Text, reply.Text, null);
+        _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model, {totalMs:0} ms so far)");
+
+        var (voiceFile, voiceProblem) = await _voice.SynthesizeAsync(reply.Text, ct).ConfigureAwait(false);
+        return new TurnOutcome(speech.Text, reply.Text, null, voiceFile, voiceProblem);
     }
 
     private void OnTurnDone(TurnOutcome outcome)
@@ -385,7 +393,11 @@ internal sealed class JarvisApp : IDisposable
         }
         else if (outcome.Reply is not null)
         {
-            _tray?.ShowMessage($"You: {outcome.Heard}", outcome.Reply);
+            var spoke = outcome.VoiceFile is not null && PiperVoice.Play(outcome.VoiceFile);
+            if (outcome.VoiceProblem is not null) _log.Write($"Voice: {outcome.VoiceProblem}");
+            else if (outcome.VoiceFile is not null && !spoke) _log.Write("Voice: Windows refused to play the reply (no speaker/headset output?).");
+            if ((_config.Voice.ShowNotification || !spoke) && _tray?.ShowMessage($"You: {outcome.Heard}", outcome.Reply) == false)
+                _log.Write("Windows didn't accept the notification.");
         }
         RefreshTray(outcome.Heard is { Length: > 0 } heard ? $"You: {heard}" : null);
         MaintainSpeechServer();

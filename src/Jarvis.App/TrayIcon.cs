@@ -55,14 +55,14 @@ internal sealed class TrayIcon : IDisposable
     /// A quiet notification with JARVIS's reply. No sound, and Windows holds it back during
     /// fullscreen games and Focus Assist, so it never interrupts a game.
     /// </summary>
-    public void ShowMessage(string title, string text)
+    public bool ShowMessage(string title, string text)
     {
-        if (!_added) return;
+        if (!_added) return false;
         var data = Data(NIF_INFO);
         data.szInfoTitle = title.Length > 63 ? title[..63] : title;
         data.szInfo = text.Length > 255 ? text[..254] + "…" : text;
-        data.dwInfoFlags = NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
-        Shell_NotifyIconW(NIM_MODIFY, ref data);
+        data.dwInfoFlags = NIIF_NOSOUND;
+        return Shell_NotifyIconW(NIM_MODIFY, ref data);
     }
 
     private NOTIFYICONDATA Data(uint flags) => new()

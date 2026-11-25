@@ -579,6 +579,38 @@ t.Test("config: speech and reply settings are validated", () =>
     t.Equal(2, c.Validate().Count);
 });
 
+// ---------- Voice ----------
+t.Test("spoken text: one line, links not read out, long replies cut at a sentence", () =>
+{
+    t.Equal("Done. It's open.", SpokenText.Prepare("Done.\n\nIt's   open."));
+    t.Equal("See the link for more.", SpokenText.Prepare("See https://example.com/a?b=c for more."));
+    var longReply = string.Concat(Enumerable.Repeat("This is a sentence that goes on. ", 40));
+    var cut = SpokenText.Prepare(longReply);
+    t.True(cut.Length <= SpokenText.MaxCharacters, $"{cut.Length}");
+    t.True(cut.EndsWith('.'), cut[^5..]);
+});
+t.Test("piper arguments: model, output, speed as length scale, quiet", () =>
+{
+    var args = SpokenText.PiperArguments(@"C:\v\alan.onnx", @"C:\o\r.wav", 1.25);
+    t.Equal("--model", args[0]);
+    t.Equal(@"C:\v\alan.onnx", args[1]);
+    t.Equal(@"C:\o\r.wav", args[3]);
+    t.Equal("0.8", args[5]);
+    t.True(args.Contains("--quiet"));
+    t.Equal("1", SpokenText.PiperArguments("m", "o", 1.0)[5]);
+});
+t.Test("config: voice list and speed are checked; shipped voices are British Piper voices", () =>
+{
+    var c = new JarvisConfig();
+    c.Voice.Speed = 3;
+    c.Voice.Voices.Clear();
+    t.Equal(2, c.Validate().Count);
+    var shipped = JarvisConfig.Parse(File.ReadAllText(AppPaths.Find(AppContext.BaseDirectory).ConfigFile));
+    t.Equal(@"models\piper\en_GB-jarvis-high.onnx", shipped.Voice.Voices[0]);
+    t.Equal(@"models\piper\en_GB-alan-medium.onnx", shipped.Voice.Voices[1]);
+    t.True(shipped.Voice.Enabled);
+});
+
 // ---------- Paths and log ----------
 t.Test("event log writes one line per message", () =>
 {

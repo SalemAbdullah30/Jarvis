@@ -58,6 +58,19 @@
     "vocabulary": "Jarvis, Salem, Halqa, KuwaitGates, ChatGPT, Claude, Steam, Brave, File Explorer."
   },
 
+  "voice": {
+    // JARVIS speaks his replies with Piper (CPU only). Voices come from scripts\setup-voice.ps1.
+    // The first file in this list that exists is used: put your favourite first.
+    "enabled": true,
+    "engine_exe": "tools\\piper\\piper.exe",
+    "voices": [
+      "models\\piper\\en_GB-jarvis-high.onnx",
+      "models\\piper\\en_GB-alan-medium.onnx"
+    ],
+    "speed": 1.0,               // 1.1 = a little faster
+    "show_notification": true   // also show the reply by the clock (always shown if the voice fails)
+  },
+
   "gaming": {
     "detect": true,
     "auto_find_steam_libraries": true,
