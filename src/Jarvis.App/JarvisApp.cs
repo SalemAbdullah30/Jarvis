@@ -1,10 +1,13 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Jarvis.Core.Audio;
+using Jarvis.Core.Chat;
 using Jarvis.Core.Config;
 using Jarvis.Core.Infrastructure;
 using Jarvis.Core.Input;
 using Jarvis.Core.Model;
 using Jarvis.Core.Modes;
+using Jarvis.Core.Speech;
 using static Jarvis.App.Native;
 
 namespace Jarvis.App;
@@ -17,6 +20,9 @@ internal sealed class JarvisApp : IDisposable
 {
     private static readonly UIntPtr PttTimer = 1;
     private static readonly UIntPtr GameTimer = 2;
+    private const uint TurnDoneMessage = WM_APP + 2;
+
+    private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem);
 
     private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, OpenConfig = 30, OpenLogs, Quit = 99 }
 
@@ -31,6 +37,13 @@ internal sealed class JarvisApp : IDisposable
     private readonly byte[] _rawBytes = new byte[256];
     private readonly HttpClient _http;
     private readonly ModelCoordinator _models;
+    private readonly OllamaChat _chat;
+    private readonly Conversation _conversation;
+    private readonly WhisperSidecar _whisper;
+    private readonly ConcurrentQueue<TurnOutcome> _outcomes = new();
+    private CancellationTokenSource? _turnCancel;
+    private bool _busy;
+    private DateTime _speechLastUsed = DateTime.MinValue;
 
     private IntPtr _window;
     private uint _taskbarCreated;
@@ -66,8 +79,15 @@ internal sealed class JarvisApp : IDisposable
         PerformanceModes.TryParse(config.StartMode, out _chosenMode);
         _mode = _chosenMode;
 
-        _http = new HttpClient { BaseAddress = new Uri(config.Model.OllamaUrl.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(60) };
+        _http = new HttpClient
+        {
+            BaseAddress = new Uri(config.Model.OllamaUrl.TrimEnd('/') + "/"),
+            Timeout = TimeSpan.FromSeconds(config.Model.TimeoutSeconds),
+        };
         _models = new ModelCoordinator(new OllamaServer(_http), config.Model.Name, config.Model.KeepWarmMinutes);
+        _chat = new OllamaChat(_http, config.Model.Name);
+        _conversation = new Conversation(LoadPersona(), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
+        _whisper = new WhisperSidecar(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model), _log.Write);
 
         _mic = new Microphone(config.Audio.SampleRate, config.Audio.MicrophoneName);
         _sounds = new Sounds(config.Audio.Tones, config.Audio.ToneVolume, _log.Write);
@@ -78,6 +98,9 @@ internal sealed class JarvisApp : IDisposable
         if (!string.IsNullOrWhiteSpace(config.Audio.MicrophoneName) && deviceId == WAVE_MAPPER)
             _log.Write($"No microphone name contains \"{config.Audio.MicrophoneName}\"; using the Windows default.");
         _log.Write($"Using microphone: {deviceName}");
+        _log.Write(_whisper.MissingFiles() is { } missing
+            ? $"Speech-to-text not ready: {missing}"
+            : "Speech-to-text ready (whisper.cpp, starts on first use).");
     }
 
     public int Run()
@@ -92,8 +115,9 @@ internal sealed class JarvisApp : IDisposable
         {
             _games = new GameWatcher(_config.Gaming, _log.Write);
             CheckGames();
-            SetTimer(_window, GameTimer, (uint)(_config.Gaming.CheckSeconds * 1000), IntPtr.Zero);
         }
+        // Also the housekeeping tick: stops the speech server once it's no longer needed.
+        SetTimer(_window, GameTimer, (uint)(_config.Gaming.CheckSeconds * 1000), IntPtr.Zero);
         ApplyMode(force: true);
 
         _log.Write($"JARVIS V3 ready. Push-to-talk: {_key.DisplayName}, {Describe(_ptt.Options.Mode)}.");
@@ -160,6 +184,10 @@ internal sealed class JarvisApp : IDisposable
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)GameTimer:
                     CheckGames();
+                    MaintainSpeechServer();
+                    return IntPtr.Zero;
+                case TurnDoneMessage:
+                    while (_outcomes.TryDequeue(out var outcome)) OnTurnDone(outcome);
                     return IntPtr.Zero;
                 case TrayIcon.CallbackMessage:
                     var trayEvent = (uint)LowWord(lParam);
@@ -280,7 +308,120 @@ internal sealed class JarvisApp : IDisposable
             _log.Write($"Stopped ({why}) after {seconds:0.0} s; nothing loud enough to count as speech ({levels}).{saved}");
             return;
         }
-        _log.Write($"Heard {seconds:0.0} s ({why}; {levels}).{saved} Not transcribed yet: speech-to-text is milestone 2.");
+        _log.Write($"Heard {seconds:0.0} s ({why}; {levels}).{saved}");
+        StartTurn(WavFile.Build(pcm, _config.Audio.SampleRate));
+    }
+
+    /// <summary>Speech to text, then the model's reply, off the UI thread. A newer turn cancels an older one.</summary>
+    private void StartTurn(byte[] wav)
+    {
+        _turnCancel?.Cancel();
+        var cancel = _turnCancel = new CancellationTokenSource();
+        var policy = PerformanceModes.Policy(_mode);
+        var keepAlive = _models.KeepAliveFor(policy);
+        var situation = _mode == PerformanceMode.Gaming
+            ? "Salem is in a game right now: keep the reply to one short sentence."
+            : $"JARVIS mode: {policy.Label}.";
+        _busy = true;
+        RefreshTray();
+
+        _ = Task.Run(async () =>
+        {
+            TurnOutcome outcome;
+            try
+            {
+                outcome = await RunTurnAsync(wav, keepAlive, situation, cancel.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return; // a newer turn replaced this one
+            }
+            catch (Exception ex)
+            {
+                outcome = new TurnOutcome(null, null, $"something went wrong ({ex.GetType().Name}: {ex.Message}).");
+            }
+            if (cancel.IsCancellationRequested) return;
+            _outcomes.Enqueue(outcome);
+            PostMessageW(_window, TurnDoneMessage, IntPtr.Zero, IntPtr.Zero);
+        });
+    }
+
+    private async Task<TurnOutcome> RunTurnAsync(byte[] wav, System.Text.Json.Nodes.JsonNode keepAlive, string situation, CancellationToken ct)
+    {
+        var started = DateTime.UtcNow;
+        var problem = await _whisper.EnsureReadyAsync(ct).ConfigureAwait(false);
+        if (problem is not null) return new TurnOutcome(null, null, $"Speech-to-text: {problem}");
+
+        var speech = await _whisper.Client.TranscribeAsync(wav, _config.Speech.Vocabulary, ct).ConfigureAwait(false);
+        var sttMs = (DateTime.UtcNow - started).TotalMilliseconds;
+        if (!speech.Ok) return new TurnOutcome(null, null, $"Speech-to-text: {speech.Error}");
+        if (speech.Text.Length == 0)
+        {
+            _log.Write($"Speech-to-text found no words ({sttMs:0} ms).");
+            return new TurnOutcome("", null, null);
+        }
+        _log.Write($"You: \"{speech.Text}\" ({sttMs:0} ms)");
+
+        var now = DateTime.Now;
+        var messages = _conversation.Build(speech.Text, now, situation);
+        var reply = await _chat.AskAsync(messages, keepAlive, _config.Model.MaxReplyTokens, ct).ConfigureAwait(false);
+        var totalMs = (DateTime.UtcNow - started).TotalMilliseconds;
+        if (!reply.Ok) return new TurnOutcome(speech.Text, null, $"Model: {reply.Error}");
+        ct.ThrowIfCancellationRequested();
+        _conversation.Record(speech.Text, reply.Text, now);
+        _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model, {totalMs:0} ms total)");
+        return new TurnOutcome(speech.Text, reply.Text, null);
+    }
+
+    private void OnTurnDone(TurnOutcome outcome)
+    {
+        _busy = false;
+        _speechLastUsed = DateTime.UtcNow;
+        if (outcome.Problem is not null)
+        {
+            _log.Write($"Turn failed: {outcome.Problem}");
+            _sounds!.Error();
+            _tray?.ShowMessage("JARVIS", outcome.Problem);
+        }
+        else if (outcome.Reply is not null)
+        {
+            _tray?.ShowMessage($"You: {outcome.Heard}", outcome.Reply);
+        }
+        RefreshTray(outcome.Heard is { Length: > 0 } heard ? $"You: {heard}" : null);
+        MaintainSpeechServer();
+    }
+
+    /// <summary>Stops or preloads the speech server to match the mode (stopped right away while gaming).</summary>
+    private void MaintainSpeechServer()
+    {
+        var policy = PerformanceModes.Policy(_mode);
+        if (SidecarPolicy.ShouldStop(policy.Model, _speechLastUsed, DateTime.UtcNow,
+                TimeSpan.FromMinutes(_config.Model.KeepWarmMinutes), _busy))
+        {
+            if (_whisper.IsRunning) _whisper.Stop(policy.Model == ModelResidency.OnDemand ? $"{policy.Label} mode" : "not used for a while");
+        }
+        else if (SidecarPolicy.ShouldPreload(policy.Model) && !_whisper.IsRunning && _whisper.MissingFiles() is null)
+        {
+            _ = Task.Run(async () =>
+            {
+                var problem = await _whisper.EnsureReadyAsync(CancellationToken.None).ConfigureAwait(false);
+                if (problem is not null) _log.Write($"Speech-to-text preload: {problem}");
+            });
+        }
+    }
+
+    private string LoadPersona()
+    {
+        try
+        {
+            if (File.Exists(_paths.PersonaFile)) return File.ReadAllText(_paths.PersonaFile);
+        }
+        catch (IOException ex)
+        {
+            _log.Write($"Couldn't read persona.md: {ex.Message}");
+        }
+        _log.Write("config/persona.md not found; using a short built-in persona.");
+        return "You are JARVIS, Salem's calm, warm, slightly dry voice assistant. Answer in one to three short spoken sentences. Never make things up.";
     }
 
     /// <summary>Keeps the last turn as data/recordings/last.wav (overwritten each time) so the mic can be checked by ear.</summary>
@@ -323,6 +464,7 @@ internal sealed class JarvisApp : IDisposable
         var policy = PerformanceModes.Policy(mode);
         _log.Write($"Mode: {policy.Label}.");
         RefreshTray();
+        MaintainSpeechServer();
         _ = Task.Run(async () =>
         {
             var result = await _models.ApplyAsync(policy).ConfigureAwait(false);
@@ -336,11 +478,13 @@ internal sealed class JarvisApp : IDisposable
         var policy = PerformanceModes.Policy(_mode);
         var state = !_ptt.Enabled ? OrbState.Paused
             : _ptt.State == PttState.Listening ? OrbState.Listening
+            : _busy ? OrbState.Thinking
             : _mode == PerformanceMode.Gaming ? OrbState.Gaming
             : OrbState.Ready;
         var status = state switch
         {
             OrbState.Listening => "Listening",
+            OrbState.Thinking => "Thinking",
             OrbState.Paused => "Push-to-talk paused",
             _ => $"Ready ({_key.DisplayName})",
         };
@@ -420,6 +564,8 @@ internal sealed class JarvisApp : IDisposable
     {
         if (_mic is { IsOpen: true }) _mic.Stop();
         _mic?.Dispose();
+        _turnCancel?.Cancel();
+        _whisper.Dispose();
         _sounds?.Dispose();
         _tray?.Dispose();
         _http.Dispose();

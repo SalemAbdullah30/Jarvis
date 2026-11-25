@@ -37,9 +37,35 @@ Known limits:
   mic is reported in plain words with an error chime; `last.wav` is saved for every turn;
   speech threshold lowered to 0.01 (the old min_rms 250 was about 0.008). NOT RUN on the PC yet.
 
-## Milestone 2 (needs Salem's approval first)
+- PASS (Salem, 2026-11-25 03:29): after the fix, the chimes play and last.wav has his voice clearly.
 
-- Speech-to-text with whisper.cpp. Needs a ggml Whisper model download (e.g. `ggml-base.en`,
-  about 150 MB, or `small.en`, about 500 MB) and the whisper.cpp runtime.
-- Send the text to qwen3:8b through Ollama, with the mode's keep_alive (0 while gaming).
-- Show the reply as text in the log/tray until the voice is in (milestone 3: Kokoro bm_fable).
+## 2026-11-25: milestone 2 (speech-to-text and the model's reply)
+
+Approved by Salem ("do the next step"). small.en chosen because the Python JARVIS used it.
+
+Built:
+- whisper.cpp b5454 CPU build in `tools/whisper` (not in Git). `whisper-bin-x64.zip` SHA-256
+  6ba69e34...816ccb matched GitHub's published digest before it was unpacked.
+- `scripts/setup-speech.ps1` downloads `ggml-small.en.bin` from Hugging Face and keeps it only if
+  its SHA-256 matches Hugging Face's own LFS listing. Salem runs it once (the sandbox can't reach
+  Hugging Face).
+- `WhisperSidecar`: starts whisper-server hidden on 127.0.0.1:8178 on first use, in a kill-on-close
+  job object; stopped right after each reply in Gaming/Standby, after 10 idle minutes in Normal,
+  kept loaded in Maximum AI.
+- `OllamaChat` + `Conversation`: persona from `config/persona.md`, the real PC time in every
+  prompt, the last 6 turns for follow-ups, forgotten after 5 quiet minutes. The mode's keep_alive
+  is sent (0 while gaming). Replies are cleaned of markdown for speaking later.
+- The reply shows as a no-sound tray notification and in the log, with timings.
+
+Verified in the sandbox: build with zero warnings; 52 tests PASS (new: transcript cleaning, the
+whisper client against a fake server, sidecar policy, the chat payload and reply parsing,
+conversation memory and forgetting, persona limits, path resolution, config validation);
+JOBOBJECT_EXTENDED_LIMIT_INFORMATION is 144 bytes as on Windows x64.
+
+NOT RUN (needs the PC): the model download, whisper-server starting, real transcription quality
+and speed on the i7-13700K, the reply from qwen3:8b, the notification, Gaming unloading both.
+
+## Milestone 3: JARVIS's voice
+
+- Kokoro bm_fable (the voice Salem chose) through ONNX Runtime, or Piper as a fallback.
+  Needs a model download and Salem's approval.

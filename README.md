@@ -3,7 +3,7 @@
 Salem's local voice assistant for Windows, rebuilt in C# (.NET 10). It runs as a small orb in the
 notification area and stays out of the way of games.
 
-## What works now (milestone 1)
+## What works now (milestones 1 and 2)
 
 - **Push-to-talk** on any key or mouse button (default: mouse forward side button, "Mouse 5").
   - `toggle`: tap to start, tap again or just stop talking to finish.
@@ -15,18 +15,25 @@ notification area and stays out of the way of games.
 - **Modes**: Standby, Normal, Maximum AI (tray menu). A running game switches to **Gaming** by
   itself and unloads the model from video memory, then switches back when the game closes.
 
-Not yet: understanding what you said (speech-to-text) and answering. That is milestone 2. See
-`docs/NEXT_STEPS.md`.
+- **Understands you and answers**: speech-to-text with whisper.cpp (small.en, on the CPU so games
+  keep the GPU), then a reply from qwen3:8b through Ollama. The reply shows as a quiet notification
+  (no sound; Windows holds it back in fullscreen games) and in the log. The orb turns gold while
+  thinking. It remembers the last few turns for follow-ups and forgets after 5 quiet minutes.
+- Personality and speaking style: `config\persona.md`.
+
+Not yet: the spoken voice (milestone 3) and PC control (milestone 4). See `docs/NEXT_STEPS.md`.
 
 ## First run
 
 1. Install the .NET 10 SDK once, if `dotnet --list-sdks` shows no 10.x:
    `winget install Microsoft.DotNet.SDK.10`
-2. Build and test:
+2. Download the speech model once (about 466 MB, checksum-verified):
+   `powershell -ExecutionPolicy Bypass -File scripts\setup-speech.ps1`
+3. Build and test:
    `powershell -ExecutionPolicy Bypass -File scripts\build.ps1`
-3. Start it:
+4. Start it:
    `powershell -ExecutionPolicy Bypass -File scripts\run.ps1`
-4. Tap your forward side button, say something, then stop talking. Check `logs\jarvis-<date>.log`.
+5. Tap your forward side button, ask something, then stop talking. The answer pops up by the clock.
 
 ## Settings
 

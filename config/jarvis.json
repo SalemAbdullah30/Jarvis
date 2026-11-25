@@ -1,4 +1,5 @@
-// JARVIS V3 settings. Restart JARVIS after changing this file (tray orb > Quit, then start it again).
+// JARVIS V3 settings. Personality and speaking style live in config\persona.md.
+// Restart JARVIS after changing this file (tray orb > Quit, then start it again).
 // Problems in this file are written to logs\jarvis-<date>.log, and the default is used instead.
 {
   // standby, normal or maximum_ai. A running game switches to gaming by itself and back when it closes.
@@ -36,7 +37,25 @@
     // The Ollama server on this PC. Only local addresses are accepted (local first).
     "ollama_url": "http://127.0.0.1:11434",
     "name": "qwen3:8b",
-    "keep_warm_minutes": 10
+    // Normal mode keeps the model (and the speech server) loaded this long after the last use.
+    // Gaming and Standby unload both right after each reply.
+    "keep_warm_minutes": 10,
+    "max_reply_tokens": 300,
+    "timeout_seconds": 60,
+    "memory_turns": 6,           // back-and-forth turns remembered for follow-ups
+    "forget_after_minutes": 5    // a new conversation starts after this long without talking
+  },
+
+  "speech": {
+    // whisper.cpp speech-to-text, on the CPU so games keep the whole GPU. Paths are relative to the Jarvis folder.
+    // The model is downloaded once by scripts\setup-speech.ps1.
+    "server_exe": "tools\\whisper\\whisper-server.exe",
+    "model": "models\\ggml-small.en.bin",
+    "port": 8178,
+    "threads": 8,
+    "language": "en",
+    // Names and words Whisper should expect, so they come out spelled right.
+    "vocabulary": "Jarvis, Salem, Halqa, KuwaitGates, ChatGPT, Claude, Steam, Brave, File Explorer."
   },
 
   "gaming": {

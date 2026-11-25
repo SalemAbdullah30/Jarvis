@@ -3,12 +3,14 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Jarvis.Core.Audio;
+using Jarvis.Core.Chat;
 using Jarvis.Core.Config;
 using Jarvis.Core.Gaming;
 using Jarvis.Core.Infrastructure;
 using Jarvis.Core.Input;
 using Jarvis.Core.Model;
 using Jarvis.Core.Modes;
+using Jarvis.Core.Speech;
 using Jarvis.Tests;
 
 var t = new TestRunner();
@@ -443,6 +445,140 @@ t.Test("model names without a tag mean :latest", () =>
     t.Equal("qwen3:8b", OllamaServer.WithTag("qwen3:8b"));
 });
 
+// ---------- Speech-to-text ----------
+t.Test("transcript cleaning drops Whisper's non-speech tags", () =>
+{
+    t.Equal("Open Steam.", Transcript.Clean("  [BLANK_AUDIO] Open   Steam. (keyboard clicking) "));
+    t.Equal("", Transcript.Clean("[BLANK_AUDIO]"));
+    t.Equal("", Transcript.Clean(" ... "));
+    t.Equal("", Transcript.Clean("*sigh*"));
+    t.Equal("What time is it?", Transcript.Clean("What time is it?"));
+});
+t.Test("whisper client sends the clip and reads the text", async () =>
+{
+    var handler = new FakeHandler(r => r.RequestUri!.AbsolutePath == "/inference"
+        ? """{"text":" Hey Jarvis, what's the time?\n"}"""
+        : """{"status":"ok"}""");
+    var client = new WhisperClient(new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1:8178/") });
+    t.True(await client.IsReadyAsync());
+    var result = await client.TranscribeAsync(WavFile.Build(new byte[3200], 16000), "Jarvis, Salem");
+    t.True(result.Ok);
+    t.Equal("Hey Jarvis, what's the time?", result.Text);
+    t.Contains("name=file", handler.LastBody!.Replace("\"", ""));
+    t.Contains("Jarvis, Salem", handler.LastBody!);
+    t.Contains("json", handler.LastBody!);
+});
+t.Test("whisper client: loading, errors and a stopped server", async () =>
+{
+    var loading = new WhisperClient(new HttpClient(new FakeHandler(_ => """{"status":"loading model"}""", HttpStatusCode.ServiceUnavailable))
+        { BaseAddress = new Uri("http://127.0.0.1:8178/") });
+    t.False(await loading.IsReadyAsync());
+    var failing = new WhisperClient(new HttpClient(new FakeHandler(_ => """{"error":"failed to read audio"}"""))
+        { BaseAddress = new Uri("http://127.0.0.1:8178/") });
+    var bad = await failing.TranscribeAsync([1, 2, 3], null);
+    t.False(bad.Ok);
+    t.Contains("failed to read audio", bad.Error!);
+    var down = new WhisperClient(new HttpClient(new FakeHandler(_ => throw new HttpRequestException("refused")))
+        { BaseAddress = new Uri("http://127.0.0.1:8178/") });
+    t.False(await down.IsReadyAsync());
+    t.Contains("isn't running", (await down.TranscribeAsync([1], null)).Error!);
+});
+t.Test("speech server: stopped right away in gaming, after a while in normal, never in maximum AI", () =>
+{
+    var warm = S(600);
+    t.True(SidecarPolicy.ShouldStop(ModelResidency.OnDemand, t0, t0, warm, busy: false));
+    t.False(SidecarPolicy.ShouldStop(ModelResidency.OnDemand, t0, t0, warm, busy: true));
+    t.False(SidecarPolicy.ShouldStop(ModelResidency.KeepWarm, t0, t0 + S(599), warm, busy: false));
+    t.True(SidecarPolicy.ShouldStop(ModelResidency.KeepWarm, t0, t0 + S(600), warm, busy: false));
+    t.False(SidecarPolicy.ShouldStop(ModelResidency.Preload, t0, t0 + S(9999), warm, busy: false));
+    t.True(SidecarPolicy.ShouldPreload(ModelResidency.Preload));
+    t.False(SidecarPolicy.ShouldPreload(ModelResidency.KeepWarm));
+});
+
+// ---------- Model reply ----------
+t.Test("chat: sends history, think off and the mode's keep_alive; reads the reply", async () =>
+{
+    var handler = new FakeHandler(_ => """{"message":{"role":"assistant","content":"<think>\n</think>\n\nIt's **half past three**."},"done":true}""");
+    var chat = new OllamaChat(new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1:11434/") }, "qwen3:8b");
+    var result = await chat.AskAsync([new ChatMessage("system", "be brief"), new ChatMessage("user", "time?")], JsonValue.Create(0), 300);
+    t.True(result.Ok);
+    t.Equal("It's half past three.", result.Text);
+    var sent = JsonNode.Parse(handler.LastBody!)!;
+    t.Equal("qwen3:8b", sent["model"]!.GetValue<string>());
+    t.False(sent["think"]!.GetValue<bool>());
+    t.False(sent["stream"]!.GetValue<bool>());
+    t.Equal(0, sent["keep_alive"]!.GetValue<int>());
+    t.Equal(300, sent["options"]!["num_predict"]!.GetValue<int>());
+    t.Equal(2, sent["messages"]!.AsArray().Count);
+    t.Equal("user", sent["messages"]![1]!["role"]!.GetValue<string>());
+});
+t.Test("chat: missing model, Ollama down, empty reply", async () =>
+{
+    var missing = new OllamaChat(new HttpClient(new FakeHandler(_ => """{"error":"model not found"}""", HttpStatusCode.NotFound))
+        { BaseAddress = new Uri("http://127.0.0.1:11434/") }, "qwen3:8b");
+    t.Contains("isn't installed", (await missing.AskAsync([], JsonValue.Create(0), 10)).Error!);
+    var down = new OllamaChat(new HttpClient(new FakeHandler(_ => throw new HttpRequestException("refused")))
+        { BaseAddress = new Uri("http://127.0.0.1:11434/") }, "qwen3:8b");
+    t.Contains("isn't running", (await down.AskAsync([], JsonValue.Create(0), 10)).Error!);
+    var empty = new OllamaChat(new HttpClient(new FakeHandler(_ => """{"message":{"content":"<think>hmm</think>"}}"""))
+        { BaseAddress = new Uri("http://127.0.0.1:11434/") }, "qwen3:8b");
+    t.False((await empty.AskAsync([], JsonValue.Create(0), 10)).Ok);
+});
+t.Test("replies are cleaned for speaking: no markdown or lists", () =>
+{
+    t.Equal("Two things: Steam is open. Brave is closed.", OllamaChat.CleanReply("Two things:\n- **Steam** is open.\n- `Brave` is closed."));
+    t.Equal("Done.", OllamaChat.CleanReply("<think>unfinished thought"  + "</think>Done."));
+});
+t.Test("conversation: persona and real clock in the system prompt, follow-ups kept", () =>
+{
+    var c = new Conversation("You are JARVIS.", maxTurns: 2, forgetAfter: TimeSpan.FromMinutes(5));
+    var noon = new DateTime(2026, 11, 25, 15, 30, 0);
+    var first = c.Build("What time is it?", noon, "Mode: Normal.");
+    t.Equal(2, first.Count);
+    t.Equal("system", first[0].Role);
+    t.Contains("You are JARVIS.", first[0].Content);
+    t.Contains("Wednesday 25 November 2026, 3:30 PM", first[0].Content);
+    t.Contains("Mode: Normal.", first[0].Content);
+    c.Record("What time is it?", "Half past three.", noon);
+    var second = c.Build("And the date?", noon.AddMinutes(1), "");
+    t.Equal(4, second.Count);
+    t.Equal("Half past three.", second[2].Content);
+});
+t.Test("conversation: keeps only the last turns, forgets after a quiet spell", () =>
+{
+    var c = new Conversation("p", maxTurns: 2, forgetAfter: TimeSpan.FromMinutes(5));
+    var at = new DateTime(2026, 11, 25, 9, 0, 0);
+    for (var i = 1; i <= 3; i++) c.Record($"q{i}", $"a{i}", at);
+    t.Equal(2, c.Turns);
+    var kept = c.Build("next", at.AddMinutes(1), "");
+    t.Equal("q2", kept[1].Content);
+    var fresh = c.Build("new topic", at.AddMinutes(6), "");
+    t.Equal(2, fresh.Count);
+});
+t.Test("shipped persona.md exists and states the honest limits", () =>
+{
+    var file = AppPaths.Find(AppContext.BaseDirectory).PersonaFile;
+    t.True(File.Exists(file), file);
+    var persona = File.ReadAllText(file);
+    t.Contains("cannot control the PC yet", persona);
+    t.Contains("Never pretend you did it", persona);
+    t.Contains("Never guess it", persona);
+});
+t.Test("config paths resolve inside the Jarvis folder", () =>
+{
+    var paths = new AppPaths("/jarvis");
+    t.Equal(Path.Combine("/jarvis", "tools", "whisper", "whisper-server.exe"), paths.Resolve(@"tools\whisper\whisper-server.exe"));
+    t.Equal(@"D:\models\x.bin", paths.Resolve(@"D:\models\x.bin"));
+});
+t.Test("config: speech and reply settings are validated", () =>
+{
+    var c = new JarvisConfig();
+    t.Equal(0, c.Validate().Count);
+    c.Speech.Port = 80;
+    c.Model.MaxReplyTokens = 5;
+    t.Equal(2, c.Validate().Count);
+});
+
 // ---------- Paths and log ----------
 t.Test("event log writes one line per message", () =>
 {
@@ -485,14 +621,14 @@ namespace Jarvis.Tests
         }
     }
 
-    internal sealed class FakeHandler(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
+    internal sealed class FakeHandler(Func<HttpRequestMessage, string> respond, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
         public string? LastBody { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             if (request.Content is not null) LastBody = await request.Content.ReadAsStringAsync(ct);
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(respond(request), Encoding.UTF8, "application/json") };
+            return new HttpResponseMessage(status) { Content = new StringContent(respond(request), Encoding.UTF8, "application/json") };
         }
     }
 

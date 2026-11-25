@@ -10,6 +10,14 @@ public sealed record AppPaths(string Root)
     public string Logs => Path.Combine(Root, "logs");
     public string Data => Path.Combine(Root, "data");
     public string Recordings => Path.Combine(Data, "recordings");
+    public string PersonaFile => Path.Combine(Root, "config", "persona.md");
+
+    /// <summary>A config path: absolute as given, otherwise relative to the Jarvis folder.</summary>
+    public string Resolve(string path)
+    {
+        var normalized = path.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+        return Path.IsPathRooted(path) || (path.Length > 2 && path[1] == ':') ? path : Path.Combine(Root, normalized);
+    }
 
     public static AppPaths Find(string startDirectory)
     {
@@ -51,7 +59,7 @@ public sealed class EventLog(string folder)
     }
 }
 
-public enum OrbState { Ready, Listening, Paused, Gaming }
+public enum OrbState { Ready, Listening, Thinking, Paused, Gaming }
 
 /// <summary>
 /// Draws the tray orb as an icon resource (BITMAPINFOHEADER + 32-bit BGRA pixels + AND mask),
@@ -65,6 +73,7 @@ public static class OrbIcon
         var (r, g, b) = state switch
         {
             OrbState.Listening => (255, 96, 48),
+            OrbState.Thinking => (255, 200, 60),
             OrbState.Paused => (140, 140, 150),
             OrbState.Gaming => (120, 110, 255),
             _ => (40, 200, 255),

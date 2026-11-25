@@ -11,6 +11,7 @@ public sealed class JarvisConfig
     public PushToTalkSettings PushToTalk { get; set; } = new();
     public AudioSettings Audio { get; set; } = new();
     public ModelSettings Model { get; set; } = new();
+    public SpeechSettings Speech { get; set; } = new();
     public GamingSettings Gaming { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
@@ -74,6 +75,18 @@ public sealed class JarvisConfig
             problems.Add("model.name is empty.");
         if (Model.KeepWarmMinutes is < 1 or > 240)
             problems.Add("model.keep_warm_minutes must be between 1 and 240.");
+        if (Model.MaxReplyTokens is < 32 or > 4096)
+            problems.Add("model.max_reply_tokens must be between 32 and 4096.");
+        if (Model.TimeoutSeconds is < 5 or > 300)
+            problems.Add("model.timeout_seconds must be between 5 and 300.");
+        if (Model.MemoryTurns is < 0 or > 20)
+            problems.Add("model.memory_turns must be between 0 and 20.");
+        if (Speech.Port is < 1024 or > 65535)
+            problems.Add("speech.port must be between 1024 and 65535.");
+        if (Speech.Threads is < 1 or > 32)
+            problems.Add("speech.threads must be between 1 and 32.");
+        if (string.IsNullOrWhiteSpace(Speech.ServerExe) || string.IsNullOrWhiteSpace(Speech.Model))
+            problems.Add("speech.server_exe and speech.model must both be set.");
         if (Gaming.CheckSeconds is < 2 or > 60)
             problems.Add("gaming.check_seconds must be between 2 and 60.");
         return problems;
@@ -111,6 +124,25 @@ public sealed class ModelSettings
     public string OllamaUrl { get; set; } = "http://127.0.0.1:11434";
     public string Name { get; set; } = "qwen3:8b";
     public int KeepWarmMinutes { get; set; } = 10;
+    public int MaxReplyTokens { get; set; } = 300;
+    public int TimeoutSeconds { get; set; } = 60;
+    /// <summary>How many back-and-forth turns JARVIS remembers for follow-ups.</summary>
+    public int MemoryTurns { get; set; } = 6;
+    /// <summary>Forget the conversation after this many quiet minutes.</summary>
+    public int ForgetAfterMinutes { get; set; } = 5;
+}
+
+/// <summary>Speech-to-text with whisper.cpp's server, on the CPU so games keep the whole GPU.</summary>
+public sealed class SpeechSettings
+{
+    /// <summary>Paths are relative to the Jarvis folder unless absolute.</summary>
+    public string ServerExe { get; set; } = @"tools\whisper\whisper-server.exe";
+    public string Model { get; set; } = @"models\ggml-small.en.bin";
+    public int Port { get; set; } = 8178;
+    public int Threads { get; set; } = 8;
+    public string Language { get; set; } = "en";
+    /// <summary>Words Whisper should expect, so names come out spelled right.</summary>
+    public string Vocabulary { get; set; } = "Jarvis, Salem, Halqa, KuwaitGates, ChatGPT, Claude, Steam, Brave, File Explorer.";
 }
 
 public sealed class GamingSettings
