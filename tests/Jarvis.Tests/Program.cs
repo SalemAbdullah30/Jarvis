@@ -2611,6 +2611,45 @@ t.Test("round 19: spoken words that contain the name, and the digit guard", () =
     t.Equal("Call of Duty: WWII", UiElements.Find(steam, "call of duty world war II")?.Name);
 });
 
+t.Test("island glide: eases, lands exactly, arcs over the gap between monitors", () =>
+{
+    var g = new IslandGlide();
+    g.Aim(0, 0, 1000, 0, 0, crossesMonitor: false);      // duration 610 ms
+    t.True(g.Moving);
+    var last = double.MinValue;
+    for (var ms = 0; ms <= 700; ms += 10)
+    {
+        var (x, _) = g.Step(ms);
+        t.True(x >= last - 1e-9, $"moves forward at {ms} ms");
+        last = x;
+    }
+    t.Equal(1000.0, last, "lands on the goal");
+    t.False(g.Moving);
+
+    var mid = new IslandGlide();
+    mid.Aim(0, 0, 1000, 0, 0, false);
+    t.True(Math.Abs(mid.Step(305).X - 500) < 0.01, "halfway at half time");
+
+    var over = new IslandGlide();
+    over.Aim(0, 100, 1000, 100, 0, crossesMonitor: true);
+    var (mx, my) = over.Step(305);
+    t.True(my < 100 - 10, "arcs up over the gap");
+    t.True(100 - my <= 70, "the arc stays small");
+    var (ex, ey) = over.Step(1000);
+    t.Equal(1000.0, ex); t.Equal(100.0, ey, "ends on the same line");
+
+    var re = new IslandGlide();
+    re.Aim(0, 0, 1000, 0, 0, false);
+    var (hx, _) = re.Step(200);
+    re.Aim(hx, 0, 300, 0, 200, false);                    // new goal mid-flight: starts where it is, no jump
+    t.True(Math.Abs(re.Step(200).X - hx) < 1e-9, "re-aiming starts from where it is");
+    t.Equal(300.0, re.Step(10_000).X, "then reaches the new goal");
+
+    var still = new IslandGlide();
+    still.Aim(5, 5, 5.2, 5.1, 0, false);
+    t.False(still.Moving, "a tiny change isn't a glide");
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

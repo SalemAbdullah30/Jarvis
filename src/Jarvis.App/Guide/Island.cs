@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Jarvis.Core.Desktop;
+using Jarvis.Core.Hud;
 using static Jarvis.App.Native;
 
 namespace Jarvis.App.Guide;
@@ -67,6 +69,11 @@ internal sealed class Island : IDisposable
     private int _guideCenterX, _guideTop;
     private Action? _guideTap, _guideClose;
     private double _drawX = double.NaN, _drawTop = double.NaN;
+    private readonly IslandGlide _glide = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private double _aimX = double.NaN, _aimTop = double.NaN;
+    private uint _frameMs = 33;
+    private IReadOnlyList<MonitorInfo> _monitors = [];
     private POINT _pressAt;
     private int _pressCenterX, _pressTop;
 
@@ -123,13 +130,14 @@ internal sealed class Island : IDisposable
         _guideTap = tap;
         _guideClose = close;
         _guideMonitors = monitors;
+        _monitors = monitors;
         GuideTarget(target);
         if (!_shown && _wanted)
         {
             _shown = true;
             if (_centerX == int.MinValue) (_centerX, _top) = Position(monitors);
             ShowWindow(_hwnd, SW_SHOWNA);
-            SetTimer(_hwnd, FrameTimer, 33, IntPtr.Zero);
+            SetTimer(_hwnd, FrameTimer, _frameMs, IntPtr.Zero);
         }
     }
 
@@ -168,6 +176,7 @@ internal sealed class Island : IDisposable
     /// <summary>Shows or hides it: hidden if Salem hid it, while gaming, or when something is full screen.</summary>
     public void Refresh(bool gaming, IReadOnlyList<MonitorInfo> monitors)
     {
+        _monitors = monitors;
         var show = _wanted && !gaming && monitors.Count > 0 && !FullScreenInFront(monitors);
         if (show && _follow) FollowMonitor(monitors);
         if (show == _shown) return;
@@ -178,7 +187,7 @@ internal sealed class Island : IDisposable
             Render();
             ShowWindow(_hwnd, SW_SHOWNA);
             SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
-            SetTimer(_hwnd, FrameTimer, 33, IntPtr.Zero);
+            SetTimer(_hwnd, FrameTimer, _frameMs, IntPtr.Zero);
         }
         else
         {
@@ -613,18 +622,46 @@ internal sealed class Island : IDisposable
             }
         }
 
-        // Glide to where it should be: home, or beside the guide's target.
+        // Glide to where it should be: home, or beside the guide's target. Each new goal starts a smooth
+        // flight from wherever the island is drawn right now (so re-aiming mid-flight never jumps).
         var (goalX, goalTop) = _guide is not null ? (_guideCenterX, _guideTop) : (_centerX, _top);
+        var now = _clock.Elapsed.TotalMilliseconds;
         if (double.IsNaN(_drawX)) (_drawX, _drawTop) = (goalX, goalTop);
-        _drawX += (goalX - _drawX) * 0.22;
-        _drawTop += (goalTop - _drawTop) * 0.22;
-        if (Math.Abs(goalX - _drawX) < 0.5) _drawX = goalX;
-        if (Math.Abs(goalTop - _drawTop) < 0.5) _drawTop = goalTop;
+        else if (Math.Abs(goalX - _aimX) > 0.5 || Math.Abs(goalTop - _aimTop) > 0.5)
+            _glide.Aim(_drawX, _drawTop, goalX, goalTop, now, CrossesMonitor(_drawX, _drawTop, goalX, goalTop));
+        (_aimX, _aimTop) = (goalX, goalTop);
+        if (_glide.Moving)
+        {
+            (_drawX, _drawTop) = _glide.Step(now);
+            SetFrameMs(16); // smoother while it moves; back to the calmer rate when it's home
+        }
+        else
+        {
+            (_drawX, _drawTop) = (goalX, goalTop);
+            SetFrameMs(33);
+        }
         var dst = new POINT { X = (int)Math.Round(_drawX - w / 2.0), Y = (int)Math.Round(_drawTop) };
         var size = new SIZE { CX = w, CY = h };
         var src = new POINT { X = 0, Y = 0 };
         var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = 245, AlphaFormat = AC_SRC_ALPHA };
         UpdateLayeredWindow(_hwnd, IntPtr.Zero, ref dst, ref size, _memDc, ref src, 0, ref blend, ULW_ALPHA);
+    }
+
+    /// <summary>Whether a move from one spot to another goes from one screen to another (so the glide arcs over the gap).</summary>
+    private bool CrossesMonitor(double x0, double y0, double x1, double y1)
+    {
+        if (_monitors.Count < 2) return false;
+        var from = Jarvis.Core.Hud.IslandLayout.MonitorOf(new ScreenRect((int)x0, (int)y0 + 10, (int)x0 + 1, (int)y0 + 11), _monitors);
+        var to = Jarvis.Core.Hud.IslandLayout.MonitorOf(new ScreenRect((int)x1, (int)y1 + 10, (int)x1 + 1, (int)y1 + 11), _monitors);
+        return from is not null && to is not null && from.Device != to.Device;
+    }
+
+    /// <summary>Changes how often the frame timer fires (only when it changes; SetTimer resets the same timer).</summary>
+    private void SetFrameMs(uint ms)
+    {
+        if (ms == _frameMs || _hwnd == IntPtr.Zero) return;
+        _frameMs = ms;
+        if (_shown) SetTimer(_hwnd, FrameTimer, ms, IntPtr.Zero);
     }
 
     private unsafe void DrawEye(uint* px, int w, int h, double cx, double cy, double ew, double eh, (byte R, byte G, byte B) accent)
