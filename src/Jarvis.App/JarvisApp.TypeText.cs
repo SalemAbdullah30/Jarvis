@@ -36,6 +36,16 @@ internal sealed partial class JarvisApp
         // Brave page he isn't looking at. A named site ("type hi into ChatGPT") still goes to that site.
         if (here && _pc!.ForegroundApp() is { } front && front != "Brave")
             return await TypeIntoAppAsync(text, ct).ConfigureAwait(false);
+        // "Type X in VS Code" names an app, not a website: type there, never go looking for it in Brave.
+        if (!here && PickWindow(t) is { App: not "Brave" } named && !IsSiteName(t))
+        {
+            if (_pc!.Desktop.Foreground()?.Handle != named.Handle)
+            {
+                _pc.Desktop.Focus(named);
+                await Task.Delay(350, ct).ConfigureAwait(false);
+            }
+            return await TypeIntoAppAsync(text, ct).ConfigureAwait(false);
+        }
         if (_browser is not { Connected: true })
             return ToolResult.Fail("Brave isn't connected, so I can't type into a page. Open Brave with the JARVIS extension first.");
         if (_browser.ExtensionProtocol < 13)
@@ -49,7 +59,7 @@ internal sealed partial class JarvisApp
         if (tab is null)
             return ToolResult.Fail(here
                 ? "There's no page to type into. Paste into a site first, or name the site."
-                : $"I can't see {t} open in Brave. Open it first, then ask again.");
+                : $"I can't find {t}: it isn't an open app, and it isn't open in Brave.");
 
         await _browser.SendAsync("activate", new JsonObject { ["tabId"] = tab.Id }, ct).ConfigureAwait(false);
         JsonNode? result = null;
@@ -84,6 +94,10 @@ internal sealed partial class JarvisApp
     private bool SaidSend(ToolArgs a) =>
         a.Values["send"]?.GetValue<bool>() == true && _currentRequest is { } said
         && System.Text.RegularExpressions.Regex.IsMatch(said, @"\b(send|sent|submit|post it|hit enter|press enter|and enter)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>Sites that live in Brave even when an app has a similar name ("ChatGPT", "YouTube").</summary>
+    private static bool IsSiteName(string name) =>
+        AppNames.Normalize(name) is "chatgpt" or "youtube" or "gmail" or "github" or "google" or "kuwaitgates" or "reddit" or "twitter" or "x" or "whatsapp";
 
     /// <summary>How a site is spoken back: "ChatGPT", not "Chatgpt".</summary>
     internal static string SpokenSite(string? site)

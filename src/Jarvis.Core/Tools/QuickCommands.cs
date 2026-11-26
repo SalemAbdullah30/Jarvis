@@ -131,6 +131,7 @@ public static partial class QuickCommands
         if (t.Length == 0 || t.Length > 80) return null;
         var loose = Loose(text); // keeps dots and "on YouTube"
 
+        if (Apps(loose) is { } intoApp) return intoApp;
         if (Assistant(t) is { } assistant) return assistant;
         if (AppControl(t) is { } inApp) return inApp;
 
@@ -390,6 +391,55 @@ public static partial class QuickCommands
         t = Spaces().Replace(t, " ").Trim();
         return Lead().Replace(t, "").Trim();
     }
+
+    /// <summary>
+    /// Straight into an app's own features: VS Code files and folders, Steam's library, downloads, friends and
+    /// store, and Windows Settings pages. Null for anything else.
+    /// </summary>
+    private static QuickCommand? Apps(string loose)
+    {
+        var s = loose.Replace(",", " ");
+        s = Spaces().Replace(s, " ").Trim();
+        var vs = VsCodeName().IsMatch(s);
+        if (vs && VsNewFile().Match(s) is { Success: true } nf)
+        {
+            var args = new JsonObject { ["action"] = "new_file" };
+            if (nf.Groups["name"].Success && Jarvis.Core.Desktop.AppIntegrations.SpokenFileName(VsCodeName().Replace(nf.Groups["name"].Value, "").Trim()) is { } fileName)
+                args["name"] = fileName;
+            return new QuickCommand("vscode", args);
+        }
+        if (vs && VsOpen().Match(s) is { Success: true } open)
+            return new QuickCommand("vscode", new JsonObject { ["action"] = "open", ["name"] = open.Groups["name"].Value.Trim() });
+        if (SteamPlace().Match(s) is { Success: true } place)
+        {
+            var p = place.Groups["place"].Value switch { "friends list" => "friends", "games" => "library", var x => x };
+            return new QuickCommand("steam", new JsonObject { ["place"] = p });
+        }
+        if (WindowsSettings().Match(s) is { Success: true } ws)
+        {
+            var page = ws.Groups["page"].Value.Trim();
+            var windowsSaid = ws.Groups["win"].Success;
+            if ((page.Length > 0 || windowsSaid) && !Regex.IsMatch(page, @"^(?:jarvis|hud|your|steam|discord|vs code|brave|chrome|obs)\b")
+                && Jarvis.Core.Desktop.AppIntegrations.SettingsPage(page) is not null)
+                return new QuickCommand("windows_settings", new JsonObject { ["page"] = page.Length > 0 ? page : "windows" });
+        }
+        return null;
+    }
+
+    [GeneratedRegex(@"\b(?:vs code|vscode|visual studio code|v s code)\b")]
+    private static partial Regex VsCodeName();
+
+    [GeneratedRegex(@"^(?:(?:(?:in|on|and)\s+)?(?:the\s+)?(?:vs code|vscode|visual studio code)(?:\s+itself)?(?:\s+the app)?\s+)?(?:make|create|add|start|open)\s+(?:me\s+)?(?:a\s+)?new\s+file(?:\s+in\s+(?:vs code|vscode|visual studio code))?(?:\s+(?:and\s+)?(?:call(?:ed)?|name(?:d)?|make)(?:\s+it)?\s+(?<name>.+))?$")]
+    private static partial Regex VsNewFile();
+
+    [GeneratedRegex(@"^(?:open|show me|pull up|bring up)\s+(?:the\s+|my\s+)?(?<name>[\w .-]+?)\s+(?:in|on|with)\s+(?:vs code|vscode|visual studio code)$")]
+    private static partial Regex VsOpen();
+
+    [GeneratedRegex(@"^(?:open|show me|go to|take me to|bring up|pull up)\s+(?:my\s+|the\s+)?(?:steam\s+(?<place>library|games|downloads|friends list|friends|store|settings)|(?<place>library|downloads|friends list|friends)\s+(?:in|on)\s+steam)$")]
+    private static partial Regex SteamPlace();
+
+    [GeneratedRegex(@"^(?:open|show me|go to|take me to|bring up|pull up)\s+(?:the\s+|my\s+)?(?<win>windows\s+)?(?<page>[\w -]*?)\s*settings?(?:\s+page)?$")]
+    private static partial Regex WindowsSettings();
 
     /// <summary>An app name worth trying: a few words, not a tab, page, video, timer or file.</summary>
     private static bool AppOk(string app) =>

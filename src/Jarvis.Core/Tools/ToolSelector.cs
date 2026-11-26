@@ -45,7 +45,16 @@ public static partial class ToolSelector
         (G(@"\b(screenshot|screen shot|snip|snapshot|capture|paste|clipboard|copied|image|picture)\b"),
             ["screenshot", "paste_screenshot", "read_clipboard"]),
         (G(@"\b(game|games|play|launch|steam|epic)\b"),
-            ["launch_game", "open_app"]),
+            ["launch_game", "open_app", "steam", "point_at", "search_in_app"]),
+        (G(@"\b(vs ?code|visual studio|code|editor|new file|files?|line|project|workspace|main\.\w+|\w+\.(py|js|ts|cs|json|md|txt|html|css))\b"),
+            ["vscode", "list_projects", "open_file", "brave_close_tab", "brave_switch_tab"]),
+        (G(@"\b(steam|library|store page|downloads|friends)\b"),
+            ["steam", "point_at", "search_in_app", "launch_game"]),
+        (G(@"\b(settings?|bluetooth|wi-?fi|display|resolution|night light|dark mode|light mode|wallpaper|background|notifications|default apps?|startup apps?|windows update|sound settings|microphone settings)\b"),
+            ["windows_settings", "open_hud"]),
+        // "in VS Code, …", "in Steam, …", "the search bar", "that button": the app's own controls, whatever the app
+        (G(@"\b(in|inside|on) (the )?(steam|discord|vs ?code|visual studio|terminal|explorer|spotify|obs|notepad|settings|claude|this app|the app)\b|\b(search bar|search box|menu|button|tab|delete that|clear it|erase)\b"),
+            ["click_control", "point_at", "search_in_app", "clear_text", "page_scroll", "brave_close_tab", "brave_switch_tab"]),
     ];
 
     /// <summary>Tools to offer for this request. recent: tools used in the last turns. available: all registered names.</summary>

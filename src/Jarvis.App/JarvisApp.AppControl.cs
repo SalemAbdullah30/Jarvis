@@ -21,6 +21,7 @@ internal sealed partial class JarvisApp
     {
         RegisterUndoTools(r);
         RegisterDictationTools(r);
+        RegisterAppTools(r);
         var app = new ToolParam("app", "string", "The app, e.g. Steam. Leave out for the window in front.", Required: false);
 
         r.Add(new ToolSpec("point_at",
@@ -263,6 +264,9 @@ internal sealed partial class JarvisApp
             return ToolResult.Done($"Pointing at {found.Element.Kind} \"{found.Element.Name}\" in {window.App}.", "Here it is.");
         }
 
+        // Steam knows its games by id: open the game's own library page (instant, nothing to scroll or search).
+        if (SteamGamePage(thing, window) is { } page) return page;
+
         // Long lists (Steam's library) only build the rows in view: search the app for it, then look again.
         if (app is not null && window.App != "Brave" && await SearchAppForAsync(window, thing, ct).ConfigureAwait(false) is { } searched)
         {
@@ -403,7 +407,17 @@ internal sealed partial class JarvisApp
         _uia ??= new Uia();
         var rect = Jarvis.App.Tools.DesktopControl.RectOf(window.Handle);
         var all = await Task.Run(() => _uia.Elements((IntPtr)window.Handle, rect, max: 600), ct).ConfigureAwait(false);
+        for (var attempt = 0; attempt < 2 && !all.Any(f => f.Element.Kind == "tab"); attempt++)
+        {
+            // Apps built on Chromium (VS Code, Discord, Steam) build their accessibility list the first time
+            // they're asked; right after "focus VS Code" it can still be empty.
+            await Task.Delay(700, ct).ConfigureAwait(false);
+            all = await Task.Run(() => _uia.Elements((IntPtr)window.Handle, rect, max: 600), ct).ConfigureAwait(false);
+        }
         var tabs = all.Where(f => f.Element.Kind == "tab").Select(f => (Found: f, Selected: Uia.IsSelected(f))).ToList();
+        // VS Code also calls its sidebar buttons tabs ("Explorer (Ctrl+Shift+E)"): the real tabs are the ones you can close.
+        var closable = tabs.Where(t => AppTabs.CloseButton(t.Found.Element, all.Select(f => f.Element)) is not null).ToList();
+        if (closable.Count > 0) tabs = closable;
         _log.Write($"Tabs in {window.App}: {tabs.Count} found ({string.Join(", ", tabs.Take(8).Select(t => (t.Selected ? "*" : "") + t.Found.Element.Name))}).");
         if (tabs.Count == 0)
             return ToolResult.Fail($"{window.App} has no tabs I can see. If you meant Brave, say \"close the Brave tab\".");

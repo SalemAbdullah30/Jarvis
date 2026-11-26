@@ -2771,6 +2771,64 @@ t.Test("tabs in any app: the one he means, its own close button", () =>
     t.True(QuickCommands.IsUndo("Bring it back."));
 });
 
+t.Test("apps: VS Code, Steam and Windows Settings from Salem's own words", () =>
+{
+    // file names as speech recognition writes them
+    t.Equal("main.py", AppIntegrations.SpokenFileName("main.python"));
+    t.Equal("main.py", AppIntegrations.SpokenFileName("main.pyth"));
+    t.Equal("main.py", AppIntegrations.SpokenFileName("main.by"));
+    t.Equal("app.js", AppIntegrations.SpokenFileName("app dot javascript"));
+    t.Equal("readme.md", AppIntegrations.SpokenFileName("read me dot md"));
+    t.Equal("notes.txt", AppIntegrations.SpokenFileName("notes.text"));
+    t.Equal("secret.py", AppIntegrations.SpokenFileName("../secret.py") ?? "", "never leaves the folder");
+
+    // the log's sentences
+    var a = QuickCommands.Match("Make a new file in VS Code and make it main.python.");
+    t.Equal("vscode", a?.Tool);
+    t.Equal("main.py", a!.Args["name"]!.ToString());
+    var b = QuickCommands.Match("And Visual Studio Code create a new file named main.pyth.");
+    t.Equal("vscode", b?.Tool);
+    t.Equal("main.py", b!.Args["name"]!.ToString());
+    t.Equal("new_file", QuickCommands.Match("in vs code make a new file")!.Args["action"]!.ToString());
+    var o = QuickCommands.Match("open QuickCommands.cs in VS Code");
+    t.Equal("vscode", o?.Tool);
+    t.Equal("quickcommands.cs", o!.Args["name"]!.ToString());
+
+    t.Equal("downloads", QuickCommands.Match("open my steam downloads")!.Args["place"]!.ToString());
+    t.Equal("library", QuickCommands.Match("show me my library in steam")!.Args["place"]!.ToString());
+    t.Equal("friends", QuickCommands.Match("open steam friends list")!.Args["place"]!.ToString());
+    t.Equal("windows_settings", QuickCommands.Match("open bluetooth settings")?.Tool);
+    t.Equal("windows_settings", QuickCommands.Match("open windows settings")?.Tool);
+    t.Equal("windows_settings", QuickCommands.Match("take me to the sound settings")?.Tool);
+    t.Null(QuickCommands.Match("open settings") is { Tool: "windows_settings" } ? "HUD" : null);   // that's JARVIS's own HUD
+    t.Null(QuickCommands.Match("open steam settings") is { Tool: "windows_settings" } ? "steam" : null);
+    t.Equal("steam", QuickCommands.Match("open steam settings")?.Tool);
+
+    t.Equal("ms-settings:bluetooth", AppIntegrations.SettingsPage("bluetooth")?.Uri);
+    t.Equal("ms-settings:colors", AppIntegrations.SettingsPage("dark mode")?.Uri);
+    t.Equal("ms-settings:windowsupdate", AppIntegrations.SettingsPage("windows update")?.Uri);
+    t.Equal("ms-settings:defaultapps", AppIntegrations.SettingsPage("default apps")?.Uri);
+    t.Equal("ms-settings:", AppIntegrations.SettingsPage("windows")?.Uri);
+    t.Null(AppIntegrations.SettingsPage("pizza"));
+
+    var bo2 = new InstalledGame("Call of Duty: Black Ops II - Zombies", "Steam", "steam://rungameid/212910");
+    t.Equal("212910", AppIntegrations.SteamAppId(bo2));
+    t.Equal("steam://nav/games/details/212910", AppIntegrations.SteamUri("game", "212910"));
+    t.Equal("steam://open/downloads", AppIntegrations.SteamUri("downloads"));
+    t.Null(AppIntegrations.SteamAppId(new InstalledGame("Fortnite", "Epic", "com.epicgames.launcher://apps/x")));
+
+    // VS Code's open folder, picked by the window title
+    var storage = """{"windowsState":{"lastActiveWindow":{"folder":"file:///c%3A/Users/skyli/OneDrive/Desktop/KuwaitGates"},"openedWindows":[{"folder":"file:///c%3A/Users/skyli/OneDrive/Desktop/Jarvis"}]}}""";
+    t.Equal(@"c:\Users\skyli\OneDrive\Desktop\Jarvis", AppIntegrations.VsCodeFolder(storage, "main.py - Jarvis - Visual Studio Code"));
+    t.Equal(@"c:\Users\skyli\OneDrive\Desktop\KuwaitGates", AppIntegrations.VsCodeFolder(storage, "Visual Studio Code"));
+    t.Null(AppIntegrations.FileUriToPath("vscode-remote://ssh/home/x"));
+
+    // the model is offered the right tools
+    var offered = ToolSelector.For("in VS Code itself, make a new file and call it main.by", [], ["vscode", "type_in_page", "brave_close_tab", "windows_settings", "steam", "click_control"]);
+    t.True(offered.Contains("vscode"));
+    t.True(ToolSelector.For("turn on dark mode in settings", [], ["windows_settings"]).Contains("windows_settings"));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests
