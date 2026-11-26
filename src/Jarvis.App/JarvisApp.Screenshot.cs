@@ -25,14 +25,14 @@ internal sealed partial class JarvisApp
     /// Saves a copy: Pictures\Screenshots\JARVIS, or JARVIS's own data\screenshots folder when Windows
     /// won't allow writing to Pictures (Controlled folder access answers "could not find file").
     /// </summary>
+    private bool _picturesBlocked;
+
     private async Task<string?> SaveShotAsync(byte[] png, CancellationToken ct)
     {
         var name = $"Screenshot {DateTime.Now:yyyy-MM-dd HHmmss}.png";
-        foreach (var folder in new[]
-                 {
-                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots", "JARVIS"),
-                     Path.Combine(_paths.Data, "screenshots"),
-                 })
+        var pictures = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots", "JARVIS");
+        // Windows blocked Pictures once already this session: don't try (and log) it on every screenshot.
+        foreach (var folder in _picturesBlocked ? [Path.Combine(_paths.Data, "screenshots")] : new[] { pictures, Path.Combine(_paths.Data, "screenshots") })
         {
             try
             {
@@ -43,7 +43,8 @@ internal sealed partial class JarvisApp
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _log.Write($"Screenshot: couldn't save in {folder} ({ex.Message}).");
+                _log.Write($"Screenshot: couldn't save in {folder} ({ex.Message}).{(folder == pictures ? " Using data\\screenshots from now on (the health check says how to allow Pictures)." : "")}");
+                if (folder == pictures) _picturesBlocked = true;
             }
         }
         return null;
@@ -64,9 +65,14 @@ internal sealed partial class JarvisApp
             ], Risk.Change,
             async (a, ct) =>
             {
-                var (shot, problem) = await TakeScreenshotAsync(a.Text("what") ?? "screen", ct).ConfigureAwait(false);
+                var what = a.Text("what") ?? "screen";
+                var target = a.Text("target");
+                // The model sometimes puts the monitor in "target" ("screenshot of my second monitor"): it's what to capture.
+                if (target is not null && MonitorWords().IsMatch(target) && what is "screen")
+                    (what, target) = (target, null);
+                var (shot, problem) = await TakeScreenshotAsync(what, ct).ConfigureAwait(false);
                 if (shot is null) return ToolResult.Fail(problem!);
-                return await DeliverAsync(shot.Value.Png, a.Text("target"), a.Text("message"), a.Values["send"]?.GetValue<bool>() == true, ct).ConfigureAwait(false);
+                return await DeliverAsync(shot.Value.Png, target, a.Text("message"), SaidSend(a), ct).ConfigureAwait(false);
             }, QuickAction: true));
         r.Add(new ToolSpec("paste_screenshot",
             "Paste the last screenshot (or the image on the clipboard) into a site open in Brave, the app in front, or a folder.",
@@ -75,9 +81,12 @@ internal sealed partial class JarvisApp
             {
                 var png = _lastShot?.Png ?? await OnUi(ScreenTools.ClipboardImagePng).ConfigureAwait(false);
                 if (png is null) return ToolResult.Fail("There's no screenshot yet. Say \"take a screenshot\" first.");
-                return await DeliverAsync(png, a.Text("target"), a.Text("message"), a.Values["send"]?.GetValue<bool>() == true, ct).ConfigureAwait(false);
+                return await DeliverAsync(png, a.Text("target"), a.Text("message"), SaidSend(a), ct).ConfigureAwait(false);
             }, QuickAction: true));
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?:(?:my|the)\s+)?(?:(?:first|second|third|main|other|left|right)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s*(?:1|2|3|one|two|three))$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex MonitorWords();
 
     private async Task<((byte[] Png, string File)? Shot, string? Problem)> TakeScreenshotAsync(string what, CancellationToken ct)
     {

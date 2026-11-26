@@ -2397,6 +2397,71 @@ t.Test("island: the briefing card", () =>
     t.Equal("chirgbt → ChatGPT", new Suggestion("correction", "chirgbt", "ChatGPT", "x", 1).Short());
 });
 
+t.Test("log fixes (2026-11-26): phrases, names and words from Salem's own sessions", () =>
+{
+    QuickCommand Q(string text) => QuickCommands.Match(text) ?? throw new Exception($"no match: {text}");
+    string? A(QuickCommand q, string key) => q.Args[key]?.ToString();
+    var fixes = new JarvisConfig().Speech.Corrections;
+    string Fix(string s) => Corrections.Apply(s, fixes);
+
+    // OBS as Whisper hears it
+    var windows = new List<WindowInfo> { new(1, "OBS 31.0.0 - Profile: Untitled", "obs64.exe", 1, WindowState.Normal), new(2, "YouTube - Brave", "brave.exe", 1, WindowState.Normal) };
+    foreach (var said in new[] { "OBS Studio", "ops studio", "ops", "obvious", "ups" })
+        t.Equal("OBS", WindowFinder.Find(windows, said)?.App, said);
+    t.Equal("minimize OBS", Fix("venomize OBS"));
+    t.Equal("Take a screenshot and paste it to ChatGPT", Fix("Take a screenshot and base it to ChatGPT"));
+    t.Equal("paste it to ChatGPT", Fix("paste it to your GPT"));
+    t.Equal("ChatGPT", Fix("JarvisGBT"));
+
+    // "Thank you, that's it" closes and ends; "start by" is stand by
+    t.True(QuickCommands.IsThanks("Thank you. That's it."));
+    t.True(QuickCommands.IsThanksAndDone("Thank you, that's it."));
+    t.False(QuickCommands.IsThanksAndDone("Thank you."));
+    t.True(QuickCommands.IsStandBy("Start by."));
+
+    // Teach a word, remember a fact: done, not just claimed
+    var teach = Q("Remember, whenever I say \"JarvisGBT\", that is \"ChatGPT\".");
+    t.Equal("learn_word", teach.Tool); t.Equal("JarvisGBT", A(teach, "heard")); t.Equal("ChatGPT", A(teach, "meant"));
+    t.Equal("learn_word", Q("when I say obvious I mean OBS").Tool);
+    var fact = Q("Remember, whenever I tell you to add a caption to ChatGPT, never send it.");
+    t.Equal("remember", fact.Tool);
+    t.Contains("never send it", A(fact, "fact")!);
+    t.Null(QuickCommands.Match("remember to call mom") is { Tool: "remember" } ? "wrong" : null); // a reminder, not a fact
+    t.True(ClaimCheck.LooksLikeClaim("Remembered. I'll add the caption but not send it."));
+
+    // New quick commands
+    t.Equal("second", A(Q("Focus my second monitor."), "monitor"));
+    t.Equal("brave_reload", Q("Refresh this page.").Tool);
+    t.Equal("brave_reload", Q("reload the tab").Tool);
+    t.Equal("focus_window", Q("Focus Steam").Tool); // unchanged
+});
+
+t.Test("log fixes: learned phrases that depended on the moment are dropped", () =>
+{
+    t.True(LogLearner.DependsOnContext("""{"app":"it"}"""));
+    t.True(LogLearner.DependsOnContext("""{"tab": "current"}"""));
+    t.False(LogLearner.DependsOnContext("""{"app":"Steam"}"""));
+    var file = Path.Combine(Path.GetTempPath(), $"learned-{Guid.NewGuid():N}", "learned.json");
+    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+    File.WriteAllText(file, """{"corrections":{"chairgbt":"ChatGPT"},"shortcuts":{"open our focus steam":"{\"tool\":\"focus_window\",\"args\":{\"app\":\"Steam\"}}","focus my second monitor":"{\"tool\":\"focus_window\",\"args\":{\"app\":\"it\"}}"},"pending":[],"rejected":[]}""");
+    var l = new Learned(file);
+    l.Load();
+    t.Equal(1, l.ShortcutCount);
+    t.NotNull(l.Shortcut("open our focus steam"));
+    t.Null(l.Shortcut("focus my second monitor"));
+    l.Teach("JarvisGBT", "ChatGPT");
+    t.Equal("ChatGPT", l.Corrections["jarvisgbt"]);
+});
+
+t.Test("log fixes: a request sent twice (a retry) doesn't reuse the same JSON node", () =>
+{
+    var args = new JsonObject { ["tabId"] = 5, ["text"] = "Wow" };
+    var first = BrowserProtocol.Request(1, "paste_image", args);
+    var second = BrowserProtocol.Request(2, "paste_image", args); // threw "The node already has a parent" before
+    t.Contains("\"Wow\"", first);
+    t.Contains("\"id\":2", second);
+});
+
 t.Test("guide rules: window buttons and the app a goal is about", () =>
 {
     var min = GuideRules.WindowAction("Minimise PowerShell")!;

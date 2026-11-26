@@ -34,7 +34,7 @@ public static class BrowserProtocol
     public const int BravePort = 47801;
 
     public static string Request(int id, string action, JsonObject? args) =>
-        new JsonObject { ["id"] = id, ["action"] = action, ["args"] = args ?? new JsonObject() }.ToJsonString();
+        new JsonObject { ["id"] = id, ["action"] = action, ["args"] = args?.DeepClone() ?? new JsonObject() }.ToJsonString(); // a copy: a retry can send the same args again
 
     /// <summary>Reads the extension's reply to "list". Windows come back last-focused first.</summary>
     public static IReadOnlyList<BrowserWindow> ParseWindows(JsonNode? result)

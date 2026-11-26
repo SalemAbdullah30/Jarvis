@@ -30,6 +30,10 @@ public sealed class Learned(string file)
             {
                 _state = File.Exists(file) ? JsonSerializer.Deserialize<State>(File.ReadAllText(file), Json) ?? new State() : new State();
                 _state.Corrections = new Dictionary<string, string>(_state.Corrections, StringComparer.OrdinalIgnoreCase);
+                // Phrases learned before the context check ("focus my second monitor" → focus "it") are dropped.
+                var stale = _state.Shortcuts.Where(kv => LogLearner.DependsOnContext(kv.Value)).Select(kv => kv.Key).ToList();
+                foreach (var key in stale) _state.Shortcuts.Remove(key);
+                if (stale.Count > 0) Save();
             }
             catch (Exception ex) when (ex is IOException or JsonException)
             {
@@ -85,6 +89,17 @@ public sealed class Learned(string file)
     public IReadOnlyList<Suggestion> Accept(string which) => Decide(which, accept: true);
 
     public IReadOnlyList<Suggestion> Reject(string which) => Decide(which, accept: false);
+
+    /// <summary>A speech fix Salem taught by voice ("whenever I say JarvisGBT, that's ChatGPT"): used straight away.</summary>
+    public void Teach(string heard, string meant)
+    {
+        lock (_lock)
+        {
+            _state.Corrections[heard.Trim()] = meant.Trim();
+            _state.Pending.RemoveAll(s => s.Kind == "correction" && s.Heard.Equals(heard.Trim(), StringComparison.OrdinalIgnoreCase));
+            Save();
+        }
+    }
 
     /// <summary>Forgets a learned correction or phrase ("forget chirgbt").</summary>
     public bool Forget(string heard)

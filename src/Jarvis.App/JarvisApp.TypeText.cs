@@ -21,7 +21,7 @@ internal sealed partial class JarvisApp
                 new ToolParam("target", "string", "The site, e.g. ChatGPT. Leave out for the page he last pasted into.", Required: false),
                 new ToolParam("send", "boolean", "Press the site's Send button after typing (only if he said send).", Required: false),
             ], Risk.Change,
-            async (a, ct) => await TypeInPageAsync(a.Text("text") ?? "", a.Text("target"), a.Values["send"]?.GetValue<bool>() == true, ct).ConfigureAwait(false),
+            async (a, ct) => await TypeInPageAsync(a.Text("text") ?? "", a.Text("target"), SaidSend(a), ct).ConfigureAwait(false),
             QuickAction: true));
     }
 
@@ -73,6 +73,16 @@ internal sealed partial class JarvisApp
         return ToolResult.Done($"Typed the text into {site}{(sent ? " and sent it" : "")}.",
             sent ? $"Sent it to {site}." : $"Typed it into {site}.");
     }
+
+    private volatile string? _currentRequest;
+
+    /// <summary>
+    /// "Send" only when Salem said so in this request ("…and send it", "submit", "hit enter"). The model once sent
+    /// a message for "add a caption"; this makes that impossible, whatever it puts in the arguments.
+    /// </summary>
+    private bool SaidSend(ToolArgs a) =>
+        a.Values["send"]?.GetValue<bool>() == true && _currentRequest is { } said
+        && System.Text.RegularExpressions.Regex.IsMatch(said, @"\b(send|sent|submit|post it|hit enter|press enter|and enter)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>How a site is spoken back: "ChatGPT", not "Chatgpt".</summary>
     internal static string SpokenSite(string? site)

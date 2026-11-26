@@ -50,6 +50,8 @@ public static class AppNames
         ["edge"] = "edge", ["microsoftedge"] = "edge", ["googlechrome"] = "chrome",
         ["steamclient"] = "steam", ["discordapp"] = "discord", ["taskmanager"] = "taskmanager",
         ["settings"] = "settings", ["windowssettings"] = "settings", ["calc"] = "calculator",
+        // OBS as Whisper hears it
+        ["obsstudio"] = "obs", ["opsstudio"] = "obs", ["ops"] = "obs", ["obvious"] = "obs", ["ups"] = "obs", ["obvs"] = "obs", ["obs64"] = "obs",
     };
 
     private static readonly Dictionary<string, string> ProcessFriendly = new(StringComparer.OrdinalIgnoreCase)

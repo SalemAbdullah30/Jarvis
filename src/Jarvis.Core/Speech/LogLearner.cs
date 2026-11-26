@@ -101,7 +101,7 @@ public static partial class LogLearner
             }
             if (JarvisLine().Match(line) is { Success: true } reply)
             {
-                if (candidate is { } cand && reply.Groups["calls"].Value == "1" && SafeShortcutTools.Contains(cand.Tool)
+                if (candidate is { } cand && reply.Groups["calls"].Value == "1" && SafeShortcutTools.Contains(cand.Tool) && !DependsOnContext(cand.Args)
                     && LogLearner.Phrase(said).Length is >= 4 and <= 60)
                 {
                     try
@@ -130,6 +130,13 @@ public static partial class LogLearner
             v.Seen == 1 ? "needed the model once" : $"needed the model {v.Seen} times", v.Seen)));
         return result.Where(s => !rejected.Contains(s.Key)).OrderByDescending(s => s.Seen).ThenBy(s => s.Kind).Take(10).ToList();
     }
+
+    /// <summary>
+    /// A call that only made sense in that moment ("focus it", "the current tab", "the last one") is never
+    /// learned as a fixed phrase: next time "it" is something else.
+    /// </summary>
+    public static bool DependsOnContext(string argsJson) =>
+        Regex.IsMatch(argsJson, @":\s*""(?:it|this|that|here|there|current|last|them|same|that one|this one)""", RegexOptions.IgnoreCase);
 
     /// <summary>A name it was probably meant to be: close in spelling, same first letter, and clearly the best match.</summary>
     public static string? Closest(string heard, IReadOnlyCollection<string> names)

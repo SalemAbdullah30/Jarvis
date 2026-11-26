@@ -554,3 +554,17 @@ Salem's rule: when JARVIS shows him something and he says "thank you", the guide
 - **Never covers your window.** While pointing, it sits outside the window you're working in when there's room on that screen, nearest the target. If the window is maximized, it goes just above or below the target, never on it.
 
 Not seen on the PC yet: the drawing itself (GDI on a layered window). The layout, wording, placement and card logic are unit-tested (169 tests), and the app compiles with warnings as errors.
+
+## Log review (2026-11-26, 00:39–01:26): fixes
+
+- **"paste_screenshot failed: The node already has a parent."** A paste that retried (the page wasn't ready) re-sent the same JSON object. Every request now sends a copy.
+- **The HUD's settings file kept the old speed values** (`keep_warm_minutes` 10, `silence_stop_seconds` 1.5) and overrode the speed fix. Updated in `config\user-settings.json` to 60 and 1.0.
+- **OBS** is found as "OBS Studio", "ops", "obvious", "ups". "Venomize" → minimize, "base it" → paste it, "your GPT"/"JarvisGBT" → ChatGPT.
+- **A named app that's closed** ("in OBS Studio", OBS closed) now says so, instead of using the window in front (it had pointed at YouTube's Play button, and "do it for me" clicked it).
+- **Click and point look in every window you can see**, not just the one in front: "click Sign In" found Claude's window before; now it finds Brave's button. A site in the words ("my YouTube account") switches Brave to that tab and looks there, and tries what such things are called on screen (Account menu, Avatar).
+- **"Show me how to start recording"** uses OBS when it's open (also: library/store → Steam, tab/website → Brave, server/channel → Discord).
+- **Messages are only sent when you say "send".** "Add a caption" had sent the message. Now enforced in code.
+- **"Remember …"** saves straight away, and **"whenever I say X, that's Y"** teaches the speech fix straight away. Before, the model said "Remembered" and saved nothing; that reply is now caught too.
+- **Learned phrases that depended on the moment** ("focus my second monitor" → focus "it") are dropped and never learned again.
+- New: "thank you, that's it" (closes and ends the conversation), "start by" = stand by, "focus my second monitor", "refresh this page".
+- The Pictures warning is logged once per session, not on every screenshot. Screen questions: the vision model stays 2 minutes after a question, so a follow-up is quick.

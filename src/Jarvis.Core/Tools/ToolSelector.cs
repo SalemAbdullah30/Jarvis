@@ -10,12 +10,12 @@ namespace Jarvis.Core.Tools;
 /// </summary>
 public static partial class ToolSelector
 {
-    private static readonly string[] Always = ["focus_window", "window_action", "resize_window", "move_window", "open_app", "launch_game", "type_in_page"];
+    private static readonly string[] Always = ["focus_window", "window_action", "resize_window", "move_window", "open_app", "launch_game", "type_in_page", "focus_monitor", "remember"];
 
     private static readonly (Regex Trigger, string[] Tools)[] Groups =
     [
         (G(@"\b(tabs?|brave|browser|youtube|video|videos|page|scroll|click|link|result|search|google|website|site|go to)\b"),
-            ["brave_tabs", "brave_switch_tab", "brave_close_tab", "brave_new_tab", "brave_go", "brave_tab_to_new_window", "page_click", "page_items", "page_scroll", "youtube", "open_website"]),
+            ["brave_tabs", "brave_switch_tab", "brave_close_tab", "brave_new_tab", "brave_go", "brave_reload", "brave_tab_to_new_window", "page_click", "page_items", "page_scroll", "youtube", "open_website"]),
         (G(@"\b(volume|louder|quieter|loud|quiet|mute|unmute|sound|pause|play|resume|skip|next|previous|song|music|spotify|track|video|youtube)\b"),
             ["volume", "media", "youtube"]),
         (G(@"\b(ram|memory|cpu|gpu|slow|lag|temperature|hot|process|processes|kill|force|disk|space|storage|drive|drives|internet|wi-?fi|network|online|ping|installed|programs|admin|terminal|eating|using)\b"),
@@ -31,7 +31,7 @@ public static partial class ToolSelector
         (G(@"\b(every (day|weekday|weekend|morning|night|evening)|daily|watch|watching|warn me|alert me|tell me (if|when)|routines?|keep an eye)\b"),
             ["daily_reminder", "watch", "routines", "remove_routine"]),
         (G(@"\b(learn|learned|learnt|suggestions?|noticed|check yourself|health|diagnos\w*|doctor|are you (ok|okay|working)|broken)\b"),
-            ["doctor", "learning_review", "learning_accept", "learning_reject", "learning_forget"]),
+            ["doctor", "learning_review", "learning_accept", "learning_reject", "learning_forget", "learn_word"]),
         (G(@"\b(preset|layout|side by side|next to each other|split|work mode|setup|set up)\b"),
             ["start_preset", "save_preset", "list_presets", "side_by_side"]),
         (G(@"\b(projects?|code|repo|git|tests?|commits?|changes|build)\b"),

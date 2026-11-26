@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Jarvis.App.Guide;
+using Jarvis.Core.Browser;
 using Jarvis.Core.Desktop;
 using Jarvis.Core.Screen;
 using Jarvis.Core.Tools;
@@ -26,11 +27,157 @@ internal sealed partial class JarvisApp
             [new ToolParam("thing", "string", "The name as it appears on screen, e.g. \"Battlefield 6\", \"Library\"."), app],
             Risk.Change, async (a, ct) => await PointAtNamedAsync(a.Text("thing") ?? "", a.Text("app"), ct).ConfigureAwait(false), QuickAction: true));
 
+        r.Add(new ToolSpec("focus_monitor", "Bring forward the window on a monitor (\"focus my second monitor\").",
+            [new ToolParam("monitor", "string", "first, second, left, right, main, or a number.")], Risk.Change,
+            (a, _) => Task.FromResult(FocusMonitor(a.Text("monitor") ?? "")), QuickAction: true));
+
+        r.Add(new ToolSpec("brave_reload", "Reload the current Brave tab (\"refresh this page\").", [], Risk.Change,
+            async (_, ct) => await ReloadTabAsync(ct).ConfigureAwait(false), QuickAction: true));
+
+        r.Add(new ToolSpec("learn_word", "Salem teaches a speech fix: \"whenever I say X, that's Y\". Used straight away.",
+            [new ToolParam("heard", "string", "What he says (as JARVIS hears it)."), new ToolParam("meant", "string", "What he means.")], Risk.Change,
+            (a, _) =>
+            {
+                var heard = (a.Text("heard") ?? "").Trim();
+                var meant = (a.Text("meant") ?? "").Trim();
+                if (heard.Length < 2 || meant.Length < 2) return Task.FromResult(ToolResult.Fail("Tell me what you say and what you mean."));
+                _learned!.Teach(heard, meant);
+                _fixes = null;
+                _log.Write($"Learned (taught by voice): \"{heard}\" means \"{meant}\".");
+                return Task.FromResult(ToolResult.Done($"Learned: \"{heard}\" → \"{meant}\".", $"Got it. When I hear {heard}, I'll take it as {meant}."));
+            }, QuickAction: true));
+
         r.Add(new ToolSpec("click_control",
             "Press a named button, tab, link or list item in an app window through its accessibility action (no mouse is used), e.g. Library in Steam. " +
             "Works on windows in the background too.",
             [new ToolParam("control", "string", "The name as it appears on screen, e.g. \"Library\"."), app],
             Risk.Change, async (a, ct) => await ClickNamedAsync(a.Text("control") ?? "", a.Text("app"), ct).ConfigureAwait(false), QuickAction: true));
+    }
+
+    /// <summary>
+    /// He named an app that isn't open ("in OBS Studio" with OBS closed): say so, rather than quietly using
+    /// the window in front (that once pointed at YouTube's Play button for "start recording").
+    /// A phrase that isn't an app name at all ("in my favorites") is not a problem: null.
+    /// </summary>
+    private string? NamedAppMissing(string? app)
+    {
+        if (app is null || PickWindow(app) is not null) return null;
+        var key = AppNames.Key(app);
+        var known = _pc!.AppNamesList().Any(n => AppNames.Key(n) == key || AppNames.Score(key, n) >= 90)
+                    || key is "obs" or "steam" or "brave" or "discord" or "claude" or "terminal" or "fileexplorer" or "taskmanager";
+        return known ? $"{app} isn't open. Say \"open {app}\" first." : null;
+    }
+
+    /// <summary>The windows to look in, best first: the one in front, then the others he can see (newest first).</summary>
+    private List<WindowInfo> SearchOrder(WindowInfo? first)
+    {
+        var all = _pc!.Desktop.Windows().Where(w => w.Title != "JARVIS" && w.State != WindowState.Minimized).ToList();
+        var order = new List<WindowInfo>();
+        if (first is not null) order.Add(first);
+        order.AddRange(all.Where(w => first is null || w.Handle != first.Handle).Take(4));
+        return order;
+    }
+
+    /// <summary>
+    /// The words to try for a thing: as said, then without "my"/"the"/a site's name ("my YouTube account" →
+    /// "account"), then what that kind of thing is usually called on screen (account → "Account menu", "Avatar").
+    /// </summary>
+    private static IReadOnlyList<string> Variants(string thing)
+    {
+        var list = new List<string> { thing };
+        var bare = System.Text.RegularExpressions.Regex.Replace(thing,
+            @"\b(my|the|a|an|on|in|youtube|chatgpt|gmail|github|google|steam|brave|button|link|icon|tab)\b", " ",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        bare = System.Text.RegularExpressions.Regex.Replace(bare, @"\s+", " ").Trim();
+        if (bare.Length >= 2 && !bare.Equals(thing, StringComparison.OrdinalIgnoreCase)) list.Add(bare);
+        var key = bare.ToLowerInvariant();
+        string[] extra = key switch
+        {
+            "account" or "profile" or "my account" or "avatar" or "channel" => ["Account menu", "Avatar", "Your channel", "Profile", "Account"],
+            "settings" or "setting" or "options" or "preferences" => ["Settings", "Preferences", "Options"],
+            "search" or "search box" or "search bar" => ["Search", "Search by Name", "Search the store"],
+            "notifications" or "bell" => ["Notifications"],
+            "home" => ["Home"],
+            "menu" => ["Menu", "Main menu", "Guide"],
+            "sign in" or "login" or "log in" => ["Sign in", "Log in"],
+            _ => [],
+        };
+        list.AddRange(extra);
+        return list;
+    }
+
+    /// <summary>
+    /// Finds a thing by name in the window he named, or (none named) the one in front and then the other windows
+    /// he can see: so "click Sign In" finds Brave's button even while Claude is in front. A site in the words
+    /// ("my YouTube account") looks in Brave first, on that site's tab.
+    /// </summary>
+    private async Task<(Uia.Found Found, WindowInfo Window)?> LocateAnywhereAsync(string thing, string? app, CancellationToken ct)
+    {
+        WindowInfo? first = app is not null ? PickWindow(app) : PickWindow(null);
+        if (app is null && SiteIn(thing) is { } site && await BringSiteTabAsync(site, ct).ConfigureAwait(false) is { } brave) first = brave;
+        var windows = app is not null && first is not null ? [first] : SearchOrder(first);
+        foreach (var variant in Variants(thing))
+            foreach (var w in windows)
+                if (await LocateAsync(w, variant, ct).ConfigureAwait(false) is { } found)
+                    return (found, w);
+        return null;
+    }
+
+    private static string? SiteIn(string thing) =>
+        System.Text.RegularExpressions.Regex.Match(thing, @"\b(youtube|chatgpt|gmail|github|kuwaitgates)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
+            ? m.Value.ToLowerInvariant() : null;
+
+    /// <summary>Switches Brave to the tab for a site ("youtube") if one is open; returns Brave's window.</summary>
+    private async Task<WindowInfo?> BringSiteTabAsync(string site, CancellationToken ct)
+    {
+        if (_browser is not { Connected: true }) return null;
+        try
+        {
+            var windows = BrowserProtocol.ParseWindows(await _browser.SendAsync("list", null, ct).ConfigureAwait(false));
+            var tab = TabFinder.Find(windows, site).Tab;
+            if (tab is null) return null;
+            if (!tab.Active)
+            {
+                await _browser.SendAsync("activate", new JsonObject { ["tabId"] = tab.Id }, ct).ConfigureAwait(false);
+                await Task.Delay(400, ct).ConfigureAwait(false);
+            }
+            return PickWindow("Brave");
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private ToolResult FocusMonitor(string which)
+    {
+        var monitors = _pc!.ListMonitors();
+        var w = which.Trim().ToLowerInvariant();
+        MonitorInfo? target = w switch
+        {
+            "first" or "1" or "one" or "main" => monitors.FirstOrDefault(m => m.Number == 1),
+            "second" or "2" or "two" or "other" => monitors.FirstOrDefault(m => m.Number == 2),
+            "third" or "3" or "three" => monitors.FirstOrDefault(m => m.Number == 3),
+            "left" => monitors.OrderBy(m => m.Bounds.Left).FirstOrDefault(),
+            "right" => monitors.OrderByDescending(m => m.Bounds.Left).FirstOrDefault(),
+            _ => null,
+        };
+        if (target is null) return ToolResult.Fail($"There's no {which} monitor.");
+        var window = _pc.Desktop.Windows().FirstOrDefault(x => x.Monitor == target.Number && x.State != WindowState.Minimized && x.Title != "JARVIS");
+        if (window is null) return ToolResult.Fail($"Nothing is open on monitor {target.Number}.");
+        if (!_pc.Desktop.Focus(window)) return ToolResult.Fail($"Windows didn't let me bring {window.App} to the front.");
+        _pc.NoteApp(window.App);
+        return ToolResult.Done($"{window.App} on monitor {target.Number} is in front.", $"{window.App}.");
+    }
+
+    private async Task<ToolResult> ReloadTabAsync(CancellationToken ct)
+    {
+        if (_browser is not { Connected: true }) return ToolResult.Fail("Brave isn't connected.");
+        var windows = BrowserProtocol.ParseWindows(await _browser.SendAsync("list", null, ct).ConfigureAwait(false));
+        var tab = windows.FirstOrDefault()?.Tabs.FirstOrDefault(t => t.Active);
+        if (tab is null || tab.Url.Length == 0) return ToolResult.Fail("There's no tab to reload.");
+        await _browser.SendAsync("navigate", new JsonObject { ["tabId"] = tab.Id, ["url"] = tab.Url }, ct).ConfigureAwait(false);
+        return ToolResult.Done($"Reloaded tab {tab.Index + 1}: {tab.Title}.", "Reloaded.");
     }
 
     /// <summary>The app he named, or the window in front (never JARVIS's own).</summary>
@@ -63,8 +210,9 @@ internal sealed partial class JarvisApp
     {
         thing = thing.Trim().TrimEnd('.', '?', '!');
         if (thing.Length == 0) return ToolResult.Fail("Tell me what to point at.");
+        if (NamedAppMissing(app) is { } missing) return ToolResult.Fail(missing);
+        if (app is not null && PickWindow(app) is null) app = null; // "in my favorites" wasn't an app: look everywhere
         var window = PickWindow(app);
-        if (window is null && app is not null) window = PickWindow(null); // "in my favorites" wasn't an app: look in the window in front
         if (window is null) return ToolResult.Fail("No app window is in front.");
         if (app is not null && _pc!.Desktop.Foreground()?.Handle != window.Handle)
         {
@@ -72,11 +220,19 @@ internal sealed partial class JarvisApp
             _pc.Desktop.Focus(window);
             await Task.Delay(350, ct).ConfigureAwait(false);
         }
-        _pc!.NoteApp(window.App);
 
-        var found = await LocateAsync(window, thing, ct).ConfigureAwait(false);
-        if (found is not null)
+        var hit = await LocateAnywhereAsync(thing, app, ct).ConfigureAwait(false);
+        if (hit is { } h)
         {
+            var found = h.Found;
+            window = h.Window;
+            _pc!.NoteApp(window.App);
+            if (_pc.Desktop.Foreground() is { } front && front.Handle != window.Handle && Covers(front, found.Element.Rect))
+            {
+                // Found in a window that's behind the one in front: bring it up so he can see what's pointed at.
+                _pc.Desktop.Focus(window);
+                await Task.Delay(300, ct).ConfigureAwait(false);
+            }
             await OnUi(() =>
             {
                 EndGuide();
@@ -92,6 +248,8 @@ internal sealed partial class JarvisApp
             return ToolResult.Done($"Pointing at {found.Element.Kind} \"{found.Element.Name}\" in {window.App}.", "Here it is.");
         }
 
+        if (app is null && SiteIn(thing) is not null && PickWindow("Brave") is { } brave) window = brave; // "my YouTube account": look in Brave
+        _pc!.NoteApp(window.App);
         // No control has that name on screen (it may be further down a list, or need a search first):
         // let the guide work out the way to it in this window.
         _log.Write($"Point at: nothing named \"{thing}\" in {window.App}; asking the guide.");
@@ -104,10 +262,12 @@ internal sealed partial class JarvisApp
     {
         control = control.Trim().TrimEnd('.', '?', '!');
         if (control.Length == 0) return ToolResult.Fail("Tell me what to click.");
-        var window = PickWindow(app);
-        if (window is null) return ToolResult.Fail(app is null ? "No app window is in front." : $"No open window matches \"{app}\".");
-        var found = await LocateAsync(window, control, ct).ConfigureAwait(false);
-        if (found is null) return ToolResult.Fail($"I can't see \"{control}\" in {window.App}.");
+        if (NamedAppMissing(app) is { } missing) return ToolResult.Fail(missing);
+        if (app is not null && PickWindow(app) is null) return ToolResult.Fail($"No open window matches \"{app}\".");
+        var hit = await LocateAnywhereAsync(control, app, ct).ConfigureAwait(false);
+        if (hit is not { } h)
+            return ToolResult.Fail(app is null ? $"I can't see \"{control}\" in any open window." : $"I can't see \"{control}\" in {PickWindow(app)?.App ?? app}.");
+        var (found, window) = h;
 
         if (Risky(found.Element.Name))
         {
@@ -125,6 +285,14 @@ internal sealed partial class JarvisApp
             return ToolResult.Done($"{message} Pointed at it instead.", "I can't press that one for you, so I've highlighted it.");
         }
         return ToolResult.Fail(message);
+    }
+
+    private static bool Covers(WindowInfo front, ScreenRect target)
+    {
+        var r = Jarvis.App.Tools.DesktopControl.RectOf(front.Handle);
+        var cx = (target.Left + target.Right) / 2;
+        var cy = (target.Top + target.Bottom) / 2;
+        return cx >= r.Left && cx < r.Right && cy >= r.Top && cy < r.Bottom;
     }
 
     private Task PointOnlyAsync(Uia.Found found, WindowInfo window) => OnUi(() =>

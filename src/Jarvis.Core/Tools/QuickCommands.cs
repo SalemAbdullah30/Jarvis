@@ -45,6 +45,10 @@ public static partial class QuickCommands
     /// <summary>"Thank you", "thanks Jarvis", "perfect, thank you": Salem's "that's it". Closes a guide and sends the island home.</summary>
     public static bool IsThanks(string text) => Thanks().IsMatch(Tidy(text));
 
+    /// <summary>"Thank you, that's it": thanks, and the conversation is over too.</summary>
+    public static bool IsThanksAndDone(string text) =>
+        IsThanks(text) && System.Text.RegularExpressions.Regex.IsMatch(Tidy(text), @"\b(?:that's it|that is it|that's all|that is all)\b");
+
     /// <summary>While a guide is showing: "go back", "stop showing me", "close the guide": clears it.</summary>
     public static bool IsGuideExit(string text) => GuideExit().IsMatch(Tidy(text));
 
@@ -97,6 +101,13 @@ public static partial class QuickCommands
             if (watch.Target is not null) w["target"] = watch.Target;
             return new QuickCommand("watch", w);
         }
+        // "Whenever I say JarvisGBT, that's ChatGPT": a speech fix taught by voice.
+        if (TeachWord().Match(text.Trim().TrimEnd('.', '!', '?')) is { Success: true } teach
+            && Unquote(teach.Groups["heard"].Value) is { Length: >= 2 } heardWord && Unquote(teach.Groups["meant"].Value) is { Length: >= 2 } meantWord)
+            return new QuickCommand("learn_word", new JsonObject { ["heard"] = heardWord, ["meant"] = meantWord });
+        // "Remember that my Steam games are on the D drive": saved straight away, never just claimed.
+        if (RememberFact().Match(text.Trim().TrimEnd('.', '!')) is { Success: true } fact && fact.Groups["fact"].Value.Trim().Length >= 3)
+            return new QuickCommand("remember", new JsonObject { ["fact"] = fact.Groups["fact"].Value.Trim() });
         // Typed words and captions can be long and need their own capitals, so they're read before the short-command checks.
         if (TypeInto(text) is { } typed) return typed;
         if (PasteWithCaption(text) is { } captioned) return captioned;
@@ -313,6 +324,8 @@ public static partial class QuickCommands
     {
         static QuickCommand Q(string tool, JsonObject? args = null) => new(tool, args ?? []);
         if (BriefMe().IsMatch(t)) return Q("briefing");
+        if (FocusMonitor().Match(t) is { Success: true } mon) return Q("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
+        if (Reload().IsMatch(t)) return Q("brave_reload");
         if (DoctorWords().IsMatch(t)) return Q("doctor");
         if (LearnedWords().IsMatch(t)) return Q("learning_review");
         if (LearnAccept().Match(t) is { Success: true } yes) return Q("learning_accept", new JsonObject { ["which"] = yes.Groups["which"].Success ? yes.Groups["which"].Value : "all" });
@@ -472,7 +485,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:stop|stop talking|stop it|okay stop|quiet|be quiet|shh+|hush|shut up|never ?mind|cancel|cancel that|forget it|skip|skip it|enough)$")]
     private static partial Regex Stop();
 
-    [GeneratedRegex(@"^(?:okay\s+)?(?:stand ?by|go to sleep|that's all|that is all|that's it|we're done|we are done|goodbye|bye|stop listening|go to standby)$")]
+    [GeneratedRegex(@"^(?:okay\s+)?(?:stand ?by|stand bye|start by|stand by please|go to sleep|that's all|that is all|that's it|that's it for now|we're done|we are done|goodbye|bye|stop listening|go to standby)$")]
     private static partial Regex StandBy();
 
     [GeneratedRegex(@"^(?:go back(?: to (?:the )?(?:top|main|start)(?: menu)?)?|back|back to (?:the )?(?:top|main|start)(?: menu)?|(?:the )?(?:top|main) menu|stop showing(?: me| it)?|stop (?:the )?(?:guide|guiding)|end (?:the )?guide|exit (?:the )?guide|close (?:the )?guide|hide (?:the )?guide|hide that|close that|that's enough)$")]
@@ -531,10 +544,22 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:click|press|tap)(?: on)?\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:button|tab|link))?$")]
     private static partial Regex PlainClick();
 
+    [GeneratedRegex(@"^(?:remember[,:]?\s+)?(?:whenever|when|if)\s+i\s+say\s+(?<heard>.{2,40}?)[,\s]+(?:that is|that's|it is|it's|i mean|i'm saying|it means|that means|means|is)\s+(?<meant>.{2,40})$", RegexOptions.IgnoreCase)]
+    private static partial Regex TeachWord();
+
+    [GeneratedRegex(@"^(?:please\s+)?remember(?:\s+that)?[,:]?\s+(?<fact>(?!(?:to|me)\b).{3,160})$", RegexOptions.IgnoreCase)]
+    private static partial Regex RememberFact();
+
+    [GeneratedRegex(@"^(?:focus|go to|switch to|jump to)\s+(?:my\s+|the\s+)?(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|three)\s+(?:monitor|screen|display)$")]
+    private static partial Regex FocusMonitor();
+
+    [GeneratedRegex(@"^(?:reload|refresh)(?:\s+(?:the|this|my))?(?:\s+(?:page|tab|website|site|web page))?$")]
+    private static partial Regex Reload();
+
     [GeneratedRegex(@"\s+(?:tab|in a new tab|in new tab|website|site|page|web page)$")]
     private static partial Regex SiteSuffix();
 
-    [GeneratedRegex(@"^(?:(?:ok|okay|perfect|great|nice|cool|awesome|got it|good|alright|that's it|that is it|that's all|all right)\s+)?(?:thank you|thank you so much|thanks|thanks a lot|thanks so much|thank you very much|cheers)(?:\s+(?:jarvis|sir|buddy|man))?$")]
+    [GeneratedRegex(@"^(?:(?:ok|okay|perfect|great|nice|cool|awesome|got it|good|alright|that's it|that is it|that's all|all right)\s+)?(?:thank you|thank you so much|thanks|thanks a lot|thanks so much|thank you very much|cheers)(?:\s+(?:jarvis|sir|buddy|man))?(?:\s+(?:that's it|that is it|that's all|that is all))?$")]
     private static partial Regex Thanks();
 
     [GeneratedRegex(@"^(?:to|i|how|you|we)\b")]

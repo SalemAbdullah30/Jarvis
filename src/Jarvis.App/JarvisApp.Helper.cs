@@ -182,12 +182,14 @@ internal sealed partial class JarvisApp
         {
             // "Thank you" means "that's it": close whatever he was shown and send the island home. No model needed.
             var showing = GuideActive;
+            var done = QuickCommands.IsThanksAndDone(text); // "thank you, that's it": the conversation is over too
             const string welcome = "You're welcome.";
             _ = OnUi(() =>
             {
                 if (showing) FinishGuide();
                 _islandList = null;
                 _islandCard = null;
+                if (done) EndTalkMode("Salem said thank you, that's it");
                 return true;
             });
             _conversation.Record(text, welcome, now);

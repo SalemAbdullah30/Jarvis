@@ -543,6 +543,7 @@ internal sealed partial class JarvisApp : IDisposable
             return new TurnOutcome(speech.Text, answered.Reply, null);
         }
 
+        _currentRequest = speech.Text; // what he actually said: tools check it (e.g. "send" only when he said send)
         if (await TryQuickAsync(speech.Text, now, started, ct).ConfigureAwait(false) is { } quickOutcome) return quickOutcome;
         _lane = "thinking"; // the model has it: the island's edge turns purple
         _understood = null;
