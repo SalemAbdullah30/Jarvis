@@ -2496,6 +2496,28 @@ t.Test("tool registry: before/after hooks see every call (for undo)", async () =
     t.Equal("before move|after move True snap", string.Join("|", seen));
 });
 
+t.Test("log fixes (01:50): dictation phrasing, side scrolling, voice word forms", () =>
+{
+    QuickCommand Q(string text) => QuickCommands.Match(text) ?? throw new Exception($"no match: {text}");
+    t.Equal("dictation_start", Q("Type what I say here.").Tool);
+    t.Equal("dictation_start", Q("type everything I say in this box").Tool);
+    t.Equal("type_in_page", Q("type hello there into ChatGPT").Tool); // plain typing unchanged
+    var left = Q("On the left side of ChatGPT, scroll down.");
+    t.Equal("page_scroll", left.Tool); t.Equal("left", left.Args["area"]!.ToString());
+    t.Equal("left", Q("scroll down on the chats").Args["area"]!.ToString());
+    t.Null(Q("scroll down").Args["area"]);
+
+    var lexicon = new Dictionary<string, string> { ["app"] = "ˈ a p", ["mention"] = "m ˈ ɛ n ʃ ᵊ n", ["box"] = "b ˈ ɒ k s", ["city"] = "s ˈ ɪ t i", ["salem"] = "s ˈ A l ə m" };
+    string? L(string w) => lexicon.GetValueOrDefault(w);
+    t.Equal("ˈ a p s", KokoroForms.Derive("apps", L));
+    t.Equal("m ˈ ɛ n ʃ ᵊ n z", KokoroForms.Derive("mentions", L));
+    t.Equal("b ˈ ɒ k s ɪ z", KokoroForms.Derive("boxes", L));
+    t.Equal("s ˈ ɪ t i z", KokoroForms.Derive("cities", L));
+    t.Equal("s ˈ A l ə m z", KokoroForms.Derive("salem's", L));
+    t.Null(KokoroForms.Derive("glass", L));
+    t.Null(KokoroForms.Derive("chairgbt", L));
+});
+
 t.Test("guide rules: window buttons and the app a goal is about", () =>
 {
     var min = GuideRules.WindowAction("Minimise PowerShell")!;

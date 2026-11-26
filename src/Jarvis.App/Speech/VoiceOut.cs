@@ -27,7 +27,7 @@ internal sealed class VoiceOut : IDisposable
         _paths = paths;
         _log = log;
         _kokoro = new KokoroEngine(paths.Resolve(settings.KokoroFolder), paths.Resolve(settings.NativeFolder),
-            Path.Combine(paths.Root, "config", "kokoro-words.txt"), log);
+            Path.Combine(paths.Root, "config", "kokoro-words.txt"), log, Path.Combine(paths.Data, "kokoro-auto.txt"));
         _piper = new PiperVoice(settings, paths, log);
     }
 
@@ -156,7 +156,10 @@ internal sealed class VoiceOut : IDisposable
     {
         var fresh = words.Where(_reportedUnknown.Add).ToList();
         if (fresh.Count > 0)
-            _log($"Voice: Kokoro can't say {string.Join(", ", fresh.Select(w => $"\"{w}\""))} (skipped). Add them to config\\kokoro-words.txt to teach it.");
+        {
+            _log($"Voice: Kokoro can't say {string.Join(", ", fresh.Select(w => $"\"{w}\""))} yet (skipped). Plurals of words it knows are learned automatically; others can go in config\\kokoro-words.txt.");
+            _kokoro.LearnForms(fresh);
+        }
     }
 
     /// <summary>Loads the Kokoro voice in the background if it has gone cold, so the first reply isn't 1.5 s late.</summary>

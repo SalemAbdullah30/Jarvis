@@ -118,7 +118,7 @@ internal sealed class PcTools
             (a, _) => Task.FromResult(WithWindow(a.Text("app")!, w =>
                 _desktop.Focus(w)
                     ? ToolResult.Done($"{w.App} is in front.", $"{w.App}.")
-                    : ToolResult.Fail($"Windows didn't let me bring {w.App} to the front."))), QuickAction: true));
+                    : ToolResult.Fail(DesktopControl.AdminReason(w, "bring forward") ?? $"Windows didn't let me bring {w.App} to the front."))), QuickAction: true));
 
         r.Add(new ToolSpec("move_window", "Move an open app's window to another monitor. Keeps it maximized if it was.",
             [app, new ToolParam("monitor", "string", "Target: \"1\", \"2\", \"left\", \"right\", \"main\" or \"other\".")], Risk.Change,
@@ -379,7 +379,8 @@ internal sealed class PcTools
 
         r.Add(new ToolSpec("page_scroll", "Scroll the Brave page: down or up (by screens), or to the top or bottom.",
             [new ToolParam("direction", "string", "Which way.", Choices: ["down", "up", "top", "bottom"]),
-             new ToolParam("screens", "number", "How far, in screens (default 1; \"a bit\" = 0.5).", Required: false)],
+             new ToolParam("screens", "number", "How far, in screens (default 1; \"a bit\" = 0.5).", Required: false),
+             new ToolParam("area", "string", "Which part of the page scrolls: \"left\" (a sidebar such as ChatGPT's chats), \"right\", or leave out for the main part.", Required: false, Choices: ["left", "right", "main"])],
             Risk.Change,
             async (a, ct) =>
             {
@@ -387,6 +388,7 @@ internal sealed class PcTools
                 var (result, problem) = await PageAsync(new JsonObject
                 {
                     ["op"] = "scroll", ["direction"] = direction, ["amount"] = Math.Clamp(a.Number("screens") ?? 1, 0.25, 10),
+                    ["text"] = a.Text("area") is "left" or "right" ? a.Text("area") : null, // the page script reads the area from "text"
                 }, ct);
                 if (problem is not null) return problem;
                 var moved = result!["moved"]?.GetValue<int>() ?? 0;

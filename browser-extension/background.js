@@ -324,13 +324,31 @@ async function pageOperation(op, kind, number, text, direction, amount) {
 
   if (op === "scroll") {
     const screens = Math.min(Math.max(Number(amount) || 1, 0.25), 10);
-    let scroller = document.scrollingElement || document.documentElement;
-    if (scroller.scrollHeight <= scroller.clientHeight + 4) {
-      let el = document.elementFromPoint(vw / 2, vh / 2);
-      while (el && el !== document.body) {
-        const st = getComputedStyle(el);
-        if (/(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight + 4) { scroller = el; break; }
+    const area = String(text || "").toLowerCase(); // "left" (a sidebar such as ChatGPT's chats), "right", or the main part
+    const canScroll = (el) => !!el && el.scrollHeight > el.clientHeight + 4;
+    const scrollableAt = (x, y) => {
+      let el = document.elementFromPoint(x, y);
+      while (el && el !== document.body && el !== document.documentElement) {
+        if (/(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY) && canScroll(el)) return el;
         el = el.parentElement;
+      }
+      return null;
+    };
+    let scroller = document.scrollingElement || document.documentElement;
+    if (area === "left" || area === "right") {
+      const x = area === "left" ? vw * 0.08 : vw * 0.92;
+      scroller = [0.3, 0.5, 0.7].map((f) => scrollableAt(x, vh * f)).find(Boolean) || scroller;
+    } else if (!canScroll(scroller)) {
+      // Apps like ChatGPT scroll a panel, not the page: the panel in the middle, else the biggest one on screen.
+      scroller = scrollableAt(vw / 2, vh / 2) || scroller;
+      if (!canScroll(scroller)) {
+        let best = null, bestArea = 0;
+        for (const fx of [0.2, 0.5, 0.8]) for (const fy of [0.3, 0.6]) {
+          const el = scrollableAt(vw * fx, vh * fy);
+          const a = el ? el.clientWidth * el.clientHeight : 0;
+          if (a > bestArea) { best = el; bestArea = a; }
+        }
+        if (best) scroller = best;
       }
     }
     const beforeY = scroller.scrollTop;

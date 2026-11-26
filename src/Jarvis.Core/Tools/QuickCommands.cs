@@ -250,7 +250,10 @@ public static partial class QuickCommands
             var screens = how switch { "a bit" or "a little" or "a little bit" or "slightly" => 0.5, "a lot" or "more" => 2.0, _ => 1.0 };
             if (scroll.Groups["times"].Success)
                 screens *= scroll.Groups["times"].Value.Split(' ')[0] switch { "twice" or "two" or "2" => 2, "three" or "3" => 3, "four" or "4" => 4, "five" or "5" => 5, _ => 1 };
-            return new QuickCommand("page_scroll", new JsonObject { ["direction"] = scroll.Groups["dir"].Value, ["screens"] = screens });
+            var scrollArgs = new JsonObject { ["direction"] = scroll.Groups["dir"].Value, ["screens"] = screens };
+            if (scroll.Groups["area"].Success) scrollArgs["area"] = scroll.Groups["area"].Value;
+            else if (scroll.Groups["side"].Success) scrollArgs["area"] = "left"; // a site's sidebar (ChatGPT's chats) is on the left
+            return new QuickCommand("page_scroll", scrollArgs);
         }
         if (ScrollEnd().Match(t) is { Success: true } end)
             return new QuickCommand("page_scroll", new JsonObject { ["direction"] = end.Groups["dir"].Value });
@@ -516,7 +519,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^close\s+(?:the\s+)?(?<which>" + Ordinal + @"|this|current|the current)\s+tab$|^close\s+tab\s+(?:number\s+)?(?<which>\d{1,2})$")]
     private static partial Regex TabClose();
 
-    [GeneratedRegex(@"^(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?$")]
+    [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar))?(?:\s+(?:of|in|on)\s+[\w ]{2,24}?)?\s+)?(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?(?:\s+(?:on|in)\s+(?:the\s+)?(?:(?<area>left|right)(?:\s+(?:side|panel|sidebar))?|(?<side>sidebar|side bar|chats|chat list|history|menu)))?$")]
     private static partial Regex Scroll();
 
     [GeneratedRegex(@"^(?:scroll|go|jump)\s+(?:back\s+)?(?:up\s+)?to\s+the\s+(?<dir>top|bottom)(?:\s+of\s+the\s+page)?$")]
@@ -581,7 +584,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:swap them|swap|swap sides|switch sides|swap the windows|swap windows|flip them|flip it|flip the windows|switch them around|swap them around)$")]
     private static partial Regex SwapWords();
 
-    [GeneratedRegex(@"^(?:type what i say|type what i'm saying|write what i say|dictate|dictation|start dictation|dictation mode|take dictation|type for me|start typing for me|start typing|type after me)$")]
+    [GeneratedRegex(@"^(?:type what i say|type what i'm saying|type what i tell you|type everything i say|write what i say|write down what i say|dictate|dictation|start dictation|dictation mode|take dictation|type for me|start typing for me|start typing|type after me)(?:\s+(?:here|in here|in this|into this|in there|in this box|in the box|in chatgpt|in steam|for me|now))*$")]
     private static partial Regex DictateWords();
 
     [GeneratedRegex(@"^(?:what's this (?:page|video|article|site) about|what is this (?:page|video|article|site) about|summari[sz]e (?:this|the) (?:page|video|article|tab|site)|summari[sz]e it|give me (?:a |the )?summary(?: of (?:this|the) (?:page|video|article))?|tl ?dr|what does this (?:page|video|article) say about (?<q>.{3,60})|what is (?:the|this) video saying)$")]

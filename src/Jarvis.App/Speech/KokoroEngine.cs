@@ -15,6 +15,8 @@ internal sealed class KokoroEngine : IDisposable
     private readonly string _folder;
     private readonly string _nativeFolder;
     private readonly string _extraLexicon;
+    private readonly string _autoLexicon;
+    private int _learning;
     private readonly Action<string> _log;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IntPtr _tts;
@@ -24,11 +26,12 @@ internal sealed class KokoroEngine : IDisposable
     private readonly Dictionary<string, short[]> _cache = new(StringComparer.Ordinal);
     private readonly Queue<string> _cacheOrder = new();
 
-    public KokoroEngine(string folder, string nativeFolder, string extraLexicon, Action<string> log)
+    public KokoroEngine(string folder, string nativeFolder, string extraLexicon, Action<string> log, string? autoLexicon = null)
     {
         _folder = folder;
         _nativeFolder = nativeFolder;
         _extraLexicon = extraLexicon;
+        _autoLexicon = autoLexicon ?? Path.Combine(Path.GetDirectoryName(extraLexicon) ?? ".", "kokoro-auto.txt");
         _log = log;
     }
 
@@ -46,6 +49,54 @@ internal sealed class KokoroEngine : IDisposable
         var us = Path.Combine(_folder, "lexicon-us-extra.txt"); // words the British list lacks
         if (File.Exists(us)) yield return us;
         if (File.Exists(_extraLexicon)) yield return _extraLexicon; // Jarvis, Ollama, …
+        if (File.Exists(_autoLexicon)) yield return _autoLexicon; // forms JARVIS worked out himself ("apps" from "app")
+    }
+
+    /// <summary>
+    /// Words the voice skipped because its lists lack that form ("apps", "mentions") although they have the
+    /// base word ("app", "mention"): writes the missing forms to data\kokoro-auto.txt with the right ending
+    /// sound, then reloads the voice when it's free, so they're said from then on.
+    /// </summary>
+    public void LearnForms(IReadOnlyCollection<string> unknown)
+    {
+        if (unknown.Count == 0 || Interlocked.Exchange(ref _learning, 1) == 1) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var lines = new List<string>();
+                foreach (var word in unknown.Select(w => w.ToLowerInvariant()).Distinct())
+                    if (KokoroForms.Derive(word, Phonemes) is { } phonemes) lines.Add($"{word} {phonemes}");
+                if (lines.Count == 0) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(_autoLexicon)!);
+                await File.AppendAllLinesAsync(_autoLexicon, lines).ConfigureAwait(false);
+                _log($"Voice: learned to say {string.Join(", ", lines.Select(l => $"\"{l[..l.IndexOf(' ')]}\""))}; reloading the voice.");
+                for (var i = 0; i < 30 && IsLoaded; i++)
+                {
+                    await Task.Delay(1000).ConfigureAwait(false);
+                    Unload("learned new words");
+                }
+                await WarmAsync().ConfigureAwait(false);
+            }
+            catch (IOException ex)
+            {
+                _log($"Voice: couldn't save new words ({ex.Message}).");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _learning, 0);
+            }
+        });
+    }
+
+    /// <summary>A word's sounds as the lexicon files have them (the first match), or null.</summary>
+    private string? Phonemes(string word)
+    {
+        var prefix = word + " ";
+        foreach (var file in Lexicons())
+            foreach (var line in File.ReadLines(file))
+                if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return line[prefix.Length..].Trim();
+        return null;
     }
 
     public string? MissingFiles()

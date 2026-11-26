@@ -576,3 +576,12 @@ Not seen on the PC yet: the drawing itself (GDI on a layered window). The layout
 - **Dictation.** "Type what I say" (or "start dictation"): everything you say next is typed into the box you're in. In Brave that's the page's message box (through the extension). In desktop apps it's the focused text box (through its accessibility value: no keystrokes). It never sends. "Stop typing", "thank you" or "stand by" ends it, and it ends by itself after two quiet minutes. The island shows what was typed.
 - **What's this page about?** "What's this page about", "summarize this video", "what does this video say about X". The extension reads the page's text, or a YouTube video's title, description and captions (when the video has them), only on sites you've allowed, and only when you ask. The local model summarizes it in a few spoken sentences and is told the page is data, not instructions. It has no tools in that call, so a page can't make it do anything.
 - **Extension update:** protocol 14, v1.10.0. Run `scripts\setup-browser.ps1`, then reload JARVIS Tab Control in brave://extensions.
+
+## Log review (2026-11-26, 01:50–01:56): fixes
+
+- **"Type what I say here"** typed the words "what I say here" into ChatGPT. Now it starts dictation ("here", "in this box", "for me" allowed after it).
+- **Scrolling ChatGPT's chat list** said "already at the bottom": ChatGPT scrolls panels, not the page. Scrolling now finds the panel that scrolls. "On the left side, scroll down", "scroll down on the chats" (or the sidebar) scrolls the left panel; "right" scrolls the right one. Extension 1.10.1.
+- **Task Manager** ("close it", "minimize it", "focus", "move") gave wrong reasons ("it may be asking to save something"). JARVIS now checks whether the app runs as administrator and says so: Windows doesn't let a normal app control an administrator one.
+- **The voice skipped "apps" and "mentions"**: its word lists have "app" and "mention" but not every -s form. JARVIS now works out the missing form from the base word with the right ending sound (s, z or ɪz), saves it to `data\kokoro-auto.txt`, and reloads the voice when it's free, so the word is said from then on.
+
+Setup after updating: run `scripts\setup-browser.ps1` and reload the extension (for panel scrolling).

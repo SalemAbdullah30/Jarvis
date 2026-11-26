@@ -169,7 +169,7 @@ internal sealed class DesktopControl(string monitorOrder)
         if (window.State == WindowState.Minimized || now == target.Number)
             return (true, $"Moved {window.App} to monitor {target.Number}.");
         return (false, $"I asked Windows to move {window.App} to monitor {target.Number}, but it's still on monitor {now} " +
-                       $"(it was {window.State.ToString().ToLowerInvariant()}). If {window.App} runs as administrator, Windows blocks moving it.");
+                       $"(it was {window.State.ToString().ToLowerInvariant()}). " + (AdminReason(window, "move") ?? $"If {window.App} runs as administrator, Windows blocks moving it."));
     }
 
     /// <summary>Puts a window exactly on a screen area (e.g. half a monitor), without activating it.</summary>
@@ -191,6 +191,20 @@ internal sealed class DesktopControl(string monitorOrder)
 
     public bool IsHung(WindowInfo window) => IsHungAppWindow((IntPtr)window.Handle);
 
+    /// <summary>
+    /// The app runs as administrator (Task Manager always does) and JARVIS doesn't: Windows won't let JARVIS
+    /// move, minimize, close or read it. Used to say that plainly instead of guessing.
+    /// </summary>
+    public static bool IsElevated(WindowInfo window)
+    {
+        GetWindowThreadProcessId((IntPtr)window.Handle, out var pid);
+        return pid != 0 && Elevation.OfProcess(pid) == true && Elevation.OfProcess((uint)Environment.ProcessId) == false;
+    }
+
+    /// <summary>"Task Manager runs as administrator, so Windows won't let me minimize it." Or null when that isn't the reason.</summary>
+    public static string? AdminReason(WindowInfo window, string verb) =>
+        IsElevated(window) ? $"{window.App} runs as administrator, so Windows won't let me {verb} it. You'll need to do that one yourself." : null;
+
     public static ScreenRect RectOf(long handle)
     {
         GetWindowRect((IntPtr)handle, out var r);
@@ -205,20 +219,21 @@ internal sealed class DesktopControl(string monitorOrder)
             case "minimize":
                 ShowWindowAsync(hwnd, SW_MINIMIZE);
                 Thread.Sleep(250);
-                return IsIconic(hwnd) ? (true, $"Minimized {window.App}.") : (false, $"{window.App} didn't minimize.");
+                return IsIconic(hwnd) ? (true, $"Minimized {window.App}.") : (false, AdminReason(window, "minimize") ?? $"{window.App} didn't minimize.");
             case "maximize":
                 ShowWindowAsync(hwnd, SW_SHOWMAXIMIZED);
                 Thread.Sleep(250);
-                return IsZoomed(hwnd) ? (true, $"Maximized {window.App}.") : (false, $"{window.App} didn't maximize; some apps don't allow it.");
+                return IsZoomed(hwnd) ? (true, $"Maximized {window.App}.") : (false, AdminReason(window, "maximize") ?? $"{window.App} didn't maximize; some apps don't allow it.");
             case "restore":
                 ShowWindowAsync(hwnd, SW_RESTORE);
                 Thread.Sleep(250);
-                return !IsIconic(hwnd) && !IsZoomed(hwnd) ? (true, $"Restored {window.App}.") : (false, $"{window.App} didn't restore.");
+                return !IsIconic(hwnd) && !IsZoomed(hwnd) ? (true, $"Restored {window.App}.") : (false, AdminReason(window, "restore") ?? $"{window.App} didn't restore.");
             case "close":
                 PostMessageW(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                 for (var i = 0; i < 10 && IsWindow(hwnd); i++) Thread.Sleep(150);
                 return IsWindow(hwnd)
-                    ? (true, $"Asked {window.App} to close. Its window is still open; it may be asking to save something.")
+                    ? AdminReason(window, "close") is { } admin ? (false, admin)
+                    : (true, $"Asked {window.App} to close. Its window is still open; it may be asking to save something.")
                     : (true, $"Closed {window.App}.");
             default:
                 return (false, $"I can't \"{action}\" a window. I can minimize, maximize, restore or close it.");
