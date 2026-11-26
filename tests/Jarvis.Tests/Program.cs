@@ -1992,8 +1992,13 @@ t.Test("guide exit words end the guide; a changed label is the same control", ()
     t.True(QuickCommands.IsGuideExit("go back to the top menu"));
     t.True(QuickCommands.IsGuideExit("stop showing me"));
     t.True(QuickCommands.IsGuideExit("close the guide"));
-    // "Thank you" is not an exit: it closed a guide in the middle of a task.
-    t.False(QuickCommands.IsGuideExit("Thank you."));
+    // "Thank you" is Salem's "that's it, go back": its own check, which closes any guide.
+    t.True(QuickCommands.IsThanks("Thank you."));
+    t.True(QuickCommands.IsThanks("Perfect, thank you Jarvis."));
+    t.True(QuickCommands.IsThanks("thanks"));
+    t.True(QuickCommands.IsThanks("Okay, thanks a lot."));
+    t.False(QuickCommands.IsThanks("thank you for showing me how to stop recording, now show me how to start it"));
+    t.False(QuickCommands.IsThanks("thanks, now open Steam"));
     t.False(QuickCommands.IsGuideExit("go back to the shop and find the second tab"));
     t.False(QuickCommands.IsGuideExit("back up my documents"));
     t.False(QuickCommands.IsGuideExit("stand by"));

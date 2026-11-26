@@ -42,6 +42,9 @@ public static partial class QuickCommands
     /// <summary>"Stand by", "that's all", "go to sleep": ends a "Jarvis" conversation.</summary>
     public static bool IsStandBy(string text) => StandBy().IsMatch(Tidy(text));
 
+    /// <summary>"Thank you", "thanks Jarvis", "perfect, thank you": Salem's "that's it". Closes a guide and sends the island home.</summary>
+    public static bool IsThanks(string text) => Thanks().IsMatch(Tidy(text));
+
     /// <summary>While a guide is showing: "go back", "stop showing me", "close the guide": clears it.</summary>
     public static bool IsGuideExit(string text) => GuideExit().IsMatch(Tidy(text));
 
@@ -530,6 +533,9 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"\s+(?:tab|in a new tab|in new tab|website|site|page|web page)$")]
     private static partial Regex SiteSuffix();
+
+    [GeneratedRegex(@"^(?:(?:ok|okay|perfect|great|nice|cool|awesome|got it|good|alright|that's it|that is it|that's all|all right)\s+)?(?:thank you|thank you so much|thanks|thanks a lot|thanks so much|thank you very much|cheers)(?:\s+(?:jarvis|sir|buddy|man))?$")]
+    private static partial Regex Thanks();
 
     [GeneratedRegex(@"^(?:to|i|how|you|we)\b")]
     private static partial Regex GuideGoalStart();

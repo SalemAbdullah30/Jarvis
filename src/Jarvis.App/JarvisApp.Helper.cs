@@ -178,6 +178,16 @@ internal sealed partial class JarvisApp
             _log.Write("Stopped on request (nothing else done).");
             return new TurnOutcome(text, "", null);
         }
+        if (QuickCommands.IsThanks(text))
+        {
+            // "Thank you" means "that's it": close whatever he was shown and send the island home. No model needed.
+            var showing = GuideActive;
+            const string welcome = "You're welcome.";
+            if (showing) _ = OnUi(() => { EndGuide(); return true; });
+            _conversation.Record(text, welcome, now);
+            _log.Write($"JARVIS: \"{welcome}\"{(showing ? " (guide closed)" : "")}");
+            return new TurnOutcome(text, welcome, null);
+        }
         if (GuideActive && QuickCommands.IsGuideExit(text))
         {
             // "Go back", "stop showing me", "thank you" while a guide is up: close it and say so, no model needed.

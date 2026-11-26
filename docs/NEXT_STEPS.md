@@ -539,3 +539,7 @@ Expected: plain commands about 0.5–0.8 s from your last word to the action, mo
 Trade-off: the model, the speech server and the voice stay loaded for an hour of normal use (roughly 5–6 GB of VRAM and about 1.5 GB of RAM). Lower `model.keep_warm_minutes` to trade speed for memory.
 
 Next step, needs your OK: speech-to-text on the GPU (a CUDA build of whisper.cpp, a download). It's about 0.1–0.2 s per pass instead of 0.5–1.2 s on the CPU.
+
+## "Thank you" means "that's it" (2026-11-26)
+
+Salem's rule: when JARVIS shows him something and he says "thank you", the guide closes and the island goes back home. Restored (it had been removed after two mid-task closes; Salem wants it). Also: "thanks", "thanks Jarvis", "perfect, thank you", "okay, thanks a lot". When nothing is showing, "thank you" gets an instant "You're welcome." with no model. A sentence that goes on ("thanks, now open Steam") is not caught by this.

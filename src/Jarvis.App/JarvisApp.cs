@@ -809,7 +809,7 @@ internal sealed partial class JarvisApp : IDisposable
         if (_micLevel >= _config.Audio.SpeechThreshold) return;
         if (_turnSource == ListenSource.Conversation && _speaker is { Active: true }) return; // needs the voice check on the full audio
         var explorer = _pc?.ForegroundApp() is "File Explorer" or "Explorer";
-        var plain = QuickCommands.IsStop(words) || QuickCommands.IsStandBy(words)
+        var plain = QuickCommands.IsStop(words) || QuickCommands.IsStandBy(words) || QuickCommands.IsThanks(words)
             || QuickCommands.Steps(words, explorer) is not null || QuickCommands.Match(words, explorer) is not null;
         if (!plain) return;
 
