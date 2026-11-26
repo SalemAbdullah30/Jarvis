@@ -479,3 +479,7 @@ What changed:
 - **Ways out, for reference:** say "go back" or "stop showing me", say "stop", say "stand by", or right-click the JARVIS island.
 
 Tests: 150 passing on Linux. The App was not compiled here (NuGet is blocked in this sandbox), so run `scripts\build.ps1` on the PC.
+
+## RAM: vision model unloads after each screenshot answer
+
+Task Manager showed about 53% RAM in use. JARVIS-related processes (the chat model, the vision model, whisper and JARVIS itself) were about 21% of that. The vision model stayed loaded for the full keep-warm time (10 minutes) after each screenshot question. It now unloads as soon as its answer is back (keep_alive 0). The chat model's keep-warm is unchanged, so normal questions stay fast. Cost: the first screenshot question after a while takes a few extra seconds to load the vision model.
