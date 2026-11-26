@@ -1875,6 +1875,65 @@ t.Test("agent: passes the think choice to the model", async () =>
     t.Equal(true, model.LastThink);
 });
 
+t.Test("screenshot into ChatGPT with a caption, and typing into a page", () =>
+{
+    QuickCommand M(string x) => QuickCommands.Match(x) ?? throw new Exception("no match: " + x);
+    var paste = M("Paste it to ChatGPT with a caption, \"This is a test.\"");
+    t.Equal("paste_screenshot", paste.Tool);
+    t.Equal("ChatGPT", paste.Args["target"]!.GetValue<string>());
+    t.Equal("This is a test", paste.Args["message"]!.GetValue<string>());
+    t.Equal("chatgpt", M("Paste a screenshot to ChatGPT").Args["target"]!.GetValue<string>().ToLowerInvariant());
+
+    var steps = QuickCommands.Steps("Take a screenshot and paste it to ChatGPT with a caption, \"This is a test.\"") ?? throw new Exception("no steps");
+    t.Equal(2, steps.Count);
+    t.Equal("screen", steps[0].Args["what"]!.GetValue<string>());
+    t.Equal("paste_screenshot", steps[1].Tool);
+    t.Equal("This is a test", steps[1].Args["message"]!.GetValue<string>());
+
+    var three = QuickCommands.Steps("Take a screenshot, paste it to ChatGPT, and type this is a test.") ?? throw new Exception("no steps for three");
+    t.Equal(3, three.Count);
+    t.Equal("paste_screenshot", three[1].Tool);
+    t.Equal("type_in_page", three[2].Tool);
+    t.Equal("this is a test", three[2].Args["text"]!.GetValue<string>());
+
+    var typeNoTarget = M("Type, this is a test.");
+    t.Equal("type_in_page", typeNoTarget.Tool);
+    t.Equal("this is a test", typeNoTarget.Args["text"]!.GetValue<string>());
+    t.True(typeNoTarget.Args["target"] is null);
+
+    var typeBefore = M("In ChatGPT type, this is a test.");
+    t.Equal("ChatGPT", typeBefore.Args["target"]!.GetValue<string>());
+    t.Equal("this is a test", typeBefore.Args["text"]!.GetValue<string>());
+
+    var typeSend = M("Type 'hello there' into ChatGPT and send it.");
+    t.Equal("hello there", typeSend.Args["text"]!.GetValue<string>());
+    t.Equal("ChatGPT", typeSend.Args["target"]!.GetValue<string>());
+    t.True(typeSend.Args["send"]!.GetValue<bool>());
+
+    // Not for the model's typing job: unknown places and requests that are not about typing.
+    t.True(QuickCommands.Match("type hello in Notepad") is null);
+    t.True(QuickCommands.Match("write me an email to my boss") is null);
+    t.True(QuickCommands.Match("type me a poem") is null);
+});
+
+t.Test("claim check: past-tense and promised actions with no tool are caught", () =>
+{
+    t.True(ClaimCheck.LooksLikeClaim("Pasted the screenshot to ChatGPT."));
+    t.True(ClaimCheck.LooksLikeClaim("Screenshot copied. Press Control V."));
+    t.True(ClaimCheck.LooksLikeClaim("I'll paste it into ChatGPT for you."));
+    t.True(ClaimCheck.LooksLikeClaim("Typed the caption."));
+    t.True(ClaimCheck.LooksLikeClaim("I sent it."));
+    t.True(ClaimCheck.LooksLikeClaim("Your RAM is using 64%."));
+    t.True(!ClaimCheck.LooksLikeClaim("ChatGPT is a chatbot made by OpenAI."));
+});
+
+t.Test("speech corrections: screw shot and ChatGBT", () =>
+{
+    var fixes = new JarvisConfig().Speech.Corrections;
+    t.Equal("Paste a screenshot to ChatGPT", Corrections.Apply("Paste a screw shot to ChatGBT", fixes));
+    t.Equal("Type this in ChatGPT", Corrections.Apply("Type this in chat gpt", fixes));
+});
+
 t.Test("speech fixes: a dropped s in a known site, and transcript corrections", () =>
 {
     t.Equal("https://kuwaitgates.com", Websites.Address("KuwaitGate.com", null));

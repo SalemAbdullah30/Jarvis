@@ -11,7 +11,7 @@ const api = globalThis.browser || globalThis.chrome;
 // Protocol 12: "guide" (the page's clickable things with their positions, for "show me how").
 // Protocol 11: "paste_image" (a screenshot pasted into a page Salem named). Protocol 10: "page" (visible items, click, scroll). Protocol 9: youtube_media reply fields. Bump it whenever a reply's fields change, so JARVIS
 // can tell an old connected copy from the current one.
-const PROTOCOL_VERSION = 12;
+const PROTOCOL_VERSION = 13;
 const EXTENSION_VERSION = (api.runtime.getManifest?.() || {}).version || "";
 
 let socket = null;
@@ -403,6 +403,40 @@ async function pasteImageInPage(base64, text, send) {
   return { ok: true, how, sent, site: location.hostname, title: document.title };
 }
 
+// Types text into the message box of a page (DOM text insertion, never OS keystrokes). Sends only when asked.
+async function typeInPage(text, send) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 20 && r.height > 10 && getComputedStyle(el).visibility !== "hidden"; };
+  const editable = (el) => el && (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|)$/.test(el.type)));
+  let target = editable(document.activeElement) && visible(document.activeElement) ? document.activeElement : null;
+  if (!target) {
+    target = [...document.querySelectorAll("#prompt-textarea, [contenteditable='true'][role='textbox'], div.ProseMirror[contenteditable='true'], [contenteditable='true'], textarea:not([readonly]):not([disabled])")]
+      .find(visible) || null;
+  }
+  if (!target) return { ok: false, error_code: "PASTE_NO_TARGET", error: "This page has no message box I can type in." };
+  target.focus();
+  document.execCommand("insertText", false, text);
+  const now = () => (target.isContentEditable ? target.textContent : target.value) || "";
+  if (!now().includes(text)) {
+    if (target.tagName !== "TEXTAREA" && target.tagName !== "INPUT") {
+      return { ok: false, error_code: "PAGE_UNAVAILABLE", error: "The page didn't accept the text." };
+    }
+    const proto = target.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(target, now() + text);
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  let sent = false;
+  if (send) {
+    for (let i = 0; i < 20 && !sent; i++) {
+      await sleep(500);
+      const button = [...document.querySelectorAll("button[data-testid='send-button'], button[aria-label='Send message'], button[aria-label='Send prompt'], button[aria-label*='Send' i], button[type=submit]")]
+        .find((b) => visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+      if (button) { button.click(); sent = true; }
+    }
+  }
+  return { ok: true, how: "typed", sent, site: location.hostname, title: document.title };
+}
+
 // Serialized into the page for "show me how": lists the clickable things now in view with their
 // positions (CSS pixels in the viewport), tags them so the guide can follow one as the page scrolls,
 // and clicks one on request ("do it for me"). Reads names only, never what's typed in fields.
@@ -612,6 +646,29 @@ async function handle(action, args) {
           target: { tabId: args.tabId },
           func: pasteImageInPage,
           args: [args.png, typeof args.text === "string" ? args.text.slice(0, 2000) : null, args.send === true],
+        });
+        return injected?.[0]?.result || { ok: false, error_code: "PAGE_UNAVAILABLE", error: "The page returned nothing." };
+      } catch (error) {
+        return { ok: false, error_code: "PAGE_UNAVAILABLE", error: `The page didn't answer (${String(error?.message || error).slice(0, 160)}).` };
+      }
+    }
+    case "type": {
+      if (!Number.isInteger(args.tabId) || typeof args.text !== "string" || args.text.length === 0) throw new Error("invalid type request");
+      const tab = await api.tabs.get(args.tabId);
+      let url;
+      try { url = new URL(tab.url || ""); } catch { url = null; }
+      if (!url || !["http:", "https:"].includes(url.protocol)) {
+        return { ok: false, error_code: "PAGE_NOT_SUPPORTED", error: "That tab isn't a normal web page." };
+      }
+      const granted = await api.permissions.contains({ permissions: ["scripting"], origins: [`${url.origin}/*`] });
+      if (!granted) {
+        return { ok: false, error_code: "PAGE_PERMISSION_REQUIRED", site: url.hostname, error: `Page control isn't allowed on ${url.hostname} yet.` };
+      }
+      try {
+        const injected = await api.scripting.executeScript({
+          target: { tabId: args.tabId },
+          func: typeInPage,
+          args: [args.text.slice(0, 2000), args.send === true],
         });
         return injected?.[0]?.result || { ok: false, error_code: "PAGE_UNAVAILABLE", error: "The page returned nothing." };
       } catch (error) {

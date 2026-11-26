@@ -453,3 +453,17 @@ NOT RUN on the PC: all of batch B.
   - Persona rule: never swap in a different action.
   - "Pause, minimize, Brave." (odd commas) now works as two steps.
   - "Open a new tab and search for X" opens one tab, not two.
+
+## 2026-11-25 (late) — Screenshot, caption and typing into ChatGPT
+
+What the log showed, and the fix for each:
+- **"Paste a screw shot to ChatGPT" (misheard):** the model said "Pasted the screenshot to ChatGPT." with no tool call. The claim check missed past-tense verbs such as pasted, typed, sent, saved, copied and clicked, and missed "I'll paste". It also missed "64%" at the end of a sentence. All fixed, and tested.
+- **"Take a screenshot and paste it to ChatGPT with a caption, '…'":** the screenshot ran, the paste and caption didn't. Now it's a quick command: the screenshot, then the paste with the caption typed in the same step. Commas inside quotes no longer split the steps.
+- **"Type this into ChatGPT":** JARVIS had no way to type into a page, so he said he couldn't. New `type_in_page` tool: the Brave extension (protocol 13, v1.9.0) inserts the text into the page's message box. It only works on sites allowed in the popup, and never sends unless you say "send it". This is DOM text insertion, not keystrokes.
+- **"Type this" after a paste:** goes to the same chat as the last paste.
+- **Ollama off:** the quick commands (screenshot, paste, type, open, search) don't need Ollama. Only the questions do, and when it's off he says so.
+- **Empty model reply:** retried once.
+- **Spoken names:** "ChatGPT", not "Chatgpt".
+- **Mishearings:** "screw shot", "screen shot", "chat gbt", "chatgbt", "chat gpt" are corrected.
+
+Setup after updating: run `scripts\setup-browser.ps1`, then reload JARVIS Tab Control in brave://extensions. Typing says so until you do.

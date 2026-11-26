@@ -193,6 +193,7 @@ public sealed class SpeechSettings
     {
         ["kuwaitgate.com"] = "kuwaitgates.com", ["kuwait gate.com"] = "kuwaitgates.com", ["kuwait gates.com"] = "kuwaitgates.com",
         ["kuwait gate"] = "KuwaitGates", ["kuwait gates"] = "KuwaitGates", ["kuwaitgate"] = "KuwaitGates",
+        ["screw shot"] = "screenshot", ["screen shot"] = "screenshot", ["chatgbt"] = "ChatGPT", ["chat gbt"] = "ChatGPT", ["chat gpt"] = "ChatGPT",
     };
 }
 

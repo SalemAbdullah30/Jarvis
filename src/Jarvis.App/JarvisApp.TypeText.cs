@@ -1,0 +1,88 @@
+using System.Text.Json.Nodes;
+using Jarvis.Core.Browser;
+using Jarvis.Core.Desktop;
+using Jarvis.Core.Tools;
+
+namespace Jarvis.App;
+
+/// <summary>"Type this into ChatGPT": text goes into a page's message box through the Brave extension (DOM), never as keystrokes.</summary>
+internal sealed partial class JarvisApp
+{
+    /// <summary>The page the last screenshot was pasted into, so "type this" after a paste goes to the same chat.</summary>
+    private BrowserTab? _lastPasteTab;
+
+    private void RegisterTypeTools(ToolRegistry r)
+    {
+        r.Add(new ToolSpec("type_in_page",
+            "Type text into the message box of a site open in Brave (ChatGPT, Gmail, a search box). Only types; it sends only when send is true. " +
+            "Use it for \"type X into ChatGPT\" and for \"type X\" right after a paste.",
+            [
+                new ToolParam("text", "string", "The words to type, exactly as he said them."),
+                new ToolParam("target", "string", "The site, e.g. ChatGPT. Leave out for the page he last pasted into.", Required: false),
+                new ToolParam("send", "boolean", "Press the site's Send button after typing (only if he said send).", Required: false),
+            ], Risk.Change,
+            async (a, ct) => await TypeInPageAsync(a.Text("text") ?? "", a.Text("target"), a.Values["send"]?.GetValue<bool>() == true, ct).ConfigureAwait(false),
+            QuickAction: true));
+    }
+
+    private async Task<ToolResult> TypeInPageAsync(string text, string? target, bool send, CancellationToken ct)
+    {
+        text = text.Trim();
+        if (text.Length == 0) return ToolResult.Fail("Tell me what to type.");
+        if (_browser is not { Connected: true })
+            return ToolResult.Fail("Brave isn't connected, so I can't type into a page. Open Brave with the JARVIS extension first.");
+        if (_browser.ExtensionProtocol < 13)
+            return ToolResult.Fail("The Brave extension needs its update for typing: run scripts\\setup-browser.ps1, then reload JARVIS Tab Control in brave://extensions.");
+
+        var t = (target ?? "").Trim();
+        var here = t.Length == 0 || AppNames.Normalize(t) is "here" or "this" or "thispage" or "thistab" or "currenttab" or "chat" or "same" or "there";
+        var windows = BrowserProtocol.ParseWindows(await _browser.SendAsync("list", null, ct).ConfigureAwait(false));
+        BrowserTab? tab = here
+            ? (_lastPasteTab is { } last && windows.SelectMany(w => w.Tabs).Any(x => x.Id == last.Id)
+                ? last
+                : windows.FirstOrDefault()?.Tabs.FirstOrDefault(x => x.Active))
+            : TabFinder.Find(windows, t).Tab;
+        if (tab is null)
+            return ToolResult.Fail(here
+                ? "There's no page to type into. Paste into a site first, or name the site."
+                : $"I can't see {t} open in Brave. Open it first, then ask again.");
+
+        await _browser.SendAsync("activate", new JsonObject { ["tabId"] = tab.Id }, ct).ConfigureAwait(false);
+        JsonNode? result = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            result = await _browser.SendAsync("type", new JsonObject { ["tabId"] = tab.Id, ["text"] = text, ["send"] = send }, ct, 30000).ConfigureAwait(false);
+            if (result?["ok"]?.GetValue<bool>() == true || result?["error_code"]?.GetValue<string>() != "PASTE_NO_TARGET") break;
+            await Task.Delay(1500, ct).ConfigureAwait(false); // the page may still be loading
+        }
+        var site = SpokenSite(tab.Site);
+        if (result?["ok"]?.GetValue<bool>() != true)
+        {
+            var code = result?["error_code"]?.GetValue<string>();
+            return ToolResult.Fail(code == "PAGE_PERMISSION_REQUIRED"
+                ? $"I need permission on {result?["site"]}: click the JARVIS icon in Brave and Allow."
+                : result?["error"]?.GetValue<string>() ?? $"{site} didn't take the text.");
+        }
+        _lastPasteTab = tab;
+        _pc!.NoteApp("Brave");
+        var sent = result["sent"]?.GetValue<bool>() == true;
+        return ToolResult.Done($"Typed the text into {site}{(sent ? " and sent it" : "")}.",
+            sent ? $"Sent it to {site}." : $"Typed it into {site}.");
+    }
+
+    /// <summary>How a site is spoken back: "ChatGPT", not "Chatgpt".</summary>
+    internal static string SpokenSite(string site)
+    {
+        var key = AppNames.Normalize(site ?? "");
+        if (key.Length == 0) return "the page";
+        return key switch
+        {
+            "chatgpt" => "ChatGPT",
+            "youtube" => "YouTube",
+            "github" => "GitHub",
+            "gmail" => "Gmail",
+            "kuwaitgates" => "KuwaitGates",
+            _ => char.ToUpperInvariant(site.Trim()[0]) + site.Trim()[1..],
+        };
+    }
+}

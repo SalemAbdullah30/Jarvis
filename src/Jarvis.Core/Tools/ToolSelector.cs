@@ -10,7 +10,7 @@ namespace Jarvis.Core.Tools;
 /// </summary>
 public static partial class ToolSelector
 {
-    private static readonly string[] Always = ["focus_window", "window_action", "resize_window", "move_window", "open_app", "launch_game"];
+    private static readonly string[] Always = ["focus_window", "window_action", "resize_window", "move_window", "open_app", "launch_game", "type_in_page"];
 
     private static readonly (Regex Trigger, string[] Tools)[] Groups =
     [

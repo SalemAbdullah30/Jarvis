@@ -51,6 +51,7 @@ internal sealed partial class JarvisApp
 
     private void RegisterScreenshotTools(ToolRegistry r)
     {
+        RegisterTypeTools(r);
         var target = new ToolParam("target", "string",
             "Where it goes: a site (\"ChatGPT\", \"Claude\", \"Gmail\", \"Discord\"), \"here\" (the page or app in front), an app, a folder (\"Downloads\"), or \"clipboard\". Empty = clipboard.", Required: false);
         var message = new ToolParam("message", "string", "Text to type with the image, e.g. his question about it.", Required: false);
@@ -223,7 +224,7 @@ internal sealed partial class JarvisApp
             if (result?["ok"]?.GetValue<bool>() == true || result?["error_code"]?.GetValue<string>() != "PASTE_NO_TARGET") break;
             await Task.Delay(1500, ct).ConfigureAwait(false); // the page may still be loading
         }
-        var site = tab.Site.Length > 0 ? char.ToUpperInvariant(tab.Site[0]) + tab.Site[1..] : "the page";
+        var site = SpokenSite(tab.Site);
         if (result?["ok"]?.GetValue<bool>() != true)
         {
             var code = result?["error_code"]?.GetValue<string>();
@@ -231,6 +232,7 @@ internal sealed partial class JarvisApp
                 ? $"I need permission on {result?["site"]}: click the JARVIS icon in Brave and Allow. The screenshot is on the clipboard."
                 : $"{result?["error"]?.GetValue<string>() ?? "The page didn't take the image."} The screenshot is on the clipboard.");
         }
+        _lastPasteTab = tab;
         _pc!.NoteApp("Brave");
         var sent = result["sent"]?.GetValue<bool>() == true;
         return ToolResult.Done($"Screenshot {result["how"]} into {site}{(message is null ? "" : " with the message")}{(sent ? ", and sent" : "")}.",

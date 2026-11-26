@@ -48,7 +48,11 @@ public static partial class QuickCommands
     /// </summary>
     public static IReadOnlyList<QuickCommand>? Steps(string text, bool explorerInFront = false)
     {
-        var parts = StepSplit().Split(text.Trim().TrimEnd('.', '!', '?')).Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
+        // Words inside quotes are one thing to say ("with a caption, \"Hi, there\""): commas and "and" there don't split steps.
+        var quoted = new List<string>();
+        var shielded = QuotedSpan().Replace(text.Trim().TrimEnd('.', '!', '?'), m => { quoted.Add(m.Value); return $"\u0001{quoted.Count - 1}\u0002"; });
+        var parts = StepSplit().Split(shielded).Select(p => p.Trim()).Where(p => p.Length > 0)
+            .Select(p => Regex.Replace(p, "\u0001(\\d+)\u0002", m => quoted[int.Parse(m.Groups[1].Value)])).ToList();
         if (parts.Count < 2 || parts.Count > 6) return null;
         var steps = new List<QuickCommand>();
         for (var i = 0; i < parts.Count; i++)
@@ -78,6 +82,9 @@ public static partial class QuickCommands
     /// <summary>The command, or null. explorerInFront: "the second tab" then means File Explorer's tabs.</summary>
     public static QuickCommand? Match(string text, bool explorerInFront = false)
     {
+        // Typed words and captions can be long and need their own capitals, so they're read before the short-command checks.
+        if (TypeInto(text) is { } typed) return typed;
+        if (PasteWithCaption(text) is { } captioned) return captioned;
         var t = Tidy(text);
         if (t.Length == 0 || t.Length > 80) return null;
         var loose = Loose(text); // keeps dots and "on YouTube"
@@ -273,6 +280,39 @@ public static partial class QuickCommands
     }
 
     /// <summary>Lower case, no punctuation, without "Jarvis", "please", "can you", "in Brave" and the like.</summary>
+    /// <summary>"Type this into ChatGPT", "type 'hello' and send it", "in ChatGPT type, this is a test". Words are kept as spoken.</summary>
+    private static QuickCommand? TypeInto(string text)
+    {
+        var raw = text.Trim().TrimEnd('.', '!', '?').Trim();
+        var m = TypeAfter().Match(raw);
+        if (!m.Success) m = TypeBefore().Match(raw);
+        if (!m.Success) return null;
+        var words = Unquote(m.Groups["text"].Value);
+        if (words.Length == 0 || words.Length > 600) return null;
+        if (m.Groups["verb"].Value is "write" or "enter" && !m.Groups["target"].Success) return null; // "write me an email" is a request, not a typing job
+        if (words.StartsWith("me ", StringComparison.OrdinalIgnoreCase)) return null;
+        var target = m.Groups["target"].Success ? Unquote(m.Groups["target"].Value) : null;
+        if (target is not null && (target.Length == 0 || Jarvis.Core.Desktop.Websites.KnownAddress(target) is null && !HereWord().IsMatch(target)))
+            return null; // a target JARVIS doesn't know ("type hello in Notepad"): the model decides
+        var args = new JsonObject { ["text"] = words };
+        if (target is not null) args["target"] = target;
+        if (m.Groups["send"].Success) args["send"] = true;
+        return new QuickCommand("type_in_page", args);
+    }
+
+    /// <summary>"Paste it to ChatGPT with a caption, 'this is a test'": the image and the caption go in together.</summary>
+    private static QuickCommand? PasteWithCaption(string text)
+    {
+        var m = PasteCaption().Match(text.Trim().TrimEnd('.', '!', '?').Trim());
+        if (!m.Success) return null;
+        var target = Unquote(m.Groups["target"].Value);
+        var caption = Unquote(m.Groups["caption"].Value);
+        if (target.Length == 0 || caption.Length == 0) return null;
+        return new QuickCommand("paste_screenshot", new JsonObject { ["target"] = target, ["message"] = caption });
+    }
+
+    private static string Unquote(string s) => s.Trim().Trim('"', '\'', '\u201C', '\u201D', ' ').Trim().TrimEnd('.', '!', '?').Trim();
+
     private static string Tidy(string text)
     {
         var t = Punctuation().Replace(text.ToLowerInvariant(), " ");
@@ -288,14 +328,29 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:(?<verb>open|play|show|show me|switch to|go to|pick|choose|select|use|focus|close|shut|click|watch)\s+)?(?:the\s+)?(?:(?<which>" + Ordinal + @"|newest|latest|most recent|oldest|top|bottom)\s+(?:one|1|file|project|item)|(?<which>it|that|that one|this one))$")]
     private static partial Regex FollowUpOne();
 
+    [GeneratedRegex("(?:,\\s*)?(?:\"[^\"]*\"|(?<!\\w)'[^']*'(?!\\w)|\u201C[^\u201D]*\u201D)")]
+    private static partial Regex QuotedSpan();
+
     [GeneratedRegex(@"\s*(?:,\s*and then|\s+and then|,\s*then|\s+then|,\s*and|\s+and|,)\s+")]
     private static partial Regex StepSplit();
 
     [GeneratedRegex(@"^(?:take|grab|make|get|capture)?\s*(?:a|an|the)?\s*(?:screenshot|screen shot|screen capture|snip|snapshot)(?:\s+of\s+(?:the\s+|my\s+)?(?<what>screen|window|this window|area|part of the screen|monitor (?:1|2|one|two)|(?:first|second) monitor|[\w ]{2,20}?))?(?:\s+and\s+(?:paste|put|drop|send|share|post)\s+it\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}))?$")]
     private static partial Regex Screenshot();
 
-    [GeneratedRegex(@"^(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30})$")]
+    [GeneratedRegex(@"^(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip|a screenshot|a screen shot|a shot|the shot)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30})$")]
     private static partial Regex PasteShot();
+
+    [GeneratedRegex(@"^(?<verb>type|write|enter|input)[,:]?\s+(?<text>.+?)(?:\s+(?:in|into|on)\s+(?<target>[\w .'-]{2,30}?))?(?:,?\s+and\s+(?<send>send)(?:\s+it)?)?$", RegexOptions.IgnoreCase)]
+    private static partial Regex TypeAfter();
+
+    [GeneratedRegex(@"^(?:in|on|into)\s+(?<target>[\w .'-]{2,30}?)[,\s]+(?<verb>type|write|enter)[,:]?\s+(?<text>.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex TypeBefore();
+
+    [GeneratedRegex(@"^(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip|a screenshot|a screen shot|a shot|the shot)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}?)[,\s]+(?:with|and)\s+(?:a\s+|the\s+)?(?:caption|message|text|note)[,:]?\s*(?<caption>.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex PasteCaption();
+
+    [GeneratedRegex(@"^(?:here|this|this page|this tab|the page|the tab|same|same chat|that chat|there|chat|the chat|this chat)$", RegexOptions.IgnoreCase)]
+    private static partial Regex HereWord();
 
     [GeneratedRegex(@"^(?:show me how|teach me how|walk me through(?: how)?|guide me(?: through)?(?: how)?|show me where|point me to)\s+(?:to\s+|i can\s+|i\s+)?(?<goal>.{3,})$")]
     private static partial Regex ShowMeHow();
