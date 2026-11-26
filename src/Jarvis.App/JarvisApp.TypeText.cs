@@ -29,20 +29,18 @@ internal sealed partial class JarvisApp
     {
         text = text.Trim();
         if (text.Length == 0) return ToolResult.Fail("Tell me what to type.");
+
+        var t = (target ?? "").Trim();
+        var here = t.Length == 0 || AppNames.Normalize(t) is "here" or "this" or "thispage" or "thistab" or "currenttab" or "chat" or "same" or "there";
+        // "Type Battlefield 6" with Steam (or any desktop app) in front: type into that app's box, not into a
+        // Brave page he isn't looking at. A named site ("type hi into ChatGPT") still goes to that site.
+        if (here && _pc!.ForegroundApp() is { } front && front != "Brave")
+            return await TypeIntoAppAsync(text, ct).ConfigureAwait(false);
         if (_browser is not { Connected: true })
             return ToolResult.Fail("Brave isn't connected, so I can't type into a page. Open Brave with the JARVIS extension first.");
         if (_browser.ExtensionProtocol < 13)
             return ToolResult.Fail("The Brave extension needs its update for typing: run scripts\\setup-browser.ps1, then reload JARVIS Tab Control in brave://extensions.");
-
-        // Typing only goes into Brave while Brave is already in front. JARVIS never takes focus from the app
-        // Salem is using, and never types into a page he isn't looking at.
-        var front = _pc!.ForegroundApp();
-        if (front != "Brave")
-            return ToolResult.Fail($"{front ?? "Another app"} is in front, so I didn't type anything. Click the page you want, then ask again.");
-
-        var t = (target ?? "").Trim();
-        var here = t.Length == 0 || AppNames.Normalize(t) is "here" or "this" or "thispage" or "thistab" or "currenttab" or "chat" or "same" or "there";
-        var windows = BrowserProtocol.ParseWindows(await _browser.SendAsync("list", null, ct).ConfigureAwait(false));
+        var windows = BrowserProtocol.ParseWindows(await _browser!.SendAsync("list", null, ct).ConfigureAwait(false));
         BrowserTab? tab = here
             ? (_lastPasteTab is { } last && windows.SelectMany(w => w.Tabs).Any(x => x.Id == last.Id)
                 ? last

@@ -239,6 +239,14 @@ internal sealed partial class JarvisApp
             if (_pc.Registry.Get(step.Tool) is null) return null;
             if (i > 0) await Task.Delay(450, ct).ConfigureAwait(false); // let the page or window settle between steps
             var result = await _pc.Registry.InvokeAsync(step.Tool, step.Args, ct).ConfigureAwait(false);
+            if (!result.Ok && step.Tool == "open_app" && step.Args["name"]?.GetValue<string>() is { } openName
+                && _pc.ForegroundApp() is { } frontApp && frontApp != "Brave" && _pc.Registry.Get("click_control") is not null)
+            {
+                // "Open Library" with Steam in front: not an app, but a tab in the app he's using. Press it.
+                var inApp = new QuickCommand("click_control", new JsonObject { ["control"] = openName });
+                var clicked = await _pc.Registry.InvokeAsync(inApp.Tool, inApp.Args, ct).ConfigureAwait(false);
+                if (clicked.Ok) (step, result) = (inApp, clicked);
+            }
             if (!result.Ok && step.ModelIfFails && i == 0)
             {
                 // "Open Kuwait Gates" wasn't an app after all: let the model look at it instead of failing.

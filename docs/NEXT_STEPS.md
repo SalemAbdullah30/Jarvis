@@ -497,3 +497,16 @@ Task Manager showed about 53% RAM in use. JARVIS-related processes (the chat mod
 - **"Type Battlefield 6" went into ChatGPT while Steam was in front:** typing with no site named used the last page he pasted into, hours earlier, and switched Brave forward to type there. Typing now works only while Brave is already in front. Otherwise it says which app is in front and types nothing. It never takes focus.
 - **"Thank you" closed a guide mid-task (twice):** removed from the guide exit words. "Go back", "stop showing me" and the other exits still work.
 - Still open: "Now into Steam search" was sent to the Brave tab switcher. That's a tool-choice mistake by the model, not a code bug, so it isn't fixed here.
+
+## Log review (2026-11-25, 23:38–23:39): named things in desktop apps
+
+Every Steam request missed: "Open Library" (taken as an app name), "In Steam, click Library" (sent to the Brave page clicker), "show me where is Battlefield 6" (described in words, then a made-up control name, then an empty vision reply), "type Battlefield 6" (went to ChatGPT).
+
+What changed:
+- **point_at (no model):** "show me where is X", "highlight X", "point at X", "Steam, show me where X is", "where is X in Steam". It reads every control and label in the window (not just the first 80), matches names ignoring ™/® and case, and points the arrow at it. Clicking it ends the guide. If nothing has that name, the step-by-step guide finds the way.
+- **click_control (no model):** "In Steam, click Library", "click Library in Steam", "click Library". Pressed through accessibility, so it works even when the window is behind another one. "Open Library" with an app in front now presses Library when no app has that name. Risky names (delete, uninstall) are only pointed at.
+- **Typing into desktop apps:** "type Battlefield 6" with Steam in front fills the box the guide points at, or the window's search box, through its accessibility value. No keystrokes, no focus change. A named site ("type hi into ChatGPT") still goes to Brave.
+- `do_it` reads the window again when the saved controls are stale. "The model gave an empty reply" is no longer spoken. "Button field" → Battlefield.
+- The app now builds in the sandbox too (`dotnet build src/Jarvis.App --configfile <empty NuGet.config> -p:NuGetAudit=false`), so build breaks are caught before a patch goes out.
+
+Not verified on the PC yet: whether Steam reports its game list entries to accessibility. If "show me where is Battlefield 6" falls back to the guide instead of pointing straight at the game, say so and I'll check what Steam exposes.

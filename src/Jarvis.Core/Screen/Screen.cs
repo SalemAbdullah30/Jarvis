@@ -93,18 +93,22 @@ public static class UiElements
 
     public static string? Kind(int controlType) => Kinds.GetValueOrDefault(controlType);
 
+    /// <summary>The kind, counting plain text too (50020) when looking for a named thing to point at, e.g. a game in Steam's list.</summary>
+    public static string? Kind(int controlType, bool withText) =>
+        withText && controlType == 50020 ? "text" : Kind(controlType);
+
     /// <summary>Visible, named, sensible-size elements; duplicates removed; numbered top-left to bottom-right.</summary>
-    public static IReadOnlyList<UiElement> Tidy(IEnumerable<(string Name, int ControlType, ScreenRect Rect, bool CanDo)> raw, ScreenRect within, int max = 80)
+    public static IReadOnlyList<UiElement> Tidy(IEnumerable<(string Name, int ControlType, ScreenRect Rect, bool CanDo)> raw, ScreenRect within, int max = 80, bool withText = false)
     {
         return raw
-            .Where(e => Kind(e.ControlType) is not null && !string.IsNullOrWhiteSpace(e.Name))
+            .Where(e => Kind(e.ControlType, withText) is not null && !string.IsNullOrWhiteSpace(e.Name))
             .Where(e => e.Rect.Width >= 4 && e.Rect.Height >= 4 && e.Rect.Width < 4000)
             .Where(e => e.Rect.Left < within.Right && e.Rect.Right > within.Left && e.Rect.Top < within.Bottom && e.Rect.Bottom > within.Top)
             .GroupBy(e => (e.Name.Trim(), e.Rect))
             .Select(g => g.First())
             .OrderBy(e => e.Rect.Top / 12).ThenBy(e => e.Rect.Left)
             .Take(max)
-            .Select((e, i) => new UiElement(i + 1, Short(e.Name.Trim()), Kind(e.ControlType)!, e.Rect, e.CanDo))
+            .Select((e, i) => new UiElement(i + 1, Short(e.Name.Trim()), Kind(e.ControlType, withText)!, e.Rect, e.CanDo))
             .ToList();
     }
 
@@ -121,7 +125,8 @@ public static class UiElements
         var key = AppNames.Normalize(Regex.Replace(s, @"\b(the|button|link|tab|menu|item|option)\b", "", RegexOptions.IgnoreCase));
         return elements
             .Select(e => (e, Score: AppNames.Normalize(e.Name) == key ? 100 : AppNames.Score(key, e.Name)))
-            .Where(x => x.Score >= 70).OrderByDescending(x => x.Score).ThenByDescending(x => x.e.Kind == "button")
+            .Where(x => x.Score >= 70).OrderByDescending(x => x.Score).ThenByDescending(x => x.e.CanDo).ThenByDescending(x => x.e.Kind == "button")
+            .ThenBy(x => x.e.Kind == "text")
             .Select(x => x.e).FirstOrDefault();
     }
 

@@ -2017,10 +2017,62 @@ t.Test("guide captions name the control they point at", () =>
     t.Equal("", GuideRules.CaptionFor("", "Minimize"));
 });
 
-t.Test("show me where is X starts the guide", () =>
+t.Test("app control: point at and click named things, from Salem's own words", () =>
 {
-    t.Equal("guide", QuickCommands.Match("show me where is Battlefield 6")!.Tool);
-    t.Equal("guide", QuickCommands.Match("show me where to find the settings")!.Tool);
+    QuickCommand Q(string text) => QuickCommands.Match(text) ?? throw new Exception($"no match: {text}");
+    string? A(QuickCommand q, string key) => q.Args[key]?.GetValue<string>();
+
+    var p = Q("And Steam, show me where is Battlefield 6.");
+    t.Equal("point_at", p.Tool); t.Equal("steam", A(p, "app")); t.Equal("battlefield 6", A(p, "thing"));
+    p = Q("In Steam, show me where Battlefield 6 is");
+    t.Equal("point_at", p.Tool); t.Equal("steam", A(p, "app")); t.Equal("battlefield 6", A(p, "thing"));
+    p = Q("And Steam, highlight Battlefield 6.");
+    t.Equal("point_at", p.Tool); t.Equal("battlefield 6", A(p, "thing"));
+    p = Q("show me where is Battlefield 6");
+    t.Equal("point_at", p.Tool); t.Null(A(p, "app"));
+    p = Q("where is Battlefield 6 in Steam");
+    t.Equal("point_at", p.Tool); t.Equal("steam", A(p, "app"));
+
+    var c = Q("In Steam, click Library.");
+    t.Equal("click_control", c.Tool); t.Equal("steam", A(c, "app")); t.Equal("library", A(c, "control")); t.False(c.ModelIfFails);
+    c = Q("click Library in Steam");
+    t.Equal("click_control", c.Tool); t.Equal("steam", A(c, "app"));
+    c = Q("click Library");
+    t.Equal("click_control", c.Tool); t.Null(A(c, "app")); t.True(c.ModelIfFails);
+    c = Q("in Steam open Library");
+    t.Equal("click_control", c.Tool);
+
+    // These keep their old meaning.
+    t.Equal("guide", Q("show me where to find the settings").Tool);
+    t.Equal("guide", Q("show me how to stop recording").Tool);
+    t.Equal("page_click", Q("click the second video").Tool);
+    t.Equal("open_app", Q("open Steam").Tool);
+    t.Equal("open_app", Q("Open Library.").Tool); // not an app: the runner then presses Library in the app in front
+    t.Null(QuickCommands.Match("where is the Eiffel Tower"));
+    t.Null(QuickCommands.Match("double click Library")?.Args["app"]); // "double" is not an app
+});
+
+t.Test("finding a named thing: trademark signs, labels and clickable items", () =>
+{
+    var r = new ScreenRect(0, 0, 10, 10);
+    var list = new List<UiElement>
+    {
+        new(1, "Battlefield™ 6", "text", r, false),
+        new(2, "Battlefield™ 6", "list item", r, true),
+        new(3, "Library", "link", r, true),
+        new(4, "Battlefield 2042", "list item", r, true),
+    };
+    t.Equal(2, UiElements.Find(list, "battlefield 6")!.Number);
+    t.Equal(3, UiElements.Find(list, "Library")!.Number);
+    t.Null(UiElements.Find(list, "Call of Duty"));
+    t.Equal("text", UiElements.Kind(50020, withText: true));
+    t.Null(UiElements.Kind(50020));
+});
+
+t.Test("speech fix: 'button field' is Battlefield", () =>
+{
+    var fixes = new JarvisConfig().Speech.Corrections;
+    t.Equal("Highlight Battlefield 6.", Corrections.Apply("Highlight button field 6.", fixes));
 });
 
 t.Test("guide rules: window buttons and the app a goal is about", () =>

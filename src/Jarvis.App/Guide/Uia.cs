@@ -12,7 +12,7 @@ namespace Jarvis.App.Guide;
 internal sealed class Uia
 {
     private const int TreeScopeDescendants = 4;
-    private const int InvokePattern = 10000, SelectionItemPattern = 10010, TogglePattern = 10015, ExpandCollapsePattern = 10005;
+    private const int InvokePattern = 10000, SelectionItemPattern = 10010, TogglePattern = 10015, ExpandCollapsePattern = 10005, ValuePattern = 10002;
     private const int ControlTypeProperty = 30003;
 
     private readonly IUIAutomation _automation;
@@ -28,7 +28,7 @@ internal sealed class Uia
     /// <summary>WebTag/TabId: a thing on a Brave page (found through the extension; no UIA handle).</summary>
     public sealed record Found(UiElement Element, IUIAutomationElement? Native, int WebTag = 0, int TabId = 0);
 
-    public IReadOnlyList<Found> Elements(IntPtr window, ScreenRect within, int max = 80)
+    public IReadOnlyList<Found> Elements(IntPtr window, ScreenRect within, int max = 80, bool withText = false)
     {
         if (_automation.ElementFromHandle(window, out var root) != 0 || root is null) return [];
         if (root.FindAll(TreeScopeDescendants, _all, out var array) != 0 || array is null) return [];
@@ -41,7 +41,7 @@ internal sealed class Uia
             if (array.GetElement(i, out var e) != 0 || e is null) continue;
             try
             {
-                if (e.get_CurrentControlType(out var type) != 0 || UiElements.Kind(type) is null) continue;
+                if (e.get_CurrentControlType(out var type) != 0 || UiElements.Kind(type, withText) is null) continue;
                 if (e.get_CurrentIsOffscreen(out var off) == 0 && off != 0) continue;
                 if (e.get_CurrentIsEnabled(out var enabled) == 0 && enabled == 0) continue;
                 e.get_CurrentName(out var name);
@@ -56,7 +56,7 @@ internal sealed class Uia
             {
             }
         }
-        return UiElements.Tidy(raw, within, max)
+        return UiElements.Tidy(raw, within, max, withText)
             .Select(el => natives.TryGetValue(el.Rect, out var n) ? new Found(el, n) : null)
             .OfType<Found>().ToList();
     }
@@ -108,6 +108,41 @@ internal sealed class Uia
         catch (COMException ex)
         {
             return (false, $"\"{name}\" refused the action ({ex.Message}).");
+        }
+    }
+
+    /// <summary>
+    /// Puts text into a text box through its accessibility value (no keystrokes, no focus change).
+    /// Used for "type Battlefield 6" into Steam's search box.
+    /// </summary>
+    public static (bool Ok, string Message) SetText(Found found, string text)
+    {
+        if (found.Native is not { } e) return (false, "That box is on a web page.");
+        try
+        {
+            if (Pattern<IUIAutomationValuePattern>(e, ValuePattern) is not { } value)
+                return (false, $"\"{found.Element.Name}\" doesn't take text from me.");
+            if (value.get_CurrentIsReadOnly(out var readOnly) == 0 && readOnly != 0)
+                return (false, $"\"{found.Element.Name}\" is read-only.");
+            return value.SetValue(text) == 0 ? (true, $"Typed into \"{found.Element.Name}\".") : (false, $"\"{found.Element.Name}\" didn't take the text.");
+        }
+        catch (COMException ex)
+        {
+            return (false, $"\"{found.Element.Name}\" refused the text ({ex.Message}).");
+        }
+    }
+
+    /// <summary>Whether a text box takes text through its accessibility value.</summary>
+    public static bool TakesText(Found found)
+    {
+        try
+        {
+            return found.Native is { } e && Pattern<IUIAutomationValuePattern>(e, ValuePattern) is { } v
+                   && !(v.get_CurrentIsReadOnly(out var ro) == 0 && ro != 0);
+        }
+        catch (COMException)
+        {
+            return false;
         }
     }
 
@@ -206,6 +241,14 @@ internal sealed class Uia
     private interface IUIAutomationTogglePattern
     {
         [PreserveSig] int Toggle();
+    }
+
+    [ComImport, Guid("A94CD8B1-0844-4CD6-9D2D-640537AB39E9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationValuePattern
+    {
+        [PreserveSig] int SetValue([MarshalAs(UnmanagedType.BStr)] string value);
+        [PreserveSig] int get_CurrentValue([MarshalAs(UnmanagedType.BStr)] out string value);
+        [PreserveSig] int get_CurrentIsReadOnly(out int readOnly);
     }
 
     [ComImport, Guid("619BE086-1F4E-4EE4-BAFA-210128738730"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

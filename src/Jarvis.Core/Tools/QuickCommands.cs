@@ -92,6 +92,8 @@ public static partial class QuickCommands
         if (t.Length == 0 || t.Length > 80) return null;
         var loose = Loose(text); // keeps dots and "on YouTube"
 
+        if (AppControl(t) is { } inApp) return inApp;
+
         if (ShowMeHow().Match(t) is { Success: true } showHow)
             return new QuickCommand("guide", new JsonObject { ["goal"] = showHow.Groups["goal"].Value });
 
@@ -197,6 +199,9 @@ public static partial class QuickCommands
             return new QuickCommand("volume", args);
         }
 
+        if (PlainClick().Match(t) is { Success: true } plain && ThingOk(plain.Groups["thing"].Value))
+            return new QuickCommand("click_control", new JsonObject { ["control"] = plain.Groups["thing"].Value }, ModelIfFails: true);
+
         if (explorerInFront) return null; // page commands are for Brave
 
         if (Scroll().Match(t) is { Success: true } scroll)
@@ -257,6 +262,43 @@ public static partial class QuickCommands
         }
         return null;
     }
+
+    /// <summary>
+    /// A named thing in a desktop app: "in Steam, click Library", "Steam, show me where Battlefield 6 is",
+    /// "click Library in Steam", "highlight Battlefield 6", "show me where is Battlefield 6".
+    /// Pointing → point_at (no model); clicking → click_control (accessibility action, no mouse).
+    /// </summary>
+    private static QuickCommand? AppControl(string t)
+    {
+        string? app = null, verb, thing;
+        if (AppFirst().Match(t) is { Success: true } first && AppWordOk(first.Groups["app"].Value)
+            && (first.Groups["verb"].Value != "open" || first.Groups["in"].Success))
+            (app, verb, thing) = (first.Groups["app"].Value, first.Groups["verb"].Value, first.Groups["thing"].Value);
+        else if (AppLast().Match(t) is { Success: true } last && AppWordOk(last.Groups["app"].Value))
+            (app, verb, thing) = (last.Groups["app"].Value, last.Groups["verb"].Value, last.Groups["thing"].Value);
+        else if (PointOnly().Match(t) is { Success: true } point)
+            (verb, thing) = (point.Groups["verb"].Value, point.Groups["thing"].Value);
+        else return null;
+        if (!ThingOk(thing)) return null;
+        var args = new JsonObject();
+        if (app is not null) args["app"] = app;
+        if (verb is "click" or "press" or "tap" or "select" or "open")
+        {
+            args["control"] = thing;
+            // With the app named, a miss is reported plainly; the model only guessed wrong tools here before.
+            return new QuickCommand("click_control", args, ModelIfFails: app is null);
+        }
+        args["thing"] = thing;
+        return new QuickCommand("point_at", args);
+    }
+
+    private static bool AppWordOk(string app) =>
+        AppOk(app) && app is not ("double" or "right" or "left" or "just" or "then" or "now" or "also" or "you" or "me" or "i" or "it" or "can you" or "quickly");
+
+    /// <summary>A thing to find by name: not "to do X" (that's a guide), not "the second video" (a position), not "it".</summary>
+    private static bool ThingOk(string thing) =>
+        thing.Length is >= 2 and <= 40 && !OrdinalStart().IsMatch(thing) && !GuideGoalStart().IsMatch(thing)
+        && thing is not ("it" or "that" or "this" or "here" or "there" or "them" or "me" or "it for me" or "that one" or "this one");
 
     private static bool NameOk(string name) =>
         AppOk(name) && !OrdinalStart().IsMatch(name) && name is not ("it" or "that" or "this" or "them" or "something" or "anything" or "one");
@@ -441,6 +483,23 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:" + Ordinal + @"|next|previous)\b")]
     private static partial Regex OrdinalStart();
+
+    private const string PointVerb = @"show me where(?: is| are)?|show me where's|where is|where's|where are|highlight|point at|point to|point me to";
+
+    [GeneratedRegex(@"^(?<in>in |on )?(?<app>[a-z0-9][a-z0-9' .-]{1,23}?) (?<verb>" + PointVerb + @"|click|press|tap|select|open)\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:is|are))?$")]
+    private static partial Regex AppFirst();
+
+    [GeneratedRegex(@"^(?<verb>" + PointVerb + @"|click|press|tap|select)\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:is|are))?\s+(?:in|on)\s+(?<app>[a-z0-9][a-z0-9' .-]{1,23})$")]
+    private static partial Regex AppLast();
+
+    [GeneratedRegex(@"^(?<verb>show me where(?: is| are)?|show me where's|highlight|point at|point to|point me to)\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:is|are))?$")]
+    private static partial Regex PointOnly();
+
+    [GeneratedRegex(@"^(?:click|press|tap)(?: on)?\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:button|tab|link))?$")]
+    private static partial Regex PlainClick();
+
+    [GeneratedRegex(@"^(?:to|i|how|you|we)\b")]
+    private static partial Regex GuideGoalStart();
 
     [GeneratedRegex(@"^(?:make|set|resize|turn)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:a\s+)?(?:(?:little\s+)?bit\s+|lot\s+)?(?<size>smaller|bigger|larger|normal size|normal|regular size|default size|half (?:the )?screen|half size|left half|right half|full screen|fullscreen)$|^(?<size>shrink|enlarge)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?$|^(?:put|snap|move)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:on|to)\s+the\s+(?<size>left half|right half)(?:\s+of\s+the\s+screen)?$")]
     private static partial Regex Resize();

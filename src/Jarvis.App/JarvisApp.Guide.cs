@@ -42,6 +42,7 @@ internal sealed partial class JarvisApp
 
     private void RegisterBatchATools(ToolRegistry r)
     {
+        RegisterAppControlTools(r);
         var appParam = new ToolParam("app", "string", "Which app's window; leave out for the window in front.", Required: false);
         var control = new ToolParam("control", "string", "The control's number from screen_controls, or its name (e.g. \"Don't save\").");
 
@@ -182,13 +183,20 @@ internal sealed partial class JarvisApp
             lock (_guideLock) controls = _lastControls?.Controls ?? [];
         }
         var element = UiElements.Find(controls.Select(c => c.Element).ToList(), spoken);
+        if (element is null)
+        {
+            // The saved list may be from another window or an older screen: read the window in front again.
+            ReadControls(null);
+            lock (_guideLock) controls = _lastControls?.Controls ?? [];
+            element = UiElements.Find(controls.Select(c => c.Element).ToList(), spoken);
+        }
         return element is null ? null : controls.FirstOrDefault(c => c.Element == element);
     }
 
     private async Task<ToolResult> ShowMeAsync(string spoken, string caption, string? detail, CancellationToken ct)
     {
         var found = await Task.Run(() => FindControl(spoken), ct).ConfigureAwait(false);
-        if (found is null) return ToolResult.Fail($"I can't find \"{spoken}\" among the controls on screen. Call screen_controls first.");
+        if (found is null) return ToolResult.Fail($"I can't find \"{spoken}\" on screen. Tell me its name as it's written there.");
         var step = await OnUi(() =>
         {
             _guideStep = _overlay?.Visible == true ? _guideStep + 1 : 1;
@@ -310,6 +318,12 @@ internal sealed partial class JarvisApp
         _guideWatch?.Cancel();
         _guideTarget = null;
         lock (_guideLock) _lastControls = null;
+        if (_guideGoal is null && _guidePointOnly)
+        {
+            // He clicked the thing we pointed at: that's all that was asked.
+            EndGuide();
+            return;
+        }
         if (_guideGoal is null)
         {
             _overlay?.Hide();
@@ -580,6 +594,7 @@ internal sealed partial class JarvisApp
         _guideGoal = null;
         _guideShown.Clear();
         _guidePressed.Clear();
+        _guidePointOnly = false;
         _guideWindow = IntPtr.Zero;
         _guideOpens = 0;
         _lastGuidePoint = null;
@@ -641,7 +656,8 @@ internal sealed partial class JarvisApp
         var (answer, error) = await AskVision(png,
             $"Find: {thing}. Reply with ONLY JSON like {{\"x\": 512, \"y\": 300}}: the centre of it on this image, where x and y go from 0 to 1000 " +
             "(0,0 is the top-left corner, 1000,1000 the bottom-right). If it isn't visible reply {\"x\": -1, \"y\": -1}.", ct).ConfigureAwait(false);
-        if (answer is null) return ToolResult.Fail(error!);
+        if (answer is null)
+            return ToolResult.Fail(error!.Contains("empty reply", StringComparison.OrdinalIgnoreCase) ? $"I looked, but I couldn't spot \"{thing}\"." : error);
         var point = VisionPoint.Parse(answer, area);
         if (point is null) return ToolResult.Fail($"I couldn't spot \"{thing}\" on screen.");
         var (x, y) = point.Value;
