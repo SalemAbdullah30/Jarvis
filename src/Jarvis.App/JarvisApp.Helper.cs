@@ -360,6 +360,7 @@ internal sealed partial class JarvisApp
             _ => "Personality: sassy. A dry, cheeky remark is welcome when it fits, one short one at most, after the answer.",
         });
         if (_memory?.Note(request) is { } note) lines.Add(note);
+        if (ShelfSituation() is { } shelf) lines.Add(shelf);
         if (_results.Describe(DateTime.UtcNow) is { } last) lines.Add(last);
         return string.Join("\n", lines);
     }

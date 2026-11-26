@@ -44,6 +44,8 @@ public static partial class ToolSelector
             ["list_windows", "side_by_side", "open_folder", "open_website"]),
         (G(@"\b(screenshot|screen shot|snip|snapshot|capture|paste|clipboard|copied|image|picture)\b"),
             ["screenshot", "paste_screenshot", "read_clipboard"]),
+        (G(@"\b(song|songs|music|playing|listening|lyrics|track|album|artist|shelf|notch|island|these files|these)\b"),
+            ["now_playing", "lyrics", "shelf", "notch_page", "media", "volume", "move_file", "open_file", "paste_screenshot"]),
         (G(@"\b(game|games|play|launch|steam|epic)\b"),
             ["launch_game", "open_app", "steam", "point_at", "search_in_app"]),
         (G(@"\b(vs ?code|visual studio|code|editor|new file|files?|line|project|workspace|main\.\w+|\w+\.(py|js|ts|cs|json|md|txt|html|css))\b"),

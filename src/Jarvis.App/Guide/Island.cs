@@ -23,7 +23,7 @@ internal sealed record IslandView(string State, string? Text, bool Dim = false, 
 /// then his answer, and shrinks back to just the eyes. Never takes focus; hidden during games and
 /// full-screen video. Click = talk/stop, double-click = HUD, drag to move, right-click = hide.
 /// </summary>
-internal sealed class Island : IDisposable
+internal sealed partial class Island : IDisposable
 {
     private const int MaxW = 680, MaxH = 240, MaxLines = 6;
     private const int CompactW = 104, CompactH = 34, MinWideW = 300, MaxWideW = 640, WideH = 98;
@@ -262,6 +262,7 @@ internal sealed class Island : IDisposable
 
     private IntPtr Proc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
+        if (NotchInput(hwnd, msg, wParam, lParam)) return IntPtr.Zero;
         switch (msg)
         {
             case WM_MOUSEACTIVATE:
@@ -290,7 +291,7 @@ internal sealed class Island : IDisposable
                 _pressed = _dragging = false;
                 ReleaseCapture();
                 if (wasDrag && _guide is null) SavePosition();
-                else if (!wasDrag) (_guideTap ?? _talk)();
+                else if (!wasDrag && !NotchClick((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF))) (_guideTap ?? _talk)();
                 return IntPtr.Zero;
             case WM_CAPTURECHANGED:
                 _pressed = _dragging = false;
@@ -357,6 +358,13 @@ internal sealed class Island : IDisposable
         var wide = text is not null || _cLines is not null || state is "listening" or "thinking";
         var tw = wide ? WideWidth() : CompactW;
         var th = wide ? WideHeight() : CompactH;
+        var notch = Notch(now);
+        _notchMode = notch is null || wide ? 0 : NotchOpen(now, state) ? 2 : state == "ready" && notch.Media is { Playing: true } ? 1 : 0;
+        _pillLine = _notchMode == 1 ? LyricLine(notch!, now) : null;
+        if (_notchMode == 2) (tw, th) = (NotchLayout.Width, NotchLayout.Height);
+        else if (_notchMode == 1) (tw, th) = (PillWidth(), CompactH);
+        else if (!wide && Minimal && state == "ready") (tw, th) = (68, 24);
+        _tint = _notchMode != 0 && notch?.AlbumColor is { } albumColor ? albumColor : null;
         _w += (tw - _w) * 0.38;
         _h += (th - _h) * 0.38;
         if (Math.Abs(tw - _w) < 0.6) _w = tw;
@@ -511,11 +519,28 @@ internal sealed class Island : IDisposable
                 _shape[i] = (byte)(cover * 255);
                 if (cover <= 0) { px[i] = 0; continue; }
                 var rim = Math.Clamp(rimWidth - Math.Abs(d + 1.2), 0, 1) * rimStrength;
-                var r = 10 + (accent.R - 10) * rim;
-                var g = 14 + (accent.G - 14) * rim;
-                var b = 20 + (accent.B - 20) * rim;
+                double baseR = 10, baseG = 14, baseB = 20;
+                if (_tint is { } tint)
+                {
+                    // the album's colour rising from the bottom, like Nusa's lyrics view
+                    var deep = AlbumColor.Deep(tint);
+                    var f = (double)y / h;
+                    f *= f;
+                    baseR += (deep.R - baseR) * f; baseG += (deep.G - baseG) * f; baseB += (deep.B - baseB) * f;
+                }
+                var r = baseR + (accent.R - baseR) * rim;
+                var g = baseG + (accent.G - baseG) * rim;
+                var b = baseB + (accent.B - baseB) * rim;
                 px[i] = Pack(r * cover, g * cover, b * cover, 255 * cover);
             }
+        }
+
+        if (_notchMode != 0)
+        {
+            if (_notchMode == 2 && h >= NotchLayout.Height - 3 && w >= NotchLayout.Width - 3) DrawNotch(px, w, h, accent);
+            else if (_notchMode == 1 && h <= CompactH + 2) DrawPill(px, w, h, accent);
+            Present(w, h);
+            return;
         }
 
         // the eyes
@@ -622,6 +647,12 @@ internal sealed class Island : IDisposable
             }
         }
 
+        Present(w, h);
+    }
+
+    /// <summary>Moves the island toward where it should be and puts this frame on screen.</summary>
+    private void Present(int w, int h)
+    {
         // Glide to where it should be: home, or beside the guide's target. Each new goal starts a smooth
         // flight from wherever the island is drawn right now (so re-aiming mid-flight never jumps).
         var (goalX, goalTop) = _guide is not null ? (_guideCenterX, _guideTop) : (_centerX, _top);
@@ -760,5 +791,6 @@ internal sealed class Island : IDisposable
         DeleteObject(_bitmap);
         DeleteObject(_font);
         DeleteObject(_labelFont);
+        DisposeNotch();
     }
 }

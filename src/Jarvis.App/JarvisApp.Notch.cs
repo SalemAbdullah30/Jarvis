@@ -1,0 +1,311 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Jarvis.App.Guide;
+using Jarvis.App.Tools;
+using Jarvis.Core.Desktop;
+using Jarvis.Core.Hud;
+using Jarvis.Core.Modes;
+using Jarvis.Core.Tools;
+
+namespace Jarvis.App;
+
+/// <summary>
+/// The island as a notch, like Nusa: Now playing (from Windows' media session) with the album art, progress,
+/// controls and a volume slider; synced lyrics in the album's colours (opt-in: looked up on lrclib.net);
+/// Today and Timers pages; and a shelf for files Salem drops on it, which JARVIS can then act on by voice.
+/// </summary>
+internal sealed partial class JarvisApp
+{
+    private MediaSession? _media;
+    private readonly Shelf _shelf = new();
+    private readonly Dictionary<string, ShelfItem> _shelfShown = new(StringComparer.OrdinalIgnoreCase);
+    private Lyrics? _lyrics;
+    private string _lyricsKey = "";
+    private bool _lyricsOn;
+    private int _volumeLevel = -1;
+    private DateTime _volumeReadAt;
+
+    private string NotchFile => Path.Combine(_paths.Data, "notch.json");
+
+    /// <summary>Starts the notch: the media reader, and what the island reads and does.</summary>
+    private void StartNotch()
+    {
+        if (_companion is null) return;
+        try
+        {
+            if (File.Exists(NotchFile) && JsonNode.Parse(File.ReadAllText(NotchFile)) is JsonObject saved)
+            {
+                _lyricsOn = saved["lyrics"]?.GetValue<bool>() == true;
+                _companion.Minimal = saved["minimal"]?.GetValue<bool>() == true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException)
+        {
+        }
+        _media = new MediaSession(_log.Write);
+        _companion.SetNotchSource(NotchSnapshot);
+        _companion.NotchAction = OnNotchAction;
+        _companion.FilesDropped = OnFilesDropped;
+        _log.Write($"Notch ready: hover the island for Now playing, Today, Timers and the Shelf{(_lyricsOn ? "; lyrics on" : "")}.");
+    }
+
+    /// <summary>What the island shows, a few times a second (on the UI thread; cheap).</summary>
+    private NotchData NotchSnapshot()
+    {
+        var now = DateTime.UtcNow;
+        if (_media is not null) _media.Wanted = _mode != PerformanceMode.Gaming;
+        var media = _media?.Current;
+        var art = _media?.Art;
+        if (media is not null && _lyricsOn) FetchLyricsFor(media);
+        if (now - _volumeReadAt > TimeSpan.FromSeconds(2))
+        {
+            _volumeReadAt = now;
+            var (ok, message) = _pc?.Sound.Volume("get", null) ?? (false, "");
+            if (ok && System.Text.RegularExpressions.Regex.Match(message, @"(\d+)%") is { Success: true } m)
+                _volumeLevel = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        }
+        var key = media is null ? "" : media.Title + "|" + media.Artist;
+        return new NotchData(media, art?.Pixels, art?.Color, key == _lyricsKey ? _lyrics : null, _lyricsOn, Math.Max(0, _volumeLevel),
+            TodayLines(), TimerLines(now), _shelf.Items.Select(ShelfShown).ToList());
+    }
+
+    private List<string> TodayLines()
+    {
+        var local = DateTime.Now;
+        var lines = new List<string>();
+        foreach (var r in (_routines?.Reminders ?? []).Where(r => DueToday(r.Days, local.DayOfWeek)).OrderBy(r => r.Hour * 60 + r.Minute))
+        {
+            var at = local.Date.AddHours(r.Hour).AddMinutes(r.Minute);
+            if (at < local) continue;
+            lines.Add($"{at.ToString("h:mm tt", CultureInfo.InvariantCulture).ToLowerInvariant()} · {r.Label}");
+        }
+        if (_timers.List().FirstOrDefault() is { } next) lines.Add("Timer · " + TimerBook.Describe(next, DateTime.UtcNow));
+        return lines;
+    }
+
+    private static bool DueToday(string days, DayOfWeek today) => days.ToLowerInvariant() switch
+    {
+        "every" or "daily" or "" => true,
+        "weekdays" => today is not (DayOfWeek.Saturday or DayOfWeek.Sunday),
+        "weekends" => today is DayOfWeek.Saturday or DayOfWeek.Sunday,
+        var d => d.Contains(today.ToString().ToLowerInvariant()[..3], StringComparison.Ordinal),
+    };
+
+    private List<string> TimerLines(DateTime now) => _timers.List().Take(4).Select(t => TimerBook.Describe(t, now)).ToList();
+
+    private ShelfItem ShelfShown(string path)
+    {
+        if (_shelfShown.TryGetValue(path, out var known)) return known;
+        string size, kind;
+        try
+        {
+            if (Directory.Exists(path)) (size, kind) = ("Folder", "folder");
+            else
+            {
+                var info = new FileInfo(path);
+                size = Shelf.Size(info.Exists ? info.Length : 0);
+                kind = info.Extension.TrimStart('.').ToLowerInvariant() is { Length: > 0 } ext ? ext : "file";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            (size, kind) = ("", "file");
+        }
+        var name = Path.GetFileName(path.TrimEnd('\\'));
+        return _shelfShown[path] = new ShelfItem(name.Length > 0 ? name : path, size, kind.Length > 4 ? kind[..4] : kind);
+    }
+
+    private void OnNotchAction(string action, int value)
+    {
+        switch (action)
+        {
+            case "media:playpause": _media?.PlayPause(); break;
+            case "media:next": _media?.Next(); break;
+            case "media:previous": _media?.Previous(); break;
+            case "seek" when _media?.Current is { Length.Ticks: > 0 } m:
+                _media.Seek(TimeSpan.FromTicks(m.Length.Ticks * Math.Clamp(value, 0, 1000) / 1000));
+                break;
+            case "volume":
+                _pc?.Sound.Volume("set", Math.Clamp(value, 0, 100));
+                _volumeLevel = Math.Clamp(value, 0, 100);
+                _volumeReadAt = DateTime.UtcNow;
+                break;
+            case "shelf:clear":
+                _shelf.Clear();
+                _shelfShown.Clear();
+                _log.Write("Shelf cleared.");
+                break;
+            case "lyrics:on":
+                SetLyrics(true);
+                break;
+        }
+    }
+
+    private void OnFilesDropped(IReadOnlyList<string> files)
+    {
+        var added = _shelf.Add(files);
+        _log.Write($"Shelf: {added} new item(s) dropped ({string.Join(", ", files.Take(5).Select(f => Path.GetFileName(f.TrimEnd('\\'))))}).");
+    }
+
+    private void SetLyrics(bool on)
+    {
+        _lyricsOn = on;
+        if (!on) { _lyrics = null; _lyricsKey = ""; }
+        try
+        {
+            SaveNotch();
+        }
+        catch (IOException)
+        {
+        }
+        _log.Write(on ? "Lyrics on: the song's title and artist are looked up on lrclib.net for synced lyrics." : "Lyrics off.");
+    }
+
+    private void SaveNotch()
+    {
+        try
+        {
+            File.WriteAllText(NotchFile, new JsonObject { ["lyrics"] = _lyricsOn, ["minimal"] = _companion?.Minimal == true }.ToJsonString());
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private int _lyricsBusy;
+
+    /// <summary>
+    /// Synced lyrics for the track, from lrclib.net (only with lyrics on: it's the one online lookup the notch makes,
+    /// and only the title, artist, album and length are sent). Once per track.
+    /// </summary>
+    private void FetchLyricsFor(NowPlaying media)
+    {
+        var key = media.Title + "|" + media.Artist;
+        if (key == _lyricsKey || Interlocked.Exchange(ref _lyricsBusy, 1) == 1) return;
+        _lyricsKey = key;
+        _lyrics = null;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var found = await LookUpLyricsAsync(media).ConfigureAwait(false);
+                if (_lyricsKey == key) _lyrics = found;
+                _log.Write(found is null ? $"Lyrics: none found for \"{media.Title}\"." : $"Lyrics: {(found.Synced ? "synced" : "plain")} lyrics for \"{media.Title}\".");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+            {
+                _log.Write($"Lyrics lookup failed: {ex.Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _lyricsBusy, 0);
+            }
+        });
+    }
+
+    private async Task<Lyrics?> LookUpLyricsAsync(NowPlaying media)
+    {
+        static string Q(string s) => Uri.EscapeDataString(s);
+        var title = System.Text.RegularExpressions.Regex.Replace(media.Title, @"\s*[\(\[](?:official|lyric|audio|video|music video|hd|4k)[^\)\]]*[\)\]]", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+        var exact = $"https://lrclib.net/api/get?track_name={Q(title)}&artist_name={Q(media.Artist)}" +
+                    (media.Album.Length > 0 ? $"&album_name={Q(media.Album)}" : "") +
+                    (media.Length.TotalSeconds > 0 ? $"&duration={(int)Math.Round(media.Length.TotalSeconds)}" : "");
+        using (var request = new HttpRequestMessage(HttpMethod.Get, exact))
+        {
+            request.Headers.UserAgent.ParseAdd("JARVIS-V3/1.0 (personal desktop assistant)");
+            using var response = await _web.SendAsync(request).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode && JsonNode.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false)) is JsonObject hit
+                && Lyrics.Parse(hit["syncedLyrics"]?.GetValue<string>(), hit["plainLyrics"]?.GetValue<string>()) is { } lyrics)
+                return lyrics;
+        }
+        var search = $"https://lrclib.net/api/search?track_name={Q(title)}" + (media.Artist.Length > 0 ? $"&artist_name={Q(media.Artist)}" : "");
+        using (var request = new HttpRequestMessage(HttpMethod.Get, search))
+        {
+            request.Headers.UserAgent.ParseAdd("JARVIS-V3/1.0 (personal desktop assistant)");
+            using var response = await _web.SendAsync(request).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || JsonNode.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false)) is not JsonArray results) return null;
+            var best = results.OfType<JsonObject>().FirstOrDefault(r => r["syncedLyrics"] is JsonValue) ?? results.OfType<JsonObject>().FirstOrDefault();
+            return best is null ? null : Lyrics.Parse(best["syncedLyrics"]?.GetValue<string>(), best["plainLyrics"]?.GetValue<string>());
+        }
+    }
+
+    // ------------------------------------------------------------ by voice
+
+    private void RegisterNotchTools(ToolRegistry r)
+    {
+        r.Add(new ToolSpec("now_playing", "Say what song or video is playing on the PC (any app) and show it in the notch.", [], Risk.Read,
+            (_, _) => Task.FromResult(NowPlayingSay()), QuickAction: true));
+
+        r.Add(new ToolSpec("notch_page", "Open the notch (the island) on a page: music, lyrics, today, timers or shelf.",
+            [new ToolParam("page", "string", "Which page.", Choices: ["music", "lyrics", "today", "timers", "shelf"])], Risk.Read,
+            async (a, _) =>
+            {
+                var page = NotchPages.Named(a.Text("page") ?? "") ?? NotchPage.Today;
+                if (page is NotchPage.NowPlaying or NotchPage.Lyrics && _media?.Current is null)
+                    return ToolResult.Fail("Nothing's playing right now.");
+                if (page == NotchPage.Lyrics && !_lyricsOn) SetLyrics(true);
+                await OnUi(() => { _companion?.ShowPage(page, 10); return true; }).ConfigureAwait(false);
+                return ToolResult.Done($"Showing the {page} page.", page switch
+                {
+                    NotchPage.Shelf => _shelf.Items.Count == 0 ? "The shelf is empty. Drop files on me." : $"{_shelf.Items.Count} on the shelf.",
+                    NotchPage.Timers => _timers.List().Count == 0 ? "No timers running." : "Your timers.",
+                    _ => "There you go.",
+                });
+            }, QuickAction: true));
+
+        r.Add(new ToolSpec("lyrics", "Turn synced lyrics on or off (they're looked up online, on lrclib.net), or show them.",
+            [new ToolParam("action", "string", "What to do.", Choices: ["on", "off", "show"])], Risk.Change,
+            async (a, _) =>
+            {
+                var action = a.Text("action") ?? "show";
+                if (action == "off") { SetLyrics(false); return ToolResult.Done("Lyrics off.", "Lyrics off."); }
+                if (!_lyricsOn) SetLyrics(true);
+                if (_media?.Current is null) return ToolResult.Done("Lyrics on; nothing is playing yet.", "Lyrics are on. Play something.");
+                await OnUi(() => { _companion?.ShowPage(NotchPage.Lyrics, 15); return true; }).ConfigureAwait(false);
+                return ToolResult.Done("Showing the lyrics.", "Here are the lyrics.");
+            }, QuickAction: true));
+
+        r.Add(new ToolSpec("island_style", "Make the island (notch) a small minimal pill when idle, or back to normal.",
+            [new ToolParam("minimal", "boolean", "True for the small pill, false for normal.")], Risk.Change,
+            async (a, _) =>
+            {
+                var minimal = a.Values["minimal"]?.GetValue<bool>() == true;
+                await OnUi(() => { if (_companion is not null) _companion.Minimal = minimal; return true; }).ConfigureAwait(false);
+                SaveNotch();
+                return ToolResult.Done(minimal ? "Island set to minimal." : "Island back to normal size.", minimal ? "Smaller it is." : "Back to normal.");
+            }, QuickAction: true));
+
+        r.Add(new ToolSpec("shelf", "The files Salem dropped on the island: list them, or clear the shelf. To act on them (move, open, send), use their paths with the other file tools.",
+            [new ToolParam("action", "string", "What to do.", Choices: ["list", "clear"])], Risk.Change,
+            async (a, _) =>
+            {
+                if (a.Text("action") == "clear")
+                {
+                    _shelf.Clear();
+                    _shelfShown.Clear();
+                    return ToolResult.Done("Shelf cleared.", "Shelf cleared.");
+                }
+                await OnUi(() => { _companion?.ShowPage(NotchPage.Shelf, 10); return true; }).ConfigureAwait(false);
+                return _shelf.Items.Count == 0
+                    ? ToolResult.Done("The shelf is empty.", "The shelf is empty. Drop files on me and tell me what to do with them.")
+                    : ToolResult.Done("On the shelf:\n" + string.Join("\n", _shelf.Items.Select((p, i) => $"{i + 1}. {p}")),
+                        $"{_shelf.Items.Count} on the shelf: {string.Join(", ", _shelf.Items.Take(3).Select(p => Path.GetFileName(p.TrimEnd('\\'))))}{(_shelf.Items.Count > 3 ? ", and more" : "")}.");
+            }, QuickAction: true));
+    }
+
+    private ToolResult NowPlayingSay()
+    {
+        if (_media?.Current is not { } m) return ToolResult.Fail("Nothing's playing right now.");
+        _ = OnUi(() => { _companion?.ShowPage(NotchPage.NowPlaying, 8); return true; });
+        var by = m.Artist.Length > 0 ? $" by {m.Artist}" : "";
+        var where = m.App.Length > 0 ? $", on {m.App}" : "";
+        return ToolResult.Done($"Now playing: {m.Title}{by}{where} ({(m.Playing ? "playing" : "paused")}).",
+            $"{m.Title}{by}{where}.{(m.Playing ? "" : " It's paused.")}");
+    }
+
+    /// <summary>For the model: what's on the shelf, so "move these to Project files" or "send these to ChatGPT" has the paths.</summary>
+    private string? ShelfSituation() =>
+        _shelf.Items.Count == 0 ? null
+            : "Files Salem dropped on the island's shelf (\"these\", \"the shelf files\"): " + string.Join("; ", _shelf.Items.Select((p, i) => $"{i + 1}. {p}"));
+}

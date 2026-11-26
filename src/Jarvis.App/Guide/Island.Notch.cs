@@ -1,0 +1,494 @@
+using System.Globalization;
+using Jarvis.Core.Desktop;
+using Jarvis.Core.Hud;
+using static Jarvis.App.Native;
+
+namespace Jarvis.App.Guide;
+
+/// <summary>What the notch shows, read from JARVIS a few times a second.</summary>
+internal sealed record NotchData(
+    NowPlaying? Media, byte[]? Art, (byte R, byte G, byte B)? AlbumColor, Lyrics? Lyrics, bool LyricsOn,
+    int Volume, IReadOnlyList<string> Today, IReadOnlyList<string> Timers, IReadOnlyList<ShelfItem> Shelf);
+
+/// <summary>A file on the shelf as shown: its name, "2.4 MB" or "Folder", and a kind for its tile colour.</summary>
+internal sealed record ShelfItem(string Name, string Size, string Kind);
+
+/// <summary>
+/// The island as a notch, like Nusa: hover it while JARVIS is idle and it opens into pages (Now playing with
+/// the album art, progress and controls, Lyrics, Today, Timers, Shelf). Hover the dots to pick a page. Hover the
+/// speaker for the volume slider. Drop files on it for the shelf. While music plays it stays a small pill with
+/// the art and moving bars, or the current lyric line. Everything here is Salem's own mouse; JARVIS never moves it.
+/// </summary>
+internal sealed partial class Island
+{
+    private Func<NotchData>? _notchSource;
+    private NotchData? _notchData;
+    private DateTime _notchReadAt;
+    private int _notchMode; // 0 normal, 1 pill (music), 2 open notch
+    private string? _pillLine;
+    private (byte R, byte G, byte B)? _tint;
+    private bool _hover, _tracking, _volumeOpen, _volumeDrag;
+    private DateTime _hoverUntil, _pinnedUntil, _volumeSentAt;
+    private NotchPage _page = NotchPage.NowPlaying;
+    private int _mouseX = -1, _mouseY = -1;
+    private IntPtr _titleFont, _iconFont, _bigFont;
+
+    /// <summary>A notch button or slider: "media:playpause", "media:next", "media:previous", "seek" (permille), "volume" (0-100), "shelf:clear", "lyrics:on".</summary>
+    public Action<string, int>? NotchAction { get; set; }
+
+    /// <summary>Files Salem dropped on the island.</summary>
+    public Action<IReadOnlyList<string>>? FilesDropped { get; set; }
+
+    public void SetNotchSource(Func<NotchData> source)
+    {
+        _notchSource = source;
+        DragAcceptFiles(_hwnd, true);
+    }
+
+    /// <summary>Opens the notch on a page for a while ("show my timers").</summary>
+    public void ShowPage(NotchPage page, int seconds = 8)
+    {
+        _page = page;
+        _pinnedUntil = DateTime.UtcNow.AddSeconds(seconds);
+    }
+
+    public void ClosePage() => _pinnedUntil = DateTime.MinValue;
+
+    public bool NotchIsOpen => _notchMode == 2;
+
+    /// <summary>Minimal: a smaller pill (just the eyes) when nothing is playing and JARVIS is idle.</summary>
+    public bool Minimal { get; set; }
+
+    private NotchData? Notch(DateTime now)
+    {
+        if (_notchSource is null) return null;
+        if (_notchData is null || now - _notchReadAt > TimeSpan.FromMilliseconds(250))
+        {
+            try
+            {
+                _notchData = _notchSource();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
+            {
+            }
+            _notchReadAt = now;
+        }
+        return _notchData;
+    }
+
+    private IReadOnlyList<NotchPage> Pages(NotchData d) => NotchPages.Available(d.Media is not null, d.LyricsOn);
+
+    /// <summary>Open while hovered (and a moment after), or while a voice command pinned it; only when JARVIS is idle with nothing else to show.</summary>
+    private bool NotchOpen(DateTime now, string state) =>
+        state == "ready" && _guide is null && _done is null && _note is null && _view.Text is null && _view.Lines is null && !_dragging
+        && (_hover || now < _hoverUntil || now < _pinnedUntil || _volumeDrag);
+
+    /// <summary>The lyric line being sung, for the closed pill (lyrics on and synced).</summary>
+    private static string? LyricLine(NotchData d, DateTime now)
+    {
+        if (!d.LyricsOn || d.Media is not { } m || d.Lyrics is not { Synced: true } lyrics) return null;
+        var i = lyrics.IndexAt(m.PositionAt(now));
+        return i >= 0 && lyrics.Lines[i].Text.Length > 0 ? lyrics.Lines[i].Text : null;
+    }
+
+    private int PillWidth() => _pillLine is { } line ? Math.Clamp(Measure(line, _font) + 74, 200, 560) : 150;
+
+    private void EnsureNotchFonts()
+    {
+        if (_titleFont != IntPtr.Zero) return;
+        _titleFont = CreateFontW(-17, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
+        _bigFont = CreateFontW(-36, 0, 0, 0, 300, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
+        _iconFont = CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe MDL2 Assets"); // Windows' own icon font
+    }
+
+    // ------------------------------------------------------------ input
+
+    /// <summary>Mouse and drop messages for the notch. True when handled here.</summary>
+    private bool NotchInput(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (_notchSource is null) return false;
+        var x = (short)((long)lParam & 0xFFFF);
+        var y = (short)(((long)lParam >> 16) & 0xFFFF);
+        var now = DateTime.UtcNow;
+        switch (msg)
+        {
+            case WM_MOUSEMOVE when _volumeDrag:
+                SendVolume(x, force: false);
+                return true;
+            case WM_MOUSEMOVE when !_pressed:
+                if (!_tracking)
+                {
+                    var track = new TRACKMOUSEEVENT { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<TRACKMOUSEEVENT>(), dwFlags = TME_LEAVE, hwndTrack = hwnd };
+                    _tracking = TrackMouseEvent(ref track);
+                }
+                _hover = true;
+                (_mouseX, _mouseY) = (x, y);
+                if (_notchMode == 2 && _notchData is { } d)
+                {
+                    var hit = NotchLayout.HitTest(x, y, _page, Pages(d).Count, _volumeOpen);
+                    if (hit is not null && hit.StartsWith("dot:", StringComparison.Ordinal)) _page = Pages(d)[int.Parse(hit[4..], CultureInfo.InvariantCulture)];
+                    if (hit == "volume:icon") _volumeOpen = true; // hover the speaker, then slide
+                }
+                return false; // the normal handler still runs (it does nothing unless pressed)
+            case WM_MOUSELEAVE:
+                _tracking = false;
+                _hover = false;
+                _volumeOpen = false;
+                _hoverUntil = now.AddMilliseconds(350); // a moment to come back before it closes
+                (_mouseX, _mouseY) = (-1, -1);
+                return true;
+            case WM_LBUTTONDOWN when _notchMode == 2 && _notchData is { } d2:
+                if (NotchLayout.HitTest(x, y, _page, Pages(d2).Count, _volumeOpen) == "volume:slider")
+                {
+                    _volumeDrag = true;
+                    SetCapture(hwnd);
+                    SendVolume(x, force: true);
+                    return true;
+                }
+                return false; // a press elsewhere: the normal handler (drag to move, click to talk)
+            case WM_LBUTTONUP when _volumeDrag:
+                _volumeDrag = false;
+                ReleaseCapture();
+                SendVolume(x, force: true);
+                return true;
+            case WM_LBUTTONDBLCLK when _notchMode == 2 && _notchData is { } d3
+                                       && NotchLayout.HitTest(x, y, _page, Pages(d3).Count, _volumeOpen) is { } again:
+                Act(again, x); // a quick second press on "next" is another next, not the HUD
+                return true;
+            case WM_DROPFILES:
+                var drop = wParam;
+                var count = DragQueryFileW(drop, 0xFFFFFFFF, null, 0);
+                var files = new List<string>();
+                for (uint i = 0; i < count && i < 50; i++)
+                {
+                    var length = DragQueryFileW(drop, i, null, 0);
+                    var buffer = new char[length + 1];
+                    if (DragQueryFileW(drop, i, buffer, length + 1) > 0) files.Add(new string(buffer, 0, (int)length));
+                }
+                DragFinish(drop);
+                if (files.Count > 0)
+                {
+                    FilesDropped?.Invoke(files);
+                    ShowPage(NotchPage.Shelf, 6);
+                }
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>A click (not a drag) on the open notch. True when it landed on a control.</summary>
+    private bool NotchClick(int x, int y)
+    {
+        if (_notchMode != 2 || _notchData is not { } d) return false;
+        var hit = NotchLayout.HitTest(x, y, _page, Pages(d).Count, _volumeOpen);
+        if (hit is null) return false;
+        Act(hit, x);
+        return true;
+    }
+
+    private void Act(string hit, int x)
+    {
+        if (_notchData is not { } d) return;
+        var pages = Pages(d);
+        switch (hit)
+        {
+            case var dot when dot.StartsWith("dot:", StringComparison.Ordinal):
+                _page = pages[Math.Clamp(int.Parse(dot[4..], CultureInfo.InvariantCulture), 0, pages.Count - 1)];
+                break;
+            case "page:prev": _page = NotchPages.Step(pages, _page, -1); break;
+            case "page:next": _page = NotchPages.Step(pages, _page, 1); break;
+            case "media:seek":
+                var p = NotchLayout.Progress;
+                NotchAction?.Invoke("seek", (int)Math.Round(Math.Clamp((x - p.Left) / (double)p.Width, 0, 1) * 1000));
+                break;
+            case "volume:icon": _volumeOpen = !_volumeOpen; break;
+            case "volume:slider": SendVolume(x, force: true); break;
+            case "lyrics":
+                if (!d.LyricsOn) NotchAction?.Invoke("lyrics:on", 0);
+                _page = NotchPage.Lyrics;
+                break;
+            default:
+                NotchAction?.Invoke(hit, 0);
+                break;
+        }
+        _pinnedUntil = DateTime.UtcNow.AddSeconds(3); // stay open a moment after a click
+    }
+
+    private void SendVolume(int x, bool force)
+    {
+        var now = DateTime.UtcNow;
+        if (!force && now - _volumeSentAt < TimeSpan.FromMilliseconds(60)) return;
+        _volumeSentAt = now;
+        NotchAction?.Invoke("volume", NotchLayout.VolumeAt(x));
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    private unsafe void DrawNotch(uint* px, int w, int h, (byte R, byte G, byte B) accent)
+    {
+        if (_notchData is not { } d) return;
+        EnsureNotchFonts();
+        var pages = Pages(d);
+        if (!pages.Contains(_page)) _page = pages[0];
+        var now = DateTime.UtcNow;
+        var color = d.AlbumColor ?? accent;
+
+        // pixels first: art, bars, chips, dots
+        switch (_page)
+        {
+            case NotchPage.NowPlaying when d.Media is { } m:
+                DrawArt(px, d.Art, NotchLayout.Art, w, h, color);
+                Bar(px, NotchLayout.Progress, m.Progress(now), w, h);
+                ControlsBackground(px, w, h);
+                if (m.Playing) EqualizerBars(px, w - 54, 12, color, w, h);
+                break;
+            case NotchPage.Lyrics when d.Media is not null:
+                ControlsBackground(px, w, h);
+                break;
+            case NotchPage.Shelf:
+                if (d.Shelf.Count > 0) FillRound(px, NotchLayout.ClearAll.Left, NotchLayout.ClearAll.Top, NotchLayout.ClearAll.Width, NotchLayout.ClearAll.Height, 10, (70, 22, 26), w, h);
+                else DashedBox(px, 60, 22, w - 120, 78, w, h);
+                for (var i = 0; i < Math.Min(5, d.Shelf.Count); i++)
+                {
+                    var x0 = 60 + i * 92;
+                    FillRound(px, x0 + 18, 30, 40, 40, 9, KindColor(d.Shelf[i].Kind), w, h);
+                }
+                break;
+        }
+        if (_page is NotchPage.NowPlaying or NotchPage.Lyrics && _volumeOpen && d.Media is not null)
+            Bar(px, NotchLayout.VolumeSlider, d.Volume / 100.0, w, h);
+        Dots(px, pages.Count, pages.ToList().IndexOf(_page), w, h);
+        if (_hover)
+        {
+            Arrow(px, NotchLayout.PageLeft, w, h);
+            Arrow(px, NotchLayout.PageRight, w, h);
+        }
+        GdiFlush();
+
+        // then words and icons
+        switch (_page)
+        {
+            case NotchPage.NowPlaying when d.Media is { } m:
+                var local = DateTime.Now;
+                Text(local.ToString("ddd d MMM  h:mm", CultureInfo.InvariantCulture), _labelFont, Rgb(170, 182, 196), 98, 6, 470, 22, DT_CENTER);
+                Text(m.Title, _titleFont, Rgb(244, 248, 252), 98, 26, 520, 48, 0);
+                var by = string.Join(" - ", new[] { m.Artist, m.Album }.Where(s => s.Length > 0));
+                Text(by.Length > 0 ? by : m.App, _labelFont, Rgb(160, 172, 186), 98, 50, 520, 68, 0);
+                var (elapsed, left) = m.Times(now);
+                Text(elapsed, _labelFont, Rgb(200, 210, 222), 30, 79, 92, 95, DT_RIGHT);
+                Text(left, _labelFont, Rgb(200, 210, 222), 468, 79, 540, 95, 0);
+                Controls(m.Playing, lyricsButton: true);
+                break;
+            case NotchPage.Lyrics when d.Media is { } m2:
+                Text($"{m2.Title}  ·  {m2.Artist}", _labelFont, Rgb(170, 182, 196), 30, 6, w - 30, 22, DT_CENTER);
+                var lines = d.Lyrics?.Around(m2.PositionAt(now)) ?? [];
+                if (lines.Count == 0)
+                    Text(d.LyricsOn ? "No synced lyrics for this one." : "Lyrics are off. Say \"turn on lyrics\".", _font, Rgb(170, 182, 196), 40, 40, w - 40, 62, DT_CENTER);
+                for (var i = 0; i < lines.Count; i++)
+                    Text(lines[i], i == 0 ? _titleFont : _font, i == 0 ? Rgb(248, 250, 255) : i == 1 ? Rgb(176, 188, 204) : Rgb(120, 132, 148),
+                        40, 26 + i * 22, w - 40, 48 + i * 22, DT_CENTER);
+                Controls(m2.Playing, lyricsButton: false);
+                break;
+            case NotchPage.Today:
+                var clock = DateTime.Now;
+                Text(clock.ToString("h:mm", CultureInfo.InvariantCulture), _bigFont, Rgb(244, 248, 252), 30, 22, 200, 70, DT_CENTER);
+                Text(clock.ToString("dddd d MMMM", CultureInfo.InvariantCulture), _labelFont, Rgb(160, 172, 186), 30, 76, 200, 92, DT_CENTER);
+                if (d.Today.Count == 0) Text("Nothing else on today. Enjoy it, sir.", _font, Rgb(160, 172, 186), 220, 44, w - 30, 66, 0);
+                for (var i = 0; i < Math.Min(3, d.Today.Count); i++)
+                    Text(d.Today[i], _font, i == 0 ? Rgb(236, 244, 250) : Rgb(176, 188, 204), 220, 24 + i * 26, w - 30, 46 + i * 26, 0);
+                break;
+            case NotchPage.Timers:
+                Text("TIMERS", _labelFont, Rgb(accent.R, accent.G, accent.B), 30, 8, 200, 24, 0);
+                if (d.Timers.Count == 0)
+                {
+                    Text("No timers running.", _font, Rgb(220, 230, 240), 40, 40, w - 40, 62, DT_CENTER);
+                    Text("Say \"set a timer for 10 minutes\".", _labelFont, Rgb(150, 162, 176), 40, 66, w - 40, 82, DT_CENTER);
+                }
+                for (var i = 0; i < Math.Min(4, d.Timers.Count); i++)
+                    Text(d.Timers[i], _font, Rgb(236, 244, 250), 40, 30 + i * 22, w - 40, 52 + i * 22, 0);
+                break;
+            case NotchPage.Shelf:
+                Text("Shelf", _titleFont, Rgb(244, 248, 252), 30, 6, 200, 28, 0);
+                if (d.Shelf.Count > 0)
+                {
+                    var c = NotchLayout.ClearAll;
+                    Text("Clear all", _labelFont, Rgb(255, 120, 120), c.Left, c.Top + 3, c.Right, c.Bottom, DT_CENTER);
+                    for (var i = 0; i < Math.Min(5, d.Shelf.Count); i++)
+                    {
+                        var x0 = 60 + i * 92;
+                        Text(d.Shelf[i].Kind.ToUpperInvariant(), _labelFont, Rgb(20, 24, 30), x0 + 18, 43, x0 + 58, 58, DT_CENTER);
+                        Text(d.Shelf[i].Name, _labelFont, Rgb(236, 244, 250), x0, 74, x0 + 76, 90, DT_CENTER);
+                        Text(d.Shelf[i].Size, _labelFont, Rgb(150, 162, 176), x0, 90, x0 + 76, 106, DT_CENTER);
+                    }
+                    if (d.Shelf.Count > 5) Text($"+{d.Shelf.Count - 5}", _font, Rgb(200, 210, 222), 520, 40, 550, 60, 0);
+                }
+                else
+                {
+                    Text("Drop files here", _font, Rgb(236, 244, 250), 60, 42, w - 60, 62, DT_CENTER);
+                    Text("Then tell me what to do with them", _labelFont, Rgb(150, 162, 176), 60, 66, w - 60, 82, DT_CENTER);
+                }
+                break;
+        }
+        if (_hover)
+        {
+            Text("‹", _font, Rgb(200, 210, 222), NotchLayout.PageLeft.Left, 54, NotchLayout.PageLeft.Right, 74, DT_CENTER);
+            Text("›", _font, Rgb(200, 210, 222), NotchLayout.PageRight.Left, 54, NotchLayout.PageRight.Right, 74, DT_CENTER);
+        }
+        GdiFlush();
+        OpaqueText(px, w, h);
+    }
+
+    /// <summary>The closed pill while music plays: art, the eyes and moving bars; or the lyric line being sung.</summary>
+    private unsafe void DrawPill(uint* px, int w, int h, (byte R, byte G, byte B) accent)
+    {
+        if (_notchData is not { } d) return;
+        var color = d.AlbumColor ?? accent;
+        if (_pillLine is { } line)
+        {
+            GdiFlush();
+            Text("♪", _font, Rgb(color.R / 2 + 120, color.G / 2 + 120, color.B / 2 + 120), 12, 8, 34, 28, DT_CENTER);
+            Text(line, _font, Rgb(244, 248, 252), 38, 8, w - 16, 28, 0);
+            GdiFlush();
+            OpaqueText(px, w, h);
+            return;
+        }
+        DrawArt(px, d.Art, new ScreenRect(7, 6, 29, 28), w, h, color);
+        var cx = w / 2.0 + _lookX * 3;
+        var cy = h / 2.0 + _lookY * 2;
+        DrawEye(px, w, h, cx - 9, cy, 7, 11 * _blinkNow, accent);
+        DrawEye(px, w, h, cx + 9, cy, 7, 11 * _blinkNow, accent);
+        EqualizerBars(px, w - 34, 10, color, w, h);
+    }
+
+    private void Controls(bool playing, bool lyricsButton)
+    {
+        Icon("", NotchLayout.Previous);
+        Icon(playing ? "" : "", NotchLayout.PlayPause);
+        Icon("", NotchLayout.Next);
+        Icon("", NotchLayout.VolumeIcon);
+        if (lyricsButton) Text("♪", _titleFont, Rgb(220, 228, 238), NotchLayout.LyricsButton.Left, NotchLayout.LyricsButton.Top, NotchLayout.LyricsButton.Right, NotchLayout.LyricsButton.Bottom, DT_CENTER | DT_VCENTER);
+    }
+
+    private void Icon(string glyph, ScreenRect r) =>
+        Text(glyph, _iconFont, Rgb(236, 244, 250), r.Left, r.Top, r.Right, r.Bottom, DT_CENTER | DT_VCENTER);
+
+    private void Text(string text, IntPtr font, uint color, int l, int t, int r, int b, uint align)
+    {
+        SelectObject(_memDc, font);
+        SetTextColor(_memDc, color);
+        var rect = new RECT { Left = l, Top = t, Right = r, Bottom = b };
+        DrawTextW(_memDc, text, -1, ref rect, align | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(_memDc, _font);
+    }
+
+    /// <summary>GDI leaves alpha at 0 where it drew text: make those pixels inside the island opaque again.</summary>
+    private unsafe void OpaqueText(uint* px, int w, int h)
+    {
+        for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                var i = y * MaxW + x;
+                if (_shape[i] == 255 && (px[i] >> 24) == 0) px[i] |= 0xFF000000;
+            }
+    }
+
+    /// <summary>A soft circle behind the control under the pointer.</summary>
+    private unsafe void ControlsBackground(uint* px, int w, int h)
+    {
+        foreach (var r in new[] { NotchLayout.Previous, NotchLayout.PlayPause, NotchLayout.Next, NotchLayout.VolumeIcon, NotchLayout.LyricsButton })
+            if (_mouseX >= r.Left && _mouseX < r.Right && _mouseY >= r.Top && _mouseY < r.Bottom)
+                FillRound(px, r.Left - 2, r.Top - 2, r.Width + 4, r.Height + 4, (r.Height + 4) / 2.0, (48, 54, 62), w, h);
+    }
+
+    private unsafe void DrawArt(uint* px, byte[]? art, ScreenRect r, int w, int h, (byte R, byte G, byte B) fallback)
+    {
+        var radius = Math.Max(4, r.Width / 7.0);
+        for (var y = r.Top; y < Math.Min(h, r.Bottom); y++)
+            for (var x = r.Left; x < Math.Min(w, r.Right); x++)
+            {
+                var i = y * MaxW + x;
+                if (_shape[i] < 255) continue;
+                var cover = Math.Clamp(0.5 - RoundRectDistance(x + 0.5 - r.Left, y + 0.5 - r.Top, r.Width, r.Height, radius), 0, 1);
+                if (cover <= 0) continue;
+                double cr, cg, cb;
+                if (art is { Length: >= 64 * 64 * 4 })
+                {
+                    var sx = (x - r.Left) * 64 / r.Width;
+                    var sy = (y - r.Top) * 64 / r.Height;
+                    var s = (sy * 64 + sx) * 4;
+                    (cb, cg, cr) = (art[s], art[s + 1], art[s + 2]);
+                }
+                else
+                {
+                    // no art: a soft square in the album (or JARVIS) colour with a note feel
+                    (cr, cg, cb) = (fallback.R * 0.55, fallback.G * 0.55, fallback.B * 0.55);
+                }
+                var (pr, pg, pb) = Unpack(px[i]);
+                px[i] = Pack(pr + (cr - pr) * cover, pg + (cg - pg) * cover, pb + (cb - pb) * cover, 255);
+            }
+    }
+
+    private unsafe void Bar(uint* px, ScreenRect r, double fraction, int w, int h)
+    {
+        FillRound(px, r.Left, r.Top, r.Width, r.Height, r.Height / 2.0, (70, 76, 86), w, h);
+        var filled = (int)Math.Round(r.Width * Math.Clamp(fraction, 0, 1));
+        if (filled >= r.Height) FillRound(px, r.Left, r.Top, filled, r.Height, r.Height / 2.0, (236, 242, 248), w, h);
+    }
+
+    private unsafe void EqualizerBars(uint* px, int x, int top, (byte R, byte G, byte B) c, int w, int h)
+    {
+        for (var k = 0; k < 4; k++)
+        {
+            var bh = 4 + (Math.Sin(_frame * 0.22 + k * 1.7) * 0.5 + 0.5) * 10;
+            FillRound(px, x + k * 6, (int)(top + 7 - bh / 2), 3, (int)bh, 1.5, (Math.Min(255, c.R + 60), Math.Min(255, c.G + 60), Math.Min(255, c.B + 60)), w, h);
+        }
+    }
+
+    private unsafe void Dots(uint* px, int count, int active, int w, int h)
+    {
+        var dots = NotchLayout.Dots(count);
+        for (var i = 0; i < dots.Count; i++)
+        {
+            var cx = (dots[i].Left + dots[i].Right) / 2;
+            var cy = (dots[i].Top + dots[i].Bottom) / 2;
+            if (i == active) FillRound(px, cx - 8, cy - 2, 16, 5, 2.5, (236, 242, 248), w, h);
+            else FillRound(px, cx - 2, cy - 2, 5, 5, 2.5, (110, 118, 130), w, h);
+        }
+    }
+
+    private unsafe void Arrow(uint* px, ScreenRect r, int w, int h) =>
+        FillRound(px, r.Left, r.Top + 2, r.Width, r.Width, r.Width / 2.0, (40, 46, 54), w, h);
+
+    /// <summary>A dashed rounded outline: the shelf's drop area.</summary>
+    private unsafe void DashedBox(uint* px, int x0, int y0, int bw, int bh, int w, int h)
+    {
+        for (var y = y0 - 1; y < Math.Min(h, y0 + bh + 1); y++)
+            for (var x = x0 - 1; x < Math.Min(w, x0 + bw + 1); x++)
+            {
+                var i = y * MaxW + x;
+                if (x < 0 || y < 0 || _shape[i] < 255) continue;
+                var d = RoundRectDistance(x + 0.5 - x0, y + 0.5 - y0, bw, bh, 12);
+                if (Math.Abs(d) > 0.8 || (x + y) / 6 % 2 == 1) continue;
+                px[i] = Pack(110, 118, 130, 255);
+            }
+    }
+
+    private static (int R, int G, int B) KindColor(string kind) => kind.ToLowerInvariant() switch
+    {
+        "jpg" or "jpeg" or "png" or "gif" or "webp" or "bmp" or "heic" => (110, 180, 240),
+        "folder" => (240, 200, 92),
+        "pdf" => (232, 96, 96),
+        "mp4" or "mov" or "mkv" or "avi" => (190, 120, 240),
+        "mp3" or "wav" or "flac" or "m4a" => (110, 210, 160),
+        "zip" or "rar" or "7z" => (200, 170, 120),
+        "cs" or "py" or "js" or "ts" or "json" or "html" or "css" or "md" => (150, 130, 240),
+        _ => (150, 160, 172),
+    };
+
+    private void DisposeNotch()
+    {
+        if (_titleFont != IntPtr.Zero) DeleteObject(_titleFont);
+        if (_bigFont != IntPtr.Zero) DeleteObject(_bigFont);
+        if (_iconFont != IntPtr.Zero) DeleteObject(_iconFont);
+    }
+}

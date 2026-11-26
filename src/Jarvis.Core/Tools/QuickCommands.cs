@@ -348,6 +348,13 @@ public static partial class QuickCommands
     {
         static QuickCommand Q(string tool, JsonObject? args = null) => new(tool, args ?? []);
         if (BriefMe().IsMatch(t)) return Q("briefing");
+        if (WhatsPlaying().IsMatch(t)) return Q("now_playing");
+        if (IslandStyle().Match(t) is { Success: true } style) return Q("island_style", new JsonObject { ["minimal"] = !style.Groups["normal"].Success });
+        if (LyricsWords().Match(t) is { Success: true } ly)
+            return Q("lyrics", new JsonObject { ["action"] = ly.Groups["off"].Success ? "off" : ly.Groups["on"].Success ? "on" : "show" });
+        if (ShelfWords().Match(t) is { Success: true } sh) return Q("shelf", new JsonObject { ["action"] = sh.Groups["clear"].Success ? "clear" : "list" });
+        if (NotchPageWords().Match(t) is { Success: true } np && NotchPageName(np.Groups["page"].Value) is { } pageName)
+            return Q("notch_page", new JsonObject { ["page"] = pageName });
         if (SwapWords().IsMatch(t)) return Q("swap_windows");
         if (ClearText().IsMatch(t)) return Q("clear_text");
         if (GoToSearch().IsMatch(t)) return Q("point_at", new JsonObject { ["thing"] = "search" });
@@ -657,6 +664,32 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:stop typing|stop dictation|stop dictating|end dictation|done typing|i'm done typing|finish typing|that's all for typing|dictation off|stop writing)$")]
     private static partial Regex StopDictation();
+
+    [GeneratedRegex(@"^(?:what(?:'s| is)? (?:this|the) (?:song|track|music)(?: called)?|what song is (?:this|playing|that)|what(?:'s| is) playing(?: right now| now)?|what am i listening to|who sings this|who(?:'s| is) singing|name (?:this|that) song|what song is on)$")]
+    private static partial Regex WhatsPlaying();
+
+    [GeneratedRegex(@"^(?:(?<normal>normal (?:island|notch)|make (?:the |your )?(?:island|notch) (?:normal|bigger|normal size)|(?:island|notch) back to normal|minimal (?:mode )?off)|minimal (?:island|notch)|minimal mode|minimal (?:mode )?on|make (?:the |your )?(?:island|notch) (?:smaller|minimal|tiny))$")]
+    private static partial Regex IslandStyle();
+
+    [GeneratedRegex(@"^(?:(?<on>turn on (?:the )?lyrics|lyrics on|enable lyrics)|(?<off>turn off (?:the )?lyrics|lyrics off|hide (?:the )?lyrics|disable lyrics|no lyrics)|show (?:me )?(?:the )?lyrics|(?:open|pull up) (?:the )?lyrics|what are the lyrics|sing along)$")]
+    private static partial Regex LyricsWords();
+
+    [GeneratedRegex(@"^(?:(?<clear>clear (?:the |my )?shelf|empty (?:the |my )?shelf|clear (?:the )?shelf files)|what(?:'s| is) on (?:the |my )?shelf|show (?:me )?(?:the |my )?shelf|open (?:the |my )?shelf)$")]
+    private static partial Regex ShelfWords();
+
+    [GeneratedRegex(@"^(?:open|show|pull up|show me)\s+(?:the\s+)?(?:notch|island|dynamic island)(?:\s+(?:on|with)\s+(?:the\s+|my\s+)?(?<page>music|now playing|lyrics|today|calendar|timers|shelf))?$|^show (?:me )?(?:my |the )?(?<page>now playing|today page|today|notch timers)$")]
+    private static partial Regex NotchPageWords();
+
+    private static string? NotchPageName(string spoken) => spoken.Trim() switch
+    {
+        "" => "today",
+        "music" or "now playing" => "music",
+        "lyrics" => "lyrics",
+        "today" or "today page" or "calendar" => "today",
+        "timers" or "notch timers" => "timers",
+        "shelf" => "shelf",
+        _ => null,
+    };
 
     [GeneratedRegex(@"^(?:delete|clear|erase|remove)(?:\s+(?:that|this|it|the text|what you typed|what i said|the message|the box|the text box|the message box|the search box|the search bar|the field|everything|all of it|all))?(?:\s+(?:in|from)\s+(?:the\s+)?(?:box|chat|chatgpt|message box|search box|search bar))?$")]
     private static partial Regex ClearText();

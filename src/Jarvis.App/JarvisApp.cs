@@ -176,6 +176,7 @@ internal sealed partial class JarvisApp : IDisposable
                 hud: OpenHud) { FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor };
         _browser = StartBrowserBridge();
         _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write);
+        StartNotch();
         _pc.Registry.Add(new ToolSpec("open_hud", "Open (or bring forward) the JARVIS HUD: the full-screen dashboard with every control and setting.", [], Risk.Change,
             async (_, _) =>
             {
@@ -1186,6 +1187,7 @@ internal sealed partial class JarvisApp : IDisposable
         _guideWatch?.Cancel();
         _overlay?.Dispose();
         _companion?.Dispose();
+        _media?.Dispose();
         _hud?.Close("JARVIS closing");
         _hudServer?.Dispose();
         _browser?.Dispose();

@@ -2882,6 +2882,98 @@ t.Test("island between monitors: up into this edge, down from the other, never a
     }
 });
 
+t.Test("notch: now playing times, lyrics, album colour, shelf, pages, layout", () =>
+{
+    var at = new DateTime(2026, 11, 26, 5, 0, 0, DateTimeKind.Utc);
+    var song = new NowPlaying("Paper Sky", "Lumen Coast", "Summer Tapes", "Spotify", true, TimeSpan.FromSeconds(179), TimeSpan.FromSeconds(256), at);
+    t.Equal("2:59", song.Times(at).Elapsed);
+    t.Equal("-1:17", song.Times(at).Left);
+    t.Equal("3:09", song.Times(at.AddSeconds(10)).Elapsed, "moves on while playing");
+    t.Equal(TimeSpan.FromSeconds(256), song.PositionAt(at.AddMinutes(10)), "never past the end");
+    var paused = song with { Playing = false };
+    t.Equal("2:59", paused.Times(at.AddSeconds(30)).Elapsed, "stays put when paused");
+    t.True(Math.Abs(song.Progress(at) - 179.0 / 256) < 1e-9);
+    t.Equal("Spotify", NowPlaying.AppName("Spotify.exe"));
+    t.Equal("Spotify", NowPlaying.AppName("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
+    t.Equal("Brave", NowPlaying.AppName("Brave.K4BXJZ7R3U"));
+    t.Equal("1:02:05", NowPlaying.Clock(TimeSpan.FromSeconds(3725)));
+
+    var lrc = Lyrics.Parse("[00:10.00] first line\n[00:15.50] second line\n[00:20.00]\n[00:25.00][00:40.00] chorus")!;
+    t.True(lrc.Synced);
+    t.Equal(-1, lrc.IndexAt(TimeSpan.FromSeconds(5)));
+    t.Equal(0, lrc.IndexAt(TimeSpan.FromSeconds(12)));
+    t.Equal(1, lrc.IndexAt(TimeSpan.FromSeconds(15.5)));
+    t.Equal("♪", lrc.Around(TimeSpan.FromSeconds(21))[0], "an instrumental gap");
+    t.Equal("chorus", lrc.Lines[^1].Text);
+    t.Equal(5, lrc.Lines.Count, "a line with two stamps appears twice");
+    var plain = Lyrics.Parse(null, "just words\nmore words")!;
+    t.False(plain.Synced);
+    t.Null(Lyrics.Parse("", ""));
+
+    // a blue cover with a white border and black text: blue wins
+    var px = new List<byte>();
+    for (var i = 0; i < 60; i++) px.AddRange([220, 110, 50, 255]);   // BGRA blue-ish
+    for (var i = 0; i < 30; i++) px.AddRange([255, 255, 255, 255]);  // white
+    for (var i = 0; i < 30; i++) px.AddRange([5, 5, 5, 255]);        // black
+    var c = AlbumColor.From(px.ToArray())!.Value;
+    t.True(c.B > c.R && c.B > c.G, $"blue: {c}");
+    t.Null(AlbumColor.From(Enumerable.Repeat((byte)128, 400).ToArray())); // all grey: no colour
+
+    var shelf = new Shelf();
+    t.Equal(2, shelf.Add([@"C:\a\beach.jpg", @"C:\a\poster.png"]));
+    t.Equal(0, shelf.Add([@"c:\A\BEACH.jpg"]), "no duplicates");
+    t.Equal("2.4 MB", Shelf.Size(2_516_582));
+    t.Equal("860 KB", Shelf.Size(880_640));
+    t.Equal("Folder", Shelf.Size(null));
+    shelf.Clear();
+    t.Equal(0, shelf.Items.Count);
+
+    var pages = NotchPages.Available(media: true, lyrics: true);
+    t.Equal(NotchPage.NowPlaying, pages[0]);
+    t.Equal(5, pages.Count);
+    t.Equal(3, NotchPages.Available(false, true).Count, "no music: no music pages");
+    t.Equal(NotchPage.Shelf, NotchPages.Step(pages, NotchPage.NowPlaying, -1), "wraps around");
+    t.Equal(NotchPage.Timers, NotchPages.Named("my timers"));
+
+    // layout: the buttons don't overlap, and clicks land on them
+    t.Equal("media:playpause", NotchLayout.HitTest(280, 108, NotchPage.NowPlaying, 5, false));
+    t.Equal("media:next", NotchLayout.HitTest(330, 108, NotchPage.NowPlaying, 5, false));
+    t.Equal("media:previous", NotchLayout.HitTest(228, 108, NotchPage.NowPlaying, 5, false));
+    t.Null(NotchLayout.HitTest(440, 109, NotchPage.NowPlaying, 5, volumeOpen: false)); // slider only when open
+    t.Equal("volume:slider", NotchLayout.HitTest(440, 109, NotchPage.NowPlaying, 5, volumeOpen: true));
+    t.Equal(0, NotchLayout.VolumeAt(NotchLayout.VolumeSlider.Left - 10));
+    t.Equal(100, NotchLayout.VolumeAt(NotchLayout.VolumeSlider.Right + 10));
+    t.Equal("shelf:clear", NotchLayout.HitTest(NotchLayout.ClearAll.Left + 5, 20, NotchPage.Shelf, 3, false));
+    var dots = NotchLayout.Dots(5);
+    t.Equal("dot:2", NotchLayout.HitTest((dots[2].Left + dots[2].Right) / 2, (dots[2].Top + dots[2].Bottom) / 2, NotchPage.Today, 5, false));
+    var buttons = new[] { NotchLayout.Previous, NotchLayout.PlayPause, NotchLayout.Next, NotchLayout.LyricsButton, NotchLayout.VolumeIcon, NotchLayout.VolumeSlider };
+    for (var i = 0; i < buttons.Length; i++)
+        for (var j = i + 1; j < buttons.Length; j++)
+            t.False(buttons[i].Left < buttons[j].Right && buttons[j].Left < buttons[i].Right && buttons[i].Top < buttons[j].Bottom && buttons[j].Top < buttons[i].Bottom, $"buttons {i} and {j} overlap");
+    foreach (var d in dots) t.True(d.Bottom <= NotchLayout.Height, "dots fit");
+    foreach (var d in NotchLayout.Dots(5))
+        foreach (var b in buttons)
+            t.False(d.Left < b.Right && b.Left < d.Right && d.Top < b.Bottom && b.Top < d.Bottom, $"a dot overlaps a button at {b}");
+    t.Equal("media:playpause", NotchLayout.HitTest(280, 120, NotchPage.NowPlaying, 5, false)); // the bottom of the play button is still play
+});
+
+t.Test("notch by voice: what's playing, lyrics, shelf, pages", () =>
+{
+    foreach (var said in new[] { "What song is this?", "What's playing?", "Who sings this?", "What am I listening to?" })
+        t.Equal("now_playing", QuickCommands.Match(said)?.Tool, said);
+    t.Equal("on", QuickCommands.Match("Turn on lyrics.")!.Args["action"]!.ToString());
+    t.Equal("off", QuickCommands.Match("hide the lyrics")!.Args["action"]!.ToString());
+    t.Equal("show", QuickCommands.Match("Show me the lyrics")!.Args["action"]!.ToString());
+    t.Equal("clear", QuickCommands.Match("Clear the shelf.")!.Args["action"]!.ToString());
+    t.Equal("list", QuickCommands.Match("What's on my shelf?")!.Args["action"]!.ToString());
+    t.Equal("timers", QuickCommands.Match("open the notch on timers")!.Args["page"]!.ToString());
+    t.Equal("today", QuickCommands.Match("show me today")!.Args["page"]!.ToString());
+    t.Equal("clear_text", QuickCommands.Match("clear it")?.Tool, "clearing a box still works");
+    t.Equal("true", QuickCommands.Match("make the island smaller")!.Args["minimal"]!.ToJsonString());
+    t.Equal("false", QuickCommands.Match("normal island")!.Args["minimal"]!.ToJsonString());
+    t.True(ToolSelector.For("move these files to my Project files folder", [], ["shelf", "move_file", "now_playing"]).Contains("shelf"));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

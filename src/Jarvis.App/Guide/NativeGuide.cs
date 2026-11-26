@@ -14,7 +14,7 @@ internal static partial class Native
     public const uint SWP_SHOWWINDOW = 0x0040;
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public const int TRANSPARENT = 1, PS_SOLID = 0;
-    public const uint DT_LEFT = 0, DT_WORDBREAK = 0x10, DT_CENTER = 0x1, DT_VCENTER = 0x4, DT_SINGLELINE = 0x20, DT_END_ELLIPSIS = 0x8000, DT_NOPREFIX = 0x800;
+    public const uint DT_LEFT = 0, DT_RIGHT = 0x2, DT_WORDBREAK = 0x10, DT_CENTER = 0x1, DT_VCENTER = 0x4, DT_SINGLELINE = 0x20, DT_END_ELLIPSIS = 0x8000, DT_NOPREFIX = 0x800;
     public const uint SRCCOPY = 0x00CC0020, CAPTUREBLT = 0x40000000;
     public const uint CF_UNICODETEXT = 13;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;

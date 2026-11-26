@@ -44,4 +44,15 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern IntPtr SetCapture(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool ReleaseCapture();
     [DllImport("user32.dll")] public static extern IntPtr GetCapture();
+
+    // The notch: hover in and out, and files dropped on it (Salem's own drag; JARVIS never drags).
+    public const uint WM_MOUSELEAVE = 0x02A3, WM_DROPFILES = 0x0233, TME_LEAVE = 0x00000002;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TRACKMOUSEEVENT { public uint cbSize; public uint dwFlags; public IntPtr hwndTrack; public uint dwHoverTime; }
+
+    [DllImport("user32.dll")] public static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT track);
+    [DllImport("shell32.dll")] public static extern void DragAcceptFiles(IntPtr hwnd, bool accept);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint DragQueryFileW(IntPtr drop, uint index, char[]? file, uint size);
+    [DllImport("shell32.dll")] public static extern void DragFinish(IntPtr drop);
 }

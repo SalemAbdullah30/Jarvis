@@ -57,6 +57,7 @@ internal sealed partial class JarvisApp
     private void RefreshCompanion()
     {
         if (_companion is null || _pc is null) return;
+        if (_media is not null) _media.Wanted = _mode != PerformanceMode.Gaming; // no reading while gaming: the PC stays free
         var now = DateTime.UtcNow;
         var state = !_ptt.Enabled ? "paused" : _ptt.State == PttState.Listening ? "listening" : _busy ? "thinking" : _voice.IsSpeaking ? "speaking" : "ready";
         if (state == "speaking") _holdUntil = now.AddSeconds(5);

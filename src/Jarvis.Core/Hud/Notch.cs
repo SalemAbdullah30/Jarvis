@@ -1,0 +1,289 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Jarvis.Core.Desktop;
+
+namespace Jarvis.Core.Hud;
+
+// The island as a notch, like Nusa: pages you hover (Now playing, Today, Timers, Shelf), a volume slider,
+// synced lyrics in the album's colours, and a file shelf. These are the parts that don't need Windows,
+// so they're tested; the App reads the media session, decodes the art and draws.
+
+/// <summary>What's playing, as Windows' media session reports it (any app: Spotify, YouTube in Brave, a player).</summary>
+public sealed record NowPlaying(
+    string Title, string Artist, string Album, string App,
+    bool Playing, TimeSpan Position, TimeSpan Length, DateTime PositionAtUtc)
+{
+    /// <summary>Where the track is now: the last reported position, moved on by the time since, while it plays.</summary>
+    public TimeSpan PositionAt(DateTime nowUtc)
+    {
+        var p = Playing ? Position + (nowUtc - PositionAtUtc) : Position;
+        if (p < TimeSpan.Zero) p = TimeSpan.Zero;
+        return Length > TimeSpan.Zero && p > Length ? Length : p;
+    }
+
+    /// <summary>0..1 along the track, for the progress bar.</summary>
+    public double Progress(DateTime nowUtc) =>
+        Length > TimeSpan.Zero ? Math.Clamp(PositionAt(nowUtc).TotalSeconds / Length.TotalSeconds, 0, 1) : 0;
+
+    /// <summary>"2:59" and "-1:17", as the notch shows them.</summary>
+    public (string Elapsed, string Left) Times(DateTime nowUtc)
+    {
+        var at = PositionAt(nowUtc);
+        return (Clock(at), Length > TimeSpan.Zero ? "-" + Clock(Length - at) : "");
+    }
+
+    /// <summary>How the app is named on screen: "Spotify", "Brave", from its app id ("Spotify.exe", "Brave.ABC123").</summary>
+    public static string AppName(string appUserModelId)
+    {
+        var id = appUserModelId.Trim();
+        if (id.Length == 0) return "";
+        var bang = id.IndexOf('!');
+        if (bang > 0) id = id[(bang + 1)..];
+        id = Regex.Replace(id, @"\.exe$", "", RegexOptions.IgnoreCase);
+        var dot = id.IndexOf('.');
+        if (dot > 0) id = id[..dot];
+        id = Regex.Replace(id, @"^(spotifyab|microsoft)", "", RegexOptions.IgnoreCase);
+        var known = id.ToLowerInvariant() switch
+        {
+            "spotify" or "spotifymusic" => "Spotify",
+            "brave" => "Brave",
+            "chrome" => "Chrome",
+            "msedge" => "Edge",
+            "firefox" => "Firefox",
+            "zunemusic" => "Media Player",
+            "vlc" => "VLC",
+            "applemusic" or "itunes" => "Apple Music",
+            "tidal" => "TIDAL",
+            "deezer" => "Deezer",
+            _ => null,
+        };
+        return known ?? (id.Length > 0 ? char.ToUpperInvariant(id[0]) + id[1..] : "");
+    }
+
+    public static string Clock(TimeSpan t) =>
+        t.TotalHours >= 1
+            ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}"
+            : $"{(int)t.TotalMinutes}:{t.Seconds:00}";
+}
+
+/// <summary>Synced lyrics (LRC): "[01:14.20] we fold the summer light", one timed line at a time.</summary>
+public sealed partial class Lyrics
+{
+    public IReadOnlyList<(TimeSpan At, string Text)> Lines { get; }
+    public bool Synced { get; }
+
+    private Lyrics(IReadOnlyList<(TimeSpan, string)> lines, bool synced) => (Lines, Synced) = (lines, synced);
+
+    /// <summary>Synced lines from LRC text; plain text becomes unsynced lines; null when there's nothing usable.</summary>
+    public static Lyrics? Parse(string? synced, string? plain = null)
+    {
+        var lines = new List<(TimeSpan, string)>();
+        foreach (var raw in (synced ?? "").Split('\n'))
+        {
+            var matches = Stamp().Matches(raw);
+            if (matches.Count == 0) continue;
+            var text = Stamp().Replace(raw, "").Trim();
+            foreach (Match m in matches)
+            {
+                var min = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                var sec = double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+                lines.Add((TimeSpan.FromSeconds(min * 60 + sec), text));
+            }
+        }
+        if (lines.Count > 0) return new Lyrics(lines.OrderBy(l => l.Item1).ToList(), true);
+        var plainLines = (plain ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Select(l => (TimeSpan.Zero, l)).ToList();
+        return plainLines.Count > 0 ? new Lyrics(plainLines, false) : null;
+    }
+
+    /// <summary>The line being sung at this point of the track (the last one that has started), or -1 before the first.</summary>
+    public int IndexAt(TimeSpan position)
+    {
+        if (!Synced) return -1;
+        var found = -1;
+        for (var i = 0; i < Lines.Count; i++)
+        {
+            if (Lines[i].At <= position) found = i;
+            else break;
+        }
+        return found;
+    }
+
+    /// <summary>The line now and the next two (for the lyrics page); empty lines (instrumental gaps) show as "♪".</summary>
+    public IReadOnlyList<string> Around(TimeSpan position, int count = 3)
+    {
+        var i = Math.Max(0, IndexAt(position));
+        return Lines.Skip(i).Take(count).Select(l => l.Text.Length == 0 ? "♪" : l.Text).ToList();
+    }
+
+    [GeneratedRegex(@"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")]
+    private static partial Regex Stamp();
+}
+
+/// <summary>The album's colour, picked from its art: the strongest colourful tone, not grey or near-black.</summary>
+public static class AlbumColor
+{
+    /// <summary>
+    /// From BGRA pixels (4 bytes each). Pixels are grouped into coarse colour buckets; colourful, mid-bright
+    /// ones count for more. Null when the art is all grey (then the island keeps its own colours).
+    /// </summary>
+    public static (byte R, byte G, byte B)? From(ReadOnlySpan<byte> bgra)
+    {
+        var buckets = new Dictionary<int, (double Weight, double R, double G, double B)>();
+        for (var i = 0; i + 3 < bgra.Length; i += 4)
+        {
+            double b = bgra[i], g = bgra[i + 1], r = bgra[i + 2], a = bgra[i + 3];
+            if (a < 128) continue;
+            var max = Math.Max(r, Math.Max(g, b));
+            var min = Math.Min(r, Math.Min(g, b));
+            var saturation = max <= 0 ? 0 : (max - min) / max;
+            var value = max / 255.0;
+            if (saturation < 0.2 || value < 0.18 || value > 0.98) continue;
+            var weight = saturation * (1 - Math.Abs(value - 0.62));
+            var key = ((int)r >> 5) << 6 | ((int)g >> 5) << 3 | (int)b >> 5;
+            buckets.TryGetValue(key, out var s);
+            buckets[key] = (s.Weight + weight, s.R + r * weight, s.G + g * weight, s.B + b * weight);
+        }
+        if (buckets.Count == 0) return null;
+        var best = buckets.Values.MaxBy(v => v.Weight);
+        if (best.Weight <= 0) return null;
+        return ((byte)(best.R / best.Weight), (byte)(best.G / best.Weight), (byte)(best.B / best.Weight));
+    }
+
+    /// <summary>A deep version of the colour for the panel's gradient (keeps white text readable).</summary>
+    public static (byte R, byte G, byte B) Deep((byte R, byte G, byte B) c) =>
+        ((byte)(c.R * 0.42), (byte)(c.G * 0.42), (byte)(c.B * 0.42));
+}
+
+/// <summary>Files Salem dropped on the island, to act on by voice ("send these to ChatGPT", "move these to Project files").</summary>
+public sealed class Shelf
+{
+    private readonly List<string> _items = [];
+
+    public IReadOnlyList<string> Items => _items;
+
+    /// <summary>Adds paths (files or folders), skipping ones already there. Returns how many were new.</summary>
+    public int Add(IEnumerable<string> paths)
+    {
+        var added = 0;
+        foreach (var p in paths.Select(p => p.Trim()).Where(p => p.Length > 0))
+        {
+            if (_items.Any(x => string.Equals(x, p, StringComparison.OrdinalIgnoreCase))) continue;
+            _items.Add(p);
+            added++;
+        }
+        while (_items.Count > 24) _items.RemoveAt(0);
+        return added;
+    }
+
+    public void Clear() => _items.Clear();
+
+    public bool Remove(string path) => _items.RemoveAll(x => string.Equals(x, path, StringComparison.OrdinalIgnoreCase)) > 0;
+
+    /// <summary>"2.4 MB", "860 KB", "Folder".</summary>
+    public static string Size(long? bytes) => bytes switch
+    {
+        null => "Folder",
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0} KB"),
+        < 1024L * 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0 / 1024:0.#} MB"),
+        _ => string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0 / 1024 / 1024:0.#} GB"),
+    };
+}
+
+/// <summary>The notch's pages, flipped by hovering the dots or by voice ("show my timers").</summary>
+public enum NotchPage { NowPlaying, Lyrics, Today, Timers, Shelf }
+
+public static class NotchPages
+{
+    /// <summary>The pages worth showing now: Now playing and Lyrics only with something playing (and lyrics on).</summary>
+    public static IReadOnlyList<NotchPage> Available(bool media, bool lyrics)
+    {
+        var pages = new List<NotchPage>();
+        if (media) pages.Add(NotchPage.NowPlaying);
+        if (media && lyrics) pages.Add(NotchPage.Lyrics);
+        pages.AddRange([NotchPage.Today, NotchPage.Timers, NotchPage.Shelf]);
+        return pages;
+    }
+
+    /// <summary>The next or previous page, wrapping around.</summary>
+    public static NotchPage Step(IReadOnlyList<NotchPage> pages, NotchPage current, int by)
+    {
+        var i = pages.ToList().IndexOf(current);
+        if (i < 0) return pages[0];
+        return pages[((i + by) % pages.Count + pages.Count) % pages.Count];
+    }
+
+    /// <summary>A page by its spoken name ("music", "lyrics", "today", "calendar", "timers", "shelf").</summary>
+    public static NotchPage? Named(string spoken) => spoken.Trim().ToLowerInvariant() switch
+    {
+        "music" or "now playing" or "song" or "player" or "media" => NotchPage.NowPlaying,
+        "lyrics" or "the lyrics" or "words" => NotchPage.Lyrics,
+        "today" or "calendar" or "schedule" or "my day" or "agenda" or "reminders" => NotchPage.Today,
+        "timers" or "timer" or "my timers" or "alarms" => NotchPage.Timers,
+        "shelf" or "the shelf" or "files" or "my files" => NotchPage.Shelf,
+        _ => null,
+    };
+}
+
+/// <summary>
+/// Where things are on the expanded notch, in island pixels, so a click lands on the right button.
+/// One layout for every page: a body area, the dots under it, and page arrows at the sides.
+/// </summary>
+public static class NotchLayout
+{
+    public const int Width = 560, Height = 142;
+
+    // Now playing
+    public static ScreenRect Art => new(26, 18, 84, 76);
+    public static ScreenRect Progress => new(98, 84, 462, 90);
+    public static ScreenRect Previous => new(214, 98, 242, 120);
+    public static ScreenRect PlayPause => new(266, 96, 294, 122);
+    public static ScreenRect Next => new(318, 98, 346, 120);
+    public static ScreenRect LyricsButton => new(40, 98, 68, 120);
+    public static ScreenRect VolumeIcon => new(506, 98, 532, 120);
+    public static ScreenRect VolumeSlider => new(388, 104, 496, 114);
+
+    // around every page
+    public static ScreenRect PageLeft => new(4, 52, 22, 76);
+    public static ScreenRect PageRight => new(Width - 22, 52, Width - 4, 76);
+    public static ScreenRect ClearAll => new(Width - 110, 10, Width - 26, 30);
+
+    /// <summary>The dots under the page: one small hit box per page, centred.</summary>
+    public static IReadOnlyList<ScreenRect> Dots(int count)
+    {
+        const int spacing = 14, y = Height - 9; // their own row, under the controls (which end at 122)
+        var x0 = Width / 2 - (count - 1) * spacing / 2;
+        return Enumerable.Range(0, count).Select(i => new ScreenRect(x0 + i * spacing - 6, y - 6, x0 + i * spacing + 6, y + 6)).ToList();
+    }
+
+    /// <summary>Volume 0..100 for a point along the slider.</summary>
+    public static int VolumeAt(int x) =>
+        (int)Math.Round(Math.Clamp((x - VolumeSlider.Left) / (double)VolumeSlider.Width, 0, 1) * 100);
+
+    /// <summary>What's under the pointer on the expanded notch.</summary>
+    public static string? HitTest(int x, int y, NotchPage page, int dotCount, bool volumeOpen)
+    {
+        static bool In(ScreenRect r, int x, int y) => x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom;
+        var dots = Dots(dotCount);
+        for (var i = 0; i < dots.Count; i++)
+            if (In(dots[i], x, y)) return $"dot:{i}";
+        if (In(PageLeft, x, y)) return "page:prev";
+        if (In(PageRight, x, y)) return "page:next";
+        switch (page)
+        {
+            case NotchPage.NowPlaying or NotchPage.Lyrics:
+                if (In(Previous, x, y)) return "media:previous";
+                if (In(PlayPause, x, y)) return "media:playpause";
+                if (In(Next, x, y)) return "media:next";
+                if (In(VolumeIcon, x, y)) return "volume:icon";
+                if (volumeOpen && In(new ScreenRect(VolumeSlider.Left - 6, VolumeSlider.Top - 8, VolumeSlider.Right + 6, VolumeSlider.Bottom + 8), x, y)) return "volume:slider";
+                if (page == NotchPage.NowPlaying && In(LyricsButton, x, y)) return "lyrics";
+                if (page == NotchPage.NowPlaying && In(new ScreenRect(Progress.Left, Progress.Top - 6, Progress.Right, Progress.Bottom + 6), x, y)) return "media:seek";
+                break;
+            case NotchPage.Shelf:
+                if (In(ClearAll, x, y)) return "shelf:clear";
+                break;
+        }
+        return null;
+    }
+}

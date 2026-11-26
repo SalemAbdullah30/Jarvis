@@ -649,3 +649,19 @@ Setup after updating: run `scripts\setup-browser.ps1`, then press reload on JARV
 - **Refresh** only reloads Brave when Brave is in front (or you say Brave); otherwise he says that app has nothing to refresh.
 - **Scrolling:** "On the left side through the gaming tab, scroll down, I want to see more games" now scrolls Steam's left list (the extra words after the command are fine).
 - **Safety:** JARVIS won't type into a code editor (setting its text could replace your code).
+
+## The island becomes a notch (2026-11-26, after the Nusa reel)
+
+- **Between monitors** it now moves like a notch: it slides up into the top edge of the screen it's leaving, and drops down from the top edge of the other with a small springy settle. It never travels across the gap.
+- **Hover it** while JARVIS is idle and it opens into pages (hover the dots to pick one, or the ‹ › arrows):
+  - **Now playing**: whatever is playing on the PC (Spotify, YouTube in Brave, any player), from Windows' own media session: album art, title, artist and album, date and time, a progress bar you can click to seek, previous / play-pause / next, and the speaker: hover it and a volume slider appears; slide it. Buttons go through the media session itself, never keys.
+  - **Lyrics**: synced line by line, current line bright, the next two dimmer, the panel tinted in the album's colours.
+  - **Today**: the time and date, and today's reminders and the next timer.
+  - **Timers**: every running timer.
+  - **Shelf**: drop files on the island (your own drag) and they sit there with their size; "Clear all" empties it.
+- **While music plays** and you're not hovering, the island is a small pill with the album art, the eyes and moving bars in the album's colour. With lyrics on, the pill shows the line being sung.
+- **By voice**: "what song is this" (says it and shows it), "show the lyrics", "turn lyrics on/off", "what's on my shelf", "clear the shelf", "open the notch on timers", "show me today", "make the island smaller" / "normal island". "Move these to Project files" or "send these to ChatGPT" works on the shelf files (the model gets their paths).
+- **Lyrics are the one online lookup**: they're off until you turn them on ("turn on lyrics", or the ♪ button). Then the song's title, artist, album and length are sent to lrclib.net (free, no account) for synced lyrics, once per song.
+- **Minimal**: "make the island smaller" keeps it as a tiny eyes-only pill when nothing is playing. Saved in data\notch.json.
+- **Not done**: a size slider (100–150%). The island's drawing is in fixed pixels, so it needs its own careful round.
+- **How Now playing works**: JARVIS reads Windows' media session directly (no new packages). Every interface layout and id was copied from Microsoft's generated bindings (windows-rs), not written from memory, because a wrong one would crash JARVIS. Album art is decoded with GDI+. Nothing is read while gaming.
