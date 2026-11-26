@@ -2848,6 +2848,40 @@ t.Test("the app in front: summarize, explain, scroll, from Salem's own words", (
     t.False(ClaimCheck.LooksLikeClaim("Of course, sir. What's the problem with your code?"));
 });
 
+t.Test("island between monitors: up into this edge, down from the other, never across the gap", () =>
+{
+    // leaving monitor 1 (top at 0) at x=1280, arriving on monitor 2 (left, top at 0) at x=-960; island 34 px tall
+    var g = new IslandGlide();
+    g.AimAcross(1280, 6, -960, 6, 0, leaveTop: 0, arriveTop: 0, height: 34);
+    t.True(g.Crossing);
+    var (x1, y1) = g.Step(100);
+    t.Equal(1280.0, x1, "stays on its own screen while leaving");
+    t.True(y1 < 6, "on its way up");
+    var (x2, y2) = g.Step(IslandGlide.LeaveMs - 0.01);
+    t.Equal(1280.0, x2);
+    t.True(y2 <= -39, $"hidden above the edge ({y2})");
+    var (x3, y3) = g.Step(IslandGlide.LeaveMs + 1);
+    t.Equal(-960.0, x3, "appears on the other screen");
+    t.True(y3 < 0, "coming down from above the edge");
+    var lowest = double.MinValue;
+    for (var ms = IslandGlide.LeaveMs; ms < IslandGlide.LeaveMs + IslandGlide.ArriveMs; ms += 5)
+        lowest = Math.Max(lowest, g.Step(ms).Y);
+    t.True(lowest > 6 && lowest < 16, $"a small springy overshoot ({lowest})");
+    var end = g.Step(IslandGlide.LeaveMs + IslandGlide.ArriveMs + 1);
+    t.Equal(-960.0, end.X); t.Equal(6.0, end.Y, "settles exactly on its spot");
+    t.False(g.Moving);
+    t.False(g.Crossing);
+
+    // every x position during the move is on one screen or the other, never in between
+    var h = new IslandGlide();
+    h.AimAcross(1280, 6, -960, 6, 0, 0, 0, 34);
+    for (var ms = 0.0; ms <= IslandGlide.LeaveMs + IslandGlide.ArriveMs; ms += 4)
+    {
+        var x = h.Step(ms).X;
+        t.True(x == 1280 || x == -960, $"x={x} at {ms} ms");
+    }
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

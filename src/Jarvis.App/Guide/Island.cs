@@ -167,7 +167,7 @@ internal sealed class Island : IDisposable
 
     /// <summary>Where the island is drawn right now (screen pixels), for the arrow to start from. Null when hidden.</summary>
     public ScreenRect? GuideRect =>
-        !_shown || double.IsNaN(_drawX) ? null
+        !_shown || double.IsNaN(_drawX) || _glide.Crossing ? null
         : new ScreenRect((int)(_drawX - _w / 2), (int)_drawTop, (int)(_drawX + _w / 2), (int)(_drawTop + _h));
 
     /// <summary>The current guide step (or null).</summary>
@@ -628,7 +628,12 @@ internal sealed class Island : IDisposable
         var now = _clock.Elapsed.TotalMilliseconds;
         if (double.IsNaN(_drawX)) (_drawX, _drawTop) = (goalX, goalTop);
         else if (Math.Abs(goalX - _aimX) > 0.5 || Math.Abs(goalTop - _aimTop) > 0.5)
-            _glide.Aim(_drawX, _drawTop, goalX, goalTop, now, CrossesMonitor(_drawX, _drawTop, goalX, goalTop));
+        {
+            if (MonitorTops(_drawX, _drawTop, goalX, goalTop) is { } tops)
+                _glide.AimAcross(_drawX, _drawTop, goalX, goalTop, now, tops.Leave, tops.Arrive, _h);
+            else
+                _glide.Aim(_drawX, _drawTop, goalX, goalTop, now, crossesMonitor: false);
+        }
         (_aimX, _aimTop) = (goalX, goalTop);
         if (_glide.Moving)
         {
@@ -647,13 +652,16 @@ internal sealed class Island : IDisposable
         UpdateLayeredWindow(_hwnd, IntPtr.Zero, ref dst, ref size, _memDc, ref src, 0, ref blend, ULW_ALPHA);
     }
 
-    /// <summary>Whether a move from one spot to another goes from one screen to another (so the glide arcs over the gap).</summary>
-    private bool CrossesMonitor(double x0, double y0, double x1, double y1)
+    /// <summary>
+    /// For a move from one screen to another: the top edge of the screen it's leaving and of the one it's going to
+    /// (so it tucks up into one and drops down from the other). Null when it stays on the same screen.
+    /// </summary>
+    private (double Leave, double Arrive)? MonitorTops(double x0, double y0, double x1, double y1)
     {
-        if (_monitors.Count < 2) return false;
+        if (_monitors.Count < 2) return null;
         var from = Jarvis.Core.Hud.IslandLayout.MonitorOf(new ScreenRect((int)x0, (int)y0 + 10, (int)x0 + 1, (int)y0 + 11), _monitors);
         var to = Jarvis.Core.Hud.IslandLayout.MonitorOf(new ScreenRect((int)x1, (int)y1 + 10, (int)x1 + 1, (int)y1 + 11), _monitors);
-        return from is not null && to is not null && from.Device != to.Device;
+        return from is not null && to is not null && from.Device != to.Device ? (from.Bounds.Top, to.Bounds.Top) : null;
     }
 
     /// <summary>Changes how often the frame timer fires (only when it changes; SetTimer resets the same timer).</summary>
