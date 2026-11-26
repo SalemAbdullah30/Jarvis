@@ -71,18 +71,18 @@ internal sealed partial class JarvisApp
     }
 
     /// <summary>How a site is spoken back: "ChatGPT", not "Chatgpt".</summary>
-    internal static string SpokenSite(string site)
+    internal static string SpokenSite(string? site)
     {
-        var key = AppNames.Normalize(site ?? "");
-        if (key.Length == 0) return "the page";
-        return key switch
+        var trimmed = (site ?? "").Trim();
+        if (trimmed.Length == 0) return "the page";
+        return AppNames.Normalize(trimmed) switch
         {
             "chatgpt" => "ChatGPT",
             "youtube" => "YouTube",
             "github" => "GitHub",
             "gmail" => "Gmail",
             "kuwaitgates" => "KuwaitGates",
-            _ => char.ToUpperInvariant(site.Trim()[0]) + site.Trim()[1..],
+            _ => char.ToUpperInvariant(trimmed[0]) + trimmed[1..],
         };
     }
 }
