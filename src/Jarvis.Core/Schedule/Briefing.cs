@@ -63,6 +63,25 @@ public static class Briefing
         return sb.ToString();
     }
 
+    /// <summary>The island card for a briefing: a title, one line of counts, and up to three chips (events, reminders).</summary>
+    public static Jarvis.Core.Hud.IslandCard Card(BriefFacts f, string? weatherShort)
+    {
+        var greeting = f.Now.Hour < 12 ? "Good morning" : f.Now.Hour < 18 ? "Good afternoon" : "Good evening";
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(weatherShort)) parts.Add(weatherShort);
+        var events = f.Events?.Where(e => e.AllDay || e.Start is null || e.Start.Value.LocalDateTime >= f.Now.AddMinutes(-30)).ToList();
+        if (events is not null) parts.Add(events.Count == 0 ? "no events" : events.Count == 1 ? "1 event" : $"{events.Count} events");
+        if (f.Unread is { } unread) parts.Add(unread.Count == 0 ? "no new email" : unread.Count == 1 ? "1 new email" : $"{unread.Count} new emails");
+        if (parts.Count == 0) parts.Add(Time(f.Now));
+        var chips = new List<string>();
+        if (events is not null)
+            chips.AddRange(events.Take(2).Select(e => e.AllDay || e.Start is null ? e.Title : $"{e.Title} {Time(e.Start.Value.LocalDateTime)}"));
+        if (f.Reminders is { } reminders)
+            chips.AddRange(reminders.Take(3 - chips.Count).Select(r => $"{r.Label} {Time(f.Now.Date.AddHours(r.Hour).AddMinutes(r.Minute))}"));
+        return new Jarvis.Core.Hud.IslandCard($"{greeting} · {Jarvis.Core.Hud.IslandCard.Today(f.Now)}",
+            string.Join(" · ", parts), chips.Select(c => c.Length > 28 ? c[..27] + "…" : c).ToList(), "info");
+    }
+
     /// <summary>
     /// When to brief by himself: once a day, between the configured times, when Salem is actually at the PC
     /// (input in the last minute), and never in a game, a call, or while JARVIS is talking or listening.
@@ -110,6 +129,21 @@ public static class Weather
             return sb.ToString();
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>"45° cloudy", for the island card.</summary>
+    public static string? Short(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var now = doc.RootElement.GetProperty("current");
+            return string.Create(CultureInfo.InvariantCulture, $"{Math.Round(now.GetProperty("temperature_2m").GetDouble()):0}° {Sky(now.GetProperty("weather_code").GetInt32())}");
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
             return null;
         }

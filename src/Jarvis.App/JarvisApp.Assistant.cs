@@ -71,8 +71,9 @@ internal sealed partial class JarvisApp
         r.Add(new ToolSpec("briefing", "Salem's briefing: date and time, weather, today's calendar, new email, reminders, and anything wrong with the PC.",
             [], Risk.Read, async (_, ct) =>
             {
-                var text = await ComposeBriefingAsync(ct).ConfigureAwait(false);
+                var (text, card) = await ComposeBriefingAsync(ct).ConfigureAwait(false);
                 _routines!.MarkBriefed(DateTime.Now);
+                ShowCard(card, 20);
                 return ToolResult.Done(text, text);
             }, QuickAction: true));
 
@@ -125,6 +126,7 @@ internal sealed partial class JarvisApp
             if (reminders.Count + watches.Count == 0)
                 return Task.FromResult(ToolResult.Done("No daily reminders or watches.", "Nothing yet. Try \"remind me every day at 9 pm to…\" or \"warn me if Brave goes over 3 gigabytes\"."));
             var parts = reminders.Select(x => $"{x.Label}, {x.When}").Concat(watches.Select(w => $"watching {w.Describe()}")).ToList();
+            ShowList("Routines · say \"stop watching Brave\"", parts);
             return Task.FromResult(ToolResult.Done(string.Join("\n", parts), string.Join(". ", parts.Take(6)) + "."));
         }));
 
@@ -145,6 +147,7 @@ internal sealed partial class JarvisApp
                 var pending = _learned.Pending;
                 if (pending.Count == 0) return ToolResult.Done("Nothing new to learn.", "Nothing new to learn right now. Everything I tried lately worked the first time, or I've already learned it.");
                 var lines = pending.Select((s, i) => $"{i + 1}. {s.Describe()}").ToList();
+                ShowList("I could learn · say \"learn number 2\"", pending.Select(s => s.Short()), 60);
                 var say = $"I noticed {(pending.Count == 1 ? "one thing" : $"{pending.Count} things")}. " + string.Join(" ", lines.Take(4)) +
                           (pending.Count > 4 ? $" And {pending.Count - 4} more in the HUD log." : "") +
                           " Say \"learn them\", \"learn number one\", or \"don't learn them\".";
@@ -219,7 +222,7 @@ internal sealed partial class JarvisApp
         {
             var say = due.Count == 1 ? $"Salem, it's time to {Yours(due[0].Label)}." : $"Salem, reminders: {string.Join(", and ", due.Select(d => Yours(d.Label)))}.";
             _log.Write($"Daily reminder: {string.Join(", ", due.Select(d => d.Label))}.");
-            SpeakAside(say, chime: true);
+            SpeakAside(say, chime: true, new Jarvis.Core.Hud.IslandCard("Reminder", string.Join(", ", due.Select(d => Capital(d.Label))), []));
             return;
         }
         MaybeBrief();
@@ -240,11 +243,11 @@ internal sealed partial class JarvisApp
         {
             try
             {
-                var text = await ComposeBriefingAsync(CancellationToken.None).ConfigureAwait(false);
+                var (text, card) = await ComposeBriefingAsync(CancellationToken.None).ConfigureAwait(false);
                 _log.Write($"Morning briefing: {text}");
                 await OnUi(() =>
                 {
-                    if (!_busy && _ptt.State == Jarvis.Core.Input.PttState.Idle) SpeakAside(text, chime: true);
+                    if (!_busy && _ptt.State == Jarvis.Core.Input.PttState.Idle) { SpeakAside(text, chime: true); ShowCard(card, 20); }
                     return true;
                 }).ConfigureAwait(false);
             }
@@ -271,7 +274,11 @@ internal sealed partial class JarvisApp
             WriteDoctorReport(checks);
             _log.Write($"Health check at startup: {Doctor.Summary(checks)}");
             if (Doctor.StartupLine(checks) is { } line)
-                await OnUi(() => { if (_mode != PerformanceMode.Gaming) SpeakAside(line, chime: false); return true; }).ConfigureAwait(false);
+            {
+                var problem = checks.First(c => c.Status == CheckStatus.Fail);
+                var card = new Jarvis.Core.Hud.IslandCard("Heads up", problem.Detail, ["\"run a check\""], "warn");
+                await OnUi(() => { if (_mode != PerformanceMode.Gaming) SpeakAside(line, chime: false, card); return true; }).ConfigureAwait(false);
+            }
             if (_config.Learning.Enabled) await LearnFromLogsAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or InvalidOperationException)
@@ -296,6 +303,7 @@ internal sealed partial class JarvisApp
                 foreach (var w in watches)
                 {
                     string? say = null;
+                    string? cardLine = null;
                     switch (w.Kind)
                     {
                         case "app":
@@ -304,24 +312,34 @@ internal sealed partial class JarvisApp
                             var gb = top.Where(p => AppNames.Normalize(p.Name) is var n && n.Length > 0 && (n.Contains(key, StringComparison.Ordinal) || key.Contains(n, StringComparison.Ordinal)))
                                 .Sum(p => p.Mb) / 1024;
                             if (_watchAlerts.Check("watch:app:" + key, gb > w.Limit, now, quiet))
+                            {
                                 say = $"{w.Target} is using {gb:0.#} gigabytes, over your {Routines.Number(w.Limit)} gigabyte limit.";
+                                cardLine = $"{w.Target} is using {gb:0.#} GB (limit {Routines.Number(w.Limit)} GB)";
+                            }
                             break;
                         case "ram":
                             var (_, _, load) = Jarvis.App.Tools.SystemTools.Memory();
                             if (_watchAlerts.Check("watch:ram", load >= w.Limit, now, quiet))
+                            {
                                 say = $"Memory is at {load} percent.";
+                                cardLine = $"Memory at {load}% (limit {Routines.Number(w.Limit)}%)";
+                            }
                             break;
                         case "disk":
                             var drive = new DriveInfo(w.Target + ":\\");
                             if (!drive.IsReady) break;
                             var free = drive.AvailableFreeSpace / 1073741824.0;
                             if (_diskAlerts.Check("watch:disk:" + w.Target, free < w.Limit, now, quiet))
+                            {
                                 say = $"Your {w.Target} drive is down to {free:0} gigabytes free.";
+                                cardLine = $"{w.Target} drive: {free:0} GB free (limit {Routines.Number(w.Limit)} GB)";
+                            }
                             break;
                     }
                     if (say is null) continue;
                     _log.Write($"Watch: {say}");
-                    _ = OnUi(() => { SpeakAside(say, chime: true); return true; });
+                    var watchCard = new Jarvis.Core.Hud.IslandCard("Watch", cardLine ?? say, [], "warn");
+                    _ = OnUi(() => { SpeakAside(say, chime: true, watchCard); return true; });
                     break; // one at a time
                 }
             }
@@ -338,7 +356,7 @@ internal sealed partial class JarvisApp
 
     // ------------------------------------------------------------ briefing
 
-    private async Task<string> ComposeBriefingAsync(CancellationToken ct)
+    private async Task<(string Text, Jarvis.Core.Hud.IslandCard Card)> ComposeBriefingAsync(CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(15));
@@ -363,28 +381,28 @@ internal sealed partial class JarvisApp
         var unread = mail.Result;
         var facts = new BriefFacts(
             now,
-            weather.Result,
+            weather.Result.Sentence,
             events.Result,
             unread?.Items is { } items ? (unread.Value.Count > items.Count ? items.Concat(Enumerable.Repeat(new MailItem("", ""), unread.Value.Count - items.Count)).ToList() : items) : null,
             _routines!.LaterToday(now),
             _timers.List().Select(t => (t.DueUtc.ToLocalTime(), t.Label)).ToList(),
             warnings,
             _learned?.Pending.Count ?? 0);
-        return Briefing.Compose(facts);
+        return (Briefing.Compose(facts), Briefing.Card(facts, weather.Result.Short));
     }
 
-    private async Task<string?> WeatherAsync(CancellationToken ct)
+    private async Task<(string? Sentence, string? Short)> WeatherAsync(CancellationToken ct)
     {
-        if (_config.Briefing.Latitude is not { } lat || _config.Briefing.Longitude is not { } lon) return null;
+        if (_config.Briefing.Latitude is not { } lat || _config.Briefing.Longitude is not { } lon) return (null, null);
         try
         {
             var json = await _web.GetStringAsync(Weather.Url(lat, lon, _config.Briefing.TemperatureUnit), ct).ConfigureAwait(false);
-            return Weather.Sentence(json);
+            return (Weather.Sentence(json), Weather.Short(json));
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             _log.Write($"Weather: {ex.Message}");
-            return null;
+            return (null, null);
         }
     }
 

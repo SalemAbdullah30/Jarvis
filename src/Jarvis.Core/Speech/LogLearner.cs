@@ -19,6 +19,9 @@ public sealed record Suggestion(string Kind, string Heard, string Meant, string 
         ? $"When I hear \"{Heard}\", you mean {Meant} ({Why})."
         : $"\"{Heard}\" means {ShortcutText()} straight away, without thinking ({Why}).";
 
+    /// <summary>One line for the island's list: "chirgbt → ChatGPT".</summary>
+    public string Short() => Kind == "correction" ? $"{Heard} → {Meant}" : $"\"{Heard}\" → {ShortcutText()}";
+
     private string ShortcutText()
     {
         try

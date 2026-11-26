@@ -1,0 +1,155 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Jarvis.Core.Desktop;
+using Jarvis.Core.Tools;
+
+namespace Jarvis.Core.Hud;
+
+/// <summary>What JARVIS understood, in a few plain words, shown in the island before (and while) he does it.</summary>
+public static class IslandWords
+{
+    public static string Steps(IReadOnlyList<QuickCommand> steps) =>
+        string.Join(", then ", steps.Select(s => Describe(s.Tool, s.Args)).Take(3)) + (steps.Count > 3 ? ", …" : "");
+
+    public static string Describe(string tool, JsonObject args)
+    {
+        string? A(string key) => args[key] is JsonValue v ? v.ToString() : null;
+        var app = Title(A("app") ?? A("name") ?? "");
+        return tool switch
+        {
+            "open_app" => $"Open {app}",
+            "focus_window" => $"Focus {app}",
+            "window_action" => $"{Title(A("action") ?? "")} {app}".Trim(),
+            "move_window" => $"Move {app} to monitor {A("monitor")}",
+            "resize_window" => $"Resize {app}",
+            "launch_game" => $"Play {Title(A("game") ?? "")}",
+            "brave_new_tab" => A("search") is { } q ? $"Search {q}{(A("site") is { } s ? " on " + Title(s) : "")}" : A("site") is { } site ? $"Open {Title(site)}" : "New tab",
+            "brave_switch_tab" => $"Tab {A("tab")}",
+            "brave_close_tab" => A("tab") == "current" ? "Close this tab" : $"Close tab {A("tab")}",
+            "explorer_switch_tab" => $"Explorer tab {A("tab")}",
+            "explorer_close_tab" => "Close Explorer tab",
+            "explorer_new_tab" => "New Explorer tab",
+            "youtube" => A("action") == "pause" ? "Pause video" : "Play video",
+            "media" => A("action") switch { "next" => "Next song", "previous" => "Previous song", _ => "Play or pause music" },
+            "volume" => A("action") switch
+            {
+                "set" => $"Volume {A("percent")}%",
+                "mute" => "Mute",
+                "unmute" => "Unmute",
+                "up" => "Volume up",
+                _ => "Volume down",
+            },
+            "page_scroll" => $"Scroll {A("direction")}",
+            "page_click" => $"Open {Ordinal(A("number"))} {Singular(A("kind") ?? "link")}",
+            "click_control" => $"Click {Title(A("control") ?? "")}",
+            "point_at" => $"Show {Title(A("thing") ?? "")}",
+            "guide" => $"Show me how: {A("goal")}",
+            "screenshot" => A("target") is { } t ? $"Screenshot to {Title(t)}" : "Screenshot",
+            "paste_screenshot" => $"Paste screenshot in {Title(A("target") ?? "")}",
+            "type_in_page" => $"Type \"{Short(A("text") ?? "", 30)}\"",
+            "briefing" => "Briefing",
+            "doctor" => "Health check",
+            "daily_reminder" => $"Every {(A("days") is "weekdays" or "weekends" ? A("days")![..^1] : "day")} at {A("time")}: {A("label")}",
+            "watch" => "Watch " + (A("kind") == "ram" ? "memory" : A("target") ?? ""),
+            "routines" => "Your routines",
+            "remove_routine" => $"Stop {A("which")}",
+            "learning_review" => "What I learned",
+            "learning_accept" => "Learn " + (A("which") is "all" or null ? "them" : "number " + A("which")),
+            "learning_reject" => "Don't learn " + (A("which") is "all" or null ? "them" : "number " + A("which")),
+            "calendar" => A("day") == "tomorrow" ? "Calendar tomorrow" : "Calendar today",
+            "unread_mail" => "New email",
+            "google_connect" => "Connect Google",
+            QuickCommand.FollowUp => (args["action"]?.ToString() == "close" ? "Close " : "Open ") + Ordinal(args["position"]?.ToString()) + " one",
+            QuickCommand.Mode => $"{Title(A("mode") ?? "")} mode",
+            _ => Title(tool.Replace('_', ' ')),
+        };
+    }
+
+    private static string Ordinal(string? n) => n switch
+    {
+        "1" => "first", "2" => "second", "3" => "third", "4" => "fourth", "5" => "fifth", "-1" => "last",
+        null or "" => "the",
+        _ => $"number {n}",
+    };
+
+    private static string Singular(string kind) => kind.EndsWith('s') ? kind[..^1] : kind;
+
+    private static readonly Dictionary<string, string> Brands = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["youtube"] = "YouTube", ["chatgpt"] = "ChatGPT", ["github"] = "GitHub", ["gmail"] = "Gmail", ["kuwaitgates"] = "KuwaitGates",
+        ["obs"] = "OBS", ["vs code"] = "VS Code", ["vscode"] = "VS Code", ["whatsapp"] = "WhatsApp", ["steamvr"] = "SteamVR",
+    };
+
+    /// <summary>"battlefield 6" → "Battlefield 6", "youtube" → "YouTube"; words already capitalised are kept.</summary>
+    private static string Title(string s)
+    {
+        if (s.Length == 0) return s;
+        if (Brands.TryGetValue(s.Trim(), out var brand)) return brand;
+        return string.Join(' ', s.Split(' ').Select(w => Brands.TryGetValue(w, out var b) ? b : w.Length == 0 ? w : char.ToUpperInvariant(w[0]) + w[1..]));
+    }
+
+    private static string Short(string s, int max) => s.Length <= max ? s : s[..max] + "…";
+}
+
+/// <summary>Where the island sits: at home on the screen he's using, and beside (never on) what it points at.</summary>
+public static class IslandLayout
+{
+    /// <summary>The monitor a window is mostly on (its centre), or null.</summary>
+    public static MonitorInfo? MonitorOf(ScreenRect window, IReadOnlyList<MonitorInfo> monitors)
+    {
+        var cx = (window.Left + window.Right) / 2;
+        var cy = (window.Top + window.Bottom) / 2;
+        return monitors.FirstOrDefault(m => cx >= m.Bounds.Left && cx < m.Bounds.Right && cy >= m.Bounds.Top && cy < m.Bounds.Bottom);
+    }
+
+    /// <summary>
+    /// Home on a monitor: where he dragged it to (same spot relative to the screen, so it follows him to the
+    /// other monitor), otherwise the top centre.
+    /// </summary>
+    public static (int CenterX, int Top) Home(MonitorInfo on, (int X, int Y)? saved, IReadOnlyList<MonitorInfo> monitors)
+    {
+        var work = on.Work;
+        if (saved is { } p && MonitorOf(new ScreenRect(p.X, p.Y, p.X + 1, p.Y + 1), monitors) is { } from)
+        {
+            var fx = (p.X - from.Work.Left) / (double)Math.Max(1, from.Work.Width);
+            var dy = p.Y - from.Work.Top;
+            var x = work.Left + (int)Math.Round(fx * work.Width);
+            return (Math.Clamp(x, work.Left + 60, work.Right - 60), Math.Clamp(work.Top + dy, work.Top, work.Bottom - 60));
+        }
+        return ((work.Left + work.Right) / 2, work.Top + 6);
+    }
+
+    /// <summary>
+    /// Where the island goes while it points at a target: outside the window he's working in when there's room
+    /// on that screen (nearest side to the target), otherwise just above or below the target, never over it.
+    /// </summary>
+    public static (int CenterX, int Top) GuideSpot(ScreenRect target, ScreenRect? window, ScreenRect area, int w, int h, int gap = 16)
+    {
+        var tcx = (target.Left + target.Right) / 2;
+        var tcy = (target.Top + target.Bottom) / 2;
+        int ClampX(int x) => Math.Clamp(x, area.Left + w / 2 + 8, Math.Max(area.Left + w / 2 + 8, area.Right - w / 2 - 8));
+        int ClampTop(int y) => Math.Clamp(y, area.Top + 4, Math.Max(area.Top + 4, area.Bottom - h - 4));
+
+        if (window is { } win && Contains(win, tcx, tcy))
+        {
+            var spots = new List<(int X, int Top)>();
+            if (win.Top - gap - h >= area.Top + 4) spots.Add((ClampX(tcx), win.Top - gap - h));
+            if (win.Bottom + gap + h <= area.Bottom - 4) spots.Add((ClampX(tcx), win.Bottom + gap));
+            if (win.Left - gap - w >= area.Left + 4) spots.Add((win.Left - gap - w / 2, ClampTop(tcy - h / 2)));
+            if (win.Right + gap + w <= area.Right - 4) spots.Add((win.Right + gap + w / 2, ClampTop(tcy - h / 2)));
+            if (spots.Count > 0)
+                return spots.OrderBy(s => Math.Pow(s.X - tcx, 2) + Math.Pow(s.Top + h / 2.0 - tcy, 2)).First();
+        }
+        const int near = 90;
+        var top = target.Top - near - h >= area.Top + 4 ? target.Top - near - h : Math.Min(target.Bottom + near, area.Bottom - h - 4);
+        return (ClampX(tcx), top);
+    }
+
+    private static bool Contains(ScreenRect r, int x, int y) => x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom;
+}
+
+/// <summary>A short card the island shows while JARVIS says something on his own (briefing, reminder, alert).</summary>
+public sealed record IslandCard(string Title, string Line, IReadOnlyList<string> Chips, string Tone = "info")
+{
+    public static string Today(DateTime now) => now.ToString("ddd MMM d", CultureInfo.InvariantCulture);
+}

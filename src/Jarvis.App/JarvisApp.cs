@@ -161,7 +161,7 @@ internal sealed partial class JarvisApp : IDisposable
                 micLevel: () => _ptt.State == PttState.Listening ? _micLevel : 0,
                 voiceLevel: () => _voice.Level,
                 talk: IslandClick,
-                hud: OpenHud);
+                hud: OpenHud) { FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor };
         _browser = StartBrowserBridge();
         _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write);
         _pc.Registry.Add(new ToolSpec("open_hud", "Open (or bring forward) the JARVIS HUD: the full-screen dashboard with every control and setting.", [], Risk.Change,
@@ -384,6 +384,8 @@ internal sealed partial class JarvisApp : IDisposable
                 _lastProblem = null;
                 SetTimer(_window, PttTimer, 100, IntPtr.Zero);
                 _log.Write("Listening…");
+                _lane = null;
+                _understood = null;
                 WarmUpForTurn(); // a cold model, speech server and voice load while he talks
                 RefreshTray();
                 break;
@@ -456,6 +458,7 @@ internal sealed partial class JarvisApp : IDisposable
     /// <summary>Speech to text, then the model's reply, off the UI thread. A newer turn cancels an older one.</summary>
     private void StartTurn(byte[]? wav, string? typed, bool early = false, Task<string?>? live = null)
     {
+        _turnStartedAt = DateTime.UtcNow;
         _turnCancel?.Cancel();
         var cancel = _turnCancel = new CancellationTokenSource();
         var policy = PerformanceModes.Policy(_mode);
@@ -541,6 +544,8 @@ internal sealed partial class JarvisApp : IDisposable
         }
 
         if (await TryQuickAsync(speech.Text, now, started, ct).ConfigureAwait(false) is { } quickOutcome) return quickOutcome;
+        _lane = "thinking"; // the model has it: the island's edge turns purple
+        _understood = null;
 
         // Plain actions go fast; questions, troubleshooting and long plans get "one moment" and time to think.
         var effort = _config.Model.ThinkWhenNeeded ? EffortGuess.For(speech.Text) : Effort.Normal;
@@ -602,6 +607,7 @@ internal sealed partial class JarvisApp : IDisposable
     private void OnTurnDone(TurnOutcome outcome)
     {
         _busy = false;
+        ClearStaleIslandExtras();
         _holdUntil = DateTime.UtcNow.AddSeconds(8);
         _lastQuick = outcome.Quick;
         _lastFailed = outcome.Failed;
@@ -693,32 +699,6 @@ internal sealed partial class JarvisApp : IDisposable
             return;
         }
         Handle(_ptt.Toggle(DateTime.UtcNow));
-    }
-
-    private void RefreshCompanion()
-    {
-        if (_companion is null || _pc is null) return;
-        var now = DateTime.UtcNow;
-        var state = !_ptt.Enabled ? "paused" : _ptt.State == PttState.Listening ? "listening" : _busy ? "thinking" : _voice.IsSpeaking ? "speaking" : "ready";
-        if (state == "speaking") _holdUntil = now.AddSeconds(5);
-        var label = _talkMode ? "Listening · say \"stand by\" to stop" : "Listening";
-        var view = state switch
-        {
-            "listening" when _liveText is { Length: > 0 } live => new IslandView(state, live, Label: label),
-            "listening" when _voice.IsSpeaking && now > _ackUntil => new IslandView("speaking", _lastReply, Label: "JARVIS"),
-            "listening" when _voice.IsSpeaking => new IslandView(state, "Yes, sir?", Label: label),
-            "listening" => new IslandView(state, "Go ahead, I'm listening…", Dim: true, Label: label),
-            "thinking" when _stepLine is { } stepLine => new IslandView(state, stepLine, Label: "Working on it"),
-            "thinking" => new IslandView(state, _lastHeard is { Length: > 0 } heard ? $"“{heard}”" : "…", Dim: true, Label: _deepThinking ? "Thinking it through" : "On it"),
-            "speaking" => new IslandView(state, _lastReply, Label: _lastQuick ? "Done" : "JARVIS"),
-            "paused" => new IslandView(state, null),
-            _ when now < _holdUntil && _lastProblem is { } problem => new IslandView(state, Friendly.Problem(problem), Alert: true, Label: "Couldn't do that"),
-            _ when now < _holdUntil && _lastReply is { Length: > 0 } reply && _lastFailed => new IslandView(state, Friendly.Problem(reply), Alert: true, Label: "Couldn't do that"),
-            _ when now < _holdUntil && _lastReply is { Length: > 0 } reply => new IslandView(state, reply, Label: _lastQuick ? "Done" : "JARVIS"),
-            _ => new IslandView(state, null),
-        };
-        _companion.Update(view);
-        _companion.Refresh(_mode == PerformanceMode.Gaming, _pc.ListMonitors());
     }
 
     /// <summary>
@@ -838,7 +818,7 @@ internal sealed partial class JarvisApp : IDisposable
             ? $"Salem, your {due[0].Label} timer is done."
             : $"Salem, these timers are done: {string.Join(", ", due.Select(t => t.Label))}.";
         _log.Write($"Timer done: {string.Join(", ", due.Select(t => t.Label))}.");
-        SpeakAside(text, chime: true);
+        SpeakAside(text, chime: true, new Jarvis.Core.Hud.IslandCard("Timer done", string.Join(", ", due.Select(t => t.Label)), []));
     }
 
     private static string Short(string text)

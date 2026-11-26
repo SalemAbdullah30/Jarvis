@@ -85,7 +85,7 @@ internal sealed partial class JarvisApp
                 _guideStep = 1;
                 var canDo = found.Element.CanDo && !Risky(found.Element.Name);
                 ShowGuide(new GuideStep(1, $"{found.Element.Name} is here", canDo ? "Click it, or tap me and I'll do it." : "Click it.",
-                    found.Element.Rect, canDo, Approximate: false), found);
+                    found.Element.Rect, canDo, Approximate: false, Heading: $"Here it is · {window.App}", Single: true), found);
                 return true;
             }).ConfigureAwait(false);
             _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = window.App }, true, found.Element.Name);
@@ -133,7 +133,8 @@ internal sealed partial class JarvisApp
         _guidePointOnly = true;
         _guideWindow = (IntPtr)window.Handle;
         _guideStep = 1;
-        ShowGuide(new GuideStep(1, $"{found.Element.Name} is here", "Click it.", found.Element.Rect, false, Approximate: false), found);
+        ShowGuide(new GuideStep(1, $"{found.Element.Name} is here", "Click it.", found.Element.Rect, false, Approximate: false,
+            Heading: $"Here it is · {window.App}", Single: true), found);
         return true;
     });
 

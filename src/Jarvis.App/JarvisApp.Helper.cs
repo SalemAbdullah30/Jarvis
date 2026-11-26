@@ -183,7 +183,13 @@ internal sealed partial class JarvisApp
             // "Thank you" means "that's it": close whatever he was shown and send the island home. No model needed.
             var showing = GuideActive;
             const string welcome = "You're welcome.";
-            if (showing) _ = OnUi(() => { EndGuide(); return true; });
+            _ = OnUi(() =>
+            {
+                if (showing) FinishGuide();
+                _islandList = null;
+                _islandCard = null;
+                return true;
+            });
             _conversation.Record(text, welcome, now);
             _log.Write($"JARVIS: \"{welcome}\"{(showing ? " (guide closed)" : "")}");
             return new TurnOutcome(text, welcome, null);
@@ -224,6 +230,9 @@ internal sealed partial class JarvisApp
             : QuickCommands.Steps(text, explorer) is { } several ? several
             : QuickCommands.Match(text, explorer) is { } one ? [one] : null;
         if (steps is null) return null;
+        _understood = Jarvis.Core.Hud.IslandWords.Steps(steps);
+        _lane = "instant"; // a plain command: the island's edge turns green
+        _ = OnUi(() => { RefreshCompanion(); return true; });
 
         var says = new List<string>();
         var trace = new List<ChatMessage>();
@@ -293,6 +302,8 @@ internal sealed partial class JarvisApp
     private void RecordStep(string tool, JsonObject args, ToolResult result, int number, int total)
     {
         _results.RememberFromTool(tool, args, result.Message, DateTime.UtcNow);
+        if (_results.Latest is { } latest && DateTime.UtcNow - latest.At < TimeSpan.FromSeconds(2) && latest.Labels.Count > 1)
+            ShowList(ListTitle(latest.Kind), latest.Labels); // a numbered list: show it in the island for picking
         if (total > 1 || number > 1)
         {
             var mark = result.Ok ? "✓" : "✗";

@@ -5,8 +5,14 @@ using static Jarvis.App.Native;
 
 namespace Jarvis.App.Guide;
 
-/// <summary>What the island shows. Text null = nothing to say (it shrinks to just the eyes).</summary>
-internal sealed record IslandView(string State, string? Text, bool Dim = false, bool Alert = false, string? Label = null);
+/// <summary>
+/// What the island shows. Text null = nothing to say (it shrinks to just the eyes).
+/// Tone colors the edge: guide (blue), instant (green, no model), thinking (purple), warn (amber), done (green).
+/// Small is a dim line under the text (what was heard, or what a command means). Lines is a numbered list.
+/// Chips are short hints or facts along the bottom.
+/// </summary>
+internal sealed record IslandView(string State, string? Text, bool Dim = false, bool Alert = false, string? Label = null,
+    string? Tone = null, string? Small = null, IReadOnlyList<string>? Lines = null, IReadOnlyList<string>? Chips = null);
 
 /// <summary>
 /// The mini HUD: a small dark pill at the top of the main screen with two dot eyes. The eyes look
@@ -17,7 +23,7 @@ internal sealed record IslandView(string State, string? Text, bool Dim = false, 
 /// </summary>
 internal sealed class Island : IDisposable
 {
-    private const int MaxW = 680, MaxH = 110;
+    private const int MaxW = 680, MaxH = 240, MaxLines = 6;
     private const int CompactW = 104, CompactH = 34, MinWideW = 300, MaxWideW = 640, WideH = 98;
     private static readonly UIntPtr FrameTimer = 9;
 
@@ -46,7 +52,17 @@ internal sealed class Island : IDisposable
     private DateTime _nextGlance = DateTime.UtcNow, _nextBlink = DateTime.UtcNow.AddSeconds(3), _blinkStart = DateTime.MinValue;
     private bool _pressed, _dragging;
     // Guide mode: the island moves next to the thing to click, shows the step, and a tap does it.
-    private (string Label, string Caption)? _guide;
+    private (string Label, string Caption, IReadOnlyList<string> Chips)? _guide;
+    private (string Text, DateTime Until)? _done;
+    private bool _follow = true;
+    private string? _homeDevice, _pendingDevice;
+    private DateTime _pendingSince;
+    private (int X, int Y)? _saved;
+    private bool _savedRead;
+    // What this frame shows (worked out in Animate, drawn in Render).
+    private string? _cLabel, _cText, _cSmall, _cTone;
+    private IReadOnlyList<string>? _cLines, _cChips;
+    private readonly Dictionary<string, int> _widths = [];
     private ScreenRect? _guideTarget;
     private int _guideCenterX, _guideTop;
     private Action? _guideTap, _guideClose;
@@ -91,12 +107,19 @@ internal sealed class Island : IDisposable
 
     public bool Wanted { get => _wanted; set { _wanted = value; } }
 
+    /// <summary>Move to the monitor he's working on (keeping the spot he dragged it to on each screen).</summary>
+    public bool FollowActiveMonitor { get => _follow; set => _follow = value; }
+
+    /// <summary>A short "done" moment (a check mark, green) as the island glides back home.</summary>
+    public void Finished(string text) => _done = (text, DateTime.UtcNow.AddSeconds(1.6));
+
     public void Update(IslandView view) => _view = view;
 
     /// <summary>Guide mode: move beside the target (never over it), show the step, look at it.</summary>
-    public void Guide(string label, string caption, ScreenRect target, IReadOnlyList<MonitorInfo> monitors, Action tap, Action close)
+    public void Guide(string label, string caption, IReadOnlyList<string> chips, ScreenRect target, IReadOnlyList<MonitorInfo> monitors, Action tap, Action close)
     {
-        _guide = (label, caption);
+        _guide = (label, caption, chips);
+        _done = null;
         _guideTap = tap;
         _guideClose = close;
         _guideMonitors = monitors;
@@ -119,10 +142,12 @@ internal sealed class Island : IDisposable
                                                          && target.Top + target.Height / 2 >= m.Bounds.Top && target.Top + target.Height / 2 < m.Bounds.Bottom)
                       ?? _guideMonitors.FirstOrDefault();
         var area = monitor?.Work ?? new ScreenRect(target.Left - 400, target.Top - 300, target.Right + 400, target.Bottom + 300);
-        var half = MaxWideW / 2;
-        _guideCenterX = Math.Clamp((target.Left + target.Right) / 2, area.Left + half + 8, Math.Max(area.Left + half + 8, area.Right - half - 8));
-        const int gap = 90;
-        _guideTop = target.Top - gap - WideH >= area.Top + 4 ? target.Top - gap - WideH : Math.Min(target.Bottom + gap, area.Bottom - WideH - 4);
+        // Beside the window he's working in when there's room, so it never covers what he's doing.
+        ScreenRect? window = null;
+        var fg = GetForegroundWindow();
+        if (fg != IntPtr.Zero && fg != _hwnd && GetWindowRect(fg, out var wr) && wr.Right - wr.Left > 0)
+            window = new ScreenRect(wr.Left, wr.Top, wr.Right, wr.Bottom);
+        (_guideCenterX, _guideTop) = Jarvis.Core.Hud.IslandLayout.GuideSpot(target, window, area, MaxWideW, WideH + 26);
     }
 
     public void EndGuide()
@@ -144,6 +169,7 @@ internal sealed class Island : IDisposable
     public void Refresh(bool gaming, IReadOnlyList<MonitorInfo> monitors)
     {
         var show = _wanted && !gaming && monitors.Count > 0 && !FullScreenInFront(monitors);
+        if (show && _follow) FollowMonitor(monitors);
         if (show == _shown) return;
         _shown = show;
         if (show)
@@ -159,6 +185,44 @@ internal sealed class Island : IDisposable
             KillTimer(_hwnd, FrameTimer);
             ShowWindow(_hwnd, SW_HIDE);
         }
+    }
+
+    /// <summary>
+    /// Moves home to the monitor with the window in front, once it has been there for a moment (so a quick
+    /// glance at the other screen doesn't make it jump). Not while guiding or being dragged.
+    /// </summary>
+    private void FollowMonitor(IReadOnlyList<MonitorInfo> monitors)
+    {
+        if (_guide is not null || _pressed || monitors.Count < 2) return;
+        var fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero || fg == _hwnd || !GetWindowRect(fg, out var r)) return;
+        var cls = new System.Text.StringBuilder(64);
+        GetClassNameW(fg, cls, cls.Capacity);
+        if (cls.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return;
+        if (Jarvis.Core.Hud.IslandLayout.MonitorOf(new ScreenRect(r.Left, r.Top, r.Right, r.Bottom), monitors) is not { } on) return;
+        if (_centerX == int.MinValue) (_centerX, _top) = Position(monitors);
+        _homeDevice ??= Jarvis.Core.Hud.IslandLayout.MonitorOf(new ScreenRect(_centerX, _top + 10, _centerX + 1, _top + 11), monitors)?.Device;
+        if (on.Device == _homeDevice) { _pendingDevice = null; return; }
+        var now = DateTime.UtcNow;
+        if (_pendingDevice != on.Device) { _pendingDevice = on.Device; _pendingSince = now; return; }
+        if (now - _pendingSince < TimeSpan.FromSeconds(1.5)) return;
+        (_centerX, _top) = Jarvis.Core.Hud.IslandLayout.Home(on, Saved(), monitors);
+        _homeDevice = on.Device;
+        _pendingDevice = null;
+    }
+
+    private (int X, int Y)? Saved()
+    {
+        if (_savedRead) return _saved;
+        _savedRead = true;
+        try
+        {
+            if (File.Exists(_positionFile) && JsonSerializer.Deserialize<int[]>(File.ReadAllText(_positionFile)) is [var x, var y]) _saved = (x, y);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+        }
+        return _saved;
     }
 
     private bool FullScreenInFront(IReadOnlyList<MonitorInfo> monitors)
@@ -255,6 +319,7 @@ internal sealed class Island : IDisposable
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_positionFile)!);
             File.WriteAllText(_positionFile, JsonSerializer.Serialize(new[] { _centerX, _top }));
+            (_saved, _savedRead, _homeDevice) = ((_centerX, _top), true, null);
         }
         catch (IOException)
         {
@@ -268,21 +333,31 @@ internal sealed class Island : IDisposable
         _frame++;
         var now = DateTime.UtcNow;
         var state = _view.State;
-        text = _guide is { } g && state is "ready" or "speaking" ? g.Caption : _note is not null && state == "ready" ? _note : _view.Text;
-        dim = _view.Dim && _note is null && _guide is null;
-        var wide = text is not null || state is "listening" or "thinking";
-        var tw = wide ? WidthFor(text) : CompactW;
-        var th = wide ? WideH : CompactH;
+        if (_done is { } dn && now >= dn.Until) _done = null;
+        if (_guide is { } g && state is "ready" or "speaking")
+            (_cLabel, _cText, _cSmall, _cLines, _cChips, _cTone) = (g.Label, g.Caption, null, null, g.Chips, "guide");
+        else if (_done is { } d && state == "ready")
+            (_cLabel, _cText, _cSmall, _cLines, _cChips, _cTone) = ("Done", "✓  " + d.Text, null, null, null, "done");
+        else if (_note is not null && state == "ready")
+            (_cLabel, _cText, _cSmall, _cLines, _cChips, _cTone) = ("Guide", _note, null, null, null, "guide");
+        else
+            (_cLabel, _cText, _cSmall, _cLines, _cChips, _cTone) = (_view.Label, _view.Text, _view.Small,
+                _view.Lines is { Count: > 0 } l ? l.Take(MaxLines).ToList() : null, _view.Chips is { Count: > 0 } c ? c : null, _view.Tone);
+        text = _cText;
+        dim = _view.Dim && _guide is null && _done is null && _note is null;
+        var wide = text is not null || _cLines is not null || state is "listening" or "thinking";
+        var tw = wide ? WideWidth() : CompactW;
+        var th = wide ? WideHeight() : CompactH;
         _w += (tw - _w) * 0.38;
         _h += (th - _h) * 0.38;
         if (Math.Abs(tw - _w) < 0.6) _w = tw;
         if (Math.Abs(th - _h) < 0.6) _h = th;
 
-        accent = _view.Alert ? ((byte)255, (byte)120, (byte)90)
-            : state switch
+        accent = _view.Alert && _guide is null && _done is null ? ((byte)255, (byte)120, (byte)90)
+            : Tone(_cTone) ?? state switch
             {
                 "listening" => ((byte)90, (byte)225, (byte)255),
-                "thinking" => ((byte)255, (byte)200, (byte)90),
+                "thinking" => ((byte)165, (byte)150, (byte)255),
                 "paused" => ((byte)120, (byte)140, (byte)155),
                 _ => ((byte)90, (byte)215, (byte)255),
             };
@@ -345,6 +420,48 @@ internal sealed class Island : IDisposable
 
     private double _blinkNow = 1;
 
+    /// <summary>The edge color for a tone; null = the state's own color.</summary>
+    private static (byte R, byte G, byte B)? Tone(string? tone) => tone switch
+    {
+        "guide" => ((byte)80, (byte)160, (byte)255),
+        "instant" => ((byte)70, (byte)215, (byte)150),
+        "thinking" => ((byte)165, (byte)150, (byte)255),
+        "warn" => ((byte)255, (byte)180, (byte)70),
+        "done" => ((byte)90, (byte)225, (byte)140),
+        _ => null,
+    };
+
+    private bool Toned => _cTone is "guide" or "instant" or "thinking" or "warn" or "done" || _view.Alert;
+
+    // Rows: label at 34, text from 52 (two lines, 40 px), then the small line, the list rows, and the chips.
+    private const int TextTop = 52, TextH = 40, RowH = 20, SmallH = 18, ChipsH = 26;
+
+    private int BodyHeight => _cLines is { } lines ? lines.Count * RowH + 4 : TextH;
+
+    private int WideHeight() =>
+        Math.Min(MaxH, TextTop + BodyHeight + (_cSmall is not null ? SmallH : 0) + (_cChips is not null ? ChipsH : 0) + 6);
+
+    private int WideWidth()
+    {
+        var w = WidthFor(_cText);
+        if (_cLines is { } lines) w = Math.Max(w, lines.Max(l => Measure(l, _font)) + 110);
+        if (_cSmall is { } small) w = Math.Max(w, Measure(small, _labelFont) + 90);
+        if (_cChips is { } chips) w = Math.Max(w, chips.Sum(c => Measure(c, _labelFont) + 22) + (chips.Count - 1) * 6 + 60);
+        return Math.Clamp(w, MinWideW, MaxWideW);
+    }
+
+    private int Measure(string text, IntPtr font)
+    {
+        var key = (font == _font ? "f|" : "l|") + text;
+        if (_widths.TryGetValue(key, out var known)) return known;
+        if (_widths.Count > 200) _widths.Clear();
+        SelectObject(_memDc, font);
+        var r = new RECT { Left = 0, Top = 0, Right = 2000, Bottom = 40 };
+        DrawTextW(_memDc, text, -1, ref r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(_memDc, _font);
+        return _widths[key] = r.Right - r.Left;
+    }
+
     /// <summary>Wide enough for the text on one line when it's short, two lines at most when it's long.</summary>
     private int WidthFor(string? text)
     {
@@ -371,7 +488,10 @@ internal sealed class Island : IDisposable
         var px = (uint*)_bits;
         var radius = Math.Min(h / 2.0, 22);
 
-        // background pill: opaque dark inside, a thin accent rim, smooth edges
+        // background pill: opaque dark inside, a thin accent rim (bolder when it carries a meaning), smooth edges
+        var toned = Toned;
+        var rimWidth = toned ? 2.2 : 1.6;
+        var rimStrength = toned ? 0.95 : 0.55;
         for (var y = 0; y < h; y++)
         {
             for (var x = 0; x < w; x++)
@@ -381,7 +501,7 @@ internal sealed class Island : IDisposable
                 var i = y * MaxW + x;
                 _shape[i] = (byte)(cover * 255);
                 if (cover <= 0) { px[i] = 0; continue; }
-                var rim = Math.Clamp(1.6 - Math.Abs(d + 1.2), 0, 1) * 0.55;
+                var rim = Math.Clamp(rimWidth - Math.Abs(d + 1.2), 0, 1) * rimStrength;
                 var r = 10 + (accent.R - 10) * rim;
                 var g = 14 + (accent.G - 14) * rim;
                 var b = 20 + (accent.B - 20) * rim;
@@ -400,10 +520,27 @@ internal sealed class Island : IDisposable
         DrawEye(px, w, h, cx - gap, cy, eyeW, eyeH, accent);
         DrawEye(px, w, h, cx + gap, cy, eyeW, eyeH, accent);
 
-        if (wide && text is not null && h > WideH - 10)
+        if (wide && (text is not null || _cLines is not null) && h > WideH - 10)
         {
+            // chip backgrounds first (pixels), their words later with the rest of the text
+            var chipRects = new List<(int L, int R, string Text)>();
+            if (_cChips is { } chips && h >= TextTop + BodyHeight + ChipsH)
+            {
+                var widths = chips.Select(c => Measure(c, _labelFont) + 18).ToList();
+                var total = widths.Sum() + (widths.Count - 1) * 6;
+                var x0 = Math.Max(20, (w - total) / 2);
+                var cy0 = h - ChipsH - 2;
+                for (var k = 0; k < chips.Count; k++)
+                {
+                    var cr = Math.Min(w - 20, x0 + widths[k]);
+                    if (cr - x0 < 24) break;
+                    FillRound(px, x0, cy0 + 3, cr - x0, 18, 9, (42, 46, 52), w, h);
+                    chipRects.Add((x0, cr, chips[k]));
+                    x0 = cr + 6;
+                }
+            }
             // little level bars on the left while listening or speaking
-            if (_view.State is "listening" or "speaking")
+            if (_view.State is "listening" or "speaking" && _cLines is null)
             {
                 for (var k = 0; k < _bars.Length; k++)
                 {
@@ -412,20 +549,58 @@ internal sealed class Island : IDisposable
                 }
             }
             GdiFlush();
-            var label = _guide is { } gl && _view.State is "ready" or "speaking" ? gl.Label : _note is not null && _view.State == "ready" ? "GUIDE" : _view.Label;
+            var label = _cLabel;
             if (label is not null)
             {
                 SelectObject(_memDc, _labelFont);
-                SetTextColor(_memDc, _view.Alert ? Rgb(255, 140, 110) : Rgb(accent.R, accent.G, accent.B));
+                SetTextColor(_memDc, _view.Alert && _guide is null && _done is null ? Rgb(255, 140, 110) : Rgb(accent.R, accent.G, accent.B));
                 var lr = new RECT { Left = 20, Top = 34, Right = w - 20, Bottom = 50 };
                 DrawTextW(_memDc, label.ToUpperInvariant(), -1, ref lr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                 SelectObject(_memDc, _font);
             }
-            var color = _view.Alert ? Rgb(255, 205, 195) : dim ? Rgb(150, 170, 185) : Rgb(236, 246, 252);
-            SetTextColor(_memDc, color);
-            var shown = _view.State == "listening" ? Tail(text, 110) : text;
-            var rect = new RECT { Left = 44, Top = 52, Right = w - 30, Bottom = h - 4 };
-            DrawTextW(_memDc, shown, -1, ref rect, DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+            var alertText = _view.Alert && _guide is null && _done is null;
+            var color = alertText ? Rgb(255, 205, 195) : dim ? Rgb(150, 170, 185) : Rgb(236, 246, 252);
+            var bodyBottom = TextTop + BodyHeight;
+            if (_cLines is { } rows)
+            {
+                // a numbered list: the number in the accent color, the item after it
+                for (var k = 0; k < rows.Count; k++)
+                {
+                    var top = TextTop + k * RowH;
+                    SetTextColor(_memDc, Rgb(accent.R, accent.G, accent.B));
+                    var nr = new RECT { Left = 40, Top = top, Right = 62, Bottom = top + RowH };
+                    DrawTextW(_memDc, (k + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), -1, ref nr, DT_SINGLELINE | DT_NOPREFIX);
+                    SetTextColor(_memDc, Rgb(236, 246, 252));
+                    var ir = new RECT { Left = 62, Top = top, Right = w - 24, Bottom = top + RowH };
+                    DrawTextW(_memDc, rows[k], -1, ref ir, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                }
+            }
+            else if (text is not null)
+            {
+                SetTextColor(_memDc, color);
+                var shown = _view.State == "listening" ? Tail(text, 110) : text;
+                var rect = new RECT { Left = 44, Top = TextTop, Right = w - 30, Bottom = bodyBottom };
+                DrawTextW(_memDc, shown, -1, ref rect, DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+            }
+            if (_cSmall is { } small)
+            {
+                SelectObject(_memDc, _labelFont);
+                SetTextColor(_memDc, small.StartsWith('→') ? Rgb(accent.R, accent.G, accent.B) : Rgb(150, 170, 185));
+                var sr = new RECT { Left = 30, Top = bodyBottom, Right = w - 30, Bottom = bodyBottom + SmallH };
+                DrawTextW(_memDc, small, -1, ref sr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                SelectObject(_memDc, _font);
+            }
+            if (chipRects.Count > 0)
+            {
+                SelectObject(_memDc, _labelFont);
+                SetTextColor(_memDc, Rgb(215, 222, 230));
+                foreach (var (l, r, t) in chipRects)
+                {
+                    var cr = new RECT { Left = l, Top = h - ChipsH + 1, Right = r, Bottom = h - ChipsH + 19 };
+                    DrawTextW(_memDc, t, -1, ref cr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                }
+                SelectObject(_memDc, _font);
+            }
             GdiFlush();
             // GDI leaves alpha at 0 where it drew text: make those pixels opaque again
             for (var y = 34; y < h - 4; y++)
@@ -477,6 +652,22 @@ internal sealed class Island : IDisposable
                 px[i] = Pack(r, g, b, 255);
             }
         }
+    }
+
+    /// <summary>A small rounded chip background, inside the island only.</summary>
+    private unsafe void FillRound(uint* px, int x, int y, int rw, int rh, double r, (int R, int G, int B) c, int w, int h)
+    {
+        for (var yy = Math.Max(0, y); yy < Math.Min(h, y + rh); yy++)
+            for (var xx = Math.Max(0, x); xx < Math.Min(w, x + rw); xx++)
+            {
+                var i = yy * MaxW + xx;
+                if (_shape[i] < 255) continue;
+                var d = RoundRectDistance(xx + 0.5 - x, yy + 0.5 - y, rw, rh, r);
+                var cover = Math.Clamp(0.5 - d, 0, 1);
+                if (cover <= 0) continue;
+                var (pr, pg, pb) = Unpack(px[i]);
+                px[i] = Pack(pr + (c.R - pr) * cover, pg + (c.G - pg) * cover, pb + (c.B - pb) * cover, 255);
+            }
     }
 
     private static unsafe void FillRect(uint* px, double x, double y, double rw, double rh, (byte R, byte G, byte B) c, int w, int h)

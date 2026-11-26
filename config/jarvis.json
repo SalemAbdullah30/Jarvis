@@ -109,7 +109,10 @@
     // HUD, drag to move, right-click hides it (tray menu > Mini HUD brings it back).
     // Hidden during games and full-screen video.
     "enabled": true,
-    "live_words": true          // show your words while you're still talking
+    "live_words": true,         // show your words while you're still talking
+    // Moves to the monitor you're working on, keeping the spot you dragged it to on each screen.
+    // Edge colors: green = done instantly (no model), purple = thinking, blue = guiding, amber = alert.
+    "follow_active_monitor": true
   },
 
   "wake_word": {

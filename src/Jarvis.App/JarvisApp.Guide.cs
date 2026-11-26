@@ -201,7 +201,7 @@ internal sealed partial class JarvisApp
         {
             _guideStep = _overlay?.Visible == true ? _guideStep + 1 : 1;
             var s = new GuideStep(_guideStep, caption, detail ?? (found.Element.CanDo ? "Click it, or press Do it for me." : "Click it, then press Next."),
-                found.Element.Rect, found.Element.CanDo, Approximate: false);
+                found.Element.Rect, found.Element.CanDo, Approximate: false, Heading: GuideHeading(), Single: _guideGoal is null);
             ShowGuide(s, found);
             return s;
         }).ConfigureAwait(false);
@@ -216,7 +216,7 @@ internal sealed partial class JarvisApp
             return ToolResult.Fail($"\"{found.Element.Name}\" deletes, uninstalls or erases something, so I'll only point at it. Click it yourself if you're sure.");
         var (ok, message) = Press(found);
         _actions.Write("do_it", new JsonObject { ["control"] = found.Element.Name, ["kind"] = found.Element.Kind }, ok, message);
-        if (ok) _ = OnUi(() => { if (_guideTarget == found) EndGuide(); return true; });
+        if (ok) _ = OnUi(() => { if (_guideTarget == found) FinishGuide(); return true; });
         return ok ? ToolResult.Done(message, "Done.") : ToolResult.Fail(message);
     }
 
@@ -321,7 +321,7 @@ internal sealed partial class JarvisApp
         if (_guideGoal is null && _guidePointOnly)
         {
             // He clicked the thing we pointed at: that's all that was asked.
-            EndGuide();
+            FinishGuide();
             return;
         }
         if (_guideGoal is null)
@@ -339,7 +339,7 @@ internal sealed partial class JarvisApp
         if (GuideRules.OneStep(_guideGoal))
         {
             // "Minimize PowerShell": one click and it's done; no need to look for more.
-            EndGuide();
+            FinishGuide();
             SpeakAside("That's it.", chime: false);
             return;
         }
@@ -389,7 +389,7 @@ internal sealed partial class JarvisApp
         // The guide's window was minimized or closed by the last step: that's usually the goal reached.
         if (app is null && _guideWindow != IntPtr.Zero && hwnd != _guideWindow && (IsIconic(_guideWindow) || !IsWindowVisible(_guideWindow)))
         {
-            await OnUi(() => { EndGuide(); return true; }).ConfigureAwait(false);
+            await OnUi(() => { FinishGuide(); return true; }).ConfigureAwait(false);
             return ToolResult.Done("The guided window was minimized or closed: done.", "That's it, done.");
         }
         if (IsIconic(hwnd)) return ToolResult.Fail("That window is minimized; bring it back first and ask me again.");
@@ -428,7 +428,7 @@ internal sealed partial class JarvisApp
         if (choice is null) return ToolResult.Fail("I couldn't work out the next step on this screen.");
         if (choice.Done)
         {
-            await OnUi(() => { EndGuide(); return true; }).ConfigureAwait(false);
+            await OnUi(() => { FinishGuide(); return true; }).ConfigureAwait(false);
             return ToolResult.Done(choice.Say ?? "That's it.", choice.Say ?? "That's it.");
         }
         if (choice.Open is { } open && GuideRules.WindowAction(goal) is null)
@@ -450,7 +450,7 @@ internal sealed partial class JarvisApp
         // the goal is reached, so stop here instead of pressing it again.
         if (_guidePressed.Any(p => GuideRules.SameControl(p, target.Element.Name)))
         {
-            await OnUi(() => { EndGuide(); return true; }).ConfigureAwait(false);
+            await OnUi(() => { FinishGuide(); return true; }).ConfigureAwait(false);
             return ToolResult.Done("That control was already pressed: the goal is done.", "Looks like that's done.");
         }
         return await PointAtAsync(target, GuideRules.CaptionFor(choice.Caption, target.Element.Name), choice.Detail).ConfigureAwait(false);
@@ -488,7 +488,7 @@ internal sealed partial class JarvisApp
             if (!again || _guideStep == 0) _guideStep++;
             var s = new GuideStep(_guideStep, choice.Caption,
                 choice.Detail ?? (target.Element.CanDo ? "Click it, or tap me and I'll do it." : "Click it."),
-                target.Element.Rect, target.Element.CanDo && !Risky(target.Element.Name), Approximate: false);
+                target.Element.Rect, target.Element.CanDo && !Risky(target.Element.Name), Approximate: false, Heading: GuideHeading());
             ShowGuide(s, target);
             return s;
         }).ConfigureAwait(false);
@@ -584,6 +584,23 @@ internal sealed partial class JarvisApp
         return best is { Width: > 50, Height: > 50 } ? best : null;
     }
 
+    /// <summary>"Stop recording in OBS · step 2": what he asked for, and how far along.</summary>
+    private string GuideHeading()
+    {
+        var goal = _guideGoal?.Trim() ?? "";
+        if (goal.StartsWith("find ", StringComparison.OrdinalIgnoreCase)) goal = "Find " + goal[5..];
+        if (goal.Length > 36) goal = goal[..35] + "…";
+        return goal.Length == 0 ? $"Step {Math.Max(1, _guideStep)}" : $"{char.ToUpperInvariant(goal[0])}{goal[1..]} · step {Math.Max(1, _guideStep)}";
+    }
+
+    /// <summary>The guide's job is done: close it, and the island shows a check mark as it goes back home.</summary>
+    private void FinishGuide()
+    {
+        var was = GuideActive;
+        EndGuide();
+        if (was) _companion?.Finished("Done");
+    }
+
     private void EndGuide()
     {
         _guideWatch?.Cancel();
@@ -665,7 +682,8 @@ internal sealed partial class JarvisApp
         {
             _guideStep = _overlay?.Visible == true ? _guideStep + 1 : 1;
             ShowGuide(new GuideStep(_guideStep, caption, "My best guess from the screenshot. Press Next when done.",
-                new ScreenRect(x - 22, y - 22, x + 22, y + 22), CanDoIt: false, Approximate: true), null);
+                new ScreenRect(x - 22, y - 22, x + 22, y + 22), CanDoIt: false, Approximate: true,
+                Heading: _guideGoal is null ? "My best guess" : GuideHeading() + " · best guess", Single: _guideGoal is null), null);
             return true;
         }).ConfigureAwait(false);
         return ToolResult.Done($"Pointing (approximately) at {thing} near {x},{y}.", caption + ".");
@@ -747,8 +765,9 @@ internal sealed partial class JarvisApp
     // ------------------------------------------------------------ alerts and speaking aside
 
     /// <summary>Speaks a short line that isn't a reply (timers, alerts), only when idle.</summary>
-    private void SpeakAside(string text, bool chime)
+    private void SpeakAside(string text, bool chime, Jarvis.Core.Hud.IslandCard? card = null)
     {
+        if (card is not null) ShowCard(card);
         _tray?.ShowMessage("JARVIS", text);
         _lastReply = text;
         _holdUntil = DateTime.UtcNow.AddSeconds(8);
@@ -770,10 +789,12 @@ internal sealed partial class JarvisApp
                 var now = DateTime.UtcNow;
                 var (_, _, load) = Jarvis.App.Tools.SystemTools.Memory();
                 string? say = null;
+                Jarvis.Core.Hud.IslandCard? card = null;
                 if (_ramAlerts.Check("ram", load >= _config.Alerts.RamPercent, now, quiet))
                 {
                     var top = Jarvis.App.Tools.SystemTools.TopMemory(1).FirstOrDefault();
                     say = $"Memory is at {load} percent." + (top.Name is null ? "" : $" {top.Name} is using {top.Mb / 1024:0.#} gigabytes.");
+                    card = new Jarvis.Core.Hud.IslandCard("Memory", top.Name is null ? $"{load}% in use" : $"{load}% in use · {top.Name} {top.Mb / 1024:0.#} GB", [], "warn");
                 }
                 if (say is null && _config.Alerts.FrozenApps)
                 {
@@ -781,13 +802,14 @@ internal sealed partial class JarvisApp
                         if (_hungAlerts.Check("hung:" + w.App, _pc.Desktop.IsHung(w), now, quiet))
                         {
                             say = $"{w.App} isn't responding.";
+                            card = new Jarvis.Core.Hud.IslandCard("Not responding", w.App, [], "warn");
                             break;
                         }
                 }
                 if (say is not null)
                 {
                     _log.Write($"Alert: {say}");
-                    _ = OnUi(() => { SpeakAside(say, chime: false); return true; });
+                    _ = OnUi(() => { SpeakAside(say, chime: false, card); return true; });
                 }
             }
             finally

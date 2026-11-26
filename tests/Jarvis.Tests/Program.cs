@@ -2342,6 +2342,61 @@ t.Test("learning: a real name is never 'corrected' into another one", () =>
     t.Equal("Brave", LogLearner.Closest("breave", ["Steam", "SteamVR", "Brave"]));
 });
 
+t.Test("island: what JARVIS understood, in plain words", () =>
+{
+    string D(string text) => IslandWords.Steps(QuickCommands.Steps(text) ?? [QuickCommands.Match(text) ?? throw new Exception($"no match: {text}")]);
+    t.Equal("Focus Steam", IslandWords.Describe("focus_window", new JsonObject { ["app"] = "Steam" }));
+    t.Equal("Open YouTube", D("open YouTube tab"));
+    t.Equal("Search lo-fi on YouTube", D("search for lo-fi on YouTube"));
+    t.Equal("Pause video", D("pause the video"));
+    t.Equal("Tab 4", D("open the fourth tab"));
+    t.Equal("Open third video", D("open the third video"));
+    t.Equal("Click Library", D("in Steam, click Library"));
+    t.Equal("Show Battlefield 6", D("show me where is Battlefield 6"));
+    t.Equal("Open Steam, then Minimize Brave", D("open Steam and minimize Brave"));
+    t.Equal("Health check", D("run a check"));
+    t.Equal("Some New Tool", IslandWords.Describe("some_new_tool", new JsonObject()));
+});
+
+t.Test("island: home follows the monitor in use; guide spot never covers the window", () =>
+{
+    var right = new MonitorInfo(1, new ScreenRect(0, 0, 2560, 1440), new ScreenRect(0, 0, 2560, 1400), true);
+    var left = new MonitorInfo(2, new ScreenRect(-1920, 0, 0, 1080), new ScreenRect(-1920, 0, 0, 1040), false);
+    var both = new List<MonitorInfo> { right, left };
+    t.Equal((1280, 6), IslandLayout.Home(right, null, both));
+    t.Equal((-960, 6), IslandLayout.Home(left, null, both));
+    // Dragged to the right quarter of the main screen: the same spot on the other screen.
+    t.Equal((-1920 + 1440, 40), IslandLayout.Home(left, (1920, 40), both));
+    t.Equal(left, IslandLayout.MonitorOf(new ScreenRect(-1500, 100, -300, 900), both));
+
+    var area = right.Work;
+    var obs = new ScreenRect(600, 300, 1800, 1100); // a window with room around it
+    var stop = new ScreenRect(1500, 1000, 1650, 1030);
+    var (x, top) = IslandLayout.GuideSpot(stop, obs, area, 640, 124);
+    t.True(top >= obs.Bottom || top + 124 <= obs.Top || x + 320 <= obs.Left || x - 320 >= obs.Right, "outside the window");
+    var full = new ScreenRect(0, 0, 2560, 1400); // maximized: no room outside, so beside the target instead
+    var (_, top2) = IslandLayout.GuideSpot(stop, full, area, 640, 124);
+    t.True(top2 + 124 <= stop.Top || top2 >= stop.Bottom, "not over the target");
+});
+
+t.Test("island: the briefing card", () =>
+{
+    var now = new DateTime(2026, 11, 26, 7, 45, 0);
+    var card = Briefing.Card(new BriefFacts(now,
+        Events: [new CalendarEvent("Standup", new DateTimeOffset(now.AddHours(2.25)), false)],
+        Unread: [new MailItem("Amazon", "x"), new MailItem("Ahmed", "y"), new MailItem("Bank", "z")],
+        Reminders: [new DailyReminder("call mom", 18, 0)]), "45° cloudy");
+    t.Equal("Good morning · Thu Nov 26", card.Title);
+    t.Equal("45° cloudy · 1 event · 3 new emails", card.Line);
+    t.Equal(2, card.Chips.Count);
+    t.Equal("Standup 10 AM", card.Chips[0]);
+    t.Equal("call mom 6 PM", card.Chips[1]);
+    t.Equal("7:45 AM", Briefing.Card(new BriefFacts(now), null).Line); // nothing connected: just the time
+    var json = """{"current":{"temperature_2m":44.6,"weather_code":3}}""";
+    t.Equal("45° cloudy", Weather.Short(json));
+    t.Equal("chirgbt → ChatGPT", new Suggestion("correction", "chirgbt", "ChatGPT", "x", 1).Short());
+});
+
 t.Test("guide rules: window buttons and the app a goal is about", () =>
 {
     var min = GuideRules.WindowAction("Minimise PowerShell")!;

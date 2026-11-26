@@ -48,6 +48,12 @@ public sealed partial class ResultMemory
         Remember(kind.Value, labels, now);
     }
 
+    /// <summary>The last list itself (for the island), however old.</summary>
+    public (ResultKind Kind, IReadOnlyList<string> Labels, DateTime At)? Latest
+    {
+        get { lock (_lock) return _last; }
+    }
+
     public (ResultKind Kind, int Count)? Current(DateTime now)
     {
         lock (_lock) return _last is { } l && now - l.At < Fresh ? (l.Kind, l.Labels.Count) : null;

@@ -4,7 +4,10 @@ using static Jarvis.App.Native;
 
 namespace Jarvis.App.Guide;
 
-public sealed record GuideStep(int Number, string Caption, string Detail, ScreenRect Target, bool CanDoIt, bool Approximate);
+/// <param name="Heading">The island's top line, e.g. "Stop recording in OBS · step 1". Null: "Step 1".</param>
+/// <param name="Single">One thing to look at (no "next"): "thank you" is the only way on.</param>
+public sealed record GuideStep(int Number, string Caption, string Detail, ScreenRect Target, bool CanDoIt, bool Approximate,
+    string? Heading = null, bool Single = false);
 
 /// <summary>
 /// The on-screen guide. The island (mini HUD) moves next to the thing to click and shows the step;
@@ -67,7 +70,12 @@ internal sealed class GuideOverlay : IDisposable
         _step = step;
         _target = step.Target;
         var island = _island();
-        island?.Guide($"Step {step.Number}{(step.CanDoIt ? " · tap me and I'll do it" : "")}", step.Caption, step.Target, monitors, _onDoIt, _onClose);
+        // The way out is always on screen: tap (do it), "next", and "thank you" (that's it, go back).
+        var chips = new List<string>();
+        if (step.CanDoIt) chips.Add("tap: do it");
+        if (!step.Single) chips.Add("\"next\"");
+        chips.Add("\"thank you\"");
+        island?.Guide(step.Heading ?? $"Step {step.Number}", step.Caption, chips, step.Target, monitors, _onDoIt, _onClose);
         ShowWindow(_hwnd, SW_SHOWNA);
         SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
         SetTimer(_hwnd, FrameTimer, 33, IntPtr.Zero);

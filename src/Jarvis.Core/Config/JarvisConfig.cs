@@ -258,9 +258,10 @@ public sealed class MiniHudSettings
     public bool Enabled { get; set; } = true;
     /// <summary>Show your words while you're still speaking (a quick extra Whisper pass every second or so).</summary>
     public bool LiveWords { get; set; } = true;
+    /// <summary>The island moves to the monitor you're working on (it keeps the spot you dragged it to, on each screen).</summary>
+    public bool FollowActiveMonitor { get; set; } = true;
 }
 
-/// <summary>JARVIS speaks up on his own only for these, only when idle, never while gaming.</summary>
 /// <summary>The morning briefing: said once a day when Salem is at the PC, or when he asks ("brief me").</summary>
 public sealed class BriefingSettings
 {
@@ -287,6 +288,7 @@ public sealed class LearningSettings
     public int Days { get; set; } = 3;
 }
 
+/// <summary>JARVIS speaks up on his own only for these, only when idle, never while gaming.</summary>
 public sealed class AlertSettings
 {
     public bool Enabled { get; set; } = true;

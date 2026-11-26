@@ -543,3 +543,14 @@ Next step, needs your OK: speech-to-text on the GPU (a CUDA build of whisper.cpp
 ## "Thank you" means "that's it" (2026-11-26)
 
 Salem's rule: when JARVIS shows him something and he says "thank you", the guide closes and the island goes back home. Restored (it had been removed after two mid-task closes; Salem wants it). Also: "thanks", "thanks Jarvis", "perfect, thank you", "okay, thanks a lot". When nothing is showing, "thank you" gets an instant "You're welcome." with no model. A sentence that goes on ("thanks, now open Steam") is not caught by this.
+
+## Mini HUD (the island), 2026-11-26
+
+- **Guides show the way out.** The top line says what you asked for and the step ("Stop recording in OBS · step 1"). Chips along the bottom say how to continue: "tap: do it", "next", "thank you". The edge is blue while guiding. When the job's done (or you say "thank you"), it shows a green ✓ Done and glides back home.
+- **Heard, then understood.** While you talk, a green line under your words shows what they'll do ("→ Focus Steam") as soon as they make a plain command. After a plain command the edge is green and the label says "Done · instant", with what it heard. When the model has it, the edge is purple ("Thinking").
+- **Numbered lists.** Tabs, files, videos and results from any list tool, plus "what have you learned", routines, calendar and new email, show as up to 6 numbered rows for about 45 seconds. "Thank you" closes it, and the next request replaces it.
+- **Cards.** The briefing (title, a line of counts, chips for events and reminders), reminders, timers, watch alerts, memory and frozen-app alerts, and the startup heads-up. Amber edge for alerts.
+- **Follows your screen.** After 1.5 s on the other monitor, the island moves there, to the same spot you dragged it to (relative to the screen). `mini_hud.follow_active_monitor` turns this off.
+- **Never covers your window.** While pointing, it sits outside the window you're working in when there's room on that screen, nearest the target. If the window is maximized, it goes just above or below the target, never on it.
+
+Not seen on the PC yet: the drawing itself (GDI on a layered window). The layout, wording, placement and card logic are unit-tested (169 tests), and the app compiles with warnings as errors.

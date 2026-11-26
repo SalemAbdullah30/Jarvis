@@ -1,0 +1,106 @@
+using Jarvis.App.Guide;
+using Jarvis.Core.Hud;
+using Jarvis.Core.Input;
+using Jarvis.Core.Modes;
+using Jarvis.Core.Tools;
+
+namespace Jarvis.App;
+
+/// <summary>
+/// What the mini HUD (the island) shows: your words and what JARVIS understood (green edge when no model
+/// was needed, purple while the model thinks), numbered lists to pick from, and cards for things he says
+/// on his own (briefing, reminders, alerts). Set from any thread as whole records; drawn on the UI thread.
+/// </summary>
+internal sealed partial class JarvisApp
+{
+    private sealed record IslandList(string Title, IReadOnlyList<string> Lines, DateTime Until, DateTime SetAt);
+
+    private sealed record IslandCardShown(IslandCard Card, DateTime Until, DateTime SetAt);
+
+    private IslandList? _islandList;
+    private IslandCardShown? _islandCard;
+    /// <summary>"instant" (a plain command, no model) or "thinking" (the model has it); null between turns.</summary>
+    private volatile string? _lane;
+    private volatile string? _understood;
+    private DateTime _turnStartedAt;
+
+    private void ShowList(string title, IEnumerable<string> lines, int seconds = 45)
+    {
+        var rows = lines.Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Replace('\n', ' ').Trim()).Take(6).ToList();
+        if (rows.Count == 0) return;
+        _islandList = new IslandList(title, rows, DateTime.UtcNow.AddSeconds(seconds), DateTime.UtcNow);
+    }
+
+    private void ShowCard(IslandCard card, int seconds = 12) =>
+        _islandCard = new IslandCardShown(card, DateTime.UtcNow.AddSeconds(seconds), DateTime.UtcNow);
+
+    private static string ListTitle(ResultKind kind) => kind switch
+    {
+        ResultKind.Tabs => "Your tabs · say \"open number 2\"",
+        ResultKind.Files => "Files · say \"open number 2\"",
+        ResultKind.Windows => "Windows · say \"open number 2\"",
+        ResultKind.Videos => "Videos · say \"play number 2\"",
+        ResultKind.Projects => "Projects · say \"open number 2\"",
+        _ => "Results · say \"open number 2\"",
+    };
+
+    /// <summary>While he's still talking: what the words so far would do, if they're already a plain command.</summary>
+    private static string? Preview(string live)
+    {
+        if (QuickCommands.IsThanks(live)) return "→ That's it";
+        if (QuickCommands.IsStop(live)) return "→ Stop";
+        if (QuickCommands.IsStandBy(live)) return "→ Stand by";
+        var steps = QuickCommands.Steps(live) ?? (QuickCommands.Match(live) is { } one ? [one] : null);
+        return steps is null ? null : "→ " + IslandWords.Steps(steps);
+    }
+
+    private void RefreshCompanion()
+    {
+        if (_companion is null || _pc is null) return;
+        var now = DateTime.UtcNow;
+        var state = !_ptt.Enabled ? "paused" : _ptt.State == PttState.Listening ? "listening" : _busy ? "thinking" : _voice.IsSpeaking ? "speaking" : "ready";
+        if (state == "speaking") _holdUntil = now.AddSeconds(5);
+        var label = _talkMode ? "Listening · say \"stand by\" to stop" : "Listening";
+        var list = _islandList is { } l && now < l.Until ? l : null;
+        var card = _islandCard is { } c && now < c.Until ? c : null;
+        var heard = _lastHeard is { Length: > 0 } h ? $"heard “{(h.Length > 60 ? h[..60] + "…" : h)}”" : null;
+        var lane = _lane;
+        var understood = _understood;
+        IslandView view;
+        if (state == "listening" && _liveText is { Length: > 0 } live)
+        {
+            var preview = Preview(live);
+            view = new IslandView(state, live, Label: label, Small: preview, Tone: preview is null ? null : "instant");
+        }
+        else if (state == "listening" && _voice.IsSpeaking && now > _ackUntil) view = new IslandView("speaking", _lastReply, Label: "JARVIS");
+        else if (state == "listening" && _voice.IsSpeaking) view = new IslandView(state, "Yes, sir?", Label: label);
+        else if (state == "listening") view = new IslandView(state, "Go ahead, I'm listening…", Dim: true, Label: label);
+        else if (state == "thinking" && _stepLine is { } stepLine) view = new IslandView(state, stepLine, Label: "Working on it", Tone: lane == "instant" ? "instant" : "thinking");
+        else if (state == "thinking" && lane == "instant" && understood is not null) view = new IslandView(state, understood, Label: "Instant · no model", Tone: "instant", Small: heard);
+        else if (state == "thinking")
+            view = new IslandView(state, _lastHeard is { Length: > 0 } lh ? $"“{lh}”" : "…", Dim: true,
+                Label: _deepThinking ? "Thinking it through" : "Thinking", Tone: "thinking");
+        else if (state == "paused") view = new IslandView(state, null);
+        else if (list is not null) view = new IslandView(state, null, Label: list.Title, Lines: list.Lines);
+        else if (card is not null)
+            view = new IslandView(state, card.Card.Line, Label: card.Card.Title, Tone: card.Card.Tone is "warn" or "done" or "guide" ? card.Card.Tone : null,
+                Chips: card.Card.Chips.Count > 0 ? card.Card.Chips : null);
+        else if (state == "speaking")
+            view = new IslandView(state, _lastReply, Label: _lastQuick ? "Done · instant" : "JARVIS", Tone: _lastQuick && !_lastFailed ? "instant" : null,
+                Small: _lastQuick ? heard : null);
+        else if (now < _holdUntil && _lastProblem is { } problem) view = new IslandView(state, Friendly.Problem(problem), Alert: true, Label: "Couldn't do that");
+        else if (now < _holdUntil && _lastReply is { Length: > 0 } failed && _lastFailed) view = new IslandView(state, Friendly.Problem(failed), Alert: true, Label: "Couldn't do that");
+        else if (now < _holdUntil && _lastReply is { Length: > 0 } reply)
+            view = new IslandView(state, reply, Label: _lastQuick ? "Done · instant" : "JARVIS", Tone: _lastQuick ? "instant" : null, Small: _lastQuick ? heard : null);
+        else view = new IslandView(state, null);
+        _companion.Update(view);
+        _companion.Refresh(_mode == PerformanceMode.Gaming, _pc.ListMonitors());
+    }
+
+    /// <summary>After a turn: a list or card from before this turn has had its moment.</summary>
+    private void ClearStaleIslandExtras()
+    {
+        if (_islandList is { } l && l.SetAt < _turnStartedAt) _islandList = null;
+        if (_islandCard is { } c && c.SetAt < _turnStartedAt) _islandCard = null;
+    }
+}
