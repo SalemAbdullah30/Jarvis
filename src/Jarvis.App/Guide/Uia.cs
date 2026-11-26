@@ -230,6 +230,48 @@ internal sealed class Uia
         }
     }
 
+    /// <summary>
+    /// The words a window shows, in reading order, for "summarize this" in any app: labels and text, plus the
+    /// contents of documents and text boxes. Never a password box. Cut off at maxChars.
+    /// </summary>
+    public string ReadText(IntPtr window, int maxChars = 16000)
+    {
+        if (_automation.ElementFromHandle(window, out var root) != 0 || root is null) return "";
+        if (root.FindAll(TreeScopeDescendants, _all, out var array) != 0 || array is null) return "";
+        array.get_Length(out var count);
+        var parts = new List<(int Top, int Left, string Text)>();
+        var seen = new HashSet<string>();
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        var total = 0;
+        for (var i = 0; i < count && i < 6000 && total < maxChars && DateTime.UtcNow < deadline; i++)
+        {
+            if (array.GetElement(i, out var e) != 0 || e is null) continue;
+            try
+            {
+                if (e.get_CurrentIsOffscreen(out var off) == 0 && off != 0) continue;
+                if (e.get_CurrentIsPassword(out var pw) == 0 && pw != 0) continue;
+                e.get_CurrentControlType(out var type);
+                string? text = null;
+                if (type is 50030 or 50004 && Pattern<IUIAutomationValuePattern>(e, ValuePattern) is { } v && v.get_CurrentValue(out var value) == 0)
+                    text = value; // document or text box: what's in it
+                if (string.IsNullOrWhiteSpace(text) && type is 50020 or 50030 or 50004 or 50005 or 50007 or 50024 or 50019 or 50029 or 50035 or 50025 or 50006)
+                    e.get_CurrentName(out text); // text, links, list and tree items, tabs, table cells, headers, images' labels
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                text = text.Trim();
+                if (text.Length > 4000) text = text[..4000];
+                if (!seen.Add(text)) continue;
+                e.get_CurrentBoundingRectangle(out var r);
+                parts.Add((r.top, r.left, text));
+                total += text.Length + 1;
+            }
+            catch (COMException)
+            {
+            }
+        }
+        var joined = string.Join("\n", parts.OrderBy(p => p.Top / 8).ThenBy(p => p.Left).Select(p => p.Text));
+        return joined.Length > maxChars ? joined[..maxChars] : joined;
+    }
+
     /// <summary>The app's search box (Steam's "Search by Name", Discord's "Search"), if it takes text.</summary>
     public Found? SearchBox(IntPtr window, ScreenRect within) =>
         Elements(window, within, 200, withText: true)
@@ -323,7 +365,9 @@ internal sealed class Uia
         void _CurrentAcceleratorKey(); void _CurrentAccessKey(); void _CurrentHasKeyboardFocus(); void _CurrentIsKeyboardFocusable();
         [PreserveSig] int get_CurrentIsEnabled(out int enabled);
         void _CurrentAutomationId(); void _CurrentClassName(); void _CurrentHelpText(); void _CurrentCulture(); void _CurrentIsControlElement();
-        void _CurrentIsContentElement(); void _CurrentIsPassword(); void _CurrentNativeWindowHandle(); void _CurrentItemType();
+        void _CurrentIsContentElement();
+        [PreserveSig] int get_CurrentIsPassword(out int password);
+        void _CurrentNativeWindowHandle(); void _CurrentItemType();
         [PreserveSig] int get_CurrentIsOffscreen(out int offscreen);
         void _CurrentOrientation(); void _CurrentFrameworkId(); void _CurrentIsRequiredForForm(); void _CurrentItemStatus();
         [PreserveSig] int get_CurrentBoundingRectangle(out UiaRect rect);

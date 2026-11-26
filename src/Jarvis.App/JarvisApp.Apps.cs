@@ -100,6 +100,34 @@ internal sealed partial class JarvisApp
             : $"I can't find a file called {name} in {Path.GetFileName(folder)}.");
     }
 
+    /// <summary>
+    /// The file in VS Code's editor: named by Salem, else the one in the window's title
+    /// ("● build.ps1 - Jarvis - Visual Studio Code"), found in the open folder and read from disk.
+    /// </summary>
+    private async Task<(string Path, string Text, bool Unsaved)?> VsCodeActiveFileAsync(WindowInfo window, string? name, CancellationToken ct)
+    {
+        var folder = VsCodeFolder(window);
+        if (folder is null) return null;
+        var first = window.Title.Split(" - ")[0].Trim();
+        var unsaved = first.StartsWith('●');
+        var fileName = name ?? first.TrimStart('●', ' ');
+        if (fileName.Length == 0 || fileName.Contains("Visual Studio Code", StringComparison.OrdinalIgnoreCase)) return null;
+        var path = await Task.Run(() => FindInFolder(folder, fileName), ct).ConfigureAwait(false);
+        if (path is null) return null;
+        if (name is not null && VsCodeExe() is { } exe) RunVsCode(exe, ["-r", path]); // he named it: show it too
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Length > 2_000_000) return (path, "(The file is too big to read whole.)", unsaved);
+            var text = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
+            return (path, text.Length > 16000 ? text[..16000] + "\n…(cut off)" : text, unsaved && name is null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     private static string? VsCodeExe()
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -178,6 +206,106 @@ internal sealed partial class JarvisApp
             }
         }
         return exact ?? close;
+    }
+
+    // ------------------------------------------------------------ search and new tabs in the app in front
+
+    /// <summary>He said Brave, the browser, the web, Google or a site: the browser is meant, whatever app is in front.</summary>
+    private static bool WantsBrowser(string request) =>
+        System.Text.RegularExpressions.Regex.IsMatch(request, @"\b(brave|browser|chrome|google|the web|web ?page|website|online|internet|youtube|chatgpt|gmail|github|reddit|amazon|wikipedia)\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private async Task<ToolResult?> AppSearchOrNewTabAsync(string? search, string? site, CancellationToken ct)
+    {
+        if (site is not null || WantsBrowser(_currentRequest ?? "")) return null;
+        var front = PickWindow(null);
+        if (front is null || front.App == "Brave") return null;
+
+        if (search is null)
+        {
+            // "new tab" in the app he's in
+            if (front.App is "Terminal" or "Windows Terminal")
+            {
+                var ok = (long)ShellExecuteW(IntPtr.Zero, "open", "wt.exe", "-w 0 nt", null, 1) > 32;
+                return ok ? ToolResult.Done("Opened a new Windows Terminal tab.", "New terminal tab.") : ToolResult.Fail("Windows Terminal didn't open a tab.");
+            }
+            if (front.App == "VS Code") return ToolResult.Fail("In VS Code, say \"make a new file called …\" and I'll start it.");
+            return null;
+        }
+
+        if (front.App == "VS Code" && VsCodeFolder(front) is { } folder)
+            return await SearchCodeAsync(folder, search, ct).ConfigureAwait(false);
+        if (await SearchAppForAsync(front, search, ct).ConfigureAwait(false) is { } box)
+        {
+            _pc!.NoteApp(front.App);
+            return ToolResult.Done($"Searched {front.App} for \"{search}\" (in \"{box}\").", $"Searched {front.App} for {search}.");
+        }
+        if (front.App == "Steam")
+        {
+            var url = "steam://openurl/https://store.steampowered.com/search/?term=" + Uri.EscapeDataString(search);
+            if ((long)ShellExecuteW(IntPtr.Zero, "open", url, null, null, 1) > 32)
+                return ToolResult.Done($"Searched the Steam store for \"{search}\".", $"Searching the Steam store for {search}.");
+        }
+        return null; // this app can't search: the web it is
+    }
+
+    private static readonly HashSet<string> CodeExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".py", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".txt", ".ps1", ".psm1", ".html", ".css", ".scss", ".xml", ".yml", ".yaml",
+        ".csproj", ".props", ".sh", ".bat", ".cmd", ".ini", ".toml", ".sql", ".java", ".c", ".cpp", ".h", ".hpp", ".go", ".rs", ".php", ".rb", ".kt", ".swift", ".vue", ".svelte",
+    };
+
+    /// <summary>"Search for ClaimCheck" in VS Code: where it appears in the open folder; opens the best match at its line.</summary>
+    private async Task<ToolResult> SearchCodeAsync(string folder, string term, CancellationToken ct)
+    {
+        var hits = await Task.Run(() =>
+        {
+            var found = new List<(string Path, int Count, int Line)>();
+            var stack = new Stack<string>();
+            stack.Push(folder);
+            var deadline = DateTime.UtcNow.AddSeconds(4);
+            var files = 0;
+            while (stack.Count > 0 && DateTime.UtcNow < deadline && files < 8000)
+            {
+                var dir = stack.Pop();
+                try
+                {
+                    foreach (var f in Directory.EnumerateFiles(dir))
+                    {
+                        if (!CodeExtensions.Contains(Path.GetExtension(f)) || ProtectedPaths.SecretReason(f) is not null) continue;
+                        if (new FileInfo(f).Length > 1_000_000) continue;
+                        files++;
+                        var count = 0;
+                        var first = 0;
+                        var n = 0;
+                        foreach (var line in File.ReadLines(f))
+                        {
+                            n++;
+                            if (line.Contains(term, StringComparison.OrdinalIgnoreCase)) { count++; if (first == 0) first = n; }
+                        }
+                        if (count > 0) found.Add((f, count, first));
+                    }
+                    foreach (var d in Directory.EnumerateDirectories(dir))
+                        if (!AppIntegrations.SkipFolder(Path.GetFileName(d).ToLowerInvariant())) stack.Push(d);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+            // a file named like the term first, then the most mentions
+            return found.OrderByDescending(h => Path.GetFileNameWithoutExtension(h.Path).Contains(term, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(h => h.Count).Take(5).ToList();
+        }, ct).ConfigureAwait(false);
+
+        if (hits.Count == 0) return ToolResult.Done($"\"{term}\" isn't in any file in {Path.GetFileName(folder)}.", $"{term} isn't anywhere in {Path.GetFileName(folder)}.");
+        var best = hits[0];
+        if (VsCodeExe() is { } exe) RunVsCode(exe, ["-r", "-g", $"{best.Path}:{best.Line}"]);
+        _pc!.NoteApp("VS Code");
+        ShowList($"\"{term}\" in {Path.GetFileName(folder)}", hits.Select(h => $"{Path.GetFileName(h.Path)} · line {h.Line} · {h.Count}×").ToList());
+        var others = hits.Count > 1 ? $" Also in {string.Join(", ", hits.Skip(1).Take(3).Select(h => Path.GetFileName(h.Path)))}." : "";
+        return ToolResult.Done(
+            $"Found \"{term}\" in {hits.Count} file(s): " + string.Join("; ", hits.Select((h, i) => $"{i + 1}. {Path.GetRelativePath(folder, h.Path)} (line {h.Line}, {h.Count}×)")) + $". Opened {Path.GetFileName(best.Path)} at line {best.Line}.",
+            $"Opened {Path.GetFileName(best.Path)} at line {best.Line}.{others}");
     }
 
     // ------------------------------------------------------------ Steam

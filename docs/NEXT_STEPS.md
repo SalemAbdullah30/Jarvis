@@ -633,3 +633,19 @@ Setup after updating: run `scripts\setup-browser.ps1`, then press reload on JARV
   - **Windows Settings** (`windows_settings`): "open bluetooth settings", "sound settings", "display", "wifi", "dark mode" (Colors), "windows update", "default apps", "startup apps", "microphone", and more. "Open settings" alone is still JARVIS's own HUD.
 - **Typing into a named app**: "type X in VS Code" now goes to that app, never to Brave. The "not found" message no longer says Brave when you named an app.
 - **The model gets the right tools for the app you name**: requests about VS Code, Steam, Settings, or "in <app>, …" now offer that app's tools, plus click, point, search, clear and scroll for any app.
+
+## The app in front is where things happen (2026-11-26, from the 04:23–04:25 log)
+
+- **What went wrong.** With build.ps1 open in VS Code, "Summarize it" read the KuwaitGates login page in Brave, twice. "What do you see on this file?" got an invented answer ("a script file with some code for automation") without reading anything.
+- **One rule now:** "this", "it", "here", "this file", "summarize it", "scroll down", "close this tab", "new tab", "search for…", "refresh" mean the app you're looking at, unless you name another one. Brave is just one of the apps.
+- **Reading what's in front** (summarize_page, for any app):
+  - Brave: the page or video, as before.
+  - VS Code: the file in the editor (from the window title and VS Code's open folder), read from disk. Unsaved changes are mentioned. "Summarize build.ps1 in VS Code" opens and reads that file. Code gets "what it does and what stands out".
+  - Any other app, including ones you install later: the text Windows accessibility reports for the window (labels, lists, documents, text boxes, never password boxes). If an app shows too little text (a game, a picture), the vision model looks at that window instead.
+  - New phrases: "what do you see on this file", "explain this code", "what does this code do", "what's wrong with this code", "is this code okay", "read me this file", "summarize this chat / email / window".
+- **No more invented descriptions.** If the model describes a page, file or window ("I see a…", "the page shows…") without reading it, it's told to call the tool, and the persona says so too.
+- **Search in the app in front.** "Search for X": in VS Code it searches the open folder's files, opens the best match at its line, and lists the others in the island. In Steam it uses Steam's search box, or Steam's store search. In any app with a search box it uses that box. Only a site, "Google", "the web" or Brave in front means a web search.
+- **New tab in the app in front.** Windows Terminal opens a terminal tab. In VS Code he tells you to say "make a new file called…".
+- **Refresh** only reloads Brave when Brave is in front (or you say Brave); otherwise he says that app has nothing to refresh.
+- **Scrolling:** "On the left side through the gaming tab, scroll down, I want to see more games" now scrolls Steam's left list (the extra words after the command are fine).
+- **Safety:** JARVIS won't type into a code editor (setting its text could replace your code).

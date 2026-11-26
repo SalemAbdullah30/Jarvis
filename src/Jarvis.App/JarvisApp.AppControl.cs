@@ -41,6 +41,7 @@ internal sealed partial class JarvisApp
 
         _pc!.DesktopScroll = ScrollDesktopAsync;
         _pc.AppTab = AppTabAsync;
+        _pc.AppSearchOrNewTab = AppSearchOrNewTabAsync;
 
         r.Add(new ToolSpec("focus_monitor", "Bring forward the window on a monitor (\"focus my second monitor\").",
             [new ToolParam("monitor", "string", "first, second, left, right, main, or a number.")], Risk.Change,
@@ -187,6 +188,8 @@ internal sealed partial class JarvisApp
 
     private async Task<ToolResult> ReloadTabAsync(CancellationToken ct)
     {
+        if (PickWindow(null) is { } front && front.App != "Brave" && !WantsBrowser(_currentRequest ?? ""))
+            return ToolResult.Fail($"{front.App} has no page I can refresh. Say \"refresh Brave\" if you meant the browser.");
         if (_browser is not { Connected: true }) return ToolResult.Fail("Brave isn't connected.");
         var windows = BrowserProtocol.ParseWindows(await _browser.SendAsync("list", null, ct).ConfigureAwait(false));
         var tab = windows.FirstOrDefault()?.Tabs.FirstOrDefault(t => t.Active);
@@ -520,6 +523,8 @@ internal sealed partial class JarvisApp
                 box = boxes.Count == 1 ? boxes[0] : null;
             }
         }
+        if (box is not null && System.Text.RegularExpressions.Regex.IsMatch(box.Element.Name, @"editor content|text editor|^editor\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            return ToolResult.Fail($"I won't type into {window.App}'s code editor: it could replace your code. Tell me what to open, find or explain instead.");
         if (box is null)
             return ToolResult.Fail($"I can't find a box to type into in {window.App}. Say \"show me the search box\", then ask me to type again.");
 

@@ -357,6 +357,8 @@ public static partial class QuickCommands
                 : new JsonObject { ["query"] = query });
         if (DictateWords().IsMatch(t)) return Q("dictation_start");
         if (SummarizeWords().Match(t) is { Success: true } sum) return Q("summarize_page", sum.Groups["q"].Success ? new JsonObject { ["question"] = sum.Groups["q"].Value } : null);
+        if (AboutThis().Match(t) is { Success: true } about)
+            return Q("summarize_page", new JsonObject { ["question"] = about.Value });
         if (FocusMonitor().Match(t) is { Success: true } mon) return Q("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
         if (Reload().IsMatch(t)) return Q("brave_reload");
         if (DoctorWords().IsMatch(t)) return Q("doctor");
@@ -400,6 +402,13 @@ public static partial class QuickCommands
     {
         var s = loose.Replace(",", " ");
         s = Spaces().Replace(s, " ").Trim();
+        if (SummarizeFile().Match(s) is { Success: true } sf
+            && Jarvis.Core.Desktop.AppIntegrations.SpokenFileName(sf.Groups["name"].Value) is { } summarizeName && summarizeName.Contains('.'))
+        {
+            var args = new JsonObject { ["name"] = summarizeName };
+            if (sf.Groups["q"].Success) args["question"] = sf.Groups["q"].Value.Trim();
+            return new QuickCommand("summarize_page", args);
+        }
         var vs = VsCodeName().IsMatch(s);
         if (vs && VsNewFile().Match(s) is { Success: true } nf)
         {
@@ -425,6 +434,9 @@ public static partial class QuickCommands
         }
         return null;
     }
+
+    [GeneratedRegex(@"^(?:summari[sz]e|explain|review|read|check|what(?:'s| is) in|what does)\s+(?:this\s+|the\s+|my\s+)?(?<name>[\w-]+(?:\.[\w ]{1,12}|\s+dot\s+\w{1,10}))(?:\s+(?:file|script))?(?:\s+(?:do|say))?(?:\s+(?:in|and|on|from)\s+(?:vs code|vscode|visual studio code))?(?:\s+(?:and\s+)?(?<q>(?:what|why|how|is|does|tell)\b.+))?$")]
+    private static partial Regex SummarizeFile();
 
     [GeneratedRegex(@"\b(?:vs code|vscode|visual studio code|v s code)\b")]
     private static partial Regex VsCodeName();
@@ -584,7 +596,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^close\s+(?:the\s+)?(?<which>" + Ordinal + @"|this|current|the current)\s+tab$|^close\s+tab\s+(?:number\s+)?(?<which>\d{1,2})$")]
     private static partial Regex TabClose();
 
-    [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar))?(?:\s+(?:of|in|on)\s+[\w ]{2,24}?)?\s+)?(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?(?:\s+(?:on|in)\s+(?:the\s+)?(?:(?<area>left|right)(?:\s+(?:side|panel|sidebar))?|(?<side>sidebar|side bar|chats|chat list|history|menu)))?$")]
+    [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?(?:\s+(?:of|in|on|through|under|by|with|where)\s+(?:the\s+)?[\w ]{2,30}?)?\s+)?(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?(?:\s+(?:on|in)\s+(?:the\s+)?(?:(?<area>left|right)(?:\s+(?:side|panel|sidebar))?|(?<side>sidebar|side bar|chats|chat list|history|menu)))?(?:\s+(?:i want|i'd like|i wanna|so i can|to see|show me|i need)\b.*)?$")]
     private static partial Regex Scroll();
 
     [GeneratedRegex(@"^(?:scroll|go|jump)\s+(?:back\s+)?(?:up\s+)?to\s+the\s+(?<dir>top|bottom)(?:\s+of\s+the\s+page)?$")]
@@ -663,6 +675,10 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:what's this (?:page|video|article|site) about|what is this (?:page|video|article|site) about|summari[sz]e (?:this|the) (?:page|video|article|tab|site)|summari[sz]e it|give me (?:a |the )?summary(?: of (?:this|the) (?:page|video|article))?|tl ?dr|what does this (?:page|video|article) say about (?<q>.{3,60})|what is (?:the|this) video saying)$")]
     private static partial Regex SummarizeWords();
+
+    /// <summary>A question about what's in the app in front: "what do you see on this file", "explain this code", "what's wrong with this script".</summary>
+    [GeneratedRegex(@"^(?:what(?:'s| is)?(?: do you| can you)? see (?:on|in) (?:this|the|my) (?:file|code|script|page|document|doc|window|app|terminal|output)|what(?:'s| is) (?:in|on) (?:this|the|my) (?:file|code|script|document|doc|window|terminal|output)|summari[sz]e (?:this|the|my) (?:file|code|script|document|doc|window|app|terminal|output|function|class|chat|conversation|thread|email|message)|explain (?:this|the|my) (?:file|code|script|function|class|error|output|document|window)|what does (?:this|the) (?:file|code|script|function|class|error|output) (?:do|say|mean)|what(?:'s| is) wrong with (?:this|the|my) (?:file|code|script|function|class|output)|review (?:this|the|my) (?:file|code|script)|read (?:me )?(?:this|the) (?:file|code|script|document|error|output)(?: to me)?|is (?:this|the|my) (?:code|script|file) (?:ok|okay|right|correct|good))$")]
+    private static partial Regex AboutThis();
 
     [GeneratedRegex(@"^(?:reload|refresh)(?:\s+(?:the|this|my))?(?:\s+(?:page|tab|website|site|web page))?$")]
     private static partial Regex Reload();

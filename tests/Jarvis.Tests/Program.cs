@@ -2829,6 +2829,25 @@ t.Test("apps: VS Code, Steam and Windows Settings from Salem's own words", () =>
     t.True(ToolSelector.For("turn on dark mode in settings", [], ["windows_settings"]).Contains("windows_settings"));
 });
 
+t.Test("the app in front: summarize, explain, scroll, from Salem's own words", () =>
+{
+    foreach (var said in new[] { "What do you see on this file?", "Summarize it.", "Explain this code.", "What's wrong with this code?",
+                                 "What does this code do?", "Summarize this page.", "Read me this file", "Is this code okay?" })
+        t.Equal("summarize_page", QuickCommands.Match(said)?.Tool, said);
+    var named = QuickCommands.Match("Summarize this build.ps1 and vscode.");
+    t.Equal("summarize_page", named?.Tool);
+    t.Equal("build.ps1", named!.Args["name"]!.ToString());
+    var steam = QuickCommands.Match("On the left side through the gaming tab, scroll down, I want to see more games.");
+    t.Equal("page_scroll", steam?.Tool);
+    t.Equal("left", steam!.Args["area"]!.ToString());
+    t.Equal("down", steam.Args["direction"]!.ToString());
+
+    // describing what it never read is caught
+    t.True(ClaimCheck.LooksLikeClaim("I see a script file with some code for automation."));
+    t.True(ClaimCheck.LooksLikeClaim("The page shows a login screen."));
+    t.False(ClaimCheck.LooksLikeClaim("Of course, sir. What's the problem with your code?"));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

@@ -76,6 +76,9 @@ internal sealed class PcTools
     /// </summary>
     public Func<string, string, CancellationToken, Task<ToolResult?>>? AppTab { get; set; }
 
+    /// <summary>"Search for X" / "new tab" in the app in front (Steam, VS Code, Terminal, any app with a search box). Null: Brave does it.</summary>
+    public Func<string?, string?, CancellationToken, Task<ToolResult?>>? AppSearchOrNewTab { get; set; }
+
     /// <summary>"It" now means this app.</summary>
     public void NoteApp(string app) => LastApp = app;
 
@@ -323,9 +326,14 @@ internal sealed class PcTools
                     : ToolResult.Fail($"Brave didn't close {Label(t)}.");
             }), QuickAction: true));
 
-        r.Add(new ToolSpec("brave_new_tab", "Open a new Brave tab, optionally on a site or a search.", [site, search], Risk.Change,
+        r.Add(new ToolSpec("brave_new_tab",
+            "Open a site, or search. A site, or \"Google\" or \"the web\", always opens in Brave. A plain search or \"new tab\" goes to the app in front " +
+            "when it can (Steam, VS Code, Windows Terminal, any app with a search box), otherwise Brave.", [site, search], Risk.Change,
             async (a, ct) =>
             {
+                if (a.Text("site") is null && AppSearchOrNewTab is { } inApp
+                    && await inApp(a.Text("search"), a.Text("site"), ct).ConfigureAwait(false) is { } done)
+                    return done;
                 if (_browser is null) return ToolResult.Fail("Brave tab control is turned off.");
                 var address = Websites.Address(a.Text("site"), a.Text("search"));
                 var args = new JsonObject();
