@@ -57,6 +57,21 @@ internal sealed class KokoroEngine : IDisposable
     }
 
     /// <summary>Makes one piece of speech. Returns 16-bit samples, or null with a reason.</summary>
+    /// <summary>Loads the voice now (in the background) instead of on the first reply.</summary>
+    public async Task WarmAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_tts == IntPtr.Zero) Load();
+            _lastUsed = DateTime.UtcNow;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<(short[]? Samples, string? Problem, IReadOnlyList<string> Unknown)> SynthesizeAsync(string text, int speaker, double speed, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);

@@ -133,7 +133,7 @@ public sealed class PushToTalkSettings
     /// <summary>"toggle": tap to start, tap again (or go quiet) to stop. "hold": talk while held.</summary>
     public string Mode { get; set; } = "toggle";
     public bool Enabled { get; set; } = true;
-    public double SilenceStopSeconds { get; set; } = 1.5;
+    public double SilenceStopSeconds { get; set; } = 1.0;
     public double NoSpeechSeconds { get; set; } = 8;
     public double MaxSeconds { get; set; } = 30;
     public double MinSpeechSeconds { get; set; } = 0.3;
@@ -161,7 +161,7 @@ public sealed class ModelSettings
 {
     public string OllamaUrl { get; set; } = "http://127.0.0.1:11434";
     public string Name { get; set; } = "qwen3:8b";
-    public int KeepWarmMinutes { get; set; } = 10;
+    public int KeepWarmMinutes { get; set; } = 60;
     public int MaxReplyTokens { get; set; } = 300;
     /// <summary>The model's context window. Ollama's default (about 4,000) is too small for JARVIS's tools and instructions.</summary>
     public int ContextTokens { get; set; } = 12288;

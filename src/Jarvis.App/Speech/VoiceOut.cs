@@ -159,6 +159,13 @@ internal sealed class VoiceOut : IDisposable
             _log($"Voice: Kokoro can't say {string.Join(", ", fresh.Select(w => $"\"{w}\""))} (skipped). Add them to config\\kokoro-words.txt to teach it.");
     }
 
+    /// <summary>Loads the Kokoro voice in the background if it has gone cold, so the first reply isn't 1.5 s late.</summary>
+    public void Warm()
+    {
+        if (!_settings.Enabled || !WantsKokoro || _kokoro.IsLoaded || _kokoro.MissingFiles() is not null) return;
+        _ = Task.Run(_kokoro.WarmAsync);
+    }
+
     /// <summary>Frees the Kokoro model when it isn't needed: during games (after speaking) or when unused for a while.</summary>
     public void Maintain(bool lean, TimeSpan keepWarm)
     {

@@ -120,7 +120,7 @@ internal sealed partial class JarvisApp : IDisposable
             BaseAddress = new Uri(config.Model.OllamaUrl.TrimEnd('/') + "/"),
             Timeout = TimeSpan.FromSeconds(config.Model.TimeoutSeconds),
         };
-        _models = new ModelCoordinator(new OllamaServer(_http), config.Model.Name, config.Model.KeepWarmMinutes);
+        _models = new ModelCoordinator(new OllamaServer(_http, config.Model.ContextTokens), config.Model.Name, config.Model.KeepWarmMinutes);
         _chat = new OllamaChat(_http, config.Model.Name, defaultThink: false, contextTokens: config.Model.ContextTokens);
         _conversation = new Conversation(LoadPersona(), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
         _whisper = new WhisperSidecar(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model), _log.Write);
@@ -190,6 +190,7 @@ internal sealed partial class JarvisApp : IDisposable
         // Also the housekeeping tick: stops the speech server once it's no longer needed.
         SetTimer(_window, GameTimer, (uint)(_config.Gaming.CheckSeconds * 1000), IntPtr.Zero);
         ApplyMode(force: true);
+        WarmUpForTurn(); // ready before the first request, not during it
 
         MaintainWakeWord();
         _log.Write($"JARVIS V3 ready. Push-to-talk: {_key.DisplayName}, {Describe(_ptt.Options.Mode)}{(_wake.Running ? ", or say \"Jarvis\"" : "")}.");
@@ -383,7 +384,7 @@ internal sealed partial class JarvisApp : IDisposable
                 _lastProblem = null;
                 SetTimer(_window, PttTimer, 100, IntPtr.Zero);
                 _log.Write("Listening…");
-                _models.Warm(PerformanceModes.Policy(_mode), DateTime.UtcNow); // a cold model loads while he talks
+                WarmUpForTurn(); // a cold model, speech server and voice load while he talks
                 RefreshTray();
                 break;
 
@@ -727,7 +728,11 @@ internal sealed partial class JarvisApp : IDisposable
     private void UpdateLiveWords()
     {
         var now = DateTime.UtcNow;
-        if (!_config.MiniHud.LiveWords || _companion is null || _mode == PerformanceMode.Gaming || _livePending || now < _liveNextAt) return;
+        if (!_config.MiniHud.LiveWords || _mode == PerformanceMode.Gaming || _livePending) return;
+        // The moment he goes quiet, transcribe straight away (not on the next one-second beat): that pass
+        // is what lets a plain command run before the silence timer ends the turn.
+        var justWentQuiet = _micLevel < _config.Audio.SpeechThreshold && now - _lastLoud > TimeSpan.FromMilliseconds(200) && _liveSnapshotAt <= _lastLoud;
+        if (now < _liveNextAt && !justWentQuiet) return;
         if (_whisper.MissingFiles() is not null) return;
         // Skip a pass when Salem has gone quiet: he's probably about to stop, and the final pass
         // shouldn't have to wait behind a live one.
@@ -779,11 +784,28 @@ internal sealed partial class JarvisApp : IDisposable
     /// word, and he's been quiet for half a second. Act now instead of waiting out the full silence and
     /// a second speech-to-text pass (saves about a second and a half on "minimize Steam").
     /// </summary>
+    /// <summary>
+    /// Loads whatever has gone cold (the model, the speech server, the Kokoro voice), all at once, in the
+    /// background. Called at startup and the moment he starts talking, so none of it waits in line after his last word.
+    /// </summary>
+    private void WarmUpForTurn()
+    {
+        var policy = PerformanceModes.Policy(_mode);
+        if (policy.Model == ModelResidency.OnDemand) return; // gaming or standby: keep the PC free
+        _models.Warm(policy, DateTime.UtcNow);
+        _voice.Warm();
+        if (!_whisper.IsRunning && _whisper.MissingFiles() is null)
+        {
+            _speechLastUsed = DateTime.UtcNow;
+            _ = Task.Run(async () => await _whisper.EnsureReadyAsync(CancellationToken.None).ConfigureAwait(false));
+        }
+    }
+
     private void TryFinishEarly()
     {
         if (!_config.PushToTalk.FinishEarly || _ptt.State != PttState.Listening || _ptt.Options.Mode != PushToTalkMode.Toggle) return;
         var now = DateTime.UtcNow;
-        if (_liveText is not { Length: > 0 } words || _liveTextAt <= _lastLoud || now - _lastLoud < TimeSpan.FromMilliseconds(450)) return;
+        if (_liveText is not { Length: > 0 } words || _liveTextAt <= _lastLoud || now - _lastLoud < TimeSpan.FromMilliseconds(300)) return;
         if (_micLevel >= _config.Audio.SpeechThreshold) return;
         if (_turnSource == ListenSource.Conversation && _speaker is { Active: true }) return; // needs the voice check on the full audio
         var explorer = _pc?.ForegroundApp() is "File Explorer" or "Explorer";

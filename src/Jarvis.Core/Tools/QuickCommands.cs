@@ -263,6 +263,9 @@ public static partial class QuickCommands
         if (OpenThing().Match(t) is { Success: true } open)
         {
             var name = open.Groups["name"].Value;
+            // "open YouTube tab", "open the ChatGPT website": the site, opened in a new tab.
+            if (SiteSuffix().Replace(name, "") is var bare && bare != name && Jarvis.Core.Desktop.Websites.KnownAddress(bare) is not null)
+                return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = bare }, ModelIfFails: true);
             if (name is "file explorer" or "explorer" or "the file explorer")
                 return new QuickCommand("open_app", new JsonObject { ["name"] = "File Explorer" }, ModelIfFails: true);
             if (!NameOk(name) || FileWords().IsMatch(name)) return null;
@@ -442,7 +445,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:move|put|send|throw|drag)\s+(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+window)?\s+(?:back\s+)?(?:to|on|onto)\s+(?:the\s+)?(?:(?<mon>first|second|third|main|other|left|right|1|2|3)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>1|2|3|one|two|three))$")]
     private static partial Regex MoveApp();
 
-    [GeneratedRegex(@"^(?:(?<pause>pause)|(?:play|resume|continue|unpause))(?:\s+(?:it|the video|this video|that video|the youtube video|youtube|the youtube))?$")]
+    [GeneratedRegex(@"^(?:(?<pause>pause|stop(?=\s))|(?:play|resume|continue|unpause))(?:\s+(?:it|(?:the |this |that |my )?(?:youtube )?(?:video|vid)|(?:the )?youtube(?: video)?))?$")]
     private static partial Regex VideoControl();
 
     [GeneratedRegex(@"^(?:(?:pause|play|resume)\s+(?:the\s+)?(?:music|song|spotify|track)|(?<next>next|skip)(?:\s+(?:this\s+|the\s+)?(?:song|track))?|(?<next>next song|skip this song)|(?<prev>previous|last)\s+(?:song|track))$")]
@@ -525,6 +528,9 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:click|press|tap)(?: on)?\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:button|tab|link))?$")]
     private static partial Regex PlainClick();
 
+    [GeneratedRegex(@"\s+(?:tab|in a new tab|in new tab|website|site|page|web page)$")]
+    private static partial Regex SiteSuffix();
+
     [GeneratedRegex(@"^(?:to|i|how|you|we)\b")]
     private static partial Regex GuideGoalStart();
 
@@ -534,10 +540,10 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:run (?:a |the )?(?:health )?check|health check|check yourself|run diagnostics|diagnose yourself|are you okay|are you ok|are you working|is everything working|self check|doctor|run (?:the )?doctor|system check)$")]
     private static partial Regex DoctorWords();
 
-    [GeneratedRegex(@"^(?:what have you learned|what did you learn|what have you noticed|any suggestions|show me what you learned|what can you learn)$")]
+    [GeneratedRegex(@"^(?:tell me )?(?:what (?:have|did) you (?:learn|learned|learnt|notice|noticed)|what you (?:learned|learnt|noticed)|any suggestions|show me what you (?:learned|learnt)|what can you learn)(?: from me| today| so far| lately| about me)?$")]
     private static partial Regex LearnedWords();
 
-    [GeneratedRegex(@"^(?:(?:yes )?learn (?:them|it|those|all|all of them|everything|them all)|(?:yes )?accept (?:them|all|all of them|it)|(?:learn|accept) (?:number |numbers )?(?<which>(?:\d+|one|two|three|four|five|first|second|third|fourth|fifth)(?:(?: and | |, ?)(?:\d+|one|two|three|four|five|first|second|third|fourth|fifth))*))$")]
+    [GeneratedRegex(@"^(?:(?:yes )?learn (?:them|it|those|all|all of them|everything|them all)|(?:yes )?accept(?: (?:them|all|all of them|it|them all|everything))?|(?:learn|accept) (?:number |numbers )?(?<which>(?:\d+|one|two|three|four|five|first|second|third|fourth|fifth)(?:(?: and | |, ?)(?:\d+|one|two|three|four|five|first|second|third|fourth|fifth))*))$")]
     private static partial Regex LearnAccept();
 
     [GeneratedRegex(@"^(?:don't learn (?:them|it|those|any of them)|reject (?:them|all|all of them|it)|skip (?:them|all of them)|forget (?:the )?suggestions|(?:reject|don't learn) (?:number |numbers )?(?<which>(?:\d+|one|two|three|four|five|first|second|third|fourth|fifth)(?:(?: and | |, ?)(?:\d+|one|two|three|four|five|first|second|third|fourth|fifth))*))$")]

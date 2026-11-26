@@ -216,7 +216,7 @@ public static partial class ClaimCheck
         @"\b(open(ing|ed)|clos(ing|ed)|mov(ing|ed)|minimi[sz](ing|ed)|maximi[sz](ing|ed)|restor(ing|ed)|focus(ing|ed)|" +
         @"launch(ing|ed)|start(ing|ed)|kill(ing|ed)|mut(ing|ed)|unmut(ing|ed)|paus(ing|ed)|resum(ing|ed)|skipp(ing|ed)|" +
         @"cancel+(ing|ed)|search(ing|ed)|found|turn(ing|ed) (it )?(up|down)|done|is now|now (open|in front|on)|" +
-        @"in front|in focus|pasted|typed|sent|saved|copied|clicked|pressed|scrolled|wrote|took a screenshot|taken|resized|already (open|closed|running|on)|timer (is )?set|set (a|the|your) \w+ timer|" +
+        @"in front|in focus|pasted|typed|sent|saved|copied|clicked|pressed|scrolled|wrote|took a screenshot|taken|resized|accepted|reviewed|learned|learnt|added|removed|connected|scheduled|checked|already (open|closed|running|on)|timer (is )?set|set (a|the|your) \w+ timer|" +
         @"volume (is|at|to|set)|\d+(\.\d+)? ?(gb|mb|gigs?|%|percent)|is (open|running|closed)|" +
         // promises are claims too: "I'll minimize it for you" with no tool call means nothing happened
         @"(i'll|i will|i'm going to|let me|i can do that|sure,? i'll)\s+(now\s+)?(\w+\s+)?(open|close|move|minimi[sz]e|maximi[sz]e|restore|focus|bring|launch|start|pause|play|resume|mute|unmute|skip|switch|scroll|click|set|turn|search|find|remember|put|show|look|check|take|paste|type|send|save|click|press|scroll|write|copy|share|post|resize))(?!\w)",

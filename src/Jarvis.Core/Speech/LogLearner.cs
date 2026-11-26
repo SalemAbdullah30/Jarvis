@@ -133,6 +133,7 @@ public static partial class LogLearner
     {
         var h = AppNames.Normalize(heard);
         if (h.Length is < 4 or > 24 || heard.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 2) return null;
+        if (names.Any(n => AppNames.Normalize(n) == h)) return null; // "Steam" is a real name, not a mishearing of SteamVR
         var scored = names
             .Select(n => (Name: n, Key: AppNames.Normalize(n)))
             .Where(n => n.Key.Length >= 4 && n.Key[0] == h[0] && n.Key != h)

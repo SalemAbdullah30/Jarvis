@@ -368,7 +368,7 @@ t.Test("config: comments, defaults and snake_case", () =>
     t.Equal("F13", c.PushToTalk.Key);
     t.Equal("hold", c.PushToTalk.Mode);
     t.Equal("Arctis", c.Audio.MicrophoneName);
-    t.Equal(1.5, c.PushToTalk.SilenceStopSeconds);
+    t.Equal(1.0, c.PushToTalk.SilenceStopSeconds);
     t.Equal(0, c.Validate().Count);
 });
 t.Test("config: problems are explained, cloud model URLs refused", () =>
@@ -2304,6 +2304,39 @@ t.Test("google: read-only sign-in link and reading calendar and mail", () =>
     t.Equal("Ahmed", GoogleApi.Sender("Ahmed <a@x.com>"));
 });
 
+t.Test("speed: phrases from last night's slow turns now run without the model", () =>
+{
+    QuickCommand Q(string text) => QuickCommands.Match(text) ?? throw new Exception($"no match: {text}");
+    var yt = Q("Open YouTube tab.");
+    t.Equal("brave_new_tab", yt.Tool); t.Equal("youtube", yt.Args["site"]!.GetValue<string>());
+    t.Equal("brave_new_tab", Q("open the ChatGPT website").Tool);
+    t.Equal("youtube", Q("Resume YouTube video.").Tool);
+    t.Equal("play", Q("resume the video").Args["action"]!.GetValue<string>());
+    t.Equal("pause", Q("stop the video").Args["action"]!.GetValue<string>());
+    t.Null(QuickCommands.Match("stop") is { Tool: "youtube" } ? "stop became pause" : null);
+    t.Equal("learning_review", Q("What did you learn from me?").Tool);
+    t.Equal("learning_review", Q("Tell me, what did you learn?").Tool);
+    t.Equal("learning_accept", Q("Accept.").Tool);
+    t.Equal("open_app", Q("open Steam").Tool); // unchanged
+    // The model said "I reviewed..." and "I've accepted..." without calling anything: now caught.
+    t.True(ClaimCheck.LooksLikeClaim("I reviewed what I learned from you."));
+    t.True(ClaimCheck.LooksLikeClaim("I've accepted what I learned from you."));
+});
+
+t.Test("speed: the warm-up asks Ollama for the same context size as real requests", async () =>
+{
+    string? body = null;
+    using var http = new HttpClient(new Capture(b => body = b)) { BaseAddress = new Uri("http://localhost:11434/") };
+    await new OllamaServer(http, 12288).LoadAsync("qwen3:8b", System.Text.Json.Nodes.JsonValue.Create("60m"));
+    t.Contains("\"num_ctx\":12288", body!);
+});
+
+t.Test("learning: a real name is never 'corrected' into another one", () =>
+{
+    t.Null(LogLearner.Closest("Steam", ["Steam", "SteamVR", "Brave"]));
+    t.Equal("Brave", LogLearner.Closest("breave", ["Steam", "SteamVR", "Brave"]));
+});
+
 t.Test("guide rules: window buttons and the app a goal is about", () =>
 {
     var min = GuideRules.WindowAction("Minimise PowerShell")!;
@@ -2444,5 +2477,14 @@ namespace Jarvis.Tests
         }
 
         private static string Why(string? why) => why is null ? "" : $" ({why})";
+    }
+}
+
+sealed class Capture(Action<string> seen) : HttpMessageHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        seen(request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct));
+        return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("{}") };
     }
 }

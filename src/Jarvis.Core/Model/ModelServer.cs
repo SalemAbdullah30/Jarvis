@@ -18,7 +18,9 @@ public interface IModelServer
 }
 
 /// <summary>Talks to the Ollama server already on Salem's PC. Never downloads a model.</summary>
-public sealed class OllamaServer(HttpClient http) : IModelServer
+/// <param name="contextTokens">The context size chat requests use. A load must ask for the same size: Ollama
+/// reloads the whole model when a request's num_ctx differs from the loaded one (5-7 s each time).</param>
+public sealed class OllamaServer(HttpClient http, int contextTokens = 0) : IModelServer
 {
     public async Task<bool?> IsLoadedAsync(string model, CancellationToken ct = default)
     {
@@ -63,6 +65,7 @@ public sealed class OllamaServer(HttpClient http) : IModelServer
     private async Task<ModelResult> SendAsync(string model, JsonNode keepAlive, string success, CancellationToken ct)
     {
         var payload = new JsonObject { ["model"] = model, ["keep_alive"] = keepAlive.DeepClone() };
+        if (contextTokens > 0) payload["options"] = new JsonObject { ["num_ctx"] = contextTokens };
         try
         {
             using var response = await http.PostAsJsonAsync("api/generate", payload, ct).ConfigureAwait(false);

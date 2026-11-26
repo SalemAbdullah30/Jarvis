@@ -14,7 +14,7 @@
     // "hold": talk while the key is held down.
     "mode": "toggle",
     "enabled": true,
-    "silence_stop_seconds": 1.5,  // toggle mode: stop this long after you stop talking
+    "silence_stop_seconds": 1.0,  // toggle mode: stop this long after you stop talking (plain commands act after 0.3 s)
     "no_speech_seconds": 8,       // toggle mode: give up if nothing is said
     "max_seconds": 30,            // hard limit for one turn
     "min_speech_seconds": 0.3
@@ -39,7 +39,7 @@
     "name": "qwen3:8b",
     // Normal mode keeps the model (and the speech server) loaded this long after the last use.
     // Gaming and Standby unload both right after each reply.
-    "keep_warm_minutes": 10,
+    "keep_warm_minutes": 60,
     "max_reply_tokens": 300,
     // Plain commands never wait for the model to think. Questions, troubleshooting and long plans get
     // "One moment, sir." and the model thinks first (a few seconds, fewer mistakes).

@@ -524,3 +524,18 @@ Ideas taken from OpenJarvis and adapted to a voice-first Windows assistant.
 - **Weather.** Fill in `briefing.latitude` / `briefing.longitude` in `config\jarvis.json` (Open-Meteo: free, no account).
 
 Not tested on the PC yet: the Google sign-in (needs your client file), the briefing at a real morning start, and DPAPI. All the logic around them is unit-tested (163 tests), and the app compiles with warnings as errors.
+
+## Speed (2026-11-26): where the seconds went, and the fixes
+
+Measured from the logs (58 model turns, 81 quick turns, 317 recordings):
+- **The model loaded twice.** The warm-up asked Ollama to load qwen3:8b with its default context size; every real request asks for 12,288 tokens, so Ollama threw the warm copy away and loaded it again: 5–7 s on the first request after a pause ("Open YouTube tab" 7.3 s, "Resume YouTube video" 10.3 s). The warm-up now asks for the same size.
+- **Everything went cold after 10 minutes.** The model, the speech server and the Kokoro voice all unloaded after 10 idle minutes, so the next request paid for all three. Now: 60 minutes in Normal mode, and all three warm up in parallel at startup and the moment you start talking. Gaming and Standby still unload everything.
+- **"Act as soon as you stop" rarely won** (22 of 317 turns). The live transcription ran on a 1-second beat, so after the last word it often hadn't started yet when the 1.5 s silence timer ended the turn. Now it transcribes the moment you go quiet and acts after 0.3 s of quiet when the words are a plain command. The silence timer for everything else is 1.0 s.
+- **Plain phrases that went to the model:** "open YouTube tab", "resume YouTube video", "stop the video", "what did you learn from me", "tell me what you learned", "accept". All quick now.
+- **The model claimed things it hadn't done:** "I reviewed what I learned" and "I've accepted…" with no tool call. The claim check now catches these.
+- **Learning suggested "Steam → SteamVR".** A real name is never "corrected" now.
+
+Expected: plain commands about 0.5–0.8 s from your last word to the action, model questions about 1.5–3 s with a warm model.
+Trade-off: the model, the speech server and the voice stay loaded for an hour of normal use (roughly 5–6 GB of VRAM and about 1.5 GB of RAM). Lower `model.keep_warm_minutes` to trade speed for memory.
+
+Next step, needs your OK: speech-to-text on the GPU (a CUDA build of whisper.cpp, a download). It's about 0.1–0.2 s per pass instead of 0.5–1.2 s on the CPU.
