@@ -607,3 +607,11 @@ Setup after updating: run `scripts\setup-browser.ps1`, then press reload on JARV
 - **Model answers** follow the new persona: the films' JARVIS, dry and loyal, an occasional quip after the answer, never instead of it.
 - **"The model gave an empty reply"** used to be silent apart from an error sound. Now he says he didn't follow and asks you to say it another way.
 - **Turn it up or down by voice:** "be more sassy" / "sass on", "tone it down" (a little wit), "be serious" / "no jokes" / "strictly business". Kept across restarts (data\modes.json). Default: sassy.
+
+## Conversation, not just commands (2026-11-26, from the 03:41–03:50 log)
+
+- **What went wrong.** "How are you doing?" got "I'm just a program… How can I assist you today?". "What can you do?" and "We have so much work to do" got "Sorry, I didn't actually do that": the check that catches the model claiming an action without doing it read normal conversation as a false claim. "I love heavy" got "Would you like me to open a music player?". About ten replies ended with "Let me know if you need anything else."
+- **Conversation now has its own path.** When what you say names nothing on the PC and doesn't start with an action word ("how are you", "I'm tired", "what do you think about…", "tell me a joke", "we have so much work to do"), the model answers with no tools at all: nothing can misfire, the false-claim check doesn't apply, and it's quicker (no screen summary, no tool list). It's a little livelier too (temperature 0.7 instead of 0.2, for chat only).
+- **Safety net.** If the model decides it was really a request after all, it answers ACTION and the request goes the normal way, with tools. Anything with an app, site, window, tab, file, RAM, volume, timer, weather and so on, anything starting with a verb ("open", "go", "bring"), and short answers ("yes", "the second one") always go the normal way.
+- **He remembers the conversation longer.** Commands are still forgotten after 5 quiet minutes (so an old "it" never leaks into a new command); a conversation is kept for 15.
+- **Persona:** talk like the films' JARVIS, react to what you said, have opinions, ask one follow-up when it fits, stay in character ("Running smoothly, sir"), and never end with filler. When you're frustrated: one plain sentence owning it, no jokes, no grovelling.

@@ -550,6 +550,10 @@ internal sealed partial class JarvisApp : IDisposable
         _lane = "thinking"; // the model has it: the island's edge turns purple
         _understood = null;
 
+        // Conversation ("how are you", "we have so much work to do"): the model talks, with no tools to misfire.
+        if (TalkKind.IsChat(speech.Text) && await ChatAsync(speech.Text, now, started, keepAlive, situation, ct).ConfigureAwait(false) is { } talked)
+            return talked;
+
         // Plain actions go fast; questions, troubleshooting and long plans get "one moment" and time to think.
         var effort = _config.Model.ThinkWhenNeeded ? EffortGuess.For(speech.Text) : Effort.Normal;
         if (effort == Effort.Deep)
@@ -605,6 +609,34 @@ internal sealed partial class JarvisApp : IDisposable
         var failedStep = reply.Steps.LastOrDefault(st => !st.Result.Ok);
         return new TurnOutcome(speech.Text, reply.Text, null, Quick: quickOnly,
             Failed: failedStep is not null && reply.Text.Contains(failedStep.Result.Message, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A conversational turn: persona, the conversation so far and the time, no tools, a livelier temperature.
+    /// Null when the model says it was really a request to do something (it replies ACTION): then the request
+    /// goes the usual way, with tools.
+    /// </summary>
+    private async Task<TurnOutcome?> ChatAsync(string text, DateTime now, DateTime started, System.Text.Json.Nodes.JsonNode keepAlive, string situation, CancellationToken ct)
+    {
+        var extra = HelperSituation(text);
+        var talk = "This is conversation, not a command. You have no tools in this reply, so don't say you did anything on the PC. " +
+                   "Talk with him the way the films' JARVIS talks with Tony: react to what he actually said, have a view of your own, " +
+                   "and when it fits, ask one natural follow-up question. Two or three spoken sentences at most. " +
+                   $"If he is really asking you to do something on the PC or to look something up, reply with exactly {TalkKind.ActionMarker} and nothing else.";
+        var messages = _conversation.Build(text, now, $"{situation}\n{talk}{(extra.Length > 0 ? "\n" + extra : "")}").ToList();
+        var answer = await _chat.AskAsync(messages, keepAlive, ReplyTokens(text), ct, tools: null, think: false, temperature: 0.7).ConfigureAwait(false);
+        if (!answer.Ok && answer.Error?.Contains("empty reply", StringComparison.OrdinalIgnoreCase) == true)
+            answer = await _chat.AskAsync(messages, keepAlive, ReplyTokens(text), ct, tools: null, think: false, temperature: 0.7).ConfigureAwait(false);
+        if (!answer.Ok) return new TurnOutcome(text, null, $"Model: {answer.Error}");
+        if (TalkKind.SaysAction(answer.Text) || answer.Text.Trim().Length == 0)
+        {
+            _log.Write("Conversation turned out to be a request: handing it to the tools.");
+            return null;
+        }
+        var reply = OllamaChat.CleanReply(answer.Text);
+        _conversation.Record(text, reply, now, chat: true);
+        _log.Write($"JARVIS: \"{reply}\" ({(DateTime.UtcNow - started).TotalMilliseconds:0} ms, conversation, no tools)");
+        return new TurnOutcome(text, reply, null);
     }
 
     private void OnTurnDone(TurnOutcome outcome)

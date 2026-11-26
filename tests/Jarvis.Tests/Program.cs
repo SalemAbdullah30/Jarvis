@@ -2712,6 +2712,33 @@ t.Test("personality: wit when it fits, never on failures, plain when Salem is fe
     t.Equal(0, modes.Sass);
 });
 
+t.Test("conversation or command: Salem's own words from the log", () =>
+{
+    foreach (var chat in new[] { "How are you doing?", "We have so much work to do.", "What can you do?", "Wow.", "I love heavy.",
+                                 "I'm tired.", "What do you think about electric cars?", "Tell me a joke.", "Jarvis, I finally finished the project.",
+                                 "That's not what I said.", "Good night." })
+        t.True(TalkKind.IsChat(chat), chat);
+    foreach (var command in new[] { "Go back.", "Bring it back.", "Remove the caption.", "Yes.", "Accept.", "Resize PowerShell.",
+                                    "Focus Steam.", "Scroll down.", "What's open on my second monitor?", "How much RAM is Brave using?",
+                                    "In the end categorized list, show me where is Battlefield 6.", "What's the weather tomorrow?",
+                                    "Open YouTube tab.", "the second one", "Reload the stop." })
+        t.False(TalkKind.IsChat(command), command);
+    t.True(TalkKind.SaysAction("ACTION"));
+    t.True(TalkKind.SaysAction(" action. "));
+    t.False(TalkKind.SaysAction("That's quite an action-packed day, sir."));
+});
+
+t.Test("conversation memory: chat is kept longer than commands", () =>
+{
+    var start = new DateTime(2026, 11, 26, 3, 0, 0);
+    var chat = new Conversation("persona", 6, TimeSpan.FromMinutes(5));
+    chat.Record("we have so much work to do", "Then let's get on with it, sir.", start, chat: true);
+    t.Equal(4, chat.Build("where do we start?", start.AddMinutes(10), "").Count); // system + the turn + the new question
+    var command = new Conversation("persona", 6, TimeSpan.FromMinutes(5));
+    command.Record("minimize steam", "Minimized Steam.", start);
+    t.Equal(2, command.Build("and the other one?", start.AddMinutes(10), "").Count); // forgotten: system + new question
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests
@@ -2723,7 +2750,7 @@ namespace Jarvis.Tests
         public bool? LastThink { get; private set; }
 
         public Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
-            CancellationToken ct = default, JsonArray? tools = null, bool? think = null)
+            CancellationToken ct = default, JsonArray? tools = null, bool? think = null, double? temperature = null)
         {
             LastTools = tools;
             LastThink = think;

@@ -36,7 +36,7 @@ public interface IChatModel
 {
     /// <param name="think">Let the model think before answering (slower, more careful). Null: the model's default.</param>
     Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
-        CancellationToken ct = default, JsonArray? tools = null, bool? think = null);
+        CancellationToken ct = default, JsonArray? tools = null, bool? think = null, double? temperature = null);
 }
 
 /// <summary>Asks the local model through Ollama's /api/chat. Never calls anything off this PC.</summary>
@@ -47,7 +47,7 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
     public int ContextTokens => contextTokens;
 
     public async Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
-        CancellationToken ct = default, JsonArray? tools = null, bool? think = null)
+        CancellationToken ct = default, JsonArray? tools = null, bool? think = null, double? temperature = null)
     {
         var useThink = think ?? defaultThink;
         var payload = new JsonObject
@@ -56,7 +56,7 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
             ["messages"] = new JsonArray(messages.Select(m => (JsonNode)m.ToJson()).ToArray()),
             ["stream"] = false,
             ["keep_alive"] = keepAlive.DeepClone(),
-            ["options"] = new JsonObject { ["num_predict"] = maxTokens, ["temperature"] = 0.2, ["num_ctx"] = contextTokens },
+            ["options"] = new JsonObject { ["num_predict"] = maxTokens, ["temperature"] = temperature ?? 0.2, ["num_ctx"] = contextTokens },
         };
         if (tools is { Count: > 0 }) payload["tools"] = tools.DeepClone();
         if (useThink is not null) payload["think"] = useThink.Value;
@@ -154,12 +154,15 @@ public sealed class Conversation(string persona, int maxTurns, TimeSpan forgetAf
     private const int MaxToolTextInHistory = 400;
     private readonly List<List<ChatMessage>> _turns = [];
     private DateTime _lastTurn = DateTime.MinValue;
+    private bool _lastWasChat;
 
     public int Turns => _turns.Count;
 
     public IReadOnlyList<ChatMessage> Build(string userText, DateTime nowLocal, string situation)
     {
-        if (nowLocal - _lastTurn > forgetAfter) _turns.Clear();
+        // A command's context goes stale fast; a conversation is kept longer (three times as long), so
+        // "and what about tomorrow?" after a pause still means something.
+        if (nowLocal - _lastTurn > (_lastWasChat ? forgetAfter * 3 : forgetAfter)) _turns.Clear();
         var clock = nowLocal.ToString("dddd d MMMM yyyy, h:mm tt", CultureInfo.InvariantCulture);
         var system = $"{persona.Trim()}\n\nCurrent local time (read from the PC clock): {clock}.\n{situation}";
         return [new ChatMessage("system", system), .. _turns.SelectMany(t => t), new ChatMessage("user", userText)];
@@ -169,8 +172,9 @@ public sealed class Conversation(string persona, int maxTurns, TimeSpan forgetAf
     /// Keeps the whole turn, tool calls and their real results included. A small model copies what it
     /// sees: if history held only "Opening Brave." it would learn to claim actions without doing them.
     /// </summary>
-    public void Record(string userText, string reply, DateTime nowLocal, IEnumerable<ChatMessage>? toolTrace = null)
+    public void Record(string userText, string reply, DateTime nowLocal, IEnumerable<ChatMessage>? toolTrace = null, bool chat = false)
     {
+        _lastWasChat = chat;
         var turn = new List<ChatMessage> { new("user", userText) };
         foreach (var m in toolTrace ?? [])
             turn.Add(m.Role == "tool" && m.Content.Length > MaxToolTextInHistory ? m with { Content = m.Content[..MaxToolTextInHistory] + "…" } : m);
