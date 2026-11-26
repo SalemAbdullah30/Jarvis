@@ -45,6 +45,20 @@ public static partial class QuickCommands
     /// <summary>"Thank you", "thanks Jarvis", "perfect, thank you": Salem's "that's it". Closes a guide and sends the island home.</summary>
     public static bool IsThanks(string text) => Thanks().IsMatch(Tidy(text));
 
+    /// <summary>"Undo", "undo that", "put it back", "actually no": put back what the last change did.</summary>
+    public static bool IsUndo(string text) => UndoWords().IsMatch(Bare(text));
+
+    /// <summary>While dictating: "stop typing", "stop dictation", "done typing".</summary>
+    public static bool IsStopDictation(string text) => StopDictation().IsMatch(Bare(text));
+
+    /// <summary>Lower case, no punctuation, no "Jarvis" or "please": for whole-phrase checks that keep "no" and "actually".</summary>
+    private static string Bare(string text)
+    {
+        var t = Punctuation().Replace(text.ToLowerInvariant(), " ");
+        t = Regex.Replace(t, @"\b(jarvis|please|okay|ok)\b", " ");
+        return Spaces().Replace(t, " ").Trim();
+    }
+
     /// <summary>"Thank you, that's it": thanks, and the conversation is over too.</summary>
     public static bool IsThanksAndDone(string text) =>
         IsThanks(text) && System.Text.RegularExpressions.Regex.IsMatch(Tidy(text), @"\b(?:that's it|that is it|that's all|that is all)\b");
@@ -108,6 +122,8 @@ public static partial class QuickCommands
         // "Remember that my Steam games are on the D drive": saved straight away, never just claimed.
         if (RememberFact().Match(text.Trim().TrimEnd('.', '!')) is { Success: true } fact && fact.Groups["fact"].Value.Trim().Length >= 3)
             return new QuickCommand("remember", new JsonObject { ["fact"] = fact.Groups["fact"].Value.Trim() });
+        // "Type what I say" starts dictation; it isn't a request to type the words "what I say".
+        if (DictateWords().IsMatch(Tidy(text))) return new QuickCommand("dictation_start", []);
         // Typed words and captions can be long and need their own capitals, so they're read before the short-command checks.
         if (TypeInto(text) is { } typed) return typed;
         if (PasteWithCaption(text) is { } captioned) return captioned;
@@ -324,6 +340,9 @@ public static partial class QuickCommands
     {
         static QuickCommand Q(string tool, JsonObject? args = null) => new(tool, args ?? []);
         if (BriefMe().IsMatch(t)) return Q("briefing");
+        if (SwapWords().IsMatch(t)) return Q("swap_windows");
+        if (DictateWords().IsMatch(t)) return Q("dictation_start");
+        if (SummarizeWords().Match(t) is { Success: true } sum) return Q("summarize_page", sum.Groups["q"].Success ? new JsonObject { ["question"] = sum.Groups["q"].Value } : null);
         if (FocusMonitor().Match(t) is { Success: true } mon) return Q("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
         if (Reload().IsMatch(t)) return Q("brave_reload");
         if (DoctorWords().IsMatch(t)) return Q("doctor");
@@ -476,7 +495,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
 
-    [GeneratedRegex(@"^(?:(?:and|ok|okay|hey|jarvis|brave|in brave|on brave|please|now|so|then|can you|could you|would you|will you|i want you to|go ahead and|just)\s+)+")]
+    [GeneratedRegex(@"^(?:(?:and|ok|okay|hey|jarvis|brave|in brave|on brave|please|now|so|then|can you|could you|would you|will you|i want you to|go ahead and|just|actually|no|nope|wait|sorry|oh|alright|all right)\s+)+")]
     private static partial Regex Lead();
 
     [GeneratedRegex(@"(?:\s+(?:please|for me|now|jarvis|in brave|on brave|in the browser|on the page|on youtube|in youtube|on screen|on the screen))+$")]
@@ -552,6 +571,21 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:focus|go to|switch to|jump to)\s+(?:my\s+|the\s+)?(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|three)\s+(?:monitor|screen|display)$")]
     private static partial Regex FocusMonitor();
+
+    [GeneratedRegex(@"^(?:undo|undo that|undo it|undo the last (?:one|thing|change)|put it back|put them back|put that back|go back to how it was|change it back|revert|revert that|actually no|no no|no undo that|no put it back|actually undo that|take that back)$")]
+    private static partial Regex UndoWords();
+
+    [GeneratedRegex(@"^(?:stop typing|stop dictation|stop dictating|end dictation|done typing|i'm done typing|finish typing|that's all for typing|dictation off|stop writing)$")]
+    private static partial Regex StopDictation();
+
+    [GeneratedRegex(@"^(?:swap them|swap|swap sides|switch sides|swap the windows|swap windows|flip them|flip it|flip the windows|switch them around|swap them around)$")]
+    private static partial Regex SwapWords();
+
+    [GeneratedRegex(@"^(?:type what i say|type what i'm saying|write what i say|dictate|dictation|start dictation|dictation mode|take dictation|type for me|start typing for me|start typing|type after me)$")]
+    private static partial Regex DictateWords();
+
+    [GeneratedRegex(@"^(?:what's this (?:page|video|article|site) about|what is this (?:page|video|article|site) about|summari[sz]e (?:this|the) (?:page|video|article|tab|site)|summari[sz]e it|give me (?:a |the )?summary(?: of (?:this|the) (?:page|video|article))?|tl ?dr|what does this (?:page|video|article) say about (?<q>.{3,60})|what is (?:the|this) video saying)$")]
+    private static partial Regex SummarizeWords();
 
     [GeneratedRegex(@"^(?:reload|refresh)(?:\s+(?:the|this|my))?(?:\s+(?:page|tab|website|site|web page))?$")]
     private static partial Regex Reload();

@@ -716,6 +716,7 @@ internal sealed partial class JarvisApp
         var (l, r) = Layout.Halves(monitor.Work);
         var ok = _pc.Desktop.PlaceIn(left, l) & _pc.Desktop.PlaceIn(right, r);
         var message = $"{left.App} on the left and {right.App} on the right of monitor {monitor.Number}.";
+        if (ok) _lastPair = (left.Handle, right.Handle, monitor.Number);
         return ok ? ToolResult.Done(message, message) : ToolResult.Fail($"Windows didn't let me place both windows; {message} may be partly done.");
     }
 

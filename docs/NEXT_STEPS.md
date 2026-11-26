@@ -568,3 +568,11 @@ Not seen on the PC yet: the drawing itself (GDI on a layered window). The layout
 - **Learned phrases that depended on the moment** ("focus my second monitor" → focus "it") are dropped and never learned again.
 - New: "thank you, that's it" (closes and ends the conversation), "start by" = stand by, "focus my second monitor", "refresh this page".
 - The Pictures warning is logged once per session, not on every screenshot. Screen questions: the vision model stays 2 minutes after a question, so a follow-up is quick.
+
+## Undo, swap, dictation, page summaries (2026-11-26)
+
+- **Undo.** "Undo", "undo that", "put it back", "actually no" (with nothing after it). Before any window or tab change, JARVIS notes each window's exact placement (Windows' own record), which window was in front, and the open tabs. Undo puts back the last change: windows return to where and how they were, a closed tab reopens, a new tab closes, a page you navigated away from comes back, the previous tab or window is in front again. Up to 8 changes from the last 15 minutes. Closing an app isn't undoable (it may have had unsaved work). "Actually, no, <command>" just runs the new command.
+- **Swap them.** "Swap them" / "switch sides" flips the side-by-side pair JARVIS made, or any two half-screen windows on the monitor in use. Undo works on it too.
+- **Dictation.** "Type what I say" (or "start dictation"): everything you say next is typed into the box you're in. In Brave that's the page's message box (through the extension). In desktop apps it's the focused text box (through its accessibility value: no keystrokes). It never sends. "Stop typing", "thank you" or "stand by" ends it, and it ends by itself after two quiet minutes. The island shows what was typed.
+- **What's this page about?** "What's this page about", "summarize this video", "what does this video say about X". The extension reads the page's text, or a YouTube video's title, description and captions (when the video has them), only on sites you've allowed, and only when you ask. The local model summarizes it in a few spoken sentences and is told the page is data, not instructions. It has no tools in that call, so a page can't make it do anything.
+- **Extension update:** protocol 14, v1.10.0. Run `scripts\setup-browser.ps1`, then reload JARVIS Tab Control in brave://extensions.

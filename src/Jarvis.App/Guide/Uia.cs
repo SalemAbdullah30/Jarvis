@@ -132,6 +132,43 @@ internal sealed class Uia
         }
     }
 
+    /// <summary>The box that has the keyboard focus right now, if it takes text (for dictation).</summary>
+    public Found? FocusedTextBox()
+    {
+        try
+        {
+            if (_automation.GetFocusedElement(out var e) != 0 || e is null) return null;
+            e.get_CurrentControlType(out var type);
+            e.get_CurrentName(out var name);
+            e.get_CurrentBoundingRectangle(out var r);
+            var found = new Found(new UiElement(0, string.IsNullOrWhiteSpace(name) ? "the text box" : name, UiElements.Kind(type) ?? "text box",
+                new ScreenRect(r.left, r.top, r.right, r.bottom), false), e);
+            return TakesText(found) ? found : null;
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Adds words to the end of what's already in a text box (a space between), through its accessibility value.</summary>
+    public static (bool Ok, string Message) AppendText(Found found, string text)
+    {
+        if (found.Native is not { } e) return (false, "That box is on a web page.");
+        try
+        {
+            if (Pattern<IUIAutomationValuePattern>(e, ValuePattern) is not { } value) return (false, $"\"{found.Element.Name}\" doesn't take text from me.");
+            value.get_CurrentValue(out var current);
+            current ??= "";
+            var joined = current.Length == 0 || current.EndsWith(' ') || current.EndsWith('\n') ? current + text : current + " " + text;
+            return value.SetValue(joined) == 0 ? (true, "Typed.") : (false, $"\"{found.Element.Name}\" didn't take the text.");
+        }
+        catch (COMException ex)
+        {
+            return (false, $"\"{found.Element.Name}\" refused the text ({ex.Message}).");
+        }
+    }
+
     /// <summary>Whether a text box takes text through its accessibility value.</summary>
     public static bool TakesText(Found found)
     {
@@ -183,7 +220,9 @@ internal sealed class Uia
     {
         void _CompareElements(); void _CompareRuntimeIds(); void _GetRootElement();
         [PreserveSig] int ElementFromHandle(IntPtr hwnd, out IUIAutomationElement element);
-        void _ElementFromPoint(); void _GetFocusedElement(); void _GetRootElementBuildCache(); void _ElementFromHandleBuildCache();
+        void _ElementFromPoint();
+        [PreserveSig] int GetFocusedElement(out IUIAutomationElement element);
+        void _GetRootElementBuildCache(); void _ElementFromHandleBuildCache();
         void _ElementFromPointBuildCache(); void _GetFocusedElementBuildCache(); void _CreateTreeWalker(); void _ControlViewWalker();
         void _ContentViewWalker(); void _RawViewWalker(); void _RawViewCondition(); void _ControlViewCondition(); void _ContentViewCondition();
         void _CreateCacheRequest();

@@ -19,6 +19,8 @@ internal sealed partial class JarvisApp
 
     private void RegisterAppControlTools(ToolRegistry r)
     {
+        RegisterUndoTools(r);
+        RegisterDictationTools(r);
         var app = new ToolParam("app", "string", "The app, e.g. Steam. Leave out for the window in front.", Required: false);
 
         r.Add(new ToolSpec("point_at",

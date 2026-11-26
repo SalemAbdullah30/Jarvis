@@ -790,8 +790,11 @@ internal sealed partial class JarvisApp : IDisposable
         if (_micLevel >= _config.Audio.SpeechThreshold) return;
         if (_turnSource == ListenSource.Conversation && _speaker is { Active: true }) return; // needs the voice check on the full audio
         var explorer = _pc?.ForegroundApp() is "File Explorer" or "Explorer";
-        var plain = QuickCommands.IsStop(words) || QuickCommands.IsStandBy(words) || QuickCommands.IsThanks(words)
-            || QuickCommands.Steps(words, explorer) is not null || QuickCommands.Match(words, explorer) is not null;
+        // While dictating, only "stop typing" / "thank you" end a turn early: a pause mid-sentence mustn't cut his words.
+        var plain = _dictation is not null
+            ? QuickCommands.IsStopDictation(words) || QuickCommands.IsThanks(words)
+            : QuickCommands.IsStop(words) || QuickCommands.IsStandBy(words) || QuickCommands.IsThanks(words) || QuickCommands.IsUndo(words)
+              || QuickCommands.Steps(words, explorer) is not null || QuickCommands.Match(words, explorer) is not null;
         if (!plain) return;
 
         KillTimer(_window, PttTimer);
@@ -1078,6 +1081,7 @@ internal sealed partial class JarvisApp : IDisposable
 
     private void EndTalkMode(string why)
     {
+        _dictation = null; // a dictation never outlives the conversation it started in
         if (!_talkMode) return;
         _talkMode = false;
         KillTimer(_window, TalkTimer);

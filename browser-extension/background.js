@@ -11,7 +11,7 @@ const api = globalThis.browser || globalThis.chrome;
 // Protocol 12: "guide" (the page's clickable things with their positions, for "show me how").
 // Protocol 11: "paste_image" (a screenshot pasted into a page Salem named). Protocol 10: "page" (visible items, click, scroll). Protocol 9: youtube_media reply fields. Bump it whenever a reply's fields change, so JARVIS
 // can tell an old connected copy from the current one.
-const PROTOCOL_VERSION = 13;
+const PROTOCOL_VERSION = 14;
 const EXTENSION_VERSION = (api.runtime.getManifest?.() || {}).version || "";
 
 let socket = null;
@@ -404,6 +404,38 @@ async function pasteImageInPage(base64, text, send) {
 }
 
 // Types text into the message box of a page (DOM text insertion, never OS keystrokes). Sends only when asked.
+// Runs in the page (only when Salem asks "what's this page about"): the readable text, newest layout first.
+function readPage(max) {
+  const pick = document.querySelector("article") || document.querySelector("main") || document.body;
+  const text = (pick?.innerText || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  return { ok: true, kind: "page", title: document.title, url: location.href, text: text.slice(0, max) };
+}
+
+// Runs in YouTube's own page world (to reach its player): title, description and, if there is one, the transcript.
+async function youtubeTranscript(max) {
+  try {
+    const player = document.getElementById("movie_player");
+    const response = player && typeof player.getPlayerResponse === "function" ? player.getPlayerResponse() : window.ytInitialPlayerResponse;
+    const details = response?.videoDetails || {};
+    const tracks = response?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+    const track = tracks.find((t) => /^en/.test(t.languageCode) && t.kind !== "asr") || tracks.find((t) => /^en/.test(t.languageCode)) || tracks[0];
+    let transcript = "";
+    if (track?.baseUrl) {
+      try {
+        const reply = await fetch(track.baseUrl + "&fmt=json3", { credentials: "include" });
+        if (reply.ok) {
+          const data = await reply.json();
+          transcript = (data.events || []).map((e) => (e.segs || []).map((s) => s.utf8 || "").join("")).join(" ").replace(/\s+/g, " ").trim();
+        }
+      } catch { transcript = ""; }
+    }
+    return { ok: true, kind: "video", title: details.title || document.title, url: location.href,
+             description: (details.shortDescription || "").slice(0, 3000), language: track?.languageCode || null, text: transcript.slice(0, max) };
+  } catch (error) {
+    return { ok: false, error_code: "PAGE_UNAVAILABLE", error: String(error?.message || error).slice(0, 160) };
+  }
+}
+
 async function typeInPage(text, send) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 20 && r.height > 10 && getComputedStyle(el).visibility !== "hidden"; };
@@ -669,6 +701,32 @@ async function handle(action, args) {
           target: { tabId: args.tabId },
           func: typeInPage,
           args: [args.text.slice(0, 2000), args.send === true],
+        });
+        return injected?.[0]?.result || { ok: false, error_code: "PAGE_UNAVAILABLE", error: "The page returned nothing." };
+      } catch (error) {
+        return { ok: false, error_code: "PAGE_UNAVAILABLE", error: `The page didn't answer (${String(error?.message || error).slice(0, 160)}).` };
+      }
+    }
+    case "read": {
+      if (!Number.isInteger(args.tabId)) throw new Error("invalid read request");
+      const tab = await api.tabs.get(args.tabId);
+      let url;
+      try { url = new URL(tab.url || ""); } catch { url = null; }
+      if (!url || !["http:", "https:"].includes(url.protocol)) {
+        return { ok: false, error_code: "PAGE_NOT_SUPPORTED", error: "That tab isn't a normal web page." };
+      }
+      const granted = await api.permissions.contains({ permissions: ["scripting"], origins: [`${url.origin}/*`] });
+      if (!granted) {
+        return { ok: false, error_code: "PAGE_PERMISSION_REQUIRED", site: url.hostname, error: `Page reading isn't allowed on ${url.hostname} yet.` };
+      }
+      const max = Math.min(Math.max(Number(args.max) || 16000, 1000), 30000);
+      const video = /(^|\.)youtube\.com$/.test(url.hostname) && url.pathname === "/watch";
+      try {
+        const injected = await api.scripting.executeScript({
+          target: { tabId: args.tabId },
+          world: video ? "MAIN" : "ISOLATED",
+          func: video ? youtubeTranscript : readPage,
+          args: [max],
         });
         return injected?.[0]?.result || { ok: false, error_code: "PAGE_UNAVAILABLE", error: "The page returned nothing." };
       } catch (error) {

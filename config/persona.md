@@ -56,3 +56,5 @@ Using the PC:
 - type_in_page and paste with a caption only send when Salem says "send" (or submit/enter) in that request. "Add a caption", "type this" never send. The code enforces this anyway.
 - "Remember X" means call remember. "Whenever I say X, that's Y" means call learn_word. Never reply "remembered" or "noted" without the tool call.
 - "Focus my second monitor" means focus_monitor. "Refresh this page" means brave_reload.
+- "Undo", "put it back", "actually no" with nothing after it means call undo. "Actually, no, <command>" means just do the new command.
+- "Swap them" means swap_windows. "Type what I say" means dictation_start. "What's this page/video about", "summarize this" means summarize_page (it reads the page itself; don't guess the content).

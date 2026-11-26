@@ -456,8 +456,8 @@ internal sealed partial class JarvisApp
                     : new HealthCheck("Vision model", CheckStatus.Warn, $"The vision model {_config.Model.VisionModel} isn't installed, so I can't read the screen", $"Run: ollama pull {_config.Model.VisionModel}"));
             }
 
-            checks.Add(_browser is { Connected: true, ExtensionProtocol: >= 13 } ? new HealthCheck("Brave extension", CheckStatus.Ok, $"connected (protocol {_browser.ExtensionProtocol})")
-                : _browser is { Connected: true } ? new HealthCheck("Brave extension", CheckStatus.Warn, "The Brave extension is out of date, so typing into pages won't work", "Run scripts\\setup-browser.ps1, then reload JARVIS Tab Control in brave://extensions")
+            checks.Add(_browser is { Connected: true, ExtensionProtocol: >= 14 } ? new HealthCheck("Brave extension", CheckStatus.Ok, $"connected (protocol {_browser.ExtensionProtocol})")
+                : _browser is { Connected: true } ? new HealthCheck("Brave extension", CheckStatus.Warn, "The Brave extension is out of date, so reading or typing into pages may not work", "Run scripts\\setup-browser.ps1, then reload JARVIS Tab Control in brave://extensions")
                 : new HealthCheck("Brave extension", CheckStatus.Warn, "Brave isn't connected, so tab and page commands won't work", "Open Brave; if it's open, run scripts\\setup-browser.ps1 and reload the extension"));
 
             var pictures = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots", "JARVIS");

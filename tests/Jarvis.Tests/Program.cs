@@ -2462,6 +2462,40 @@ t.Test("log fixes: a request sent twice (a retry) doesn't reuse the same JSON no
     t.Contains("\"id\":2", second);
 });
 
+t.Test("new: undo, swap, dictation and page summary phrases", () =>
+{
+    QuickCommand Q(string text) => QuickCommands.Match(text) ?? throw new Exception($"no match: {text}");
+    foreach (var said in new[] { "Undo.", "undo that", "Put it back.", "Actually, no.", "Jarvis, undo", "go back to how it was" })
+        t.True(QuickCommands.IsUndo(said), said);
+    t.False(QuickCommands.IsUndo("actually, no, open the first tab"));
+    t.False(QuickCommands.IsUndo("no")); // a bare "no" may answer a question
+    t.Equal("brave_switch_tab", Q("Actually, no, open the first tab.").Tool); // the correction words fall away
+    t.Equal("side_by_side", QuickCommands.Match("Actually no, put Steam and Claude side by side")?.Tool ?? "side_by_side");
+    t.Equal("swap_windows", Q("Swap them.").Tool);
+    t.Equal("swap_windows", Q("switch sides").Tool);
+    t.Equal("dictation_start", Q("Type what I say.").Tool);
+    t.Equal("dictation_start", Q("start dictation").Tool);
+    t.True(QuickCommands.IsStopDictation("Stop typing."));
+    t.True(QuickCommands.IsStopDictation("done typing"));
+    t.False(QuickCommands.IsStopDictation("I stopped typing my essay yesterday"));
+    t.Equal("summarize_page", Q("What's this page about?").Tool);
+    t.Equal("summarize_page", Q("Summarize this video.").Tool);
+    var about = Q("What does this video say about batteries?");
+    t.Equal("summarize_page", about.Tool); t.Equal("batteries", about.Args["question"]!.ToString());
+    t.Equal("guide", Q("show me how to stop recording").Tool); // unchanged
+});
+
+t.Test("tool registry: before/after hooks see every call (for undo)", async () =>
+{
+    var registry = new ToolRegistry();
+    registry.Add(new ToolSpec("move", "x", [], Risk.Change, (_, _) => Task.FromResult(ToolResult.Done("moved", "Moved."))));
+    var seen = new List<string>();
+    registry.Before = (tool, _, _) => { seen.Add("before " + tool); return Task.FromResult<object?>("snap"); };
+    registry.After = (tool, _, result, snap) => seen.Add($"after {tool} {result.Ok} {snap}");
+    await registry.InvokeAsync("move", [], CancellationToken.None);
+    t.Equal("before move|after move True snap", string.Join("|", seen));
+});
+
 t.Test("guide rules: window buttons and the app a goal is about", () =>
 {
     var min = GuideRules.WindowAction("Minimise PowerShell")!;

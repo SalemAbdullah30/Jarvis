@@ -172,6 +172,15 @@ internal sealed partial class JarvisApp
     /// </summary>
     private async Task<TurnOutcome?> TryQuickAsync(string text, DateTime now, DateTime started, CancellationToken ct)
     {
+        if (await DictateAsync(text, now, ct).ConfigureAwait(false) is { } typed) return typed; // dictating: his words are the text
+        if (QuickCommands.IsUndo(text) && _pc!.Registry.Get("undo") is not null)
+        {
+            var undone = await _pc.Registry.InvokeAsync("undo", [], ct).ConfigureAwait(false);
+            var undoSaid = undone.Ok ? undone.Say ?? "Put back." : undone.Message;
+            _conversation.Record(text, undoSaid, now);
+            _log.Write($"JARVIS: \"{undoSaid}\" (undo, no model needed)");
+            return new TurnOutcome(text, undoSaid, null, Quick: true, Failed: !undone.Ok);
+        }
         if (QuickCommands.IsStop(text))
         {
             _ = OnUi(() => { _voice.Stop(); EndGuide(); return true; });

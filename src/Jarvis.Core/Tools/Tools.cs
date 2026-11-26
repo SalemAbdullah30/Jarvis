@@ -99,6 +99,14 @@ public sealed class ToolRegistry
         new(_tools.Values.Where(t => only is null || only.Contains(t.Name)).Select(t => (JsonNode)t.ToOllama()).ToArray());
 
     /// <summary>Runs a tool. Unknown tools, missing arguments and exceptions become plain failures.</summary>
+    /// <summary>
+    /// Runs before every tool (from the quick path and the model alike) and returns a snapshot, or null.
+    /// After() gets it back with the result. Used for "undo": what the windows and tabs looked like before.
+    /// </summary>
+    public Func<string, JsonObject, CancellationToken, Task<object?>>? Before { get; set; }
+
+    public Action<string, JsonObject, ToolResult, object?>? After { get; set; }
+
     public async Task<ToolResult> InvokeAsync(string name, JsonObject? arguments, CancellationToken ct)
     {
         if (!_tools.TryGetValue(name, out var spec)) return ToolResult.Fail($"There is no tool called {name}.");
@@ -107,7 +115,21 @@ public sealed class ToolRegistry
         if (missing.Count > 0) return ToolResult.Fail($"{name} needs: {string.Join(", ", missing)}.");
         try
         {
-            return await spec.Handler(args, ct).ConfigureAwait(false);
+            object? snapshot = null;
+            if (Before is not null)
+            {
+                try
+                {
+                    snapshot = await Before(name, args.Values, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    snapshot = null; // no undo for this one, but the command itself still runs
+                }
+            }
+            var result = await spec.Handler(args, ct).ConfigureAwait(false);
+            After?.Invoke(name, args.Values, result, snapshot);
+            return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
