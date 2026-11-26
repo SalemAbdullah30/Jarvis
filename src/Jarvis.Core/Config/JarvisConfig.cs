@@ -262,6 +262,9 @@ public sealed class MiniHudSettings
     public bool LiveWords { get; set; } = true;
     /// <summary>The island moves to the monitor you're working on (it keeps the spot you dragged it to, on each screen).</summary>
     public bool FollowActiveMonitor { get; set; } = true;
+
+    /// <summary>Hangs from the very top edge of the screen like a notch (flat top, curved shoulders). False: a floating pill.</summary>
+    public bool Docked { get; set; } = true;
 }
 
 /// <summary>The morning briefing: said once a day when Salem is at the PC, or when he asks ("brief me").</summary>

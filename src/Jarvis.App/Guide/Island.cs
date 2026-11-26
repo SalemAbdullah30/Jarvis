@@ -215,7 +215,7 @@ internal sealed partial class Island : IDisposable
         var now = DateTime.UtcNow;
         if (_pendingDevice != on.Device) { _pendingDevice = on.Device; _pendingSince = now; return; }
         if (now - _pendingSince < TimeSpan.FromSeconds(1.5)) return;
-        (_centerX, _top) = Jarvis.Core.Hud.IslandLayout.Home(on, Saved(), monitors);
+        (_centerX, _top) = Jarvis.Core.Hud.IslandLayout.Home(on, Saved(), monitors, Docked);
         _homeDevice = on.Device;
         _pendingDevice = null;
     }
@@ -280,7 +280,7 @@ internal sealed partial class Island : IDisposable
                 if (_dragging && _guide is null)
                 {
                     _centerX = _pressCenterX + now.X - _pressAt.X;
-                    _top = _pressTop + now.Y - _pressAt.Y;
+                    if (!Docked) _top = _pressTop + now.Y - _pressAt.Y; // docked: it slides along the top edge, never off it
                     _drawX = _centerX;
                     _drawTop = _top;
                     Render();
@@ -504,6 +504,9 @@ internal sealed partial class Island : IDisposable
         var h = (int)Math.Round(_h);
         var px = (uint*)_bits;
         var radius = Math.Min(h / 2.0, 22);
+        // Docked (and not off beside the guide's target): a notch hanging from the screen's top edge.
+        var docked = Docked && _guide is null;
+        var bottomRadius = h <= CompactH + 2 ? Math.Min(h / 2.0, 14) : 22;
 
         // background pill: opaque dark inside, a thin accent rim (bolder when it carries a meaning), smooth edges
         var toned = Toned;
@@ -513,12 +516,13 @@ internal sealed partial class Island : IDisposable
         {
             for (var x = 0; x < w; x++)
             {
-                var d = RoundRectDistance(x + 0.5, y + 0.5, w, h, radius);
+                var d = docked ? NotchShape.Distance(x + 0.5, y + 0.5, w, h, bottomRadius) : RoundRectDistance(x + 0.5, y + 0.5, w, h, radius);
                 var cover = Math.Clamp(0.5 - d, 0, 1);
                 var i = y * MaxW + x;
                 _shape[i] = (byte)(cover * 255);
                 if (cover <= 0) { px[i] = 0; continue; }
                 var rim = Math.Clamp(rimWidth - Math.Abs(d + 1.2), 0, 1) * rimStrength;
+                if (docked) rim *= Math.Clamp((y - 2) / 8.0, 0, 1); // no glowing line where it meets the screen's edge
                 double baseR = 10, baseG = 14, baseB = 20;
                 if (_tint is { } tint)
                 {

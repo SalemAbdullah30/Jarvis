@@ -665,3 +665,11 @@ Setup after updating: run `scripts\setup-browser.ps1`, then press reload on JARV
 - **Minimal**: "make the island smaller" keeps it as a tiny eyes-only pill when nothing is playing. Saved in data\notch.json.
 - **Not done**: a size slider (100–150%). The island's drawing is in fixed pixels, so it needs its own careful round.
 - **How Now playing works**: JARVIS reads Windows' media session directly (no new packages). Every interface layout and id was copied from Microsoft's generated bindings (windows-rs), not written from memory, because a wrong one would crash JARVIS. Album art is decoded with GDI+. Nothing is read while gaming.
+
+## Docked to the top edge (2026-11-26 afternoon)
+
+- The island floated 6 px below the top as a rounded pill. Now (the default, `mini_hud.docked`) it hangs from the very top edge of the monitor like a notch: zero gap, a flat top that runs into the screen's edge, rounded bottom corners, and small curved shoulders where it meets the edge. No glowing rim along the top.
+- Dragging it slides it along the top edge only (left/right); it never comes off the edge. The left-right spot is remembered per screen.
+- Between monitors: it slides up out of the top of one screen and drops down from the top of the other.
+- While the guide points at something, it detaches and floats beside the target as a pill, then goes back up.
+- Set `"docked": false` under mini_hud in config\jarvis.json for the old floating pill.

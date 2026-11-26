@@ -173,7 +173,7 @@ internal sealed partial class JarvisApp : IDisposable
                 micLevel: () => _ptt.State == PttState.Listening ? _micLevel : 0,
                 voiceLevel: () => _voice.Level,
                 talk: IslandClick,
-                hud: OpenHud) { FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor };
+                hud: OpenHud) { FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor, Docked = _config.MiniHud.Docked };
         _browser = StartBrowserBridge();
         _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write);
         StartNotch();

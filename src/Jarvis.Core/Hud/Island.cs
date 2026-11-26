@@ -106,17 +106,22 @@ public static class IslandLayout
     /// Home on a monitor: where he dragged it to (same spot relative to the screen, so it follows him to the
     /// other monitor), otherwise the top centre.
     /// </summary>
-    public static (int CenterX, int Top) Home(MonitorInfo on, (int X, int Y)? saved, IReadOnlyList<MonitorInfo> monitors)
+    /// <remarks>
+    /// Docked (the default): it hangs from the very top edge of the screen like a notch, so only the
+    /// left-right spot is kept; its top is always the monitor's top edge.
+    /// </remarks>
+    public static (int CenterX, int Top) Home(MonitorInfo on, (int X, int Y)? saved, IReadOnlyList<MonitorInfo> monitors, bool docked = false)
     {
         var work = on.Work;
+        var dockTop = on.Bounds.Top;
         if (saved is { } p && MonitorOf(new ScreenRect(p.X, p.Y, p.X + 1, p.Y + 1), monitors) is { } from)
         {
             var fx = (p.X - from.Work.Left) / (double)Math.Max(1, from.Work.Width);
             var dy = p.Y - from.Work.Top;
             var x = work.Left + (int)Math.Round(fx * work.Width);
-            return (Math.Clamp(x, work.Left + 60, work.Right - 60), Math.Clamp(work.Top + dy, work.Top, work.Bottom - 60));
+            return (Math.Clamp(x, work.Left + 60, work.Right - 60), docked ? dockTop : Math.Clamp(work.Top + dy, work.Top, work.Bottom - 60));
         }
-        return ((work.Left + work.Right) / 2, work.Top + 6);
+        return ((work.Left + work.Right) / 2, docked ? dockTop : work.Top + 6);
     }
 
     /// <summary>

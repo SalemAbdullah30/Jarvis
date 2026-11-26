@@ -244,8 +244,9 @@ public static class NotchLayout
     public static ScreenRect VolumeSlider => new(388, 104, 496, 114);
 
     // around every page
-    public static ScreenRect PageLeft => new(4, 52, 22, 76);
-    public static ScreenRect PageRight => new(Width - 22, 52, Width - 4, 76);
+    // inside the notch's body, clear of its curved shoulders at the top corners
+    public static ScreenRect PageLeft => new(NotchShape.Shoulder + 4, 52, NotchShape.Shoulder + 22, 76);
+    public static ScreenRect PageRight => new(Width - NotchShape.Shoulder - 22, 52, Width - NotchShape.Shoulder - 4, 76);
     public static ScreenRect ClearAll => new(Width - 110, 10, Width - 26, 30);
 
     /// <summary>The dots under the page: one small hit box per page, centred.</summary>
@@ -285,5 +286,42 @@ public static class NotchLayout
                 break;
         }
         return null;
+    }
+}
+
+/// <summary>
+/// The shape of a notch hanging from the top edge of the screen: a flat top that runs into the edge, rounded
+/// bottom corners, and small curved shoulders where the sides meet the edge (so it looks attached, not floating).
+/// Signed distance to its outline in pixels: negative inside, positive outside.
+/// </summary>
+public static class NotchShape
+{
+    /// <summary>How far the shoulders flare out at the top corners.</summary>
+    public const int Shoulder = 9;
+
+    public static double Distance(double x, double y, double w, double h, double bottomRadius)
+    {
+        const double s = Shoulder;
+        // the body: a rectangle between the shoulders, rounded only at the bottom (its top corners sit above the screen)
+        var body = RoundRect(x - s, y + bottomRadius, w - 2 * s, h + bottomRadius, bottomRadius);
+        // each shoulder: the square in the top corner, minus a quarter circle, so the side curves out into the edge
+        var left = Shoulders(x, y, s);
+        var right = Shoulders(w - x, y, s);
+        return Math.Min(body, Math.Min(left, right));
+    }
+
+    private static double Shoulders(double x, double y, double s)
+    {
+        var fromCircle = s - Math.Sqrt(x * x + (y - s) * (y - s)); // inside the shoulder means outside the circle
+        return Math.Max(fromCircle, Math.Max(x - s, y - s));
+    }
+
+    private static double RoundRect(double x, double y, double w, double h, double r)
+    {
+        var qx = Math.Abs(x - w / 2) - (w / 2 - r);
+        var qy = Math.Abs(y - h / 2) - (h / 2 - r);
+        var ox = Math.Max(qx, 0);
+        var oy = Math.Max(qy, 0);
+        return Math.Sqrt(ox * ox + oy * oy) + Math.Min(Math.Max(qx, qy), 0) - r;
     }
 }

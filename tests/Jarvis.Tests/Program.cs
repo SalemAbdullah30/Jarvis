@@ -2974,6 +2974,32 @@ t.Test("notch by voice: what's playing, lyrics, shelf, pages", () =>
     t.True(ToolSelector.For("move these files to my Project files folder", [], ["shelf", "move_file", "now_playing"]).Contains("shelf"));
 });
 
+t.Test("docked notch: flush with the top edge, flat top, rounded bottom, curved shoulders", () =>
+{
+    const double w = 140, h = 34, r = 14;
+    var s = NotchShape.Shoulder;
+    t.True(NotchShape.Distance(w / 2, 0.5, w, h, r) < 0, "the top is filled right to the edge");
+    t.True(NotchShape.Distance(s + 1, 0.5, w, h, r) < 0, "the top stays flat out to the shoulders");
+    t.True(NotchShape.Distance(w / 2, h - 0.5, w, h, r) < 0);
+    t.True(NotchShape.Distance(w / 2, h + 1, w, h, r) > 0, "nothing below the bottom");
+    t.True(NotchShape.Distance(s + 1, h / 2, w, h, r) < 0, "the body's side");
+    t.True(NotchShape.Distance(s - 2, h / 2, w, h, r) > 0, "outside the body below the shoulder");
+    t.True(NotchShape.Distance(s + 1, h - 1, w, h, r) > 0, "the bottom corner is rounded");
+    t.True(NotchShape.Distance(4.5, 1, w, h, r) < 0, "the shoulder flares into the top edge");
+    t.True(NotchShape.Distance(2, 5, w, h, r) > 0, "and curves away below it");
+    t.True(NotchShape.Distance(w - 4.5, 1, w, h, r) < 0, "both sides");
+    t.True(NotchShape.Distance(w - 2, 5, w, h, r) > 0);
+
+    var right = new MonitorInfo(1, new ScreenRect(0, 0, 2560, 1440), new ScreenRect(0, 0, 2560, 1400), true, @"\\.\DISPLAY1");
+    var left = new MonitorInfo(2, new ScreenRect(-1920, 360, 0, 1440), new ScreenRect(-1920, 360, 0, 1400), false, @"\\.\DISPLAY2");
+    t.Equal(0, IslandLayout.Home(right, null, [right, left], docked: true).Top, "flush with the top");
+    t.Equal(360, IslandLayout.Home(left, null, [right, left], docked: true).Top, "flush with the other screen's top");
+    t.Equal(6, IslandLayout.Home(right, null, [right, left]).Top, "floating keeps its small gap");
+    var dragged = IslandLayout.Home(right, (900, 300), [right, left], docked: true);
+    t.Equal(0, dragged.Top, "docked: only the left-right spot is kept");
+    t.Equal(900, dragged.CenterX);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

@@ -56,6 +56,9 @@ internal sealed partial class Island
 
     public bool NotchIsOpen => _notchMode == 2;
 
+    /// <summary>Hangs from the top edge of the screen like a notch (the default), rather than floating below it.</summary>
+    public bool Docked { get; set; } = true;
+
     /// <summary>Minimal: a smaller pill (just the eyes) when nothing is playing and JARVIS is idle.</summary>
     public bool Minimal { get; set; }
 
