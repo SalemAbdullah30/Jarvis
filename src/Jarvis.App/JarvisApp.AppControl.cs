@@ -39,6 +39,7 @@ internal sealed partial class JarvisApp
             [], Risk.Change, async (_, ct) => await ClearTextAsync(ct).ConfigureAwait(false), QuickAction: true));
 
         _pc!.DesktopScroll = ScrollDesktopAsync;
+        _pc.AppTab = AppTabAsync;
 
         r.Add(new ToolSpec("focus_monitor", "Bring forward the window on a monitor (\"focus my second monitor\").",
             [new ToolParam("monitor", "string", "first, second, left, right, main, or a number.")], Risk.Change,
@@ -379,6 +380,51 @@ internal sealed partial class JarvisApp
         return box is null
             ? ToolResult.Fail($"I can't find a search box in {window.App}. Say \"go to search\" and I'll show you where it is.")
             : ToolResult.Done($"Searched {window.App} for \"{query}\" (in \"{box}\").", $"Searched {window.App} for {query}.");
+    }
+
+    /// <summary>
+    /// Tabs in the app he means. The app he named ("in VS Code, close this tab"), else the window in front.
+    /// Null means Brave: Brave is that window, or he named Brave, the browser or a site ("close the YouTube tab").
+    /// An app with no tabs says so, rather than quietly closing a Brave tab he wasn't looking at.
+    /// </summary>
+    private async Task<ToolResult?> AppTabAsync(string op, string which, CancellationToken ct)
+    {
+        var request = _currentRequest ?? "";
+        if (System.Text.RegularExpressions.Regex.IsMatch(request, @"\b(brave|browser|chrome|web ?page|website)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            || SiteIn(request) is not null || SiteIn(which) is not null)
+            return null;
+        WindowInfo? window = null;
+        var named = System.Text.RegularExpressions.Regex.Match(request,
+            @"\b(?:in|on)\s+(?:the\s+)?(?<app>[a-z][\w .]*?)(?=\s*,|\s+(?:close|switch|go|open|and|the|this)\b|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (named.Success && PickWindow(named.Groups["app"].Value.Trim()) is { } inNamed) window = inNamed;
+        window ??= PickWindow(null);
+        if (window is null || window.App == "Brave") return null;
+
+        _uia ??= new Uia();
+        var rect = Jarvis.App.Tools.DesktopControl.RectOf(window.Handle);
+        var all = await Task.Run(() => _uia.Elements((IntPtr)window.Handle, rect, max: 600), ct).ConfigureAwait(false);
+        var tabs = all.Where(f => f.Element.Kind == "tab").Select(f => (Found: f, Selected: Uia.IsSelected(f))).ToList();
+        _log.Write($"Tabs in {window.App}: {tabs.Count} found ({string.Join(", ", tabs.Take(8).Select(t => (t.Selected ? "*" : "") + t.Found.Element.Name))}).");
+        if (tabs.Count == 0)
+            return ToolResult.Fail($"{window.App} has no tabs I can see. If you meant Brave, say \"close the Brave tab\".");
+
+        var index = AppTabs.Pick(tabs.Select(t => (t.Found.Element, t.Selected)).ToList(), which, AppTabs.SpokenName(request));
+        if (index is not { } i) return ToolResult.Fail($"I can't tell which {window.App} tab you mean. Name it, or say the next or the previous one.");
+        var target = tabs[i].Found;
+        _pc!.NoteApp(window.App);
+        if (op == "switch")
+        {
+            var (ok, message) = Uia.DoIt(target);
+            _actions.Write("app_tab", new JsonObject { ["app"] = window.App, ["op"] = "switch", ["tab"] = target.Element.Name }, ok, message);
+            return ok ? ToolResult.Done($"Switched to the {window.App} tab \"{target.Element.Name}\".", $"{target.Element.Name}.") : ToolResult.Fail(message);
+        }
+        var close = AppTabs.CloseButton(target.Element, all.Select(f => f.Element));
+        if (close is null)
+            return ToolResult.Fail($"The {window.App} tab \"{target.Element.Name}\" has no close button I can press. Close it yourself, sir.");
+        var button = all.First(f => f.Element == close);
+        var (closed, why) = Uia.DoIt(button);
+        _actions.Write("app_tab", new JsonObject { ["app"] = window.App, ["op"] = "close", ["tab"] = target.Element.Name }, closed, why);
+        return closed ? ToolResult.Done($"Closed the {window.App} tab \"{target.Element.Name}\".", $"Closed {target.Element.Name}.") : ToolResult.Fail(why);
     }
 
     /// <summary>For page_scroll: a desktop app in front scrolls itself; Brave (or nothing readable) returns null so the page scrolls.</summary>

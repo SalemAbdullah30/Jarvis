@@ -197,6 +197,11 @@ internal sealed partial class JarvisApp
             _log.Write("Stopped on request (nothing else done).");
             return new TurnOutcome(text, "", null);
         }
+        if (QuickCommands.IsThanks(text) && EchoThanks(text))
+        {
+            _log.Write($"Ignored \"{text}\": heard while I was talking (speech-to-text echo).");
+            return new TurnOutcome(text, "", null);
+        }
         if (QuickCommands.IsThanks(text))
         {
             // "Thank you" means "that's it": close whatever he was shown and send the island home. No model needed.

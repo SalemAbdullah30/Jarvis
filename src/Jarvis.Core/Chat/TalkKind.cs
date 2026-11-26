@@ -21,7 +21,11 @@ public static partial class TalkKind
         t = Regex.Replace(t, @"^(?:(?:jarvis|hey|hi jarvis|okay|ok|so|well|now|and|um|uh)\s+)+", "");
         if (t.Length == 0) return false;
         if (Answer().IsMatch(t)) return false;      // "yes", "the second one": an answer to his question, with tools
-        if (FirstWordAction().IsMatch(t)) return false;
+        // "Do you want to fight?", "can you help me with some code?": a question to him, not an order,
+        // unless it names something on the PC ("can you open Steam" still has "open" in PcWords' reach below).
+        var asking = QuestionToHim().IsMatch(t);
+        if (!asking && FirstWordAction().IsMatch(t)) return false;
+        if (asking && ActionAfterQuestion().IsMatch(t)) return false;
         if (PcWords().IsMatch(t)) return false;
         return true;
     }
@@ -33,9 +37,16 @@ public static partial class TalkKind
     [GeneratedRegex(@"^(?:yes|yeah|yep|yup|no|nope|nah|sure|ok|okay|accept|reject|confirm|cancel|do it|go ahead|that one|this one|the (?:first|second|third|last|other) one|first|second|third|both|neither|correct|right)$")]
     private static partial Regex Answer();
 
+    [GeneratedRegex(@"^(?:do|does|did|can|could|would|will|should|are|is|have|has)\s+(?:you|i|we|it|that|this|there)\b")]
+    private static partial Regex QuestionToHim();
+
+    /// <summary>"Can you open…", "could you close…": a polite command, not a chat.</summary>
+    [GeneratedRegex(@"^(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:open|close|minimi[sz]e|maximi[sz]e|restore|focus|switch|move|put|bring|launch|start|play|pause|resume|stop|skip|mute|unmute|scroll|click|press|type|write|paste|send|search|find|look up|show|take|make|set|turn|go|delete|clear|remove|undo|swap|copy|reload|refresh|lock|restart|kill|check|read|summari[sz]e|remind|remember|add|create|rename|run|install|download|save)\b")]
+    private static partial Regex ActionAfterQuestion();
+
     [GeneratedRegex(@"^(?:open|close|minimi[sz]e|maximi[sz]e|restore|focus|switch|move|put|bring|launch|start|run|play|pause|resume|stop|skip|mute|unmute|scroll|click|press|tap|type|write|enter|paste|send|search|find|look|google|show|take|make|set|turn|get|give|go|do|try|fix|change|resize|increase|decrease|enable|disable|pin|hide|zoom|record|join|leave|call|text|message|reply|install|uninstall|update|download|save|load|connect|disconnect|delete|clear|erase|remove|undo|redo|swap|copy|reload|refresh|lock|shut|restart|kill|end|check|read|summari[sz]e|translate|remind|remember|forget|learn|teach|cancel|halt|quit|exit|add|create|rename)\b")]
     private static partial Regex FirstWordAction();
 
-    [GeneratedRegex(@"\b(?:window|windows|tab|tabs|brave|chrome|edge|firefox|browser|steam|discord|youtube|chatgpt|chat gpt|spotify|obs|explorer|folder|folders|file|files|downloads|desktop|monitor|screen|screenshot|app|apps|program|game|games|ram|cpu|gpu|memory usage|disk|drive|storage|battery|volume|sound|mic|microphone|speaker|wifi|wi fi|internet|bluetooth|timer|timers|alarm|remind|reminder|weather|forecast|calendar|meeting|email|emails|mail|inbox|gmail|briefing|news|task manager|settings|hud|dashboard|dictation|this page|this video|this site|website|url|link|click|scroll|type|minimi[sz]e|maximi[sz]e|undo|what's open|what is open|running|what time|time is it|today's date|what day|terminal|powershell|notepad|claude|code|vs code|cursor|library|store|download|install|update|show me|where is|where's|point at|highlight)\b")]
+    [GeneratedRegex(@"\b(?:window|windows|tab|tabs|brave|chrome|edge|firefox|browser|steam|discord|youtube|chatgpt|chat gpt|spotify|obs|explorer|folder|folders|file|files|downloads|desktop|monitor|screen|screenshot|app|apps|program|game|games|ram|cpu|gpu|memory usage|disk|drive|storage|battery|volume|sound|mic|microphone|speaker|wifi|wi fi|internet|bluetooth|timer|timers|alarm|remind|reminder|weather|forecast|calendar|meeting|email|emails|mail|inbox|gmail|briefing|news|task manager|settings|hud|dashboard|dictation|this page|this video|this site|website|url|link|click|scroll|type|minimi[sz]e|maximi[sz]e|undo|what's open|what is open|running|what time|time is it|today's date|what day|terminal|powershell|notepad|claude|vs code|visual studio|cursor|library|store|download|install|update|show me|where is|where's|point at|highlight)\b")]
     private static partial Regex PcWords();
 }

@@ -590,7 +590,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:focus|go to|switch to|jump to)\s+(?:my\s+|the\s+)?(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|three)\s+(?:monitor|screen|display)$")]
     private static partial Regex FocusMonitor();
 
-    [GeneratedRegex(@"^(?:undo|undo that|undo it|undo the last (?:one|thing|change)|put it back|put them back|put that back|go back to how it was|change it back|revert|revert that|actually no|no no|no undo that|no put it back|actually undo that|take that back)$")]
+    [GeneratedRegex(@"^(?:undo|undo that|undo it|undo the last (?:one|thing|change)|put it back|put them back|put that back|go back to how it was|change it back|revert|revert that|actually no|no no|no undo that|no put it back|actually undo that|take that back|bring it back|bring that back|bring back the tab|bring the tab back|reopen it|reopen that|reopen the tab|open it again|open that again)$")]
     private static partial Regex UndoWords();
 
     [GeneratedRegex(@"^(?:stop typing|stop dictation|stop dictating|end dictation|done typing|i'm done typing|finish typing|that's all for typing|dictation off|stop writing)$")]

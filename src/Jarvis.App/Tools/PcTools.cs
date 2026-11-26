@@ -70,6 +70,12 @@ internal sealed class PcTools
     /// <summary>Scrolls the desktop app in front (Steam, Discord) when it isn't Brave; null = Brave should scroll.</summary>
     public Func<string, double, string?, CancellationToken, Task<ToolResult?>>? DesktopScroll { get; set; }
 
+    /// <summary>
+    /// "Close this tab" / "next tab" in the app he's in (VS Code, Terminal, Explorer), not Brave. Null result:
+    /// it's Brave's tab after all (Brave in front, or he named Brave or a site).
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<ToolResult?>>? AppTab { get; set; }
+
     /// <summary>"It" now means this app.</summary>
     public void NoteApp(string app) => LastApp = app;
 
@@ -296,8 +302,9 @@ internal sealed class PcTools
         r.Add(new ToolSpec("brave_tabs", "List the open tabs in Brave, numbered by position.", [], Risk.Read,
             async (_, ct) => ToolResult.Done(BrowserProtocol.Describe(await Tabs(ct)))));
 
-        r.Add(new ToolSpec("brave_switch_tab", "Switch Brave to a tab (and bring Brave forward).", [tab], Risk.Change,
-            async (a, ct) => await WithTab(a.Text("tab")!, ct, async t =>
+        r.Add(new ToolSpec("brave_switch_tab",
+            "Switch to a tab: in the app in front (VS Code, Terminal, File Explorer) if it has tabs, otherwise in Brave. A site name always means Brave.", [tab], Risk.Change,
+            async (a, ct) => AppTab is { } appTab && await appTab("switch", a.Text("tab") ?? "current", ct).ConfigureAwait(false) is { } inApp ? inApp : await WithTab(a.Text("tab")!, ct, async t =>
             {
                 var result = await _browser!.SendAsync("activate", new JsonObject { ["tabId"] = t.Id }, ct);
                 var active = result?["active"]?.GetValue<bool>() == true;
@@ -306,8 +313,9 @@ internal sealed class PcTools
                     : ToolResult.Fail($"Brave didn't switch to {Label(t)}.");
             }), QuickAction: true));
 
-        r.Add(new ToolSpec("brave_close_tab", "Close a tab in Brave.", [tab], Risk.Change,
-            async (a, ct) => await WithTab(a.Text("tab")!, ct, async t =>
+        r.Add(new ToolSpec("brave_close_tab",
+            "Close a tab: in the app in front (VS Code, Terminal, File Explorer) if it has tabs, otherwise in Brave. A site name always means Brave.", [tab], Risk.Change,
+            async (a, ct) => AppTab is { } appTab && await appTab("close", a.Text("tab") ?? "current", ct).ConfigureAwait(false) is { } inApp ? inApp : await WithTab(a.Text("tab")!, ct, async t =>
             {
                 var result = await _browser!.SendAsync("close", new JsonObject { ["tabId"] = t.Id }, ct);
                 return result?["closed"]?.GetValue<bool>() == true

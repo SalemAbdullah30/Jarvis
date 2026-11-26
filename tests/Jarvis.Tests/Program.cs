@@ -2739,6 +2739,38 @@ t.Test("conversation memory: chat is kept longer than commands", () =>
     t.Equal(2, command.Build("and the other one?", start.AddMinutes(10), "").Count); // forgotten: system + new question
 });
 
+t.Test("tabs in any app: the one he means, its own close button", () =>
+{
+    var tabs = new List<(UiElement, bool)>
+    {
+        (new UiElement(1, "Welcome", "tab", new ScreenRect(100, 40, 220, 70), true), true),
+        (new UiElement(2, "QuickCommands.cs", "tab", new ScreenRect(220, 40, 380, 70), true), false),
+        (new UiElement(3, "Personality.cs", "tab", new ScreenRect(380, 40, 520, 70), true), false),
+    };
+    t.Equal(0, AppTabs.Pick(tabs, "current"));
+    t.Equal(1, AppTabs.Pick(tabs, "next"));
+    t.Equal(2, AppTabs.Pick(tabs, "previous"));
+    t.Equal(2, AppTabs.Pick(tabs, "3"));
+    t.Equal(1, AppTabs.Pick(tabs, "quick commands"));
+    t.Equal(0, AppTabs.Pick(tabs, "current", AppTabs.SpokenName("okay so in vs code, close this wellcoming tab"))); // misheard "Welcome"
+    t.Equal(2, AppTabs.Pick(tabs, "current", AppTabs.SpokenName("close the personality tab")));
+    t.Null(AppTabs.SpokenName("close this tab"));
+    var buttons = new List<UiElement>
+    {
+        new(4, "Close (Ctrl+F4)", "button", new ScreenRect(200, 48, 214, 62), true),     // inside Welcome
+        new(5, "Close (Ctrl+F4)", "button", new ScreenRect(500, 48, 514, 62), true),     // inside Personality.cs
+        new(6, "Close", "button", new ScreenRect(1880, 0, 1920, 30), true),              // the window's own close: never
+    };
+    t.Equal(4, AppTabs.CloseButton(tabs[0].Item1, buttons)!.Number);
+    t.Equal(5, AppTabs.CloseButton(tabs[2].Item1, buttons)!.Number);
+    t.Null(AppTabs.CloseButton(tabs[1].Item1, buttons));
+
+    t.True(TalkKind.IsChat("Do you want to fight?"));
+    t.True(TalkKind.IsChat("Can you help me with some code?"));
+    t.False(TalkKind.IsChat("Can you close this?"));
+    t.True(QuickCommands.IsUndo("Bring it back."));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

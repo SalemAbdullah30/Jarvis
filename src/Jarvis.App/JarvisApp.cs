@@ -69,6 +69,18 @@ internal sealed partial class JarvisApp : IDisposable
     private bool _quietStart;
     private bool _noChime;
     private DateTime _ackUntil;
+
+    /// <summary>When JARVIS's own voice was last heard playing (to spot speech-to-text "hearing" him).</summary>
+    private DateTime _lastVoiceAt = DateTime.MinValue;
+
+    /// <summary>
+    /// Whisper's well-known habit: on near-silence, or on JARVIS's own voice in the headset, it writes "Thank you."
+    /// A bare thank-you heard while he's still talking (or a moment after) is that echo, not Salem.
+    /// </summary>
+    private bool EchoThanks(string words) =>
+        QuickCommands.IsThanks(words) && !QuickCommands.IsThanksAndDone(words)
+        && words.Trim().TrimEnd('.', '!', '?').Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 3
+        && (_voice.IsSpeaking || DateTime.UtcNow - _lastVoiceAt < TimeSpan.FromMilliseconds(600));
     private WakeWords.Interruption? _interruption;
     private DateTime _wakeQuietUntil = DateTime.MinValue;
     private string? _wakeProblem;
@@ -253,6 +265,7 @@ internal sealed partial class JarvisApp : IDisposable
                     OnMicData(wParam, lParam);
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)PttTimer:
+                    if (_voice.IsSpeaking) _lastVoiceAt = DateTime.UtcNow;
                     Handle(_ptt.Tick(DateTime.UtcNow));
                     if (_ptt.State == PttState.Listening) { TryFinishEarly(); UpdateLiveWords(); }
                     return IntPtr.Zero;
@@ -839,6 +852,12 @@ internal sealed partial class JarvisApp : IDisposable
             : QuickCommands.IsStop(words) || QuickCommands.IsStandBy(words) || QuickCommands.IsThanks(words) || QuickCommands.IsUndo(words)
               || QuickCommands.Steps(words, explorer) is not null || QuickCommands.Match(words, explorer) is not null;
         if (!plain) return;
+        if (EchoThanks(words))
+        {
+            _log.Write($"Heard \"{words}\" while I was talking: that's my own voice (or silence) misheard, so I'm ignoring it.");
+            _liveText = null;
+            return;
+        }
 
         KillTimer(_window, PttTimer);
         _ptt.Cancel(now);
