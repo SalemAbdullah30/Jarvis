@@ -12,7 +12,7 @@ namespace Jarvis.App.Guide;
 internal sealed class Uia
 {
     private const int TreeScopeDescendants = 4;
-    private const int InvokePattern = 10000, SelectionItemPattern = 10010, TogglePattern = 10015, ExpandCollapsePattern = 10005, ValuePattern = 10002;
+    private const int InvokePattern = 10000, SelectionItemPattern = 10010, TogglePattern = 10015, ExpandCollapsePattern = 10005, ValuePattern = 10002, ScrollPattern = 10004;
     private const int ControlTypeProperty = 30003;
 
     private readonly IUIAutomation _automation;
@@ -169,6 +169,74 @@ internal sealed class Uia
         }
     }
 
+    /// <summary>
+    /// Scrolls a desktop app (Steam, Discord, Settings) through its accessibility scroll action: no mouse wheel,
+    /// no focus change. Picks the biggest part that scrolls up and down, or the leftmost/rightmost one for an area.
+    /// </summary>
+    public (bool Ok, bool Moved, string Message) Scroll(IntPtr window, string direction, double screens, string? area)
+    {
+        try
+        {
+            if (_automation.ElementFromHandle(window, out var root) != 0 || root is null) return (false, false, "I can't read that window.");
+            var candidates = new List<(IUIAutomationScrollPattern Pattern, ScreenRect Rect)>();
+            void Consider(IUIAutomationElement e)
+            {
+                try
+                {
+                    if (Pattern<IUIAutomationScrollPattern>(e, ScrollPattern) is not { } p) return;
+                    if (p.get_CurrentVerticallyScrollable(out var can) != 0 || can == 0) return;
+                    if (e.get_CurrentIsOffscreen(out var off) == 0 && off != 0) return;
+                    e.get_CurrentBoundingRectangle(out var r);
+                    if (r.right - r.left < 40 || r.bottom - r.top < 40) return;
+                    candidates.Add((p, new ScreenRect(r.left, r.top, r.right, r.bottom)));
+                }
+                catch (COMException)
+                {
+                }
+            }
+            Consider(root);
+            if (root.FindAll(TreeScopeDescendants, _all, out var array) == 0 && array is not null)
+            {
+                array.get_Length(out var count);
+                var deadline = DateTime.UtcNow.AddSeconds(2);
+                for (var i = 0; i < count && i < 5000 && DateTime.UtcNow < deadline; i++)
+                    if (array.GetElement(i, out var e) == 0 && e is not null) Consider(e);
+            }
+            if (candidates.Count == 0) return (false, false, "Nothing in that window scrolls for me.");
+            var pick = area switch
+            {
+                "left" => candidates.OrderBy(c => c.Rect.Left + c.Rect.Width / 2).First(),
+                "right" => candidates.OrderByDescending(c => c.Rect.Left + c.Rect.Width / 2).First(),
+                _ => candidates.OrderByDescending(c => (long)c.Rect.Width * c.Rect.Height).First(),
+            };
+            pick.Pattern.get_CurrentVerticalScrollPercent(out var before);
+            if (direction is "top" or "bottom")
+                Check(pick.Pattern.SetScrollPercent(-1, direction == "top" ? 0 : 100));
+            else
+            {
+                var large = direction == "up" ? 0 : 3; // LargeDecrement / LargeIncrement = a page
+                var small = direction == "up" ? 1 : 4;
+                if (screens < 0.75)
+                    for (var i = 0; i < 3; i++) pick.Pattern.Scroll(2, small);
+                else
+                    for (var i = 0; i < Math.Clamp((int)Math.Round(screens), 1, 10); i++) pick.Pattern.Scroll(2, large);
+            }
+            pick.Pattern.get_CurrentVerticalScrollPercent(out var after);
+            return (true, Math.Abs(after - before) > 0.01, "Scrolled.");
+        }
+        catch (COMException ex)
+        {
+            return (false, false, $"That window refused to scroll ({ex.Message}).");
+        }
+    }
+
+    /// <summary>The app's search box (Steam's "Search by Name", Discord's "Search"), if it takes text.</summary>
+    public Found? SearchBox(IntPtr window, ScreenRect within) =>
+        Elements(window, within, 200, withText: true)
+            .Where(f => f.Element.Name.Contains("search", StringComparison.OrdinalIgnoreCase) && TakesText(f))
+            .OrderBy(f => f.Element.Rect.Top)
+            .FirstOrDefault();
+
     /// <summary>Whether a text box takes text through its accessibility value.</summary>
     public static bool TakesText(Found found)
     {
@@ -288,6 +356,19 @@ internal sealed class Uia
         [PreserveSig] int SetValue([MarshalAs(UnmanagedType.BStr)] string value);
         [PreserveSig] int get_CurrentValue([MarshalAs(UnmanagedType.BStr)] out string value);
         [PreserveSig] int get_CurrentIsReadOnly(out int readOnly);
+    }
+
+    [ComImport, Guid("88F4D42A-E881-459D-A77C-73BBBB7E02DC"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationScrollPattern
+    {
+        [PreserveSig] int Scroll(int horizontalAmount, int verticalAmount);
+        [PreserveSig] int SetScrollPercent(double horizontalPercent, double verticalPercent);
+        [PreserveSig] int get_CurrentHorizontalScrollPercent(out double percent);
+        [PreserveSig] int get_CurrentVerticalScrollPercent(out double percent);
+        [PreserveSig] int get_CurrentHorizontalViewSize(out double size);
+        [PreserveSig] int get_CurrentVerticalViewSize(out double size);
+        [PreserveSig] int get_CurrentHorizontallyScrollable(out int scrollable);
+        [PreserveSig] int get_CurrentVerticallyScrollable(out int scrollable);
     }
 
     [ComImport, Guid("619BE086-1F4E-4EE4-BAFA-210128738730"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

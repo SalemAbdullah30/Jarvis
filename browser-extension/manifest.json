@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JARVIS Tab Control",
-  "version": "1.10.1",
+  "version": "1.10.2",
   "description": "Local JARVIS tab control, YouTube media control, and page clicking on sites you allow.",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "alarms"],

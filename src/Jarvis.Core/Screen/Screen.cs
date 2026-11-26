@@ -117,14 +117,49 @@ public static class UiElements
             ? $"No clickable controls were reported in \"{window}\"."
             : $"Controls in \"{window}\" (number, kind, name):\n" + string.Join("\n", elements.Select(e => $"{e.Number}. {e.Kind}: {e.Name}"));
 
+    /// <summary>
+    /// A name the way it's compared: lower case, letters and digits only, ™/® dropped, Roman numerals as digits
+    /// ("Black Ops II" → "blackops2"), "World War" as "WW" (so "World War II" matches "WWII").
+    /// </summary>
+    public static string NameKey(string name)
+    {
+        var t = name.ToLowerInvariant().Replace("™", "").Replace("®", "").Replace("©", "");
+        t = Regex.Replace(t, @"\b(viii|vii|vi|iv|ix|iii|ii)\b", m => m.Value switch
+        {
+            "ii" => "2", "iii" => "3", "iv" => "4", "vi" => "6", "vii" => "7", "viii" => "8", _ => "9",
+        });
+        t = Regex.Replace(t, @"\bworld\s+war\b", "ww");
+        t = Regex.Replace(t, @"\bww(i{1,3})\b", m => "ww " + m.Groups[1].Value.Length); // "WWII" → "ww 2"
+        return AppNames.Normalize(t);
+    }
+
+    /// <summary>The numbers in a name key, in order ("callofdutyblackops2zombies" → "2").</summary>
+    private static string Digits(string key) => new(key.Where(char.IsAsciiDigit).ToArray());
+
+    /// <summary>How well a spoken name fits an element's name (0 = not at all). Different numbers never match: Black Ops 2 isn't Black Ops 6.</summary>
+    public static int NameScore(string spokenKey, string elementName)
+    {
+        var n = NameKey(elementName);
+        if (spokenKey.Length == 0 || n.Length == 0) return 0;
+        var sd = Digits(spokenKey);
+        if (sd.Length > 0 && !Digits(n).Contains(sd, StringComparison.Ordinal)) return 0;
+        if (n == spokenKey) return 100;
+        if (spokenKey.Length >= 3 && n.StartsWith(spokenKey, StringComparison.Ordinal)) return 90;
+        if (spokenKey.Length >= 4 && n.Contains(spokenKey, StringComparison.Ordinal)) return 75;
+        var distance = AppNames.Levenshtein(spokenKey, n);
+        if (spokenKey.Length >= 4 && distance <= 1) return 80;
+        if (spokenKey.Length >= 7 && distance <= 2) return 72;
+        return 0;
+    }
+
     /// <summary>An element by its number or its name as said ("don't save", "the save button").</summary>
     public static UiElement? Find(IReadOnlyList<UiElement> elements, string spoken)
     {
         var s = spoken.Trim().TrimEnd('.');
         if (int.TryParse(s, out var n)) return elements.FirstOrDefault(e => e.Number == n);
-        var key = AppNames.Normalize(Regex.Replace(s, @"\b(the|button|link|tab|menu|item|option)\b", "", RegexOptions.IgnoreCase));
+        var key = NameKey(Regex.Replace(s, @"\b(the|button|link|tab|menu|item|option)\b", "", RegexOptions.IgnoreCase));
         return elements
-            .Select(e => (e, Score: AppNames.Normalize(e.Name) == key ? 100 : AppNames.Score(key, e.Name)))
+            .Select(e => (e, Score: NameScore(key, e.Name)))
             .Where(x => x.Score >= 70).OrderByDescending(x => x.Score).ThenByDescending(x => x.e.CanDo).ThenByDescending(x => x.e.Kind == "button")
             .ThenBy(x => x.e.Kind == "text")
             .Select(x => x.e).FirstOrDefault();

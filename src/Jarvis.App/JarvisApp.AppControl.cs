@@ -29,6 +29,17 @@ internal sealed partial class JarvisApp
             [new ToolParam("thing", "string", "The name as it appears on screen, e.g. \"Battlefield 6\", \"Library\"."), app],
             Risk.Change, async (a, ct) => await PointAtNamedAsync(a.Text("thing") ?? "", a.Text("app"), ct).ConfigureAwait(false), QuickAction: true));
 
+        r.Add(new ToolSpec("search_in_app",
+            "Search inside the app in front (Steam's library, Discord) by filling its own search box (\"search for Black Ops in my library\"). Not for web searches.",
+            [new ToolParam("query", "string", "What to search for."), app], Risk.Change,
+            async (a, ct) => await SearchInAppAsync(a.Text("query") ?? "", a.Text("app"), ct).ConfigureAwait(false), QuickAction: true));
+
+        r.Add(new ToolSpec("clear_text",
+            "Empty the text box he just typed or dictated into (\"delete that\", \"clear it\"): a chat box in Brave or a box in an app. Only that box.",
+            [], Risk.Change, async (_, ct) => await ClearTextAsync(ct).ConfigureAwait(false), QuickAction: true));
+
+        _pc!.DesktopScroll = ScrollDesktopAsync;
+
         r.Add(new ToolSpec("focus_monitor", "Bring forward the window on a monitor (\"focus my second monitor\").",
             [new ToolParam("monitor", "string", "first, second, left, right, main, or a number.")], Risk.Change,
             (a, _) => Task.FromResult(FocusMonitor(a.Text("monitor") ?? "")), QuickAction: true));
@@ -250,6 +261,18 @@ internal sealed partial class JarvisApp
             return ToolResult.Done($"Pointing at {found.Element.Kind} \"{found.Element.Name}\" in {window.App}.", "Here it is.");
         }
 
+        // Long lists (Steam's library) only build the rows in view: search the app for it, then look again.
+        if (window.App != "Brave" && await SearchAppForAsync(window, thing, ct).ConfigureAwait(false) is { } searched)
+        {
+            var again = await LocateAnywhereAsync(thing, window.App, ct).ConfigureAwait(false);
+            if (again is { } a2)
+            {
+                await PointOnlyAsync(a2.Found, a2.Window, canDo: a2.Found.Element.CanDo && !Risky(a2.Found.Element.Name)).ConfigureAwait(false);
+                _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = window.App, ["searched"] = searched }, true, a2.Found.Element.Name);
+                return ToolResult.Done($"Searched {window.App} for \"{thing}\" and pointed at \"{a2.Found.Element.Name}\".", "Here it is. I searched for it.");
+            }
+        }
+
         if (app is null && SiteIn(thing) is not null && PickWindow("Brave") is { } brave) window = brave; // "my YouTube account": look in Brave
         _pc!.NoteApp(window.App);
         // No control has that name on screen (it may be further down a list, or need a search first):
@@ -297,16 +320,115 @@ internal sealed partial class JarvisApp
         return cx >= r.Left && cx < r.Right && cy >= r.Top && cy < r.Bottom;
     }
 
-    private Task PointOnlyAsync(Uia.Found found, WindowInfo window) => OnUi(() =>
+    private Task PointOnlyAsync(Uia.Found found, WindowInfo window, bool canDo = false) => OnUi(() =>
     {
         EndGuide();
         _guidePointOnly = true;
         _guideWindow = (IntPtr)window.Handle;
         _guideStep = 1;
-        ShowGuide(new GuideStep(1, $"{found.Element.Name} is here", "Click it.", found.Element.Rect, false, Approximate: false,
-            Heading: $"Here it is · {window.App}", Single: true), found);
+        ShowGuide(new GuideStep(1, $"{found.Element.Name} is here", canDo ? "Click it, or tap me and I'll do it." : "Click it.", found.Element.Rect, canDo,
+            Approximate: false, Heading: $"Here it is · {window.App}", Single: true), found);
         return true;
     });
+
+    // ------------------------------------------------------------ search inside an app, scroll an app, clear a box
+
+    /// <summary>The last box JARVIS typed into, so "delete that" and "undo" empty exactly that box.</summary>
+    private sealed record TypedBox(string App, int TabId, Uia.Found? Box, DateTime At);
+
+    private TypedBox? _lastTyped;
+
+    private void NoteTyped(string app, int tabId, Uia.Found? box) => _lastTyped = new TypedBox(app, tabId, box, DateTime.UtcNow);
+
+    /// <summary>Fills the app's own search box with the name (Steam: "Search by Name"). Returns the box's name, or null.</summary>
+    private async Task<string?> SearchAppForAsync(WindowInfo window, string text, CancellationToken ct)
+    {
+        _uia ??= new Uia();
+        var rect = Jarvis.App.Tools.DesktopControl.RectOf(window.Handle);
+        var box = await Task.Run(() => _uia.SearchBox((IntPtr)window.Handle, rect), ct).ConfigureAwait(false);
+        if (box is null) return null;
+        var (ok, message) = Uia.SetText(box, text);
+        _log.Write($"Search in {window.App} ({box.Element.Name}) for \"{text}\": {message}");
+        if (!ok) return null;
+        NoteTyped(window.App, 0, box);
+        await Task.Delay(800, ct).ConfigureAwait(false); // the list filters itself
+        return box.Element.Name;
+    }
+
+    private async Task<ToolResult> SearchInAppAsync(string query, string? app, CancellationToken ct)
+    {
+        query = query.Trim().Trim('"', '\'').TrimEnd('.', '?', '!');
+        if (query.Length == 0) return ToolResult.Fail("Tell me what to search for.");
+        if (NamedAppMissing(app) is { } missing) return ToolResult.Fail(missing);
+        var window = PickWindow(app);
+        if (window is null) return ToolResult.Fail("No app window is in front.");
+        if (window.App == "Brave")
+            return ToolResult.Fail("Brave is in front. For a site say \"search YouTube for …\", or open the app you want to search in.");
+        if (app is not null && _pc!.Desktop.Foreground()?.Handle != window.Handle)
+        {
+            _pc.Desktop.Focus(window);
+            await Task.Delay(300, ct).ConfigureAwait(false);
+        }
+        var box = await SearchAppForAsync(window, query, ct).ConfigureAwait(false);
+        _pc!.NoteApp(window.App);
+        _actions.Write("search_in_app", new JsonObject { ["app"] = window.App, ["query"] = query }, box is not null, box ?? "no search box");
+        return box is null
+            ? ToolResult.Fail($"I can't find a search box in {window.App}. Say \"go to search\" and I'll show you where it is.")
+            : ToolResult.Done($"Searched {window.App} for \"{query}\" (in \"{box}\").", $"Searched {window.App} for {query}.");
+    }
+
+    /// <summary>For page_scroll: a desktop app in front scrolls itself; Brave (or nothing readable) returns null so the page scrolls.</summary>
+    private async Task<ToolResult?> ScrollDesktopAsync(string direction, double screens, string? area, CancellationToken ct)
+    {
+        var front = _pc!.Desktop.Foreground();
+        if (front is null || front.Title == "JARVIS" || front.App == "Brave") return null;
+        _uia ??= new Uia();
+        var (ok, moved, message) = await Task.Run(() => _uia.Scroll((IntPtr)front.Handle, direction, screens, area), ct).ConfigureAwait(false);
+        _actions.Write("scroll_app", new JsonObject { ["app"] = front.App, ["direction"] = direction }, ok, message);
+        _pc.NoteApp(front.App);
+        if (!ok) return ToolResult.Fail($"{message} ({front.App}). Scroll it with the mouse wheel.");
+        if (!moved) return ToolResult.Done($"{front.App} didn't move: already at the {(direction is "up" or "top" ? "top" : "bottom")}.",
+            direction is "up" or "top" ? "That's the top." : "That's the bottom.");
+        return ToolResult.Done($"Scrolled {front.App} {direction}.", direction switch { "top" => "Back to the top.", "bottom" => "At the bottom.", "up" => "Scrolled up.", _ => "Scrolled down." });
+    }
+
+    /// <summary>"Delete that": empties the box JARVIS last typed into, or the box with the cursor. Never deletes files.</summary>
+    private async Task<ToolResult> ClearTextAsync(CancellationToken ct)
+    {
+        var last = _lastTyped is { } l && DateTime.UtcNow - l.At < TimeSpan.FromMinutes(10) ? l : null;
+        var front = _pc!.Desktop.Foreground();
+        if (last is { Box: { } box })
+        {
+            var (ok, message) = Uia.SetText(box, "");
+            _actions.Write("clear_text", new JsonObject { ["app"] = last.App }, ok, message);
+            if (ok) { _lastTyped = null; return ToolResult.Done($"Cleared \"{box.Element.Name}\" in {last.App}.", "Cleared it."); }
+        }
+        if (last is { TabId: > 0 } || front?.App == "Brave")
+        {
+            if (_browser is not { Connected: true }) return ToolResult.Fail("Brave isn't connected, so I can't clear that box.");
+            if (_browser.ExtensionProtocol < 15)
+                return ToolResult.Fail("Clearing a box needs the Brave extension update: run scripts\\setup-browser.ps1, then reload JARVIS Tab Control in brave://extensions.");
+            var tabId = last?.TabId ?? 0;
+            if (tabId == 0)
+            {
+                var windows = BrowserProtocol.ParseWindows(await _browser.SendAsync("list", null, ct).ConfigureAwait(false));
+                tabId = windows.FirstOrDefault()?.Tabs.FirstOrDefault(t => t.Active)?.Id ?? 0;
+            }
+            if (tabId == 0) return ToolResult.Fail("There's no page with a box to clear.");
+            var reply = await _browser.SendAsync("type", new JsonObject { ["tabId"] = tabId, ["text"] = "", ["send"] = false, ["clear"] = true }, ct, 15000).ConfigureAwait(false);
+            var done = reply?["ok"]?.GetValue<bool>() == true;
+            _actions.Write("clear_text", new JsonObject { ["app"] = "Brave" }, done, reply?["error"]?.GetValue<string>() ?? "");
+            if (!done) return ToolResult.Fail(reply?["error"]?.GetValue<string>() ?? "The box didn't empty.");
+            _lastTyped = null;
+            return ToolResult.Done("Cleared the message box.", "Cleared it.");
+        }
+        _uia ??= new Uia();
+        var focused = await Task.Run(() => _uia.FocusedTextBox(), ct).ConfigureAwait(false);
+        if (focused is null) return ToolResult.Fail("I don't know which box to clear. Click into it, or say it right after I type.");
+        var (cleared, why) = Uia.SetText(focused, "");
+        _actions.Write("clear_text", new JsonObject { ["app"] = front?.App ?? "" }, cleared, why);
+        return cleared ? ToolResult.Done($"Cleared \"{focused.Element.Name}\".", "Cleared it.") : ToolResult.Fail(why);
+    }
 
     /// <summary>
     /// "Type Battlefield 6" while a desktop app is in front: fills the box the guide is pointing at, or the
@@ -331,6 +453,7 @@ internal sealed partial class JarvisApp
             return ToolResult.Fail($"I can't find a box to type into in {window.App}. Say \"show me the search box\", then ask me to type again.");
 
         var (ok, message) = Uia.SetText(box, text);
+        if (ok) NoteTyped(window.App, 0, box);
         _actions.Write("type_in_app", new JsonObject { ["app"] = window.App, ["box"] = box.Element.Name, ["text"] = text }, ok, message);
         _log.Write($"Type in app: {message}");
         if (!ok) return ToolResult.Fail(message);

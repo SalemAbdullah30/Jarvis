@@ -67,6 +67,9 @@ internal sealed class PcTools
     /// <summary>The app JARVIS last acted on, for "it" and "that".</summary>
     public string? LastApp { get; private set; }
 
+    /// <summary>Scrolls the desktop app in front (Steam, Discord) when it isn't Brave; null = Brave should scroll.</summary>
+    public Func<string, double, string?, CancellationToken, Task<ToolResult?>>? DesktopScroll { get; set; }
+
     /// <summary>"It" now means this app.</summary>
     public void NoteApp(string app) => LastApp = app;
 
@@ -385,6 +388,9 @@ internal sealed class PcTools
             async (a, ct) =>
             {
                 var direction = a.Text("direction") ?? "down";
+                if (DesktopScroll is { } desktopScroll
+                    && await desktopScroll(direction, Math.Clamp(a.Number("screens") ?? 1, 0.25, 10), a.Text("area"), ct).ConfigureAwait(false) is { } scrolled)
+                    return scrolled;
                 var (result, problem) = await PageAsync(new JsonObject
                 {
                     ["op"] = "scroll", ["direction"] = direction, ["amount"] = Math.Clamp(a.Number("screens") ?? 1, 0.25, 10),

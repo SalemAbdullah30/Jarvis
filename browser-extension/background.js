@@ -11,7 +11,7 @@ const api = globalThis.browser || globalThis.chrome;
 // Protocol 12: "guide" (the page's clickable things with their positions, for "show me how").
 // Protocol 11: "paste_image" (a screenshot pasted into a page Salem named). Protocol 10: "page" (visible items, click, scroll). Protocol 9: youtube_media reply fields. Bump it whenever a reply's fields change, so JARVIS
 // can tell an old connected copy from the current one.
-const PROTOCOL_VERSION = 14;
+const PROTOCOL_VERSION = 15;
 const EXTENSION_VERSION = (api.runtime.getManifest?.() || {}).version || "";
 
 let socket = null;
@@ -454,7 +454,7 @@ async function youtubeTranscript(max) {
   }
 }
 
-async function typeInPage(text, send) {
+async function typeInPage(text, send, clear) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 20 && r.height > 10 && getComputedStyle(el).visibility !== "hidden"; };
   const editable = (el) => el && (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|)$/.test(el.type)));
@@ -465,8 +465,26 @@ async function typeInPage(text, send) {
   }
   if (!target) return { ok: false, error_code: "PASTE_NO_TARGET", error: "This page has no message box I can type in." };
   target.focus();
-  document.execCommand("insertText", false, text);
   const now = () => (target.isContentEditable ? target.textContent : target.value) || "";
+  if (clear) {
+    // "delete that": empty this box only (select its own contents, then delete), never the rest of the page
+    if (target.isContentEditable) {
+      const range = document.createRange();
+      range.selectNodeContents(target);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    } else {
+      target.select();
+    }
+    document.execCommand("delete", false);
+    if (now().trim().length > 0 && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) {
+      const proto = target.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(target, "");
+      target.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (!text) return { ok: now().trim().length === 0, cleared: true, how: "cleared", sent: false, site: location.hostname, title: document.title,
+      error: now().trim().length === 0 ? undefined : "The box didn't empty." };
+  }
+  document.execCommand("insertText", false, text);
   if (!now().includes(text)) {
     if (target.tagName !== "TEXTAREA" && target.tagName !== "INPUT") {
       return { ok: false, error_code: "PAGE_UNAVAILABLE", error: "The page didn't accept the text." };
@@ -703,7 +721,7 @@ async function handle(action, args) {
       }
     }
     case "type": {
-      if (!Number.isInteger(args.tabId) || typeof args.text !== "string" || args.text.length === 0) throw new Error("invalid type request");
+      if (!Number.isInteger(args.tabId) || typeof args.text !== "string" || (args.text.length === 0 && args.clear !== true)) throw new Error("invalid type request");
       const tab = await api.tabs.get(args.tabId);
       let url;
       try { url = new URL(tab.url || ""); } catch { url = null; }
@@ -718,7 +736,7 @@ async function handle(action, args) {
         const injected = await api.scripting.executeScript({
           target: { tabId: args.tabId },
           func: typeInPage,
-          args: [args.text.slice(0, 2000), args.send === true],
+          args: [args.text.slice(0, 2000), args.send === true, args.clear === true],
         });
         return injected?.[0]?.result || { ok: false, error_code: "PAGE_UNAVAILABLE", error: "The page returned nothing." };
       } catch (error) {

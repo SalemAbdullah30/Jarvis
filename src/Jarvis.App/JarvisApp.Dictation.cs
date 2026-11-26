@@ -112,6 +112,7 @@ internal sealed partial class JarvisApp
             return new TurnOutcome(text, $"I couldn't type there ({message}). Dictation stopped.", null, Quick: true, Failed: true);
         }
         _dictated++;
+        NoteTyped(d.App, d.TabId, d.Box);
         ShowCard(new IslandCard($"Dictating · {d.App}", words.Length > 90 ? "…" + words[^89..] : words, ["\"stop typing\""], "guide"), 120);
         return new TurnOutcome(text, "", null, Quick: true); // typed, quietly: no voice while dictating
     }

@@ -11,6 +11,13 @@ public sealed record HealthCheck(string Name, CheckStatus Status, string Detail,
 /// <summary>Turns health checks into a report file, a spoken summary, and a one-line startup warning.</summary>
 public static class Doctor
 {
+    /// <summary>Whether an installed version ("1.10.0") is older than the one shipped ("1.10.2"). Unknown versions count as older.</summary>
+    public static bool OlderVersion(string? have, string? want)
+    {
+        if (!Version.TryParse(want, out var w)) return false;
+        return !Version.TryParse(have, out var h) || h < w;
+    }
+
     public static string Report(IReadOnlyList<HealthCheck> checks, DateTime when)
     {
         var sb = new StringBuilder();

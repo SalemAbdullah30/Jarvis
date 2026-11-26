@@ -68,6 +68,7 @@ internal sealed partial class JarvisApp
                 : result?["error"]?.GetValue<string>() ?? $"{site} didn't take the text.");
         }
         _lastPasteTab = tab;
+        NoteTyped("Brave", tab.Id, null);
         _pc!.NoteApp("Brave");
         var sent = result["sent"]?.GetValue<bool>() == true;
         return ToolResult.Done($"Typed the text into {site}{(sent ? " and sent it" : "")}.",

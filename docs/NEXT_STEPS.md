@@ -585,3 +585,16 @@ Not seen on the PC yet: the drawing itself (GDI on a layered window). The layout
 - **The voice skipped "apps" and "mentions"**: its word lists have "app" and "mention" but not every -s form. JARVIS now works out the missing form from the base word with the right ending sound (s, z or ɪz), saves it to `data\kokoro-auto.txt`, and reloads the voice when it's free, so the word is said from then on.
 
 Setup after updating: run `scripts\setup-browser.ps1` and reload the extension (for panel scrolling).
+
+## Log review (2026-11-26, 02:06–02:16): fixes
+
+- **"Scroll down" in Steam scrolled Brave** (the page behind it). When a desktop app is in front, JARVIS now scrolls that app through Windows accessibility (its own scroll action: no mouse wheel, no focus change). "Scroll to the top/bottom", "a bit", and "on the left side" work there too. Brave in front still scrolls the page.
+- **Wrong game picked by number** ("Black Ops 6" matched "Black Ops II"). Names are now compared with numbers kept: Roman numerals count as digits (II = 2, WWII = WW 2, "World War" = WW), ™ and ® are ignored, and if you say a number the name must contain that number. "Battlefield 6" never matches "Battlefield 2042".
+- **"Show me Black Ops 2" in Steam found nothing** because Steam only builds the rows on screen. When the thing isn't visible in a desktop app, JARVIS types it into the app's own search box ("Search by Name"), waits for the list to filter, and points at it.
+- **"Now type here, this is a test"** wasn't understood. A leading "now", "okay", "so", "then", "please" is ignored, and "type here, …" types the rest into the box in front.
+- **New: clear a box.** "Delete that", "clear it", "erase what you typed", "clear the box" empties the box JARVIS last typed or dictated into (ChatGPT's box in Brave, or a box in an app); otherwise the box with the cursor. Only that box, never files. "Undo" right after typing does the same.
+- **New: search inside an app.** "Search for Black Ops in my library", "search for Battlefield in Steam", "in the search bar, search for …" fill the app's search box (no new Brave tab). "Go to search" / "click the search bar" points at it.
+- **"Close this Steam store page"** tried to close an app called "this steam store". "Close this page / tab / website / video" now closes the Brave tab in front.
+- **Old extension warning.** Brave was still on extension 1.10.0, so the panel scrolling from last round never ran. When Brave connects with an extension older than the one in the folder, the island says so (once per run), and "run a check" lists it with the fix.
+
+Setup after updating: run `scripts\setup-browser.ps1`, then press reload on JARVIS Tab Control in brave://extensions (extension 1.10.2, protocol 15), then restart JARVIS.

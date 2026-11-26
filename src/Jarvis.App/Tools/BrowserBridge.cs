@@ -27,6 +27,9 @@ internal sealed class BrowserBridge(int port, string token, Action<string> log) 
     public string? Problem { get; private set; }
     public int ExtensionProtocol { get; private set; }
 
+    /// <summary>The extension's own version ("1.10.2"), from its hello; empty for very old ones.</summary>
+    public string ExtensionVersion { get; private set; } = "";
+
     public bool Start()
     {
         if (token.Length < 32)
@@ -170,6 +173,7 @@ internal sealed class BrowserBridge(int port, string token, Action<string> log) 
             if (json["type"]?.GetValue<string>() == "hello")
             {
                 ExtensionProtocol = json["version"] is JsonValue v && v.TryGetValue<int>(out var version) ? version : 0;
+                ExtensionVersion = json["extension"] is JsonValue ev && ev.TryGetValue<string>(out var evs) ? evs : "";
                 log($"Brave extension says hello (protocol {ExtensionProtocol}, version {json["extension"]}).");
                 continue;
             }

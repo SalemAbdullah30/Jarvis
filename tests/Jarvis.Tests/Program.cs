@@ -2555,6 +2555,48 @@ t.Test("finding 'PowerShell' means the terminal, not a folder with that name", (
     t.Equal(2L, WindowFinder.Find(windows, "powershell")!.Handle);
 });
 
+t.Test("round 18: typing phrasing, clearing, app search, numbered names", () =>
+{
+    var here = QuickCommands.Match("Now type here, this is a test.");
+    t.Equal("type_in_page", here?.Tool);
+    t.Equal("this is a test", here!.Args["text"]!.ToString());
+    t.Equal("here", here.Args["target"]!.ToString());
+    t.Equal("type_in_page", QuickCommands.Match("Okay, type hello there")?.Tool);
+    foreach (var said in new[] { "delete that", "Clear it.", "erase that", "delete what you typed", "clear the box" })
+        t.Equal("clear_text", QuickCommands.Match(said)?.Tool, said);
+    t.Null(QuickCommands.Match("delete that file") is { Tool: "clear_text" } ? "file" : null);
+    t.Equal("point_at", QuickCommands.Match("Go to search.")?.Tool);
+    t.Equal("search", QuickCommands.Match("click the search bar")!.Args["thing"]!.ToString());
+    var lib = QuickCommands.Match("search for black ops in my library");
+    t.Equal("search_in_app", lib?.Tool);
+    t.Equal("black ops", lib!.Args["query"]!.ToString());
+    var steam = QuickCommands.Match("search for battlefield in steam");
+    t.Equal("steam", steam!.Args["app"]!.ToString());
+    var bar = QuickCommands.Match("in the search bar, search for call of duty");
+    t.Equal("search_in_app", bar?.Tool);
+    t.Equal("call of duty", bar!.Args["query"]!.ToString());
+    t.Equal("brave_close_tab", QuickCommands.Match("close this steam store page")?.Tool);
+    t.Equal("brave_close_tab", QuickCommands.Match("close this website")?.Tool);
+
+    var games = new List<UiElement>
+    {
+        new(1, "Call of Duty®: Black Ops 6", "list item", new ScreenRect(10, 100, 300, 120), true),
+        new(2, "Call of Duty®: Black Ops II", "list item", new ScreenRect(10, 130, 300, 150), true),
+        new(3, "Battlefield™ 2042", "list item", new ScreenRect(10, 160, 300, 180), true),
+        new(4, "Call of Duty: WWII", "list item", new ScreenRect(10, 190, 300, 210), true),
+    };
+    t.Equal("blackops2", UiElements.NameKey("Black Ops II"));
+    t.Equal("Call of Duty®: Black Ops II", UiElements.Find(games, "call of duty black ops 2")?.Name);
+    t.Equal("Call of Duty®: Black Ops 6", UiElements.Find(games, "call of duty black ops 6")?.Name);
+    t.Null(UiElements.Find(games, "battlefield 6"));            // 2042 is not 6
+    t.Equal("Call of Duty: WWII", UiElements.Find(games, "call of duty world war 2")?.Name);
+
+    t.True(Doctor.OlderVersion("1.10.0", "1.10.2"));
+    t.True(Doctor.OlderVersion("", "1.10.2"));
+    t.False(Doctor.OlderVersion("1.10.2", "1.10.2"));
+    t.False(Doctor.OlderVersion("1.11.0", "1.10.2"));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

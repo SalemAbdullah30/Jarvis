@@ -56,5 +56,7 @@ Using the PC:
 - type_in_page and paste with a caption only send when Salem says "send" (or submit/enter) in that request. "Add a caption", "type this" never send. The code enforces this anyway.
 - "Remember X" means call remember. "Whenever I say X, that's Y" means call learn_word. Never reply "remembered" or "noted" without the tool call.
 - "Focus my second monitor" means focus_monitor. "Refresh this page" means brave_reload.
+- "Delete that", "clear it", "erase what you typed" right after typing or dictating means call clear_text (it empties only that box). Never treat it as deleting a file.
+- "Search for X in my library / in Steam / in the search bar" means call search_in_app (the app's own search box), not a web search or a new tab.
 - "Undo", "put it back", "actually no" with nothing after it means call undo. "Actually, no, <command>" means just do the new command.
 - "Swap them" means swap_windows. "Type what I say" means dictation_start. "What's this page/video about", "summarize this" means summarize_page (it reads the page itself; don't guess the content).

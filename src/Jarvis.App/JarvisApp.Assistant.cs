@@ -287,6 +287,41 @@ internal sealed partial class JarvisApp
         }
     }
 
+    // ------------------------------------------------------------ the Brave extension is older than the one in the folder
+
+    private string? _shippedExtension;
+    private bool _extensionWarned;
+
+    /// <summary>The version in browser-extension\manifest.json (what setup-browser installs).</summary>
+    private string ShippedExtensionVersion()
+    {
+        if (_shippedExtension is not null) return _shippedExtension;
+        try
+        {
+            var manifest = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(_paths.Root, "browser-extension", "manifest.json")));
+            _shippedExtension = manifest?["version"]?.GetValue<string>() ?? "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            _shippedExtension = "";
+        }
+        return _shippedExtension;
+    }
+
+    private bool ExtensionOutdated() => _browser is { Connected: true } b && Doctor.OlderVersion(b.ExtensionVersion, ShippedExtensionVersion());
+
+    /// <summary>Once per run, as soon as Brave connects with an old extension: a card that says how to update it.</summary>
+    private void CheckExtensionVersion()
+    {
+        if (_extensionWarned || _busy || _mode == PerformanceMode.Gaming || !ExtensionOutdated()) return;
+        _extensionWarned = true;
+        var have = _browser!.ExtensionVersion.Length > 0 ? _browser.ExtensionVersion : "old";
+        _log.Write($"Brave extension is {have}; {ShippedExtensionVersion()} is ready in the folder.");
+        var card = new Jarvis.Core.Hud.IslandCard("Brave extension needs updating", $"Installed {have}, ready {ShippedExtensionVersion()}. Run setup-browser, then reload it in brave://extensions",
+            ["scripts\\setup-browser.ps1"], "warn");
+        ShowCard(card, 30);
+    }
+
     // ------------------------------------------------------------ watches (every few seconds)
 
     private void CheckWatches()
@@ -456,7 +491,10 @@ internal sealed partial class JarvisApp
                     : new HealthCheck("Vision model", CheckStatus.Warn, $"The vision model {_config.Model.VisionModel} isn't installed, so I can't read the screen", $"Run: ollama pull {_config.Model.VisionModel}"));
             }
 
-            checks.Add(_browser is { Connected: true, ExtensionProtocol: >= 14 } ? new HealthCheck("Brave extension", CheckStatus.Ok, $"connected (protocol {_browser.ExtensionProtocol})")
+            checks.Add(_browser is { Connected: true } && ExtensionOutdated() ? new HealthCheck("Brave extension", CheckStatus.Warn,
+                    $"The Brave extension in Brave is {(_browser.ExtensionVersion.Length > 0 ? _browser.ExtensionVersion : "an old version")}, but {ShippedExtensionVersion()} is ready, so newer page commands won't work",
+                    "Run scripts\\setup-browser.ps1, then press reload on JARVIS Tab Control in brave://extensions")
+                : _browser is { Connected: true, ExtensionProtocol: >= 14 } ? new HealthCheck("Brave extension", CheckStatus.Ok, $"connected (version {_browser.ExtensionVersion}, protocol {_browser.ExtensionProtocol})")
                 : _browser is { Connected: true } ? new HealthCheck("Brave extension", CheckStatus.Warn, "The Brave extension is out of date, so reading or typing into pages may not work", "Run scripts\\setup-browser.ps1, then reload JARVIS Tab Control in brave://extensions")
                 : new HealthCheck("Brave extension", CheckStatus.Warn, "Brave isn't connected, so tab and page commands won't work", "Open Brave; if it's open, run scripts\\setup-browser.ps1 and reload the extension"));
 

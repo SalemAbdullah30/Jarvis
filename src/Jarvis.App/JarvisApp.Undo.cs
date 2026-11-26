@@ -91,6 +91,12 @@ internal sealed partial class JarvisApp
     private async Task<ToolResult> UndoAsync(CancellationToken ct)
     {
         UndoEntry? entry;
+        if (_lastTyped is { } typed && DateTime.UtcNow - typed.At < TimeSpan.FromMinutes(10))
+        {
+            DateTime newest;
+            lock (_undoLock) newest = _undo.Count > 0 ? _undo[^1].At : DateTime.MinValue;
+            if (typed.At > newest) return await ClearTextAsync(ct).ConfigureAwait(false); // the last thing he saw was typing
+        }
         lock (_undoLock)
         {
             _undo.RemoveAll(e => DateTime.UtcNow - e.At > TimeSpan.FromMinutes(15));

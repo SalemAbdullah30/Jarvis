@@ -263,6 +263,7 @@ internal sealed partial class JarvisApp : IDisposable
                     MaintainWakeWord();
                     CheckAlerts();
                     CheckWatches();
+                    CheckExtensionVersion();
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)CaptureTimer:
                     FinishCapture();

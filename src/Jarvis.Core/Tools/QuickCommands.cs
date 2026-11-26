@@ -195,6 +195,9 @@ public static partial class QuickCommands
             };
             return new QuickCommand("move_window", new JsonObject { ["app"] = move.Groups["app"].Value, ["monitor"] = monitor });
         }
+        // "close this Steam store page" / "close this website": the Brave tab in front, not an app
+        if (Regex.IsMatch(t, @"^close\s+(?:this|that|the current)\b[\w' .-]*\b(?:tab|page|store|website|site|video|article|chat)$"))
+            return new QuickCommand("brave_close_tab", new JsonObject { ["tab"] = "current" });
         if (WindowVerb().Match(t) is { Success: true } win && AppOk(win.Groups["app"].Value))
         {
             var verb = win.Groups["verb"].Value;
@@ -344,6 +347,12 @@ public static partial class QuickCommands
         static QuickCommand Q(string tool, JsonObject? args = null) => new(tool, args ?? []);
         if (BriefMe().IsMatch(t)) return Q("briefing");
         if (SwapWords().IsMatch(t)) return Q("swap_windows");
+        if (ClearText().IsMatch(t)) return Q("clear_text");
+        if (GoToSearch().IsMatch(t)) return Q("point_at", new JsonObject { ["thing"] = "search" });
+        if (AppSearch().Match(t) is { Success: true } inApp && inApp.Groups["q"].Value.Trim() is { Length: >= 2 } query)
+            return Q("search_in_app", inApp.Groups["app"].Success
+                ? new JsonObject { ["query"] = query, ["app"] = inApp.Groups["app"].Value }
+                : new JsonObject { ["query"] = query });
         if (DictateWords().IsMatch(t)) return Q("dictation_start");
         if (SummarizeWords().Match(t) is { Success: true } sum) return Q("summarize_page", sum.Groups["q"].Success ? new JsonObject { ["question"] = sum.Groups["q"].Value } : null);
         if (FocusMonitor().Match(t) is { Success: true } mon) return Q("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
@@ -397,6 +406,11 @@ public static partial class QuickCommands
     private static QuickCommand? TypeInto(string text)
     {
         var raw = text.Trim().TrimEnd('.', '!', '?').Trim();
+        raw = Regex.Replace(raw, @"^(?:(?:now|and|ok|okay|so|then|please|jarvis|actually|alright|all right)[,]?\s+)+", "", RegexOptions.IgnoreCase);
+        // "type here, this is a test": "here" says where, the rest is the text
+        var here = Regex.Match(raw, @"^(?<verb>type|write|enter)\s+(?:in\s+)?here[,:]?\s+(?<text>.+)$", RegexOptions.IgnoreCase);
+        if (here.Success && Unquote(here.Groups["text"].Value) is { Length: > 0 } hereWords && !DictateWords().IsMatch(Tidy(raw)))
+            return new QuickCommand("type_in_page", new JsonObject { ["text"] = hereWords, ["target"] = "here" });
         var m = TypeAfter().Match(raw);
         if (!m.Success) m = TypeBefore().Match(raw);
         if (!m.Success) return null;
@@ -580,6 +594,15 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:stop typing|stop dictation|stop dictating|end dictation|done typing|i'm done typing|finish typing|that's all for typing|dictation off|stop writing)$")]
     private static partial Regex StopDictation();
+
+    [GeneratedRegex(@"^(?:delete|clear|erase|remove)(?:\s+(?:that|this|it|the text|what you typed|what i said|the message|the box|the text box|the message box|the search box|the search bar|the field|everything|all of it|all))?(?:\s+(?:in|from)\s+(?:the\s+)?(?:box|chat|chatgpt|message box|search box|search bar))?$")]
+    private static partial Regex ClearText();
+
+    [GeneratedRegex(@"^(?:go to|open|click|click on|show me|take me to|use)\s+(?:the\s+)?search(?:\s+(?:bar|box|field))?$")]
+    private static partial Regex GoToSearch();
+
+    [GeneratedRegex(@"^(?:(?:in|on|use)\s+(?:the\s+)?search\s+(?:bar|box|field)\s+(?:search|type|look)(?:\s+up)?(?:\s+for)?\s+(?<q>.+)|(?:search|look)(?:\s+up)?(?:\s+for)?\s+(?<q>.+?)\s+in\s+(?:the\s+)?(?:search\s+(?:bar|box)|my\s+library|library|this\s+app|the\s+app|(?<app>steam|discord|spotify)(?:\s+library)?))$")]
+    private static partial Regex AppSearch();
 
     [GeneratedRegex(@"^(?:swap them|swap|swap sides|switch sides|swap the windows|swap windows|flip them|flip it|flip the windows|switch them around|swap them around)$")]
     private static partial Regex SwapWords();
