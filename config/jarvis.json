@@ -150,6 +150,30 @@
     "frozen_apps": true      // an app window stops responding
   },
 
+  "briefing": {
+    // Once a day, the first time you're at the PC between these times (never in a game or a call).
+    // Also any time you say "brief me" or "good morning".
+    "auto": true,
+    "after": "06:00",
+    "until": "12:00",
+    // Weather from Open-Meteo (free, no account). Fill in your latitude and longitude to hear it.
+    "latitude": null,
+    "longitude": null,
+    "temperature_unit": "fahrenheit"
+  },
+
+  "google": {
+    // Read-only Gmail and Calendar. See docs\GOOGLE_SETUP.md, then say "connect Google".
+    "client_file": "config\\google-client.json",
+    "token_file": "data\\google-token.bin"
+  },
+
+  "learning": {
+    // Looks at the last few days of logs for misheard names and slow requests, and asks before learning anything.
+    "enabled": true,
+    "days": 3
+  },
+
   "gaming": {
     "detect": true,
     "auto_find_steam_libraries": true,

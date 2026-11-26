@@ -510,3 +510,17 @@ What changed:
 - The app now builds in the sandbox too (`dotnet build src/Jarvis.App --configfile <empty NuGet.config> -p:NuGetAudit=false`), so build breaks are caught before a patch goes out.
 
 Not verified on the PC yet: whether Steam reports its game list entries to accessibility. If "show me where is Battlefield 6" falls back to the guide instead of pointing straight at the game, say so and I'll check what Steam exposes.
+
+## Daily helper: briefing, routines, health check, learning, Gmail and Calendar
+
+Ideas taken from OpenJarvis and adapted to a voice-first Windows assistant.
+
+- **Morning briefing.** Once a day, the first time you're at the PC between 6 AM and noon (input in the last minute, never in a game, a call, standby, or while JARVIS is talking). It covers date and time, weather (if a location is set), today's calendar, new email, reminders still to come, anything broken, and how many things JARVIS could learn. "Brief me" or "good morning" any time. Times: `briefing.after` / `briefing.until`.
+- **Daily reminders.** "Remind me every weekday at 8 am to stretch", "every night at 10 remind me to lock the door". Each is said once a day. If the PC was off, it's still said within 3 hours, then it waits for the next day.
+- **Watches.** "Warn me if Brave goes over 3 GB", "tell me when RAM goes above 85%", "alert me if my C drive gets below 20 GB free". Checked every few seconds and said at most every 15 minutes (disk: every 6 hours), never during games. "What are you watching", "stop watching Brave".
+- **Health check.** "Run a check", "are you okay", the tray's "Run health check", or `JARVIS.exe --doctor` (which works even while JARVIS is running). It checks the mic, Whisper, voice, wake word, Ollama, the chat and vision models, the Brave extension, the screenshot and log folders, disk, memory, settings and Google, and gives a fix for each problem. It also runs quietly 25 seconds after every start and speaks only if something is broken. Report: `logs\doctor.txt`.
+- **Learning from the logs.** At startup it reads the last 3 days of logs and finds (a) names Whisper keeps getting wrong (e.g. "chirgbt" → ChatGPT) and (b) phrases that needed the slow model and then one tool call (e.g. "open our focus steam" → focus Steam). **Nothing is used until you say yes**: "what have you learned", then "learn them", "learn number 2", or "don't learn them". Turned-down ones are never suggested again. Phrases that close, delete, kill or type are never learned. Stored in `data\learned.json`. "Forget chirgbt" undoes one.
+- **Gmail and Calendar (read-only).** Set up once with `docs\GOOGLE_SETUP.md`, then say "connect Google". "What's on my calendar (tomorrow)", "any new emails". It only asks Google for read-only scopes. The sign-in token is encrypted to your Windows account (DPAPI) in `data\google-token.bin`, and both that and `config\google-client.json` are git-ignored.
+- **Weather.** Fill in `briefing.latitude` / `briefing.longitude` in `config\jarvis.json` (Open-Meteo: free, no account).
+
+Not tested on the PC yet: the Google sign-in (needs your client file), the briefing at a real morning start, and DPAPI. All the logic around them is unit-tested (163 tests), and the app compiles with warnings as errors.

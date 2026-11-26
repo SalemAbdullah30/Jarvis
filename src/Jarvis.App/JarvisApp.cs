@@ -33,7 +33,7 @@ internal sealed partial class JarvisApp : IDisposable
 
     private sealed record TurnOutcome(string? Heard, string? Reply, string? Problem, bool Quick = false, bool Failed = false);
 
-    private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, MuteVoice = 21, QuietMode = 22, OpenHud = 25, MiniHud = 26, OpenConfig = 30, OpenLogs, Restart = 98, Quit = 99 }
+    private enum MenuId : uint { Standby = 10, Normal, MaximumAI, Pause = 20, MuteVoice = 21, QuietMode = 22, OpenHud = 25, MiniHud = 26, OpenConfig = 30, OpenLogs, HealthCheck = 35, Restart = 98, Quit = 99 }
 
     private readonly JarvisConfig _config;
     private readonly AppPaths _paths;
@@ -135,6 +135,7 @@ internal sealed partial class JarvisApp : IDisposable
         _mic = new Microphone(config.Audio.SampleRate, config.Audio.MicrophoneName);
         _sounds = new Sounds(config.Audio.Tones, config.Audio.ToneVolume, _log.Write);
 
+        _configProblems = configProblems;
         foreach (var problem in configProblems) _log.Write($"Config: {problem}");
         _log.Write($"Microphones: {string.Join(" | ", Microphone.DeviceNames())}");
         var (deviceId, deviceName) = _mic.ChooseDevice();
@@ -260,6 +261,7 @@ internal sealed partial class JarvisApp : IDisposable
                     CheckCalls();
                     MaintainWakeWord();
                     CheckAlerts();
+                    CheckWatches();
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)CaptureTimer:
                     FinishCapture();
@@ -269,6 +271,7 @@ internal sealed partial class JarvisApp : IDisposable
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)TimerTick:
                     CheckTimers();
+                    AssistantTick();
                     RefreshCompanion();
                     return IntPtr.Zero;
                 case WakeMessage:
@@ -516,7 +519,7 @@ internal sealed partial class JarvisApp : IDisposable
         }
         var sttMs = (DateTime.UtcNow - started).TotalMilliseconds;
         if (!speech.Ok) return new TurnOutcome(null, null, $"Speech-to-text: {speech.Error}");
-        if (typed is null) speech = speech with { Text = Corrections.Apply(WakeWords.StripLeading(speech.Text), _config.Speech.Corrections) }; // "Jarvis, open Steam" → "Open Steam"
+        if (typed is null) speech = speech with { Text = Corrections.Apply(WakeWords.StripLeading(speech.Text), Fixes) }; // "Jarvis, open Steam" → "Open Steam"
         if (speech.Text.Length == 0)
         {
             _log.Write($"Speech-to-text found no words ({sttMs:0} ms).");
@@ -747,7 +750,7 @@ internal sealed partial class JarvisApp : IDisposable
                 if (await _whisper.EnsureReadyAsync(CancellationToken.None).ConfigureAwait(false) is not null) return null;
                 var result = await _whisper.Client.TranscribeAsync(WavFile.Build(pcm, rate), _config.Speech.Vocabulary, CancellationToken.None).ConfigureAwait(false);
                 if (!result.Ok) return null;
-                var words = Corrections.Apply(WakeWords.StripLeading(result.Text), _config.Speech.Corrections);
+                var words = Corrections.Apply(WakeWords.StripLeading(result.Text), Fixes);
                 if (generation == _liveGeneration)
                 {
                     if (words.Length > 0)
@@ -933,6 +936,7 @@ internal sealed partial class JarvisApp : IDisposable
             AppendMenuW(menu, MF_SEPARATOR, 0, null);
             AppendMenuW(menu, MF_STRING, (uint)MenuId.OpenConfig, "Open settings (jarvis.json)");
             AppendMenuW(menu, MF_STRING, (uint)MenuId.OpenLogs, "Open logs folder");
+            AppendMenuW(menu, MF_STRING, (uint)MenuId.HealthCheck, "Run health check");
             AppendMenuW(menu, MF_SEPARATOR, 0, null);
             AppendMenuW(menu, MF_STRING, (uint)MenuId.Restart, "Restart JARVIS");
             AppendMenuW(menu, MF_STRING, (uint)MenuId.Quit, "Quit JARVIS");
@@ -959,6 +963,7 @@ internal sealed partial class JarvisApp : IDisposable
     {
         switch (id)
         {
+            case MenuId.HealthCheck: RequestDoctorReport(); break;
             case MenuId.Standby: _chosenMode = PerformanceMode.Standby; ApplyMode(); break;
             case MenuId.Normal: _chosenMode = PerformanceMode.Normal; ApplyMode(); break;
             case MenuId.MaximumAI: _chosenMode = PerformanceMode.MaximumAI; ApplyMode(); break;
@@ -1122,6 +1127,8 @@ internal sealed partial class JarvisApp : IDisposable
         _sounds?.Dispose();
         _tray?.Dispose();
         _http.Dispose();
+        _web.Dispose();
+        _googleLock.Dispose();
         Marshal.FreeHGlobal(_rawBuffer);
     }
 }

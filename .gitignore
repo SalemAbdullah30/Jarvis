@@ -8,3 +8,7 @@ data/
 tools/
 models/
 config/user-settings.json
+
+# Google sign-in: the client file you download, and JARVIS's encrypted token
+config/google-client.json
+data/google-token.bin

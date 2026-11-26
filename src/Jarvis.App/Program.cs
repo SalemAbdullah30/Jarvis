@@ -24,6 +24,13 @@ if (!firstInstance)
             acquired = true;
         }
     }
+    if (!acquired && args.Contains("--doctor"))
+    {
+        // JARVIS is already running: ask it to run the health check and open the report.
+        Directory.CreateDirectory(paths.Data);
+        File.WriteAllText(Path.Combine(paths.Data, "run-doctor"), DateTime.Now.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        return 0;
+    }
     if (!acquired)
     {
         log.Write("JARVIS V3 is already running; this second copy closed.");

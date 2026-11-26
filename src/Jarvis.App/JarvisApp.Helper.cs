@@ -64,6 +64,7 @@ internal sealed partial class JarvisApp
         _modes = ReplyModes.Load(ModesFile);
         _memory = new LongTermMemory(Path.Combine(_paths.Data, "memory.json"));
         _speaker = new SpeakerCheck(_config.VoiceOnly, _paths, _paths.Resolve(_config.Voice.NativeFolder), _log.Write);
+        InitAssistant();
         _log.Write($"Answers: {_modes.Summary()}. Memory: {_memory.All().Count} fact(s). " +
             (_speaker.Print.Ready ? "Your voice only: on." : "Your voice only: not set up yet (HUD > Settings > Voice check)."));
     }
@@ -72,6 +73,7 @@ internal sealed partial class JarvisApp
 
     private void RegisterHelperTools(ToolRegistry r)
     {
+        RegisterAssistantTools(r);
         r.Add(new ToolSpec("remember", "Remember a fact Salem tells you to remember (a preference, where something is, a name). Kept on this PC.",
             [new ToolParam("fact", "string", "The fact in his words, e.g. \"my Steam games are on the D drive\".")], Risk.Change,
             (a, _) =>
@@ -206,7 +208,10 @@ internal sealed partial class JarvisApp
         }
 
         var explorer = _pc!.ForegroundApp() is "File Explorer" or "Explorer";
-        var steps = QuickCommands.Steps(text, explorer) is { } several ? several
+        // A phrase Salem taught JARVIS ("learn them") runs its tool straight away.
+        var learnedCall = _learned?.Shortcut(text);
+        var steps = learnedCall is { } lc && _pc.Registry.Get(lc.Tool) is not null ? [new QuickCommand(lc.Tool, lc.Args)]
+            : QuickCommands.Steps(text, explorer) is { } several ? several
             : QuickCommands.Match(text, explorer) is { } one ? [one] : null;
         if (steps is null) return null;
 

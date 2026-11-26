@@ -85,6 +85,15 @@ public static partial class QuickCommands
     /// <summary>The command, or null. explorerInFront: "the second tab" then means File Explorer's tabs.</summary>
     public static QuickCommand? Match(string text, bool explorerInFront = false)
     {
+        // Routines keep their own words and numbers ("at 8:30", "3.5 GB"), so they're read before tidying.
+        if (Jarvis.Core.Schedule.RoutineWords.Daily(text) is { } daily)
+            return new QuickCommand("daily_reminder", new JsonObject { ["time"] = daily.Time, ["label"] = daily.Label, ["days"] = daily.Days });
+        if (Jarvis.Core.Schedule.RoutineWords.WatchFor(text) is { } watch)
+        {
+            var w = new JsonObject { ["kind"] = watch.Kind, ["limit"] = watch.Limit };
+            if (watch.Target is not null) w["target"] = watch.Target;
+            return new QuickCommand("watch", w);
+        }
         // Typed words and captions can be long and need their own capitals, so they're read before the short-command checks.
         if (TypeInto(text) is { } typed) return typed;
         if (PasteWithCaption(text) is { } captioned) return captioned;
@@ -92,6 +101,7 @@ public static partial class QuickCommands
         if (t.Length == 0 || t.Length > 80) return null;
         var loose = Loose(text); // keeps dots and "on YouTube"
 
+        if (Assistant(t) is { } assistant) return assistant;
         if (AppControl(t) is { } inApp) return inApp;
 
         if (ShowMeHow().Match(t) is { Success: true } showHow)
@@ -290,6 +300,23 @@ public static partial class QuickCommands
         }
         args["thing"] = thing;
         return new QuickCommand("point_at", args);
+    }
+
+    /// <summary>Briefing, health check, learning, Google, and routines: fixed phrases, no model.</summary>
+    private static QuickCommand? Assistant(string t)
+    {
+        static QuickCommand Q(string tool, JsonObject? args = null) => new(tool, args ?? []);
+        if (BriefMe().IsMatch(t)) return Q("briefing");
+        if (DoctorWords().IsMatch(t)) return Q("doctor");
+        if (LearnedWords().IsMatch(t)) return Q("learning_review");
+        if (LearnAccept().Match(t) is { Success: true } yes) return Q("learning_accept", new JsonObject { ["which"] = yes.Groups["which"].Success ? yes.Groups["which"].Value : "all" });
+        if (LearnReject().Match(t) is { Success: true } no) return Q("learning_reject", new JsonObject { ["which"] = no.Groups["which"].Success ? no.Groups["which"].Value : "all" });
+        if (GoogleConnect().IsMatch(t)) return Q("google_connect");
+        if (CalendarWords().Match(t) is { Success: true } cal) return Q("calendar", new JsonObject { ["day"] = cal.Groups["tomorrow"].Success ? "tomorrow" : "today" });
+        if (MailWords().IsMatch(t)) return Q("unread_mail");
+        if (RoutineList().IsMatch(t)) return Q("routines");
+        if (RoutineRemove().Match(t) is { Success: true } stop) return Q("remove_routine", new JsonObject { ["which"] = stop.Groups["which"].Value });
+        return null;
     }
 
     private static bool AppWordOk(string app) =>
@@ -500,6 +527,36 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:to|i|how|you|we)\b")]
     private static partial Regex GuideGoalStart();
+
+    [GeneratedRegex(@"^(?:good morning|morning briefing|my briefing|brief me|give me (?:my |the |a )?(?:morning )?briefing|daily briefing|what's my day (?:look|looking) like|how does my day look|what does my day look like)$")]
+    private static partial Regex BriefMe();
+
+    [GeneratedRegex(@"^(?:run (?:a |the )?(?:health )?check|health check|check yourself|run diagnostics|diagnose yourself|are you okay|are you ok|are you working|is everything working|self check|doctor|run (?:the )?doctor|system check)$")]
+    private static partial Regex DoctorWords();
+
+    [GeneratedRegex(@"^(?:what have you learned|what did you learn|what have you noticed|any suggestions|show me what you learned|what can you learn)$")]
+    private static partial Regex LearnedWords();
+
+    [GeneratedRegex(@"^(?:(?:yes )?learn (?:them|it|those|all|all of them|everything|them all)|(?:yes )?accept (?:them|all|all of them|it)|(?:learn|accept) (?:number |numbers )?(?<which>(?:\d+|one|two|three|four|five|first|second|third|fourth|fifth)(?:(?: and | |, ?)(?:\d+|one|two|three|four|five|first|second|third|fourth|fifth))*))$")]
+    private static partial Regex LearnAccept();
+
+    [GeneratedRegex(@"^(?:don't learn (?:them|it|those|any of them)|reject (?:them|all|all of them|it)|skip (?:them|all of them)|forget (?:the )?suggestions|(?:reject|don't learn) (?:number |numbers )?(?<which>(?:\d+|one|two|three|four|five|first|second|third|fourth|fifth)(?:(?: and | |, ?)(?:\d+|one|two|three|four|five|first|second|third|fourth|fifth))*))$")]
+    private static partial Regex LearnReject();
+
+    [GeneratedRegex(@"^(?:connect|link|sign in to|log in to|set up) (?:my )?(?:google|gmail|google account|google calendar|calendar|email)(?: account)?$")]
+    private static partial Regex GoogleConnect();
+
+    [GeneratedRegex(@"^(?:what's on my calendar|what is on my calendar|what's on my schedule|what is my schedule|my schedule|my calendar|check my calendar|do i have anything|do i have any meetings|any meetings|what meetings do i have)(?: for)?(?: (?:today|(?<tomorrow>tomorrow)))?$")]
+    private static partial Regex CalendarWords();
+
+    [GeneratedRegex(@"^(?:any new emails?|any new mail|do i have (?:any )?(?:new |unread )?(?:emails?|mail)|check my (?:email|emails|mail|inbox)|read my (?:emails?|mail)|unread emails?|what's in my inbox|new emails?)$")]
+    private static partial Regex MailWords();
+
+    [GeneratedRegex(@"^(?:what are you watching|what are you keeping an eye on|list (?:my )?(?:routines|watches|daily reminders)|my routines|my daily reminders|what (?:are my|do i have for) daily reminders)$")]
+    private static partial Regex RoutineList();
+
+    [GeneratedRegex(@"^(?:stop watching|don't watch|stop the daily reminder(?: to| for| about)?|cancel (?:the |my )?daily reminder(?: to| for| about)?|remove (?:the |my )?(?:daily reminder|watch|routine)(?: to| for| about| on)?)\s+(?<which>.{2,40})$")]
+    private static partial Regex RoutineRemove();
 
     [GeneratedRegex(@"^(?:make|set|resize|turn)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:a\s+)?(?:(?:little\s+)?bit\s+|lot\s+)?(?<size>smaller|bigger|larger|normal size|normal|regular size|default size|half (?:the )?screen|half size|left half|right half|full screen|fullscreen)$|^(?<size>shrink|enlarge)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?$|^(?:put|snap|move)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:on|to)\s+the\s+(?<size>left half|right half)(?:\s+of\s+the\s+screen)?$")]
     private static partial Regex Resize();

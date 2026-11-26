@@ -14,6 +14,7 @@ using Jarvis.Core.Infrastructure;
 using Jarvis.Core.Input;
 using Jarvis.Core.Model;
 using Jarvis.Core.Modes;
+using Jarvis.Core.Schedule;
 using Jarvis.Core.Screen;
 using Jarvis.Core.Speech;
 using Jarvis.Core.Tools;
@@ -2073,6 +2074,234 @@ t.Test("speech fix: 'button field' is Battlefield", () =>
 {
     var fixes = new JarvisConfig().Speech.Corrections;
     t.Equal("Highlight Battlefield 6.", Corrections.Apply("Highlight button field 6.", fixes));
+});
+
+t.Test("routines: daily reminders and watches from Salem's words", () =>
+{
+    var d = RoutineWords.Daily("Jarvis, remind me every weekday at 8 am to stretch.")!;
+    t.Equal("8 am", d.Time); t.Equal("weekdays", d.Days); t.Equal("stretch", d.Label);
+    d = RoutineWords.Daily("every day at 9 pm remind me to take my medicine")!;
+    t.Equal("9 pm", d.Time); t.Equal("every", d.Days); t.Equal("take my medicine", d.Label);
+    t.Equal("7 am", RoutineWords.Daily("every morning at 7 remind me to drink water")!.Time);
+    t.Equal("21:30", RoutineWords.Daily("remind me daily at 21:30 to lock the door")!.Time);
+    t.Null(RoutineWords.Daily("remind me at 6 pm to call mom"));
+
+    var w = RoutineWords.WatchFor("Warn me if Brave goes over 3 GB.")!;
+    t.Equal("app", w.Kind); t.Equal("Brave", w.Target); t.Equal(3.0, w.Limit);
+    w = RoutineWords.WatchFor("tell me when RAM goes above 85%")!;
+    t.Equal("ram", w.Kind); t.Equal(85.0, w.Limit);
+    w = RoutineWords.WatchFor("alert me if my C drive gets below 20 GB free")!;
+    t.Equal("disk", w.Kind); t.Equal("C", w.Target); t.Equal(20.0, w.Limit);
+    t.Equal(0.5, RoutineWords.WatchFor("warn me if discord uses more than 512 mb")!.Limit);
+    t.Null(RoutineWords.WatchFor("warn me if brave goes below 3 gb"));
+    t.Null(RoutineWords.WatchFor("tell me when the movie is over"));
+    t.Null(RoutineWords.WatchFor("warn me if ram goes over 300 percent"));
+});
+
+t.Test("routines: quick commands for briefing, check, learning, Google and routines", () =>
+{
+    QuickCommand Q(string text) => QuickCommands.Match(text) ?? throw new Exception($"no match: {text}");
+    string? A(QuickCommand q, string key) => q.Args[key]?.ToString();
+    t.Equal("daily_reminder", Q("Remind me every weekday at 8 am to stretch").Tool);
+    t.Equal("watch", Q("Warn me if Brave goes over 3 GB").Tool);
+    t.Equal("briefing", Q("Brief me.").Tool);
+    t.Equal("briefing", Q("Good morning, Jarvis.").Tool);
+    t.Equal("doctor", Q("Run a check").Tool);
+    t.Equal("doctor", Q("Are you okay?").Tool);
+    t.Equal("learning_review", Q("What have you learned?").Tool);
+    var yes = Q("Learn number 2");
+    t.Equal("learning_accept", yes.Tool); t.Equal("2", A(yes, "which"));
+    t.Equal("all", A(Q("Learn them"), "which"));
+    t.Equal("1 and 3", A(Q("learn numbers 1 and 3"), "which"));
+    t.Equal("learning_reject", Q("Don't learn them").Tool);
+    t.Equal("google_connect", Q("Connect my Google account").Tool);
+    var cal = Q("What's on my calendar tomorrow?");
+    t.Equal("calendar", cal.Tool); t.Equal("tomorrow", A(cal, "day"));
+    t.Equal("today", A(Q("what's on my calendar"), "day"));
+    t.Equal("unread_mail", Q("Any new emails?").Tool);
+    t.Equal("routines", Q("What are you watching?").Tool);
+    var stop = Q("Stop watching Brave");
+    t.Equal("remove_routine", stop.Tool); t.Equal("brave", A(stop, "which"));
+    // Unchanged meanings.
+    t.Equal("guide", Q("show me how to stop recording").Tool);
+    t.True(QuickCommands.IsStop("skip it"));
+});
+
+t.Test("routines: daily reminders fire once, on the right days, not hours late", () =>
+{
+    var file = Path.Combine(Path.GetTempPath(), $"routines-{Guid.NewGuid():N}", "routines.json");
+    var r = new Routines(file);
+    var monday = new DateTime(2026, 11, 23, 8, 0, 0); // a Monday
+    r.AddReminder("stretch", 9, 0, "weekdays", monday);
+    r.AddReminder("water plants", 7, 30, "every", monday); // 7:30 already passed: starts tomorrow
+    t.Equal("stretch", r.LaterToday(monday).Single().Label); // 7:30 already passed when it was set
+    t.Equal(0, r.TakeDue(monday.AddMinutes(30)).Count);
+    t.Equal("stretch", r.TakeDue(monday.AddHours(1).AddMinutes(1)).Single().Label);
+    t.Equal(0, r.TakeDue(monday.AddHours(2)).Count); // once a day
+    t.Equal(0, r.LaterToday(monday.AddHours(2)).Count);
+
+    var again = new Routines(file); // survives a restart
+    again.Load();
+    t.Equal(0, again.TakeDue(monday.AddHours(3)).Count);
+    var tuesday = monday.AddDays(1);
+    t.Equal(2, again.TakeDue(tuesday.AddHours(1).AddMinutes(5)).Count); // 7:30 and 9:00
+    var saturday = monday.AddDays(5);
+    t.Equal("water plants", again.TakeDue(saturday.AddHours(1).AddMinutes(1)).Single().Label); // no stretch at weekends
+    var sunday = monday.AddDays(6);
+    t.Equal(0, again.TakeDue(sunday.AddHours(6)).Count); // PC was off: 7:30 missed by over 3 hours, not said late
+
+    again.AddWatch(new Watch("app", "Brave", 3, "Brave"));
+    again.AddWatch(new Watch("app", "brave", 4, "Brave"));
+    t.Equal(4.0, again.Watches.Single().Limit); // replaced, not doubled
+    var (gone, watches) = again.Remove("brave");
+    t.Equal(0, gone.Count); t.Equal(1, watches.Count);
+    t.Equal(2, again.Remove("all").Reminders.Count);
+});
+
+t.Test("briefing: what it says and when it speaks up by itself", () =>
+{
+    var now = new DateTime(2026, 11, 26, 7, 45, 0);
+    var text = Briefing.Compose(new BriefFacts(now,
+        Weather: "It's 45 degrees and cloudy, with a high of 52 and a low of 40.",
+        Events: [new CalendarEvent("Standup", new DateTimeOffset(now.AddHours(2.25)), false), new CalendarEvent("Thanksgiving", null, true)],
+        Unread: [new MailItem("Amazon", "Your order"), new MailItem("Ahmed", "Lab"), new MailItem("Amazon", "Deals")],
+        Reminders: [new DailyReminder("call mom", 18, 0)],
+        Warnings: ["Ollama isn't running."],
+        Suggestions: 2));
+    t.Contains("Good morning, Salem. It's Thursday, November 26, 7:45 AM.", text);
+    t.Contains("45 degrees", text);
+    t.Contains("2 events today: Standup at 10 AM and Thanksgiving, all day.", text);
+    t.Contains("3 new emails, from Amazon and Ahmed.", text);
+    t.Contains("Reminders today: call mom at 6 PM.", text);
+    t.Contains("Ollama isn't running.", text);
+    t.Contains("2 things I could learn", text);
+    t.Contains("Your calendar is clear today.", Briefing.Compose(new BriefFacts(now, Events: [])));
+    t.False(Briefing.Compose(new BriefFacts(now)).Contains("email", StringComparison.Ordinal)); // not connected: not mentioned
+
+    var after = TimeSpan.FromHours(6); var until = TimeSpan.FromHours(12);
+    t.True(Briefing.ShouldAutoRun(now, false, after, until, TimeSpan.FromSeconds(5), false));
+    t.False(Briefing.ShouldAutoRun(now, true, after, until, TimeSpan.FromSeconds(5), false));   // once a day
+    t.False(Briefing.ShouldAutoRun(now, false, after, until, TimeSpan.FromMinutes(10), false)); // not at the PC
+    t.False(Briefing.ShouldAutoRun(now, false, after, until, TimeSpan.FromSeconds(5), true));   // game or call
+    t.False(Briefing.ShouldAutoRun(now.AddHours(-3), false, after, until, TimeSpan.FromSeconds(5), false)); // 4:45 am
+});
+
+t.Test("weather: Open-Meteo answer in one sentence", () =>
+{
+    var json = """{"current":{"temperature_2m":44.6,"weather_code":61},"daily":{"temperature_2m_max":[51.8],"temperature_2m_min":[39.2],"precipitation_probability_max":[80]}}""";
+    t.Equal("It's 45 degrees and rainy, with a high of 52 and a low of 39. 80 percent chance of rain.", Weather.Sentence(json));
+    t.Null(Weather.Sentence("{}"));
+    t.Contains("temperature_unit=celsius", Weather.Url(44.56, -123.26, "celsius"));
+});
+
+t.Test("doctor: summary, spoken fixes, and the startup line", () =>
+{
+    var ok = new List<HealthCheck> { new("Mic", CheckStatus.Ok, "found"), new("Voice", CheckStatus.Ok, "Kokoro") };
+    t.Equal("All 2 checks passed.", Doctor.Summary(ok));
+    t.Null(Doctor.StartupLine(ok));
+    var bad = new List<HealthCheck>(ok)
+    {
+        new("Ollama", CheckStatus.Fail, "Ollama isn't running, so I can only do quick commands", "Start Ollama from the Start menu"),
+        new("Brave", CheckStatus.Warn, "Brave isn't connected", "Open Brave"),
+    };
+    t.Equal("2 of 4 checks passed, 1 failed, 1 warning.", Doctor.Summary(bad));
+    t.Contains("Ollama isn't running, so I can only do quick commands. Start Ollama from the Start menu.", Doctor.Spoken(bad));
+    t.False(Doctor.Spoken(bad).Contains("Brave", StringComparison.Ordinal)); // warnings only when nothing failed
+    t.Equal("Heads up: Ollama isn't running, so I can only do quick commands. Say \"run a check\" for the fix.", Doctor.StartupLine(bad));
+    var report = Doctor.Report(bad, new DateTime(2026, 11, 26, 8, 0, 0));
+    t.True(report.IndexOf("[FAIL]", StringComparison.Ordinal) < report.IndexOf("[OK  ]", StringComparison.Ordinal), "failures first");
+    t.Contains("Fix: Start Ollama", report);
+});
+
+t.Test("learning: misheard names and slow phrases from real log lines", () =>
+{
+    var log = new[]
+    {
+        "23:08:09.100  You: \"Take a screenshot and paste it to chirgbt.\" (live words, 600 ms)",
+        "23:08:10.684  JARVIS: \"OBS. Screenshot copied. I couldn't find \"chirgbt\" open in Brave or as an app.\" (2003 ms, 3 step(s), no model needed)",
+        "23:34:38.898  You: \"Open our focus steam.\" (live words, 892 ms)",
+        "23:34:38.943  Quick try open_app {\"name\":\"our focus steam\"} didn't work (I couldn't find an app called \"our focus steam\" in Start.); asking the model.",
+        "23:34:45.997  Tool focus_window {\"app\":\"Steam\"} → OK: Steam is in front.",
+        "23:34:45.999  JARVIS: \"Steam.\" (7100 ms model and tools, 1 tool call(s), quick, 7993 ms so far)",
+        "23:34:52.552  You: \"Now, show me where Battlefield is.\" (live words, 686 ms)",
+        "23:40:00.000  You: \"Open the thing.\" (live words, 500 ms)",
+        "23:40:00.100  Quick try open_app {\"name\":\"the thing\"} didn't work (no); asking the model.",
+        "23:40:01.000  Tool kill_process {\"name\":\"thing\"} → OK: closed.",
+        "23:40:01.100  JARVIS: \"Done.\" (900 ms model and tools, 1 tool call(s), quick, 1000 ms so far)",
+        "23:41:00.000  You: \"Open steam big picture.\" (live words, 500 ms)",
+        "23:41:00.100  Quick try open_app {\"name\":\"steam big picture\"} didn't work (no); asking the model.",
+        "23:41:01.000  Tool open_app {\"name\":\"Notepad\"} → OK: opened.",
+        "23:41:01.100  JARVIS: \"Notepad.\" (900 ms model and tools, 1 tool call(s), quick, 1000 ms so far)",
+        "23:41:05.000  You: \"No, I said Steam big picture.\" (live words, 500 ms)",
+    };
+    var found = LogLearner.Analyze(log, ["ChatGPT", "Claude", "Steam", "Notepad", "Canvas"], new Dictionary<string, string>(), new HashSet<string>());
+    var fix = found.Single(s => s.Kind == "correction");
+    t.Equal("chirgbt", fix.Heard); t.Equal("ChatGPT", fix.Meant);
+    var shortcut = found.Single(s => s.Kind == "shortcut"); // kill_process is never learned; the Notepad one was corrected
+    t.Equal("Open our focus steam", shortcut.Heard);
+    t.Contains("focus_window", shortcut.Meant);
+    t.Contains("\"Open our focus steam\" means focus window Steam", shortcut.Describe());
+    t.Equal(0, LogLearner.Analyze(log, ["ChatGPT"], new Dictionary<string, string>(), new HashSet<string> { fix.Key, shortcut.Key }).Count);
+    t.Null(LogLearner.Closest("stem", ["Steam", "Stew"])); // two equally close: don't guess
+    t.Equal("Stove", LogLearner.Closest("steve", ["Steam", "Stove"])); // the clearly closer one
+});
+
+t.Test("learning: nothing is used until accepted; accepted ones persist", () =>
+{
+    var file = Path.Combine(Path.GetTempPath(), $"learned-{Guid.NewGuid():N}", "learned.json");
+    var l = new Learned(file);
+    l.SetPending([
+        new Suggestion("correction", "chirgbt", "ChatGPT", "heard twice", 2),
+        new Suggestion("shortcut", "Open our focus steam", """{"tool":"focus_window","args":{"app":"Steam"}}""", "needed the model once", 1),
+        new Suggestion("correction", "jarbity", "Jarvis", "heard once", 1),
+    ]);
+    t.Null(l.Shortcut("open our focus steam"));
+    t.Equal(0, l.Corrections.Count);
+    t.Equal(2, l.Accept("1 and 2").Count);
+    t.Equal(1, l.Reject("1").Count);
+    var again = new Learned(file);
+    again.Load();
+    var call = again.Shortcut("Jarvis, open our focus Steam!")!.Value;
+    t.Equal("focus_window", call.Tool); t.Equal("Steam", call.Args["app"]!.GetValue<string>());
+    t.Equal("ChatGPT", again.MergedWith(new Dictionary<string, string> { ["screw shot"] = "screenshot" })["chirgbt"]);
+    again.SetPending([new Suggestion("correction", "jarbity", "Jarvis", "heard once", 1)]);
+    t.Equal(0, again.Pending.Count); // turned down before: never asked again
+    t.True(again.Forget("chirgbt"));
+    t.False(again.Corrections.ContainsKey("chirgbt"));
+});
+
+t.Test("google: read-only sign-in link and reading calendar and mail", () =>
+{
+    var client = GoogleApi.ParseClient("""{"installed":{"client_id":"abc.apps.googleusercontent.com","client_secret":"s3","redirect_uris":["http://localhost"]}}""")!;
+    t.Equal("abc.apps.googleusercontent.com", client.Id);
+    t.Null(GoogleApi.ParseClient("""{"nothing":1}"""));
+    var (verifier, challenge) = GoogleApi.Pkce();
+    t.True(verifier.Length >= 43 && !challenge.Contains('=') && !challenge.Contains('+'));
+    var url = GoogleApi.AuthUrl(client.Id, "http://127.0.0.1:5555", challenge, "st");
+    t.Contains("gmail.readonly", Uri.UnescapeDataString(url));
+    t.Contains("calendar.readonly", Uri.UnescapeDataString(url));
+    t.Contains("code_challenge_method=S256", url);
+    t.False(url.Contains("gmail.send", StringComparison.Ordinal) || url.Contains("gmail.modify", StringComparison.Ordinal));
+    t.Equal(("4/0Ab", "st", (string?)null), GoogleApi.ParseRedirect("GET /?state=st&code=4%2F0Ab&scope=x HTTP/1.1"));
+    t.Equal("access_denied", GoogleApi.ParseRedirect("GET /?error=access_denied&state=st HTTP/1.1").Error);
+    t.Null(GoogleApi.ParseRedirect("GET /favicon.ico HTTP/1.1").Code);
+
+    var token = GoogleApi.ParseToken("""{"access_token":"a","expires_in":3599,"refresh_token":"r"}""");
+    t.Equal("r", token.Refresh); t.Equal(3599, token.ExpiresIn);
+    t.Equal("Bad Request", GoogleApi.ParseToken("""{"error":"invalid_grant","error_description":"Bad Request"}""").Error);
+
+    var events = GoogleApi.ParseEvents("""{"items":[{"summary":"Standup","start":{"dateTime":"2026-11-26T10:00:00-08:00"}},{"summary":"Holiday","start":{"date":"2026-11-26"}},{"status":"cancelled","summary":"Gone","start":{"date":"2026-11-26"}},{"start":{"dateTime":"2026-11-26T15:00:00-08:00"}}]}""");
+    t.Equal(3, events.Count);
+    t.Equal(10, events[0].Start!.Value.Hour); t.True(events[1].AllDay); t.Equal("An event with no title", events[2].Title);
+    t.Contains("timeMin=2026-11-26T00%3A00%3A00", GoogleApi.EventsUrl(new DateTime(2026, 11, 26, 9, 0, 0), TimeZoneInfo.Utc));
+
+    var (ids, count) = GoogleApi.ParseMessageList("""{"messages":[{"id":"m1","threadId":"t"},{"id":"m2","threadId":"t"}],"resultSizeEstimate":7}""");
+    t.Equal(2, ids.Count); t.Equal(7, count);
+    t.Equal(0, GoogleApi.ParseMessageList("""{"resultSizeEstimate":0}""").Estimate);
+    var mail = GoogleApi.ParseMessage("""{"payload":{"headers":[{"name":"From","value":"\"Amazon.com\" <ship@amazon.com>"},{"name":"Subject","value":"Your package"}]}}""")!;
+    t.Equal("Amazon.com", mail.From); t.Equal("Your package", mail.Subject);
+    t.Equal("ahmed", GoogleApi.Sender("ahmed@oregonstate.edu"));
+    t.Equal("Ahmed", GoogleApi.Sender("Ahmed <a@x.com>"));
 });
 
 t.Test("guide rules: window buttons and the app a goal is about", () =>

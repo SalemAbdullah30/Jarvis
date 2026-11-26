@@ -21,6 +21,9 @@ public sealed class JarvisConfig
     public WakeWordSettings WakeWord { get; set; } = new();
     public CallSettings Calls { get; set; } = new();
     public VoiceOnlySettings VoiceOnly { get; set; } = new();
+    public BriefingSettings Briefing { get; set; } = new();
+    public GoogleSettings Google { get; set; } = new();
+    public LearningSettings Learning { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -258,6 +261,32 @@ public sealed class MiniHudSettings
 }
 
 /// <summary>JARVIS speaks up on his own only for these, only when idle, never while gaming.</summary>
+/// <summary>The morning briefing: said once a day when Salem is at the PC, or when he asks ("brief me").</summary>
+public sealed class BriefingSettings
+{
+    public bool Auto { get; set; } = true;
+    public string After { get; set; } = "06:00";
+    public string Until { get; set; } = "12:00";
+    /// <summary>For the weather (Open-Meteo, no account). Leave empty for no weather.</summary>
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
+    public string TemperatureUnit { get; set; } = "fahrenheit";
+}
+
+/// <summary>Read-only Gmail and Calendar. Nothing is used until Salem says "connect Google".</summary>
+public sealed class GoogleSettings
+{
+    public string ClientFile { get; set; } = @"config\google-client.json";
+    public string TokenFile { get; set; } = @"data\google-token.bin";
+}
+
+/// <summary>Learning from the logs: what to look at, and nothing is applied without a yes.</summary>
+public sealed class LearningSettings
+{
+    public bool Enabled { get; set; } = true;
+    public int Days { get; set; } = 3;
+}
+
 public sealed class AlertSettings
 {
     public bool Enabled { get; set; } = true;
