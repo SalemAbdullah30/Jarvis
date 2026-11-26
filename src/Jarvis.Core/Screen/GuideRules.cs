@@ -39,6 +39,26 @@ public static partial class GuideRules
     public static bool OneStep(string goal) =>
         WindowAction(goal) is not null && !Further().IsMatch(Tidy(goal));
 
+    /// <summary>
+    /// Two control names that are the same control, even when its label changed while it worked:
+    /// "Stop Recording" and "Stopping Recording...". Each word must match a word of the other
+    /// (one may be the start of the other), in the same number of words.
+    /// </summary>
+    public static bool SameControl(string a, string b)
+    {
+        if (a.Trim().Length > 0 && string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+        var wa = Words(a);
+        var wb = Words(b);
+        if (wa.Length == 0 || wa.Length != wb.Length) return false;
+        return wa.All(x => wb.Any(y => Related(x, y))) && wb.All(y => wa.Any(x => Related(x, y)));
+    }
+
+    private static bool Related(string x, string y) =>
+        x.StartsWith(y, StringComparison.Ordinal) || y.StartsWith(x, StringComparison.Ordinal);
+
+    private static string[] Words(string s) =>
+        Regex.Split(s.ToLowerInvariant(), "[^a-z0-9]+").Where(w => w.Length > 0).ToArray();
+
     /// <summary>The app a goal is about: "change the font in notepad" → "notepad"; "open settings in brave" → "brave".</summary>
     public static string? AppPhrase(string goal)
     {

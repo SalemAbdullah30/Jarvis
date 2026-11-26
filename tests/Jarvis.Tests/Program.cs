@@ -1984,6 +1984,26 @@ t.Test("guide plan: when the number and the name disagree, the name wins", () =>
     t.Equal("Minimize", GuidePlan.Parse("{\"number\": 2, \"name\": \"minimize\", \"caption\": \"Click Minimize\"}")!.Pick(elements)!.Name);
 });
 
+t.Test("guide exit words end the guide; a changed label is the same control", () =>
+{
+    // While a guide is up, these close it (the app checks GuideActive first; the words are matched here).
+    t.True(QuickCommands.IsGuideExit("Go back."));
+    t.True(QuickCommands.IsGuideExit("go back to the top menu"));
+    t.True(QuickCommands.IsGuideExit("stop showing me"));
+    t.True(QuickCommands.IsGuideExit("close the guide"));
+    t.True(QuickCommands.IsGuideExit("Thank you."));
+    t.False(QuickCommands.IsGuideExit("go back to the shop and find the second tab"));
+    t.False(QuickCommands.IsGuideExit("back up my documents"));
+    t.False(QuickCommands.IsGuideExit("stand by"));
+    // The model picked "Stopping Recording..." after "Stop Recording" was pressed: same control, so the goal is done.
+    t.True(GuideRules.SameControl("Stop Recording", "Stopping Recording..."));
+    t.True(GuideRules.SameControl("Stop Recording", "stop recording"));
+    t.False(GuideRules.SameControl("Stop Recording", "Start Recording"));
+    t.False(GuideRules.SameControl("Save", "Save As"));
+    t.False(GuideRules.SameControl("Close", "Close window"));
+    t.False(GuideRules.SameControl("", ""));
+});
+
 t.Test("guide rules: window buttons and the app a goal is about", () =>
 {
     var min = GuideRules.WindowAction("Minimise PowerShell")!;

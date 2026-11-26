@@ -467,3 +467,15 @@ What the log showed, and the fix for each:
 - **Mishearings:** "screw shot", "screen shot", "chat gbt", "chatgbt", "chat gpt" are corrected.
 
 Setup after updating: run `scripts\setup-browser.ps1`, then reload JARVIS Tab Control in brave://extensions. Typing says so until you do.
+
+## Guide that wouldn't end (OBS "Stop Recording")
+
+What happened: "show me how to stop recording" → "do it for me" pressed Stop Recording. The guide then planned the next step again, picked "Stopping Recording…" and pressed it, then pointed at "Stop Recording" again. "Go back" and "stand by" didn't clear it, and nothing ended it on its own.
+
+What changed:
+- **Exit words while a guide is up:** "go back", "back to the top menu", "stop showing me", "stop the guide", "close the guide", "hide that", "thank you". They close the guide and say "Guide closed." No model needed. "Stand by" now clears the guide too.
+- **Same control is never pressed twice in one goal:** a control that was pressed (or clicked by Salem) is remembered. If the model picks it again, even with a changed label ("Stopping Recording…"), the goal ends with "Looks like that's done."
+- **Idle timeout:** the guide closes after 4 minutes with no step shown.
+- **Ways out, for reference:** say "go back" or "stop showing me", say "stop", say "stand by", or right-click the JARVIS island.
+
+Tests: 150 passing on Linux. The App was not compiled here (NuGet is blocked in this sandbox), so run `scripts\build.ps1` on the PC.

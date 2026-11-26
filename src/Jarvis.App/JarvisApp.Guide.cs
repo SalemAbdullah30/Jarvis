@@ -25,6 +25,9 @@ internal sealed partial class JarvisApp
     private Uia.Found? _guideTarget;
     private int _guideStep;
     private CancellationTokenSource? _guideWatch;
+    private CancellationTokenSource? _guideIdle;
+    private readonly List<string> _guidePressed = [];
+    private static readonly TimeSpan GuideIdleLimit = TimeSpan.FromMinutes(4);
     private readonly AlertGate _ramAlerts = new(3, TimeSpan.FromMinutes(15));
     private readonly AlertGate _hungAlerts = new(2, TimeSpan.FromMinutes(10));
     private int _alertBusy;
@@ -236,6 +239,7 @@ internal sealed partial class JarvisApp
         _guideTarget = target;
         _overlay.Show(step, _pc!.ListMonitors());
         _guideWatch?.Cancel();
+        ArmGuideIdle();
         if (target is null) return;
         var watch = _guideWatch = new CancellationTokenSource();
         var shownAt = DateTime.UtcNow;
@@ -253,7 +257,13 @@ internal sealed partial class JarvisApp
                 if (where is null)
                 {
                     if (DateTime.UtcNow - shownAt < TimeSpan.FromSeconds(1) || ++misses < 2) continue;
-                    await OnUi(() => { if (_guideTarget == target) GuideNext("Done that one. Next step."); return true; }).ConfigureAwait(false);
+                    await OnUi(() =>
+                    {
+                        if (_guideTarget != target) return true;
+                        _guidePressed.Add(target.Element.Name); // Salem clicked it himself
+                        GuideNext("Done that one. Next step.");
+                        return true;
+                    }).ConfigureAwait(false);
                     return;
                 }
                 misses = 0;
@@ -283,7 +293,11 @@ internal sealed partial class JarvisApp
             _log.Write($"Guide: {message}");
             await OnUi(() =>
             {
-                if (ok) GuideNext($"Done. Next step.");
+                if (ok)
+                {
+                    _guidePressed.Add(target.Element.Name);
+                    GuideNext($"Done. Next step.");
+                }
                 else SpeakAside(message, chime: false);
                 return true;
             });
@@ -418,7 +432,31 @@ internal sealed partial class JarvisApp
         var picked = GuideRules.Check(goal, firstStep, choice.Pick(elements), elements);
         var target = picked is null ? null : found.FirstOrDefault(f => f.Element == picked);
         if (target is null) return ToolResult.Fail("The control I picked isn't on screen any more.");
+        // The model picked a control we already pressed (its label changed while it worked, e.g. "Stopping Recording..."):
+        // the goal is reached, so stop here instead of pressing it again.
+        if (_guidePressed.Any(p => GuideRules.SameControl(p, target.Element.Name)))
+        {
+            await OnUi(() => { EndGuide(); return true; }).ConfigureAwait(false);
+            return ToolResult.Done("That control was already pressed: the goal is done.", "Looks like that's done.");
+        }
         return await PointAtAsync(target, choice.Caption, choice.Detail).ConfigureAwait(false);
+    }
+
+    /// <summary>True while a guide is showing or has a goal, so "go back" or "stop showing me" means leave the guide.</summary>
+    private bool GuideActive => _guideGoal is not null || _guideTarget is not null || _overlay?.Visible == true;
+
+    /// <summary>Closes the guide after a few minutes with no step shown or pressed, so it can't stay on screen by accident.</summary>
+    private void ArmGuideIdle()
+    {
+        _guideIdle?.Cancel();
+        var idle = _guideIdle = new CancellationTokenSource();
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(GuideIdleLimit, idle.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+            _log.Write("Guide: no activity for a few minutes; closed.");
+            await OnUi(() => { EndGuide(); return true; }).ConfigureAwait(false);
+        });
     }
 
     /// <summary>Points at one control as the next step (or keeps pointing, quietly, if it's the same one as before).</summary>
@@ -535,11 +573,13 @@ internal sealed partial class JarvisApp
     private void EndGuide()
     {
         _guideWatch?.Cancel();
+        _guideIdle?.Cancel();
         _overlay?.Hide();
         _guideTarget = null;
         _guideStep = 0;
         _guideGoal = null;
         _guideShown.Clear();
+        _guidePressed.Clear();
         _guideWindow = IntPtr.Zero;
         _guideOpens = 0;
         _lastGuidePoint = null;

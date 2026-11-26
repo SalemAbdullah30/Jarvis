@@ -176,6 +176,15 @@ internal sealed partial class JarvisApp
             _log.Write("Stopped on request (nothing else done).");
             return new TurnOutcome(text, "", null);
         }
+        if (GuideActive && QuickCommands.IsGuideExit(text))
+        {
+            // "Go back", "stop showing me", "thank you" while a guide is up: close it and say so, no model needed.
+            const string closed = "Guide closed.";
+            _ = OnUi(() => { EndGuide(); return true; });
+            _conversation.Record(text, closed, now);
+            _log.Write($"JARVIS: \"{closed}\"");
+            return new TurnOutcome(text, closed, null);
+        }
         if (_guideTarget is not null && QuickCommands.IsGuideDoIt(text))
         {
             _ = OnUi(() => { OnGuideDoIt(); return true; });
@@ -190,7 +199,7 @@ internal sealed partial class JarvisApp
         if (QuickCommands.IsStandBy(text))
         {
             const string standing = "Standing by.";
-            _ = OnUi(() => { EndTalkMode("Salem said stand by"); return true; });
+            _ = OnUi(() => { EndGuide(); EndTalkMode("Salem said stand by"); return true; });
             _conversation.Record(text, standing, now);
             _log.Write($"JARVIS: \"{standing}\"");
             return new TurnOutcome(text, standing, null);
