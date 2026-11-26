@@ -144,6 +144,8 @@ public static class UiElements
         var sd = Digits(spokenKey);
         if (sd.Length > 0 && !Digits(n).Contains(sd, StringComparison.Ordinal)) return 0;
         if (n == spokenKey) return 100;
+        // He said more than the name ("the game chained together" for "Chained Together")
+        if (n.Length >= 6 && spokenKey.Contains(n, StringComparison.Ordinal)) return 85;
         if (spokenKey.Length >= 3 && n.StartsWith(spokenKey, StringComparison.Ordinal)) return 90;
         if (spokenKey.Length >= 4 && n.Contains(spokenKey, StringComparison.Ordinal)) return 75;
         var distance = AppNames.Levenshtein(spokenKey, n);

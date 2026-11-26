@@ -222,6 +222,7 @@ internal sealed partial class JarvisApp
     private async Task<ToolResult> PointAtNamedAsync(string thing, string? app, CancellationToken ct)
     {
         thing = thing.Trim().TrimEnd('.', '?', '!');
+        thing = System.Text.RegularExpressions.Regex.Replace(thing, @"^(?:the\s+)?(?:game|app|one|item|thing)\s+", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
         if (thing.Length == 0) return ToolResult.Fail("Tell me what to point at.");
         if (NamedAppMissing(app) is { } missing) return ToolResult.Fail(missing);
         if (app is not null && PickWindow(app) is null) app = null; // "in my favorites" wasn't an app: look everywhere
@@ -262,7 +263,7 @@ internal sealed partial class JarvisApp
         }
 
         // Long lists (Steam's library) only build the rows in view: search the app for it, then look again.
-        if (window.App != "Brave" && await SearchAppForAsync(window, thing, ct).ConfigureAwait(false) is { } searched)
+        if (app is not null && window.App != "Brave" && await SearchAppForAsync(window, thing, ct).ConfigureAwait(false) is { } searched)
         {
             var again = await LocateAnywhereAsync(thing, window.App, ct).ConfigureAwait(false);
             if (again is { } a2)
@@ -271,6 +272,9 @@ internal sealed partial class JarvisApp
                 _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = window.App, ["searched"] = searched }, true, a2.Found.Element.Name);
                 return ToolResult.Done($"Searched {window.App} for \"{thing}\" and pointed at \"{a2.Found.Element.Name}\".", "Here it is. I searched for it.");
             }
+            // Searched, but no row with that name yet: say so. The guide would wander off to unrelated steps (Store, Learn more).
+            _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = window.App, ["searched"] = searched }, false, "not in the search results");
+            return ToolResult.Fail($"I searched {window.App} for \"{thing}\", but I can't see a result with that name yet. Give me a moment and ask again, or say the name as it's written.");
         }
 
         if (app is null && SiteIn(thing) is not null && PickWindow("Brave") is { } brave) window = brave; // "my YouTube account": look in Brave
@@ -442,12 +446,19 @@ internal sealed partial class JarvisApp
         var box = guided;
         if (box is null)
         {
+            // A plain "type X" goes where the cursor is. It never goes into a search box picked by name
+            // (that put "what is wrong with this" into Claude's "Search settings" box in the log).
             _uia ??= new Uia();
             var rect = Jarvis.App.Tools.DesktopControl.RectOf(window.Handle);
-            var all = await Task.Run(() => _uia.Elements((IntPtr)window.Handle, rect, max: 600), ct).ConfigureAwait(false);
-            var boxes = all.Where(f => f.Element.Kind is "text box" or "dropdown" && Uia.TakesText(f)).ToList();
-            box = boxes.FirstOrDefault(f => f.Element.Name.Contains("search", StringComparison.OrdinalIgnoreCase))
-                  ?? (boxes.Count == 1 ? boxes[0] : null);
+            var focused = await Task.Run(() => _uia.FocusedTextBox(), ct).ConfigureAwait(false);
+            if (focused is not null && !focused.Element.Name.Contains("search", StringComparison.OrdinalIgnoreCase)) box = focused;
+            else
+            {
+                var all = await Task.Run(() => _uia.Elements((IntPtr)window.Handle, rect, max: 600), ct).ConfigureAwait(false);
+                var boxes = all.Where(f => f.Element.Kind is "text box" or "dropdown" && Uia.TakesText(f)
+                                           && !f.Element.Name.Contains("search", StringComparison.OrdinalIgnoreCase)).ToList();
+                box = boxes.Count == 1 ? boxes[0] : null;
+            }
         }
         if (box is null)
             return ToolResult.Fail($"I can't find a box to type into in {window.App}. Say \"show me the search box\", then ask me to type again.");

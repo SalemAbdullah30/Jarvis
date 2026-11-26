@@ -2597,6 +2597,20 @@ t.Test("round 18: typing phrasing, clearing, app search, numbered names", () =>
     t.False(Doctor.OlderVersion("1.11.0", "1.10.2"));
 });
 
+t.Test("round 19: spoken words that contain the name, and the digit guard", () =>
+{
+    var steam = new List<UiElement>
+    {
+        new(1, "Chained Together", "list item", new ScreenRect(10, 100, 300, 120), true),
+        new(2, "Battlefield™ 2042", "list item", new ScreenRect(10, 130, 300, 150), true),
+        new(3, "Call of Duty: WWII", "list item", new ScreenRect(10, 160, 300, 180), true),
+    };
+    t.Equal("Chained Together", UiElements.Find(steam, "the game chained together")?.Name);
+    t.Equal("Chained Together", UiElements.Find(steam, "chained together")?.Name);
+    t.Null(UiElements.Find(steam, "battlefield 6"));                          // digits still must match
+    t.Equal("Call of Duty: WWII", UiElements.Find(steam, "call of duty world war II")?.Name);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests
