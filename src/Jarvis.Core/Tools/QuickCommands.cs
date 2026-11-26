@@ -355,7 +355,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:here|this|this page|this tab|the page|the tab|same|same chat|that chat|there|chat|the chat|this chat)$", RegexOptions.IgnoreCase)]
     private static partial Regex HereWord();
 
-    [GeneratedRegex(@"^(?:show me how|teach me how|walk me through(?: how)?|guide me(?: through)?(?: how)?|show me where|point me to)\s+(?:to\s+|i can\s+|i\s+)?(?<goal>.{3,})$")]
+    [GeneratedRegex(@"^(?:show me how|teach me how|walk me through(?: how)?|guide me(?: through)?(?: how)?|show me where(?: is| are)?|point me to)\s+(?:to\s+|i can\s+|i\s+)?(?<goal>.{3,})$")]
     private static partial Regex ShowMeHow();
 
     [GeneratedRegex(@"^(?:do it|do it for me|you do it|click it|click it for me|press it|press it for me|go ahead|go ahead and do it)$")]

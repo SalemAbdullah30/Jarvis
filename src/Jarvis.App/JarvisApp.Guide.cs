@@ -439,7 +439,7 @@ internal sealed partial class JarvisApp
             await OnUi(() => { EndGuide(); return true; }).ConfigureAwait(false);
             return ToolResult.Done("That control was already pressed: the goal is done.", "Looks like that's done.");
         }
-        return await PointAtAsync(target, choice.Caption, choice.Detail).ConfigureAwait(false);
+        return await PointAtAsync(target, GuideRules.CaptionFor(choice.Caption, target.Element.Name), choice.Detail).ConfigureAwait(false);
     }
 
     /// <summary>True while a guide is showing or has a goal, so "go back" or "stop showing me" means leave the guide.</summary>

@@ -2004,6 +2004,24 @@ t.Test("guide exit words end the guide; a changed label is the same control", ()
     t.False(GuideRules.SameControl("", ""));
 });
 
+t.Test("guide captions name the control they point at", () =>
+{
+    // The model said "Click Don't save" while pointing at "Start Recording": the caption follows the control.
+    t.Equal("Click Start Recording", GuideRules.CaptionFor("Click Don't save", "Start Recording"));
+    t.Equal("Click Minimize", GuideRules.CaptionFor("Click Minimize", "Minimize"));
+    t.Equal("Click the Close button", GuideRules.CaptionFor("Click the Close button", "Close"));
+    t.Equal("Click Stop Recording", GuideRules.CaptionFor("Click Stop Recording", "Stopping Recording..."));
+    t.Equal("Search for Battlefield 6", GuideRules.CaptionFor("Search for Battlefield 6", "Search by Name"));
+    t.Equal("Click Close tab", GuideRules.CaptionFor("Click Close tab", "Close"));
+    t.Equal("", GuideRules.CaptionFor("", "Minimize"));
+});
+
+t.Test("show me where is X starts the guide", () =>
+{
+    t.Equal("guide", QuickCommands.Match("show me where is Battlefield 6")!.Tool);
+    t.Equal("guide", QuickCommands.Match("show me where to find the settings")!.Tool);
+});
+
 t.Test("guide rules: window buttons and the app a goal is about", () =>
 {
     var min = GuideRules.WindowAction("Minimise PowerShell")!;

@@ -483,3 +483,11 @@ Tests: 150 passing on Linux. The App was not compiled here (NuGet is blocked in 
 ## RAM: vision model unloads after each screenshot answer
 
 Task Manager showed about 53% RAM in use. JARVIS-related processes (the chat model, the vision model, whisper and JARVIS itself) were about 21% of that. The vision model stayed loaded for the full keep-warm time (10 minutes) after each screenshot question. It now unloads as soon as its answer is back (keep_alive 0). The chat model's keep-warm is unchanged, so normal questions stay fast. Cost: the first screenshot question after a while takes a few extra seconds to load the vision model.
+
+## Log review (2026-11-25): what was still wrong
+
+- **Guide captions named the wrong control:** "Click Don't save" was shown while pointing at "Start Recording" and "Stop Recording" (OBS). A "Click …" caption now always names the control it points at. Other captions are unchanged.
+- **"Show me where is Battlefield 6" got "I didn't follow":** "show me where is …" now starts the guide.
+- **Whisper heard ChatGPT as "chirgbt" or "chirgpt":** both are corrected to ChatGPT.
+- Already fixed earlier in the log (crash in the guide overlay, YouTube `executeScript` error, screenshot folder): the current build has these.
+- Still open: a screenshot always tries Pictures\Screenshots\JARVIS first, which Windows blocks, then saves to data\screenshots. It works, but it logs a warning every time. The "Guide closed." reply to "thank you" is also new; say if you want "thanks" kept out.

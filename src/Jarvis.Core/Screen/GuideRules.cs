@@ -53,6 +53,25 @@ public static partial class GuideRules
         return wa.All(x => wb.Any(y => Related(x, y))) && wb.All(y => wa.Any(x => Related(x, y)));
     }
 
+    /// <summary>
+    /// The caption to show for a step. A "Click …" caption must name the control the step points at; the
+    /// model sometimes names another control (e.g. "Click Don't save" pointing at "Start Recording").
+    /// Other captions ("Search for …", "Choose …") are left alone.
+    /// </summary>
+    public static string CaptionFor(string caption, string control)
+    {
+        if (string.IsNullOrWhiteSpace(control) || string.IsNullOrWhiteSpace(caption)) return caption;
+        var c = caption.Trim();
+        var m = ClickCaption().Match(c);
+        if (!m.Success) return caption;
+        var named = m.Groups["what"].Value.Trim();
+        if (named.Contains(control, StringComparison.OrdinalIgnoreCase) || SameControl(named, control)) return caption;
+        return $"Click {control}";
+    }
+
+    [GeneratedRegex(@"^click\s+(?<what>.+?)\.?$", RegexOptions.IgnoreCase)]
+    private static partial Regex ClickCaption();
+
     private static bool Related(string x, string y) =>
         x.StartsWith(y, StringComparison.Ordinal) || y.StartsWith(x, StringComparison.Ordinal);
 
