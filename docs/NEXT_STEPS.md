@@ -491,3 +491,9 @@ Task Manager showed about 53% RAM in use. JARVIS-related processes (the chat mod
 - **Whisper heard ChatGPT as "chirgbt" or "chirgpt":** both are corrected to ChatGPT.
 - Already fixed earlier in the log (crash in the guide overlay, YouTube `executeScript` error, screenshot folder): the current build has these.
 - Still open: a screenshot always tries Pictures\Screenshots\JARVIS first, which Windows blocks, then saves to data\screenshots. It works, but it logs a warning every time. The "Guide closed." reply to "thank you" is also new; say if you want "thanks" kept out.
+
+## Log review (2026-11-25, 23:34–23:35)
+
+- **"Type Battlefield 6" went into ChatGPT while Steam was in front:** typing with no site named used the last page he pasted into, hours earlier, and switched Brave forward to type there. Typing now works only while Brave is already in front. Otherwise it says which app is in front and types nothing. It never takes focus.
+- **"Thank you" closed a guide mid-task (twice):** removed from the guide exit words. "Go back", "stop showing me" and the other exits still work.
+- Still open: "Now into Steam search" was sent to the Brave tab switcher. That's a tool-choice mistake by the model, not a code bug, so it isn't fixed here.

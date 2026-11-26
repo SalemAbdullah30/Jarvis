@@ -42,7 +42,7 @@ public static partial class QuickCommands
     /// <summary>"Stand by", "that's all", "go to sleep": ends a "Jarvis" conversation.</summary>
     public static bool IsStandBy(string text) => StandBy().IsMatch(Tidy(text));
 
-    /// <summary>While a guide is showing: "go back", "stop showing me", "close the guide", "thank you": clears it.</summary>
+    /// <summary>While a guide is showing: "go back", "stop showing me", "close the guide": clears it.</summary>
     public static bool IsGuideExit(string text) => GuideExit().IsMatch(Tidy(text));
 
     /// <summary>
@@ -400,7 +400,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:okay\s+)?(?:stand ?by|go to sleep|that's all|that is all|that's it|we're done|we are done|goodbye|bye|stop listening|go to standby)$")]
     private static partial Regex StandBy();
 
-    [GeneratedRegex(@"^(?:go back(?: to (?:the )?(?:top|main|start)(?: menu)?)?|back|back to (?:the )?(?:top|main|start)(?: menu)?|(?:the )?(?:top|main) menu|stop showing(?: me| it)?|stop (?:the )?(?:guide|guiding)|end (?:the )?guide|exit (?:the )?guide|close (?:the )?guide|hide (?:the )?guide|hide that|close that|that's enough|thank you|thanks|thanks jarvis|thank you jarvis)$")]
+    [GeneratedRegex(@"^(?:go back(?: to (?:the )?(?:top|main|start)(?: menu)?)?|back|back to (?:the )?(?:top|main|start)(?: menu)?|(?:the )?(?:top|main) menu|stop showing(?: me| it)?|stop (?:the )?(?:guide|guiding)|end (?:the )?guide|exit (?:the )?guide|close (?:the )?guide|hide (?:the )?guide|hide that|close that|that's enough)$")]
     private static partial Regex GuideExit();
 
     [GeneratedRegex(@"^(?:(?:open|go to|switch to|show|show me|take me to|jump to|move to|select)\s+)?(?:the\s+)?(?<which>" + Ordinal + @"|next|previous)\s+tab$|^(?:open\s+|switch to\s+|go to\s+)?tab\s+(?:number\s+)?(?<which>\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)$")]

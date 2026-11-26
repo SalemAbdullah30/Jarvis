@@ -34,6 +34,12 @@ internal sealed partial class JarvisApp
         if (_browser.ExtensionProtocol < 13)
             return ToolResult.Fail("The Brave extension needs its update for typing: run scripts\\setup-browser.ps1, then reload JARVIS Tab Control in brave://extensions.");
 
+        // Typing only goes into Brave while Brave is already in front. JARVIS never takes focus from the app
+        // Salem is using, and never types into a page he isn't looking at.
+        var front = _pc!.ForegroundApp();
+        if (front != "Brave")
+            return ToolResult.Fail($"{front ?? "Another app"} is in front, so I didn't type anything. Click the page you want, then ask again.");
+
         var t = (target ?? "").Trim();
         var here = t.Length == 0 || AppNames.Normalize(t) is "here" or "this" or "thispage" or "thistab" or "currenttab" or "chat" or "same" or "there";
         var windows = BrowserProtocol.ParseWindows(await _browser.SendAsync("list", null, ct).ConfigureAwait(false));

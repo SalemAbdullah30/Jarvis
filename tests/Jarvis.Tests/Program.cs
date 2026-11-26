@@ -1991,7 +1991,8 @@ t.Test("guide exit words end the guide; a changed label is the same control", ()
     t.True(QuickCommands.IsGuideExit("go back to the top menu"));
     t.True(QuickCommands.IsGuideExit("stop showing me"));
     t.True(QuickCommands.IsGuideExit("close the guide"));
-    t.True(QuickCommands.IsGuideExit("Thank you."));
+    // "Thank you" is not an exit: it closed a guide in the middle of a task.
+    t.False(QuickCommands.IsGuideExit("Thank you."));
     t.False(QuickCommands.IsGuideExit("go back to the shop and find the second tab"));
     t.False(QuickCommands.IsGuideExit("back up my documents"));
     t.False(QuickCommands.IsGuideExit("stand by"));
