@@ -27,6 +27,16 @@ internal sealed partial class JarvisApp
     private static readonly UIntPtr CaptureTimer = 5;
     private readonly ResultMemory _results = new();
     private ReplyModes _modes = new();
+
+    /// <summary>His character for the lines said without the model (see Personality).</summary>
+    private readonly Personality _personality = new();
+
+    /// <summary>A line with character, or the plain one while gaming, muted or in a call.</summary>
+    private string Say(Moment moment, string plain = "")
+    {
+        _personality.Level = _mode == PerformanceMode.Gaming || _modes.Muted || _modes.EffectivelyQuiet ? 0 : _modes.Sass;
+        return _personality.Line(moment, DateTime.Now, plain);
+    }
     private LongTermMemory? _memory;
     private SpeakerCheck? _speaker;
     private ListenSource _nextSource = ListenSource.Key;
@@ -176,7 +186,7 @@ internal sealed partial class JarvisApp
         if (QuickCommands.IsUndo(text) && _pc!.Registry.Get("undo") is not null)
         {
             var undone = await _pc.Registry.InvokeAsync("undo", [], ct).ConfigureAwait(false);
-            var undoSaid = undone.Ok ? undone.Say ?? "Put back." : undone.Message;
+            var undoSaid = undone.Ok ? (undone.Say is null or "Put back." ? Say(Moment.Undo) : undone.Say) : undone.Message;
             _conversation.Record(text, undoSaid, now);
             _log.Write($"JARVIS: \"{undoSaid}\" (undo, no model needed)");
             return new TurnOutcome(text, undoSaid, null, Quick: true, Failed: !undone.Ok);
@@ -192,7 +202,7 @@ internal sealed partial class JarvisApp
             // "Thank you" means "that's it": close whatever he was shown and send the island home. No model needed.
             var showing = GuideActive;
             var done = QuickCommands.IsThanksAndDone(text); // "thank you, that's it": the conversation is over too
-            const string welcome = "You're welcome.";
+            var welcome = Say(Moment.Thanks);
             _ = OnUi(() =>
             {
                 if (showing) FinishGuide();
@@ -227,7 +237,7 @@ internal sealed partial class JarvisApp
 
         if (QuickCommands.IsStandBy(text))
         {
-            const string standing = "Standing by.";
+            var standing = Say(Moment.StandBy);
             _ = OnUi(() => { EndGuide(); EndTalkMode("Salem said stand by"); return true; });
             _conversation.Record(text, standing, now);
             _log.Write($"JARVIS: \"{standing}\"");
@@ -304,6 +314,11 @@ internal sealed partial class JarvisApp
             if (!result.Ok) { failed = true; break; } // later steps usually depend on this one
         }
         var said = string.Join(" ", says);
+        if (steps.Count == 1)
+        {
+            _personality.Level = _mode == PerformanceMode.Gaming || _modes.Muted || _modes.EffectivelyQuiet ? 0 : _modes.Sass;
+            said = _personality.Decorate(said, failed, DateTime.Now);
+        }
         _conversation.Record(text, said, now, trace);
         _log.Write($"JARVIS: \"{said}\" ({(DateTime.UtcNow - started).TotalMilliseconds:0} ms, {steps.Count} step(s), no model needed)");
         return new TurnOutcome(text, said, null, Quick: trace.Count > 0, Failed: failed);
@@ -330,6 +345,15 @@ internal sealed partial class JarvisApp
         var lines = new List<string>();
         if (_modes.Detailed || ReplyModes.WantsDetail(request))
             lines.Add("Salem wants a detailed answer: up to eight clear spoken sentences, no lists or markdown.");
+        var sass = _mode == PerformanceMode.Gaming || _personality.Serious(DateTime.Now) ? 0 : _modes.Sass;
+        lines.Add(sass switch
+        {
+            0 => _personality.Serious(DateTime.Now)
+                ? "Salem sounds frustrated right now: no jokes at all. Be brief, plain and useful."
+                : "Personality: strictly business today. No jokes.",
+            1 => "Personality: a little dry wit is welcome, at most once in a while.",
+            _ => "Personality: sassy. A dry, cheeky remark is welcome when it fits, one short one at most, after the answer.",
+        });
         if (_memory?.Note(request) is { } note) lines.Add(note);
         if (_results.Describe(DateTime.UtcNow) is { } last) lines.Add(last);
         return string.Join("\n", lines);

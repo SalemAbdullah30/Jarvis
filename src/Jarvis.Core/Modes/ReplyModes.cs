@@ -16,6 +16,9 @@ public sealed partial class ReplyModes
     public bool Quiet { get; set; }
     public bool Muted { get; set; }
 
+    /// <summary>Personality: 0 plain, 1 a little wit, 2 sassy (the default).</summary>
+    public int Sass { get; set; } = 2;
+
     /// <summary>Set from outside: another app (a call, a recording) is using the mic right now.</summary
     [System.Text.Json.Serialization.JsonIgnore]
     public string? CallApp { get; set; }
@@ -30,6 +33,9 @@ public sealed partial class ReplyModes
         "brief" => Set(() => Detailed = false, "Short answers again."),
         "quiet" => Set(() => { Quiet = true; Muted = false; }, "Quiet mode. I'll chime when something's done."),
         "mute" => Set(() => { Muted = true; }, "Muted. My answers will show on screen."),
+        "sassy" => Set(() => Sass = 2, Sass == 2 ? "I was already being charming, sir. But fine, more of it." : "Oh, you'll regret this. Sass is on."),
+        "light" => Set(() => Sass = 1, "A little wit, then. Sparingly."),
+        "serious" => Set(() => Sass = 0, "Understood. Strictly business."),
         _ => Set(() => { Muted = false; Quiet = false; }, "I'm back."),
     };
 
@@ -48,6 +54,7 @@ public sealed partial class ReplyModes
         if (Muted) parts.Add("muted");
         else if (Quiet) parts.Add("quiet");
         if (CallApp is not null) parts.Add($"quiet while {CallApp} uses the mic");
+        parts.Add(Sass switch { 0 => "no jokes", 1 => "a little wit", _ => "sassy" });
         return string.Join(", ", parts);
     }
 

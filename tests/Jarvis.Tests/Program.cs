@@ -2650,6 +2650,68 @@ t.Test("island glide: eases, lands exactly, arcs over the gap between monitors",
     t.False(still.Moving, "a tiny change isn't a glide");
 });
 
+t.Test("personality: wit when it fits, never on failures, plain when Salem is fed up", () =>
+{
+    var day = new DateTime(2026, 11, 26, 14, 0, 0);
+    // level 0 is the old plain lines
+    var plain = new Personality(() => 0.0) { Level = 0 };
+    t.Equal("You're welcome.", plain.Line(Moment.Thanks, day));
+    t.Equal("Standing by.", plain.Line(Moment.StandBy, day));
+
+    // sassy: a line of his own, and never the same one twice in a row
+    var sassy = new Personality(() => 0.1) { Level = 2 };
+    var a = sassy.Line(Moment.Done, day);
+    var b = sassy.Line(Moment.Done, day);
+    t.True(a != b, $"no repeat: {a} / {b}");
+
+    // failures and informative replies are untouched
+    t.Equal("Brave isn't connected.", sassy.Decorate("Brave isn't connected.", failed: true, day));
+    t.Equal("Tab 4, WCS Administration.", sassy.Decorate("Tab 4, WCS Administration.", failed: false, day));
+
+    // frustrated: plain for a while, and the model is told
+    var fed = new Personality(() => 0.1) { Level = 2 };
+    fed.Heard("it's still not working", day);
+    t.True(fed.Serious(day));
+    t.Equal("Done.", fed.Decorate("Done.", false, day.AddMinutes(1)));
+    t.False(fed.Serious(day.AddMinutes(6)), "back to normal after a few minutes");
+
+    // a thanks for something that failed gets noticed
+    var oops = new Personality(() => 0.1) { Level = 2 };
+    oops.NoteResult(ok: false);
+    t.Contains("didn't work", oops.Line(Moment.Thanks, day));
+
+    // the third thank-you
+    var polite = new Personality(() => 0.99) { Level = 2 };
+    polite.Line(Moment.Thanks, day); polite.Line(Moment.Thanks, day.AddMinutes(1));
+    var third = polite.Line(Moment.Thanks, day.AddMinutes(2));
+    t.True(third.Contains("three thanks", StringComparison.Ordinal) || third.Contains("Third thank you", StringComparison.Ordinal), third);
+
+    // the small hours, once in a while
+    var night = new Personality(() => 0.99) { Level = 2 };
+    var late = new DateTime(2026, 11, 26, 3, 42, 0);
+    var first = night.Line(Moment.Wake, late);
+    t.True(first.Contains("3:42", StringComparison.Ordinal) || first.Contains("midnight oil", StringComparison.Ordinal), first);
+    t.Equal("Yes, sir?", night.Line(Moment.Wake, late.AddMinutes(5)), "not every time");
+
+    // the same command a third time gets an eyebrow, but scrolling never does
+    var again = new Personality(() => 0.1) { Level = 2 };
+    for (var i = 0; i < 3; i++) again.Heard("minimize steam", day.AddSeconds(i));
+    t.True(again.Decorate("Minimized Steam.", false, day).EndsWith("Minimized Steam.", StringComparison.Ordinal));
+    t.True(again.Decorate("Minimized Steam.", false, day).Length > "Minimized Steam.".Length, "an eyebrow first");
+    var scroll = new Personality(() => 0.1) { Level = 2 };
+    for (var i = 0; i < 3; i++) scroll.Heard("scroll down", day.AddSeconds(i));
+    t.Equal(1, scroll.SameCount);
+
+    // voice commands
+    t.Equal("sassy", QuickCommands.Match("be more sassy")!.Args["mode"]!.ToString());
+    t.Equal("serious", QuickCommands.Match("be serious")!.Args["mode"]!.ToString());
+    t.Equal("light", QuickCommands.Match("tone it down")!.Args["mode"]!.ToString());
+    var modes = new ReplyModes();
+    t.Equal(2, modes.Sass);
+    modes.Apply("serious");
+    t.Equal(0, modes.Sass);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

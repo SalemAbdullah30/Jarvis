@@ -598,3 +598,12 @@ Setup after updating: run `scripts\setup-browser.ps1` and reload the extension (
 - **Old extension warning.** Brave was still on extension 1.10.0, so the panel scrolling from last round never ran. When Brave connects with an extension older than the one in the folder, the island says so (once per run), and "run a check" lists it with the fix.
 
 Setup after updating: run `scripts\setup-browser.ps1`, then press reload on JARVIS Tab Control in brave://extensions (extension 1.10.2, protocol 15), then restart JARVIS.
+
+## Personality (2026-11-26)
+
+- **He has some character now.** The lines he says without the model ("Done.", "Here it is.", "You're welcome.", "Standing by.", the wake reply, undo, clearing a box) have a set of his own, with dry British wit, and never the same one twice in a row. About half the time he keeps it plain, so it doesn't get old.
+- **He notices the moment:** the small hours ("It's 3:42, sir. Shouldn't you be asleep?"), a good morning once a day, a third thank-you in ten minutes, a thank-you for something that didn't work, and the same command three times in a row (but never for scrolling, volume or next song).
+- **He reads the room.** If you sound fed up ("still not working", "come on", "that's wrong"), he drops the jokes for five minutes, and the model is told to keep it plain. Failures are never a punchline. No jokes while gaming, muted or in a call. The model is also told: no jokes about money, bank details, health or anything private.
+- **Model answers** follow the new persona: the films' JARVIS, dry and loyal, an occasional quip after the answer, never instead of it.
+- **"The model gave an empty reply"** used to be silent apart from an error sound. Now he says he didn't follow and asks you to say it another way.
+- **Turn it up or down by voice:** "be more sassy" / "sass on", "tone it down" (a little wit), "be serious" / "no jokes" / "strictly business". Kept across restarts (data\modes.json). Default: sassy.

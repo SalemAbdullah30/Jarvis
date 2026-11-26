@@ -140,7 +140,8 @@ public static partial class QuickCommands
         if (ModeChange().Match(t) is { Success: true } mode)
         {
             var g = mode.Groups;
-            var which = g["detailed"].Success ? "detailed" : g["brief"].Success ? "brief" : g["quiet"].Success ? "quiet"
+            var which = g["sassy"].Success ? "sassy" : g["light"].Success ? "light" : g["serious"].Success ? "serious"
+                : g["detailed"].Success ? "detailed" : g["brief"].Success ? "brief" : g["quiet"].Success ? "quiet"
                 : g["mute"].Success ? "mute" : "talk";
             return new QuickCommand(QuickCommand.Mode, new JsonObject { ["mode"] = which });
         }
@@ -449,7 +450,7 @@ public static partial class QuickCommands
         return t.Trim();
     }
 
-    [GeneratedRegex(@"^(?:(?<detailed>detailed mode|detail mode|be more detailed|give me more detail|talk more|longer answers|explain more)|(?<brief>brief mode|short mode|keep it short|shorter answers|be brief|less detail)|(?<quiet>quiet mode|be quiet mode|only chime|just chime)|(?<mute>mute yourself|mute jarvis|silent mode|stop talking for now|don't talk|text only)|(?<talk>unmute yourself|unmute jarvis|you can talk again|talk to me again|speak again|voice on|loud mode|normal voice))$")]
+    [GeneratedRegex(@"^(?:(?<sassy>be sassy|be more sassy|sassy mode|more sass|be cheeky|sass on|turn (?:the )?sass (?:on|up)|personality on|be funny|have some fun)|(?<light>a little sass|light sass|less sass|tone (?:it|the sass) down|be a bit less sassy)|(?<serious>no sass|sass off|turn (?:the )?sass off|be serious|serious mode|be professional|no jokes|stop joking|personality off|strictly business)|(?<detailed>detailed mode|detail mode|be more detailed|give me more detail|talk more|longer answers|explain more)|(?<brief>brief mode|short mode|keep it short|shorter answers|be brief|less detail)|(?<quiet>quiet mode|be quiet mode|only chime|just chime)|(?<mute>mute yourself|mute jarvis|silent mode|stop talking for now|don't talk|text only)|(?<talk>unmute yourself|unmute jarvis|you can talk again|talk to me again|speak again|voice on|loud mode|normal voice))$")]
     private static partial Regex ModeChange();
 
     [GeneratedRegex(@"^(?:(?<verb>open|play|show|show me|switch to|go to|pick|choose|select|use|focus|close|shut|click|watch)\s+)?(?:the\s+)?(?:(?<which>" + Ordinal + @"|newest|latest|most recent|oldest|top|bottom)\s+(?:one|1|file|project|item)|(?<which>it|that|that one|this one))$")]

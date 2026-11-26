@@ -545,6 +545,7 @@ internal sealed partial class JarvisApp : IDisposable
         }
 
         _currentRequest = speech.Text; // what he actually said: tools check it (e.g. "send" only when he said send)
+        _personality.Heard(speech.Text, now); // notices "still not working" (no jokes for a while) and repeats
         if (await TryQuickAsync(speech.Text, now, started, ct).ConfigureAwait(false) is { } quickOutcome) return quickOutcome;
         _lane = "thinking"; // the model has it: the island's edge turns purple
         _understood = null;
@@ -613,6 +614,7 @@ internal sealed partial class JarvisApp : IDisposable
         _holdUntil = DateTime.UtcNow.AddSeconds(8);
         _lastQuick = outcome.Quick;
         _lastFailed = outcome.Failed;
+        _personality.NoteResult(!outcome.Failed && outcome.Problem is null);
         _speechLastUsed = DateTime.UtcNow;
         _lastAt = DateTime.Now;
         _lastHeard = outcome.Heard;
@@ -621,6 +623,14 @@ internal sealed partial class JarvisApp : IDisposable
         if (outcome.Problem is not null)
         {
             _log.Write($"Turn failed: {outcome.Problem}");
+            if (outcome.Problem.Contains("empty reply", StringComparison.OrdinalIgnoreCase)
+                && !_modes.Muted && !_modes.EffectivelyQuiet && _voice.VoiceName is not null && _ptt.State == PttState.Idle)
+            {
+                _voice.Speak(Say(Moment.NotUnderstood)); // the model had nothing: say so, out loud, instead of a bare error sound
+                RefreshTray(outcome.Heard is { Length: > 0 } h ? $"You: {h}" : null);
+                MaintainSpeechServer();
+                return;
+            }
             _sounds!.Error();
             _tray?.ShowMessage("JARVIS", outcome.Problem);
         }
@@ -1065,9 +1075,8 @@ internal sealed partial class JarvisApp : IDisposable
             _noChime = false;
             if (acknowledge && _ptt.State == PttState.Listening)
             {
-                string[] lines = ["Yes, sir?", "At your service.", "Sir?", "Yes?"];
                 _ackUntil = DateTime.UtcNow.AddSeconds(1.5);
-                _voice.Speak(lines[Random.Shared.Next(lines.Length)]);
+                _voice.Speak(Say(Moment.Wake));
             }
         });
     }
