@@ -1484,9 +1484,19 @@ t.Test("Kokoro text: unknown short words are spelled, compounds split, the rest 
 {
     var r = KokoroText.Prepare("Your GPU is using GitHub, Salem's PC and Qwenly stuff", lexicon.Contains);
     t.Contains("your g p u is using git hub, salem p c", r.Text);
-    t.True(r.Unknown.Contains("qwenly"), string.Join(",", r.Unknown));
-    t.True(r.Unknown.Contains("stuff"));
+    t.Contains("q w e n l y", r.Text);
+    t.Contains("s t u f f", r.Text);
+    t.False(r.Unknown.Contains("qwenly"));
     t.Equal("opening steam", KokoroText.Prepare("**Opening** `Steam`", lexicon.Contains).Text);
+});
+t.Test("Kokoro text: unknown words are spelled, plurals fall back to the singular", () =>
+{
+    var known = new HashSet<string>(["question", "entry", "argument", "two", "the"]);
+    t.Equal("two question", KokoroText.Prepare("two questions", known.Contains).Text);
+    t.Equal("entry", KokoroText.Prepare("entries", known.Contains).Text);
+    t.Equal("argument", KokoroText.Prepare("arguments", known.Contains).Text);
+    t.Equal("v m m e m l g h u b", KokoroText.Prepare("vmmem lghub", known.Contains).Text);
+    t.Equal(0, KokoroText.Prepare("vmmem lghub", known.Contains).Unknown.Count);
 });
 t.Test("speech chunks: first sentence alone, short ones grouped, long ones cut at commas", () =>
 {

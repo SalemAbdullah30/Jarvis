@@ -54,9 +54,21 @@ public static partial class KokoroText
         var allCaps = original.Length >= 2 && original.Where(char.IsLetter).All(char.IsUpper);
         if (letters.Length > 0 && (letters.Length <= 3 || allCaps && letters.Length <= 6))
             return string.Join(" ", letters.Select(c => c.ToString()));
+        if (Plural(trimmed, isKnown) is { } stem) return stem; // "questions" → "question", "entries" → "entry"
         if (Segment(letters, isKnown) is { } pieces) return pieces; // "ratemyprofessors" → "rate my professors"
+        if (letters.Length > 0 && letters.Length <= 6 && letters.All(char.IsLetter))
+            return string.Join(" ", letters.Select(c => c.ToString())); // unknown and short (vmmem, lghub): spell it, don't drop it
         if (!unknown.Contains(word)) unknown.Add(word);
         return word;
+    }
+
+    /// <summary>A plural Kokoro doesn't know, read as its singular when that is known.</summary>
+    private static string? Plural(string word, Func<string, bool> isKnown)
+    {
+        if (word.Length < 4 || !word.EndsWith('s')) return null;
+        if (word.EndsWith("ies", StringComparison.Ordinal) && isKnown(word[..^3] + "y")) return word[..^3] + "y";
+        if (word.EndsWith("es", StringComparison.Ordinal) && isKnown(word[..^2])) return word[..^2];
+        return isKnown(word[..^1]) ? word[..^1] : null;
     }
 
     /// <summary>Splits run-together words into the fewest known words (each at least two letters, or "a"/"i"), up to four.</summary>

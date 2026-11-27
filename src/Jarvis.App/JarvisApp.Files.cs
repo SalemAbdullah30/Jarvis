@@ -38,16 +38,16 @@ internal sealed partial class JarvisApp
         r.Add(new ToolSpec("read_file", "Read a text file (notes, code, logs, CSV...) to summarize or answer about it.", [file], Risk.Read,
             (a, _) => Task.FromResult(ReadText(a.Text("file")!))));
 
-        r.Add(new ToolSpec("explorer_tabs", "List the tabs in the File Explorer window in front (or the most recent one).", [], Risk.Read,
-            async (_, ct) => await Task.Run(() => ExplorerTabs(null, null), ct)));
+        r.Add(new ToolSpec("explorer_tabs", "List the tabs in the File Explorer window in front (or the most recent one). Opens File Explorer first if none is open.", [], Risk.Read,
+            async (_, ct) => await WithExplorer(() => ExplorerTabs(null, null), ct)));
         r.Add(new ToolSpec("explorer_switch_tab", "Switch File Explorer to a tab, by position (\"2\") or folder name.",
             [new ToolParam("tab", "string", "Which tab.")], Risk.Change,
-            async (a, ct) => await Task.Run(() => ExplorerTabs("switch", a.Text("tab")), ct), QuickAction: true));
+            async (a, ct) => await WithExplorer(() => ExplorerTabs("switch", a.Text("tab")), ct), QuickAction: true));
         r.Add(new ToolSpec("explorer_close_tab", "Close a File Explorer tab, by position or folder name (\"current\" for the open one).",
             [new ToolParam("tab", "string", "Which tab.")], Risk.Change,
-            async (a, ct) => await Task.Run(() => ExplorerTabs("close", a.Text("tab")), ct), QuickAction: true));
+            async (a, ct) => await WithExplorer(() => ExplorerTabs("close", a.Text("tab")), ct), QuickAction: true));
         r.Add(new ToolSpec("explorer_new_tab", "Open a new tab in File Explorer.", [], Risk.Change,
-            async (_, ct) => await Task.Run(() => ExplorerTabs("new", null), ct), QuickAction: true));
+            async (_, ct) => await WithExplorer(() => ExplorerTabs("new", null), ct), QuickAction: true));
 
         var project = new ToolParam("project", "string", "The project folder's name, e.g. \"Jarvis\", \"KuwaitGates\".");
         r.Add(new ToolSpec("list_projects", "List Salem's code projects (git folders on the Desktop, Documents and source\\repos).", [], Risk.Read,
@@ -178,6 +178,19 @@ internal sealed partial class JarvisApp
     }
 
     // ------------------------------------------------------------ File Explorer tabs
+
+    /// <summary>"Tidy my desktop" needs File Explorer: open it first when no window is open, then run the tool.</summary>
+    private async Task<ToolResult> WithExplorer(Func<ToolResult> run, CancellationToken ct)
+    {
+        if (!ExplorerOpen())
+        {
+            await _pc!.Registry.InvokeAsync("open_app", new JsonObject { ["name"] = "File Explorer" }, ct).ConfigureAwait(false);
+            for (var i = 0; i < 20 && !ExplorerOpen(); i++) await Task.Delay(150, ct).ConfigureAwait(false);
+        }
+        return await Task.Run(run, ct).ConfigureAwait(false);
+    }
+
+    private bool ExplorerOpen() => _pc!.Desktop.Windows().Any(w => w.App == "File Explorer");
 
     private ToolResult ExplorerTabs(string? action, string? which)
     {
