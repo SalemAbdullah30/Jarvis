@@ -85,7 +85,15 @@
       "models\\piper\\en_GB-alan-medium.onnx"
     ],
     "speed": 1.0,               // 1.1 = a little faster
-    "show_notification": true   // also show the reply by the clock (always shown if the voice fails)
+    "show_notification": true,  // also show the reply by the clock (always shown if the voice fails)
+    // Sounds human (Kokoro only): short varied pauses between phrases, a soft breath on longer replies.
+    "human": {
+      "enabled": true,          // false = the phrases run together, as before
+      "breaths": true,          // a soft breath now and then on longer replies
+      "pause_min_ms": 180,      // the pause between phrases, picked at random in this range
+      "pause_max_ms": 320,
+      "breath_every_words": 14  // about how many words between breaths
+    }
   },
 
   "desktop": {

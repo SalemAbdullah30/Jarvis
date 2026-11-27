@@ -1531,6 +1531,50 @@ t.Test("speech chunks: first sentence alone, short ones grouped, long ones cut a
     t.Equal(longOne.Replace(" ", ""), string.Concat(cut).Replace(" ", ""));
     t.Equal(0, SpeechChunks.Split("  ").Count);
 });
+t.Test("human delivery: pauses between phrases, off means back to back", () =>
+{
+    var chunks = new[] { "First phrase here.", "Second one follows.", "And a third." };
+    var random = new Random(7);
+    var on = HumanDelivery.Plan(chunks, new HumanSpeechSettings { Breaths = false }, random);
+    t.Equal(5, on.Count);
+    t.Equal(BeatKind.Speech, on[0].Kind);
+    t.Equal(BeatKind.Pause, on[1].Kind);
+    t.True(on[1].Ms >= 180 && on[1].Ms <= 320, on[1].Ms.ToString());
+    t.Equal("Second one follows.", on[2].Text);
+    t.Equal(string.Join("|", chunks), string.Join("|", on.Where(b => b.Kind == BeatKind.Speech).Select(b => b.Text!)));
+    var off = HumanDelivery.Plan(chunks, new HumanSpeechSettings { Enabled = false }, random);
+    t.Equal(3, off.Count);
+    t.True(off.All(b => b.Kind == BeatKind.Speech));
+    t.Equal(0, HumanDelivery.Plan(Array.Empty<string>(), new HumanSpeechSettings(), random).Count);
+});
+t.Test("human delivery: a breath comes on a long reply, never before the first words", () =>
+{
+    var phrase = "one two three four five six seven eight nine ten.";
+    var chunks = new[] { phrase, phrase, phrase, phrase };
+    var beats = HumanDelivery.Plan(chunks, new HumanSpeechSettings { BreathEveryWords = 14 }, new Random(3));
+    t.Equal(BeatKind.Speech, beats[0].Kind);
+    t.Equal(1, beats.Count(b => b.Kind == BeatKind.Breath));
+    var breathAt = beats.ToList().FindIndex(b => b.Kind == BeatKind.Breath);
+    t.Equal(BeatKind.Pause, beats[breathAt - 1].Kind);
+    t.True(beats[breathAt - 1].Ms >= HumanDelivery.BreathLeadMinMs && beats[breathAt - 1].Ms <= HumanDelivery.BreathLeadMaxMs);
+    t.Equal(BeatKind.Speech, beats[breathAt + 1].Kind);
+    var none = HumanDelivery.Plan(chunks, new HumanSpeechSettings { Breaths = false }, new Random(3));
+    t.Equal(0, none.Count(b => b.Kind == BeatKind.Breath));
+});
+t.Test("speech sound: breath swells and fades quietly, joins don't click", () =>
+{
+    var breath = SpeechSound.Breath(24000, new Random(5));
+    t.Equal(10080, breath.Length);
+    t.True(Math.Abs(breath[0]) < 50, breath[0].ToString());
+    t.True(Math.Abs(breath[^1]) < 50, breath[^1].ToString());
+    var peak = breath.Max(s => Math.Abs((int)s));
+    t.True(peak > 500 && peak < short.MaxValue / 4, peak.ToString());
+    t.Equal(4800, SpeechSound.Silence(200, 24000).Length);
+    var piece = Enumerable.Repeat((short)20000, 2400).ToArray();
+    SpeechSound.Ease(piece, 24000);
+    t.True(piece[0] < 100 && piece[^1] < 100, $"{piece[0]} {piece[^1]}");
+    t.Equal(20000, (int)piece[1200]);
+});
 t.Test("Kokoro voices map to the model's speaker numbers", () =>
 {
     t.True(KokoroVoices.TryGetId("bm_fable", out var fable)); t.Equal(25, fable);

@@ -232,6 +232,19 @@ public sealed class VoiceSettings
     /// <summary>1.0 = normal; 1.1 = a little faster.</summary>
     public double Speed { get; set; } = 1.0;
     public bool ShowNotification { get; set; } = true;
+    /// <summary>Natural pauses, breaths and clean joins between phrases (Kokoro only).</summary>
+    public HumanSpeechSettings Human { get; set; } = new();
+}
+
+/// <summary>How human the spoken reply sounds: short varied pauses between phrases and soft breaths on longer replies.</summary>
+public sealed class HumanSpeechSettings
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>A soft breath every so many words on a longer reply.</summary>
+    public bool Breaths { get; set; } = true;
+    public int PauseMinMs { get; set; } = 180;
+    public int PauseMaxMs { get; set; } = 320;
+    public int BreathEveryWords { get; set; } = 14;
 }
 
 /// <summary>Say "Jarvis" to start listening. Heard on this PC only; off while gaming.</summary>

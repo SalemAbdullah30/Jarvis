@@ -20,6 +20,7 @@ internal sealed class VoiceOut : IDisposable
     private readonly HashSet<string> _reportedUnknown = new(StringComparer.Ordinal);
     private CancellationTokenSource? _current;
     private volatile bool _making;
+    private readonly Random _random = new();
 
     public VoiceOut(VoiceSettings settings, AppPaths paths, Action<string> log)
     {
@@ -113,25 +114,34 @@ internal sealed class VoiceOut : IDisposable
         {
             var name = voiceOverride ?? _settings.KokoroVoice;
             if (!KokoroVoices.TryGetId(name, out var speaker)) KokoroVoices.TryGetId("bm_fable", out speaker);
-            var first = true;
-            foreach (var chunk in SpeechChunks.Split(spoken))
+            var spokeAny = false;
+            // Phrases with short pauses and the odd breath between them, so it sounds spoken, not read out.
+            foreach (var beat in HumanDelivery.Plan(SpeechChunks.Split(spoken), _settings.Human, _random))
             {
                 ct.ThrowIfCancellationRequested();
+                if (beat.Kind != BeatKind.Speech)
+                {
+                    var rate = _kokoro.SampleRate;
+                    var gap = beat.Kind == BeatKind.Breath ? SpeechSound.Breath(rate, _random) : SpeechSound.Silence(beat.Ms, rate);
+                    if (!_player.Enqueue(gap, rate)) { _log($"Voice: {_player.LastProblem}"); return; }
+                    continue;
+                }
                 var started = DateTime.UtcNow;
-                var (samples, problem, unknown) = await _kokoro.SynthesizeAsync(chunk, speaker, _settings.Speed, ct).ConfigureAwait(false);
+                var (samples, problem, unknown) = await _kokoro.SynthesizeAsync(beat.Text!, speaker, _settings.Speed, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 ReportUnknown(unknown);
                 if (samples is null)
                 {
                     _log($"Voice (Kokoro): {problem}");
-                    if (first) break; // fall back to Piper for the whole reply
+                    if (!spokeAny) break; // fall back to Piper for the whole reply
                     return;
                 }
-                if (first) _log($"Voice: first sentence ready in {(DateTime.UtcNow - started).TotalMilliseconds:0} ms (Kokoro).");
+                if (!spokeAny) _log($"Voice: first sentence ready in {(DateTime.UtcNow - started).TotalMilliseconds:0} ms (Kokoro).");
+                SpeechSound.Ease(samples, _kokoro.SampleRate);
                 if (!_player.Enqueue(samples, _kokoro.SampleRate)) { _log($"Voice: {_player.LastProblem}"); return; }
-                if (first) first = false;
+                spokeAny = true;
             }
-            if (!first) return;
+            if (spokeAny) return;
         }
 
         var model = voiceOverride is not null && !KokoroVoices.IsListName(voiceOverride) ? _paths.Resolve($@"models\piper\{voiceOverride}.onnx") : null;
