@@ -221,6 +221,8 @@ public static partial class QuickCommands
         // "close this Steam store page" / "close this website": the Brave tab in front, not an app
         if (Regex.IsMatch(t, @"^close\s+(?:this|that|the current)\b[\w' .-]*\b(?:tab|page|store|website|site|video|article|chat)$"))
             return new QuickCommand("brave_close_tab", new JsonObject { ["tab"] = "current" });
+        if (MinimizeAllWords().IsMatch(t))
+            return new QuickCommand("minimize_all", new JsonObject());
         if (WindowVerb().Match(t) is { Success: true } win && AppOk(win.Groups["app"].Value))
         {
             var verb = win.Groups["verb"].Value;
@@ -627,6 +629,10 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?<verb>minimi[sz]e|maximi[sz]e|restore|close|focus|switch to|bring up|go to)\s+(?:on\s+)?(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+(?:window|app))?$")]
     private static partial Regex WindowVerb();
+
+    /// <summary>"minimize everything", "minimize every app you see", "minimize all windows": no single app named.</summary>
+    [GeneratedRegex(@"^(?:please\s+|jarvis[\s,]+)*(?:minimi[sz]e|hide)\s+(?:all(?:\s+(?:the\s+)?(?:apps?|windows?|programs?))?|everything|every\s+(?:app|window|program|thing)s?)(?:\s+(?:you\s+see|open|on\s+(?:the\s+)?screen|that'?s\s+open))?[.!?]?$", RegexOptions.IgnoreCase)]
+    private static partial Regex MinimizeAllWords();
 
     [GeneratedRegex(@"^(?:move|put|send|throw|drag)\s+(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+window)?\s+(?:back\s+)?(?:to|on|onto)\s+(?:the\s+)?(?:(?<mon>first|second|third|main|other|left|right|1|2|3)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>1|2|3|one|two|three))$")]
     private static partial Regex MoveApp();

@@ -1545,6 +1545,10 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
 {
     QuickCommand Q(string text, bool explorer = false) => QuickCommands.Match(text, explorer) ?? throw new Exception($"no match: {text}");
     t.Equal("brave_switch_tab", Q("Open the first tab.").Tool);
+    t.Equal("minimize_all", Q("Minimize everything.").Tool);
+    t.Equal("minimize_all", Q("Minimize every app you see.").Tool);
+    t.Equal("minimize_all", Q("Minimize all windows").Tool);
+    t.Equal("window_action", Q("Minimize Steam.").Tool);
     t.Equal("1", Q("Open the first tab in Brave.").Args["tab"]!.GetValue<string>());
     t.Equal("3", Q("Jarvis, switch to the 3rd tab please").Args["tab"]!.GetValue<string>());
     t.Equal("last", Q("go to the last tab").Args["tab"]!.GetValue<string>());

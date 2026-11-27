@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using Jarvis.App.Tools;
+using Jarvis.Core.Desktop;
 using Jarvis.Core.Everyday;
 using Jarvis.Core.Tools;
 
@@ -33,7 +35,47 @@ internal sealed partial class JarvisApp
             "Change the desktop wallpaper to a random picture from Salem's Pictures folder (not the one it just was). Nothing is deleted or moved.",
             [], Risk.Change,
             async (_, ct) => await Task.Run(ChangeWallpaper, ct).ConfigureAwait(false), QuickAction: true));
+
+        r.Add(new ToolSpec("minimize_all",
+            "Minimize every open app window, except JARVIS, the Windows shell and any app that is full screen (a game or a video). Nothing is closed.",
+            [], Risk.Change,
+            async (_, ct) => await Task.Run(MinimizeAll, ct).ConfigureAwait(false), QuickAction: true));
     }
+
+    private static readonly HashSet<string> ShellProcesses = new(StringComparer.OrdinalIgnoreCase)
+        { "ShellExperienceHost", "SearchHost", "StartMenuExperienceHost", "TextInputHost" };
+
+    /// <summary>Minimizes every app window, one by one. Full-screen windows (games, videos) are left alone, and so is the shell.</summary>
+    private ToolResult MinimizeAll()
+    {
+        var monitors = _pc!.Desktop.Monitors();
+        var windows = _pc.Desktop.Windows()
+            .Where(w => w.Title != "JARVIS" && w.Title != "Program Manager" && w.State != WindowState.Minimized && !ShellProcesses.Contains(w.Process))
+            .ToList();
+        var minimized = 0;
+        var kept = new List<string>();
+        var stuck = new List<string>();
+        foreach (var window in windows)
+        {
+            var monitor = monitors.FirstOrDefault(m => m.Number == window.Monitor);
+            if (monitor is not null && CoversMonitor(DesktopControl.RectOf(window.Handle), monitor.Bounds))
+            {
+                kept.Add(window.App);
+                continue;
+            }
+            var (ok, message) = _pc.Desktop.SetState(window, "minimize");
+            if (ok) minimized++;
+            else stuck.Add(message);
+        }
+        var parts = new List<string> { minimized == 1 ? "Minimized 1 window." : $"Minimized {minimized} windows." };
+        if (kept.Count > 0) parts.Add($"Left alone, full screen: {string.Join(", ", kept.Distinct())}.");
+        if (stuck.Count > 0) parts.Add(string.Join(" ", stuck));
+        var text = string.Join(" ", parts);
+        return minimized > 0 ? ToolResult.Done(text, text) : ToolResult.Fail(text);
+    }
+
+    private static bool CoversMonitor(ScreenRect window, ScreenRect monitor) =>
+        window.Left <= monitor.Left && window.Top <= monitor.Top && window.Right >= monitor.Right && window.Bottom >= monitor.Bottom;
 
     private ToolResult ChangeWallpaper()
     {
