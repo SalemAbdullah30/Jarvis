@@ -21,6 +21,7 @@ internal sealed partial class JarvisApp
 {
     private const uint WM_HOTKEY = 0x0312, WM_CLIPBOARDUPDATE = 0x031D;
     private const int HotkeyText = 41, HotkeyAwake = 42, HotkeyMemo = 43, HotkeyClips = 44, HotkeyNotes = 45;
+    // HotkeyColor (46) lives in JarvisApp.Tier2.cs.
 
     private readonly ClipboardHistory _clips = new();
     private NoteBook? _notes;
@@ -39,9 +40,9 @@ internal sealed partial class JarvisApp
         if (_config.Notes.Shortcuts)
         {
             var taken = new List<string>();
-            foreach (var (id, key, name) in new[] { (HotkeyText, 'T', "T copy text"), (HotkeyAwake, 'C', "C keep awake"), (HotkeyMemo, 'R', "R voice memo"), (HotkeyClips, 'H', "H clipboard"), (HotkeyNotes, 'N', "N notes") })
+            foreach (var (id, key, name) in new[] { (HotkeyText, 'T', "T copy text"), (HotkeyAwake, 'C', "C keep awake"), (HotkeyMemo, 'R', "R voice memo"), (HotkeyClips, 'H', "H clipboard"), (HotkeyNotes, 'N', "N notes"), (HotkeyColor, 'P', "P colour under cursor") })
                 if (!RegisterHotKey(_window, id, 0x0001 | 0x0002 | 0x4000, key)) taken.Add(name); // Alt + Ctrl, no auto-repeat
-            _log.Write("Shortcuts: Ctrl+Alt+T copy text from the screen, C keep awake, R voice memo, H clipboard, N notes" +
+            _log.Write("Shortcuts: Ctrl+Alt+T copy text from the screen, C keep awake, R voice memo, H clipboard, N notes, P colour under cursor" +
                        (taken.Count > 0 ? $" (already used by another app: {string.Join(", ", taken)})." : "."));
         }
     }
@@ -55,6 +56,7 @@ internal sealed partial class JarvisApp
             case HotkeyMemo: _ = RunHotkeyAsync(ct => MemoAsync(_memoMic is null ? "start" : "stop", ct)); break;
             case HotkeyClips: _companion?.ShowPage(NotchPage.Clipboard, 12); break;
             case HotkeyNotes: _companion?.ShowPage(NotchPage.Notes, 12); break;
+            case HotkeyColor: _ = RunHotkeyAsync(_ => ColorUnderCursorAsync()); break;
         }
     }
 
@@ -93,6 +95,7 @@ internal sealed partial class JarvisApp
 
     private void RegisterEverydayTools(ToolRegistry r)
     {
+        RegisterTier2Tools(r);
         r.Add(new ToolSpec("clipboard_history", "What Salem copied recently (text and images, newest first, kept in memory only).", [], Risk.Read,
             async (_, _) =>
             {

@@ -3483,6 +3483,86 @@ t.Test("notch: clipboard and notes pages, clicks on clipboard rows", () =>
     t.True(dots[^1].Right < NotchLayout.Width - 40, "seven dots still fit");
 });
 
+t.Test("calculator: spoken and typed sums, percent, powers, brackets, and the refusals", () =>
+{
+    static double V(string s) => Jarvis.Core.Everyday.Calculator.Evaluate(s).Value;
+    var sum = Jarvis.Core.Everyday.Calculator.Evaluate("what's 15 percent of 80");
+    t.True(sum.Ok);
+    t.Equal(12.0, sum.Value);
+    t.Equal(48.0, V("12 times 4"));
+    t.Equal(16.0, V("4 squared"));
+    t.Equal(1024.0, V("2 to the power of 10"));
+    t.Equal(512.0, V("2 ^ 3 ^ 2"));                 // right-associative
+    t.Equal(14.0, V("2 + 3 * 4"));
+    t.Equal(20.0, V("(2 + 3) * 4"));
+    t.Equal(4.5, V("3 point 5 plus 1"));
+    t.Equal(-2.0, V("-3 - -5 - 4"));
+    t.Equal(0.5, V("50%"));
+    t.Equal(6.0, V("2 x 3"));
+    t.False(Jarvis.Core.Everyday.Calculator.Evaluate("10 divided by 0").Ok);
+    t.False(Jarvis.Core.Everyday.Calculator.Evaluate("rm -rf /").Ok);
+    t.False(Jarvis.Core.Everyday.Calculator.Evaluate("(2 + 3").Ok);
+    t.True(Jarvis.Core.Everyday.Calculator.HasOperator("2 + 2"));
+    t.False(Jarvis.Core.Everyday.Calculator.HasOperator("2024"));
+    t.Equal("12", Jarvis.Core.Everyday.Calculator.Show(12));
+    t.Equal("4.5", Jarvis.Core.Everyday.Calculator.Show(4.5));
+});
+
+t.Test("colour under the pointer: hex, plain names, text colour, the Windows accent", () =>
+{
+    t.Equal("#1E90FF", Jarvis.Core.Everyday.ColorPick.Hex(30, 144, 255));
+    t.True(Jarvis.Core.Everyday.ColorPick.TryParseHex("#1e90ff", out var rgb));
+    t.Equal(30, (int)rgb.R);
+    t.Equal(255, (int)rgb.B);
+    t.True(Jarvis.Core.Everyday.ColorPick.TryParseHex("#1E9", out var short3));
+    t.Equal("#11EE99", Jarvis.Core.Everyday.ColorPick.Hex(short3.R, short3.G, short3.B));
+    t.False(Jarvis.Core.Everyday.ColorPick.TryParseHex("nothex", out _));
+    t.Equal("blue", Jarvis.Core.Everyday.ColorPick.Name(30, 144, 255));
+    t.Equal("black", Jarvis.Core.Everyday.ColorPick.Name(0, 0, 0));
+    t.Equal("white", Jarvis.Core.Everyday.ColorPick.Name(255, 255, 255));
+    t.Equal("grey", Jarvis.Core.Everyday.ColorPick.Name(128, 128, 128));
+    t.Equal("dark green", Jarvis.Core.Everyday.ColorPick.Name(10, 60, 20));
+    t.Equal("pale red", Jarvis.Core.Everyday.ColorPick.Name(255, 200, 200));
+    t.Equal("#000000", Jarvis.Core.Everyday.ColorPick.TextOn(255, 255, 255));
+    t.Equal("#FFFFFF", Jarvis.Core.Everyday.ColorPick.TextOn(0, 0, 0));
+    var accent = Jarvis.Core.Everyday.ColorPick.FromColorization(0xFF1E90FFu);   // alpha byte ignored
+    t.Equal(30, (int)accent.R);
+    t.Equal(144, (int)accent.G);
+    t.Equal(255, (int)accent.B);
+});
+
+t.Test("this month's calendar: weeks, the first day, title, and event dots", () =>
+{
+    var weeks = Jarvis.Core.Everyday.MonthGrid.Weeks(2026, 11, DayOfWeek.Sunday);   // 1 Nov 2026 is a Sunday
+    t.Equal(5, weeks.Count);
+    t.Equal(new DateOnly(2026, 11, 1), weeks[0][0]!.Value);
+    t.Equal(new DateOnly(2026, 11, 30), weeks[4][1]!.Value);
+    t.Null(weeks[4][2]);
+    var monday = Jarvis.Core.Everyday.MonthGrid.Weeks(2026, 11, DayOfWeek.Monday);
+    t.Equal(new DateOnly(2026, 11, 1), monday[0][6]!.Value);
+    t.Equal("November 2026", Jarvis.Core.Everyday.MonthGrid.Title(2026, 11));
+    var lines = Jarvis.Core.Everyday.MonthGrid.Lines(2026, 11,
+        new Dictionary<DateOnly, int> { [new DateOnly(2026, 11, 3)] = 2 });
+    t.Equal("Su Mo Tu We Th Fr Sa", lines[0]);
+    t.Contains("3•", lines[1]);
+    t.False(lines[1].Contains("2•", StringComparison.Ordinal));
+});
+
+t.Test("everyday words for the new tools", () =>
+{
+    t.Equal("calculate", QuickCommands.Match("what's 12 times 4")!.Tool);
+    t.Equal("12 times 4", QuickCommands.Match("what's 12 times 4")!.Args["expression"]!.ToString());
+    t.Equal("calculate", QuickCommands.Match("2 + 2")!.Tool);
+    t.Equal("calculate", QuickCommands.Match("what's (3 - 1) * 4?")!.Tool);
+    t.Equal("calculate", QuickCommands.Match("what's 15 percent of 80")!.Tool);
+    t.True(QuickCommands.Match("what's 3 o'clock") is not { Tool: "calculate" });   // not a sum, so not routed here
+    t.Equal("color_under_cursor", QuickCommands.Match("what's the colour under my cursor")!.Tool);
+    t.Equal("color_under_cursor", QuickCommands.Match("pick the colour under my cursor")!.Tool);
+    t.Equal("system_status", QuickCommands.Match("how's my pc doing")!.Tool);
+    t.Equal("accent_colour", QuickCommands.Match("what's my accent colour")!.Tool);
+    t.Equal("calendar_month", QuickCommands.Match("what's on my calendar this month")!.Tool);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

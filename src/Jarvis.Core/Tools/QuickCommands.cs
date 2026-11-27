@@ -146,6 +146,7 @@ public static partial class QuickCommands
             if (minutes is >= 1 and <= 240)
                 return new QuickCommand("set_timer", new JsonObject { ["seconds"] = minutes * 60, ["label"] = "Focus session" });
         }
+        if (BareSum(text) is { } bareSum) return bareSum;
         if (Everyday(t) is { } everyday) return everyday;
         if (Assistant(t) is { } assistant) return assistant;
         if (AppControl(t) is { } inApp) return inApp;

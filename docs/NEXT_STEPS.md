@@ -739,3 +739,19 @@ Built from fenn.click's feature list, the ones used every day. None of it presse
 - **Stopwatch** ("start a stopwatch", "lap", "stop the stopwatch", "reset the stopwatch"). It's shown on the Timers page and in the island.
 - **The island when idle:** a running timer or focus session now shows as a pill with its countdown and a progress line along its bottom edge. In order of priority it shows a memo recording, then lyrics, then a timer, the stopwatch, or ☕.
 - **Settings** (under `notes` in config\jarvis.json): `folder`, `clipboard_history`, `shortcuts`, `memo_max_minutes`.
+
+## Everyday tools, from Fenn's list, tier 2 (2026-11-26 evening)
+
+Built, all of it read-only (no clicks, no keys typed, no focus taken):
+- Calculator: "what's 15 percent of 80", "12 times 4", "4 squared", "2 to the power of 10", "2 + 2". A small parser; no code runs. Refuses division by zero and anything that isn't arithmetic.
+- Colour under the mouse: Ctrl+Alt+P or "what's the colour under my cursor". Reads the one pixel under the pointer, copies its hex code, and says a plain name ("dark green").
+- Accent colour: "what's my accent colour" reads the Windows accent (DWM ColorizationColor). Windows takes that colour from the wallpaper when it's set to pick from the background. JARVIS does not decode the wallpaper image itself (no new library).
+- This month's calendar: "what's on my calendar this month" builds a month grid with a dot on days that have Google Calendar events.
+- System status: "how's my PC doing" routes to the existing system_status tool (RAM, CPU, top apps, GPU). The system monitor was already there; this adds the voice shortcut.
+
+Not built yet (say the word):
+- Screenshot markup: needs a drawing editor (rectangles, arrows, text) on top of the screen capture. A separate, larger job.
+- Quick launch pins: "open X" already launches apps by name; pinning favourites to the notch is still open.
+
+Unverified on Windows: the colour pixel read (screen DC; check on a multi-monitor setup), the accent value on his machine, and the calendar grid's data.
+

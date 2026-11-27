@@ -84,8 +84,43 @@ public static partial class QuickCommands
             return Q("clipboard_copy", new JsonObject { ["item"] = back.Groups["which"].Value });
 
         if (ScreenText().IsMatch(t)) return Q("copy_screen_text");
+
+        if (SumWords().Match(t) is { Success: true } words && Jarvis.Core.Everyday.Calculator.Evaluate(words.Groups["expr"].Value).Ok)
+            return Q("calculate", new JsonObject { ["expression"] = words.Groups["expr"].Value });
+        if (ColorUnder().IsMatch(t)) return Q("color_under_cursor");
+        if (SystemWords().IsMatch(t)) return Q("system_status");
+        if (AccentWords().IsMatch(t)) return Q("accent_colour");
+        if (MonthWords().IsMatch(t)) return Q("calendar_month");
         return null;
     }
+
+    [GeneratedRegex(@"^(?:(?:jarvis|hey|please)[\s,]+)*(?:what(?:'s| is)|calculate|work out|how much is|quick math)\s+(?<expr>.*\d.*)$", RegexOptions.IgnoreCase)]
+    private static partial Regex SumWords();
+
+    /// <summary>Sums with symbols ("2 + 2", "what's (3 - 1) * 4") are read from the raw text: Tidy drops the symbols.</summary>
+    private static QuickCommand? BareSum(string raw)
+    {
+        if (SumSymbols().Match(raw.Trim().TrimEnd('?', '.', '!', ' ')) is { Success: true } symbols
+            && Jarvis.Core.Everyday.Calculator.HasOperator(symbols.Groups["expr"].Value)
+            && Jarvis.Core.Everyday.Calculator.Evaluate(symbols.Groups["expr"].Value).Ok)
+            return new QuickCommand("calculate", new JsonObject { ["expression"] = symbols.Groups["expr"].Value });
+        return null;
+    }
+
+    [GeneratedRegex(@"^(?:(?:what(?:'s| is)|calculate|work out|how much is|quick math)\s+)?(?<expr>[\d\(][\d\s\.\+\-\*/\^%\(\)]*)$", RegexOptions.IgnoreCase)]
+    private static partial Regex SumSymbols();
+
+    [GeneratedRegex(@"^(?:(?:what(?:'s| is)|tell me|pick|grab|read|get)\s+)?(?:the\s+)?(?:colou?r|hex code)(?:\s+(?:is\s+)?(?:under|at|on)\s+(?:my\s+)?(?:cursor|mouse|pointer|this spot)|\s+picker)$|^(?:pick|grab) (?:a|the) colou?r$", RegexOptions.IgnoreCase)]
+    private static partial Regex ColorUnder();
+
+    [GeneratedRegex(@"^(?:how(?:'s| is| are)\s+(?:my\s+|the\s+)?(?:pc|computer|laptop|system)(?:\s+doing)?|(?:system|pc|computer) (?:status|health|stats|usage)|(?:check|show|what's) (?:my |the )?(?:pc|computer|system)(?: stats| status| health)?|(?:how much )?(?:cpu|memory|ram) (?:usage|is (?:it|being used))?)$", RegexOptions.IgnoreCase)]
+    private static partial Regex SystemWords();
+
+    [GeneratedRegex(@"^(?:what(?:'s| is)|show|tell me)\s+(?:my\s+|the\s+)?(?:windows\s+)?(?:accent|wallpaper|background) colou?r$", RegexOptions.IgnoreCase)]
+    private static partial Regex AccentWords();
+
+    [GeneratedRegex(@"^(?:what(?:'s| is)|show|open|give me)\s+(?:on\s+)?(?:my\s+)?(?:calendar|month)\s+(?:this month|view|for this month)$|^(?:what's on|what is on|what do i have)\s+(?:my\s+calendar\s+)?(?:this month|for the month)$|^(?:calendar|month) view$|^(?:what's|what is) (?:on )?(?:my )?calendar (?:this|for this) month$", RegexOptions.IgnoreCase)]
+    private static partial Regex MonthWords();
 
     [GeneratedRegex(@"^(?:(?:please|jarvis|okay|ok|hey)[\s,]+)*(?:take a note|make a note|add a note|new note|note(?: that| down| this)?|jot (?:this )?down|write (?:this )?down)(?:\s+that)?[\s,:]+(?<text>.{2,400})$", RegexOptions.IgnoreCase)]
     private static partial Regex NoteAdd();
