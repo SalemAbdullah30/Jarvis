@@ -18,6 +18,14 @@ internal static class ScreenTools
         return (Png.Encode(g.Pixels, g.Width, g.Height, maxSide: 4096), g.Pixels, g.Width, g.Height);
     }
 
+    /// <summary>Top-down BGRA pixels of a screen area, fully opaque (for OCR).</summary>
+    public static (byte[] Pixels, int Width, int Height)? Pixels(ScreenRect area)
+    {
+        if (Grab(area) is not { } g) return null;
+        for (var i = 3; i < g.Pixels.Length; i += 4) g.Pixels[i] = 255;
+        return g;
+    }
+
     /// <summary>Top-down 32-bit BGRA pixels of a screen area.</summary>
     private static (byte[] Pixels, int Width, int Height)? Grab(ScreenRect area)
     {

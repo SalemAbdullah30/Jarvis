@@ -69,24 +69,88 @@ public sealed partial class LongTermMemory
         }
     }
 
-    /// <summary>The facts worth giving the model for this request (all of them while there are only a few).</summary>
-    public IReadOnlyList<MemoryFact> Relevant(string request, int max = 8)
+    /// <summary>
+    /// The facts worth giving the model for this request (all of them while there are only a few).
+    /// With a query embedding, meaning counts too: "where are my games" finds "Steam library is on D:".
+    /// </summary>
+    public IReadOnlyList<MemoryFact> Relevant(string request, int max = 8, float[]? query = null)
     {
         lock (_lock)
         {
             if (_facts.Count <= max) return _facts.ToList();
             var words = Words(request);
-            return _facts.Select(f => (Fact: f, Score: Score(f.Text, words)))
+            return _facts.Select(f => (Fact: f, Score: Score(f.Text, words) + Meaning(f, query)))
                 .Where(x => x.Score > 0)
                 .OrderByDescending(x => x.Score).ThenByDescending(x => x.Fact.Created)
                 .Take(max).Select(x => x.Fact).ToList();
         }
     }
 
-    /// <summary>The model's note: what Salem asked JARVIS to remember that bears on this request.</summary>
-    public string? Note(string request)
+    // ------------------------------------------------------------ embeddings (optional)
+
+    private readonly Dictionary<string, float[]> _vectors = [];
+    private string? _vectorModel;
+
+    /// <summary>Scores 0 to about 3: only a close meaning counts, so unrelated facts stay out.</summary>
+    private double Meaning(MemoryFact f, float[]? query)
     {
-        var facts = Relevant(request);
+        if (query is null || !_vectors.TryGetValue(f.Id, out var v)) return 0;
+        var c = Vectors.Cosine(query, v);
+        return c < 0.5 ? 0 : (c - 0.5) * 6;
+    }
+
+    /// <summary>Facts without an embedding from this model yet.</summary>
+    public IReadOnlyList<MemoryFact> NeedVectors(string model)
+    {
+        lock (_lock)
+        {
+            if (_vectorModel != model) { _vectors.Clear(); _vectorModel = model; LoadVectors(model); }
+            return _facts.Where(f => !_vectors.ContainsKey(f.Id)).ToList();
+        }
+    }
+
+    public void SetVectors(string model, IReadOnlyList<(string Id, float[] Vector)> vectors)
+    {
+        lock (_lock)
+        {
+            if (_vectorModel != model) { _vectors.Clear(); _vectorModel = model; }
+            foreach (var (id, v) in vectors) _vectors[id] = v;
+            foreach (var gone in _vectors.Keys.Where(k => _facts.All(f => f.Id != k)).ToList()) _vectors.Remove(gone);
+            try
+            {
+                File.WriteAllText(VectorFile, JsonSerializer.Serialize(new Dictionary<string, object>
+                {
+                    ["model"] = model,
+                    ["vectors"] = _vectors.ToDictionary(p => p.Key, p => Vectors.Pack(p.Value)),
+                }));
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    private string VectorFile => Path.Combine(Path.GetDirectoryName(_file) ?? ".", "memory-vectors.json");
+
+    private void LoadVectors(string model)
+    {
+        try
+        {
+            if (!File.Exists(VectorFile)) return;
+            using var doc = JsonDocument.Parse(File.ReadAllText(VectorFile));
+            if (doc.RootElement.GetProperty("model").GetString() != model) return;
+            foreach (var p in doc.RootElement.GetProperty("vectors").EnumerateObject())
+                if (Vectors.Unpack(p.Value.GetString()) is { Length: > 0 } v) _vectors[p.Name] = v;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+        }
+    }
+
+    /// <summary>The model's note: what Salem asked JARVIS to remember that bears on this request.</summary>
+    public string? Note(string request, float[]? query = null)
+    {
+        var facts = Relevant(request, query: query);
         return facts.Count == 0 ? null
             : "Things Salem told you to remember (use them when they apply):\n" + string.Join("\n", facts.Select(f => "- " + f.Text));
     }

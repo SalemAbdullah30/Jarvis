@@ -1,0 +1,29 @@
+// Plugged-in tools for JARVIS (MCP servers). Copy this file to config\mcp.json and set "enabled": true
+// on the ones you want. config\mcp.json is git-ignored, so tokens put in "env" stay on this PC.
+// JARVIS never offers tools that click, type, press keys or move the mouse, whatever a server has.
+// Tools that change something (create, send, delete...) wait for your "yes" unless "trusted": true.
+// "words": extra words (a regex) that make a server's tools show up, besides its name and tool names.
+{
+  "servers": {
+    // Read web pages as clean text ("read this article", "what does this page say"). Needs uv: winget install astral-sh.uv
+    "fetch": {
+      "enabled": false,
+      "command": "uvx",
+      "args": ["mcp-server-fetch"],
+      "words": "fetch|read (this|that) (page|article|link|url)|url"
+    },
+    // GitHub: your repos, issues and pull requests. Needs Docker Desktop running and a token with the scopes you choose.
+    // GITHUB_READ_ONLY=1 keeps it to reading; remove that line to let JARVIS create issues etc. (he still asks first).
+    "github": {
+      "enabled": false,
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "-e", "GITHUB_TOOLSETS", "-e", "GITHUB_READ_ONLY", "ghcr.io/github/github-mcp-server"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "paste-your-token-here",
+        "GITHUB_TOOLSETS": "repos,issues,pull_requests",
+        "GITHUB_READ_ONLY": "1"
+      },
+      "words": "github|issues?|pull requests?|prs?|repos?|repositor(y|ies)|commits?"
+    }
+  }
+}

@@ -11,6 +11,7 @@ using Jarvis.Core.Files;
 using Jarvis.Core.Gaming;
 using Jarvis.Core.Hud;
 using Jarvis.Core.Infrastructure;
+using Jarvis.Core.Mcp;
 using Jarvis.Core.Input;
 using Jarvis.Core.Model;
 using Jarvis.Core.Modes;
@@ -3027,6 +3028,273 @@ t.Test("teaching a phrase: Salem's own words from the log", () =>
     t.True(again.Forget("let's begin"));
     t.Null(again.Macro("let's begin"));
     File.Delete(file);
+});
+
+t.Test("MCP: messages in and out, one JSON line each", () =>
+{
+    var req = McpProtocol.Request(3, "tools/call", McpProtocol.CallTool("list_issues", new JsonObject { ["repo"] = "Jarvis" }));
+    t.False(req.Contains('\n'));
+    t.Contains("\"id\":3", req);
+    t.Contains("\"name\":\"list_issues\"", req);
+    t.Contains("\"protocolVersion\":\"2025-11-25\"", McpProtocol.Request(1, "initialize", McpProtocol.Initialize("3.0")));
+    t.Equal("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", McpProtocol.Notification("notifications/initialized"));
+
+    var ok = McpProtocol.Parse("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"tools\":[]}}") as McpMessage.Response;
+    t.Equal(7L, ok!.Id);
+    t.Null(ok.Error);
+    var bad = McpProtocol.Parse("{\"jsonrpc\":\"2.0\",\"id\":\"8\",\"error\":{\"code\":-32602,\"message\":\"Unknown tool\"}}") as McpMessage.Response;
+    t.Equal(8L, bad!.Id);
+    t.Contains("Unknown tool", bad.Error!);
+    t.True(McpProtocol.Parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}") is McpMessage.Request { Method: "ping" });
+    t.True(McpProtocol.Parse("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}") is McpMessage.Notice);
+    t.True(McpProtocol.Parse("npm WARN something") is McpMessage.Junk);
+    t.Contains("\"error\":{\"code\":-32601", McpProtocol.ReplyError(JsonValue.Create(5), -32601, "nope"));
+});
+
+t.Test("MCP: tools are listed with their schema, hints and next page", () =>
+{
+    var result = JsonNode.Parse("""
+        {"tools":[
+          {"name":"list_issues","description":"List issues in a repo","inputSchema":{"$schema":"x","type":"object","properties":{"repo":{"type":"string","description":"owner/name"},"state":{"type":"string"}},"required":["repo"]},"annotations":{"readOnlyHint":true}},
+          {"name":"create_issue","description":"Create an issue","inputSchema":{"type":"object","properties":{"title":{"type":"string"}}}},
+          {"description":"no name, skipped"}
+        ],"nextCursor":"abc"}
+        """)!.AsObject();
+    var (tools, next) = McpProtocol.ParseTools("github", result);
+    t.Equal(2, tools.Count);
+    t.Equal("abc", next);
+    t.Equal(true, tools[0].ReadOnly);
+    t.Null(tools[1].ReadOnly);
+    var ps = McpProtocol.Params(tools[0].InputSchema);
+    t.Equal(2, ps.Count);
+    t.True(ps.First(p => p.Name == "repo").Required);
+    t.False(ps.First(p => p.Name == "state").Required);
+    var schema = McpProtocol.ModelSchema(tools[0].InputSchema);
+    t.Null(schema["$schema"]);
+    t.Equal("object", schema["type"]!.ToString());
+    t.Equal("mcp_github_list_issues", McpProtocol.ToolName("GitHub", "list_issues"));
+    t.Equal("mcp_my_notes_find_note", McpProtocol.ToolName("my notes", "Find-Note"));
+    t.True(McpProtocol.ToolName("a-very-long-server-name-for-testing", new string('x', 80)).Length <= 64);
+    t.True(McpProtocol.Words(tools[0]).Contains("issues"));
+    t.True(McpProtocol.Words(tools[0]).Contains("github"));
+    t.False(McpProtocol.Words(tools[0]).Contains("list"));
+});
+
+t.Test("MCP: call results become text; errors and long results are marked", () =>
+{
+    var r = JsonNode.Parse("""{"content":[{"type":"text","text":"3 open issues"},{"type":"image","data":"..."}]}""")!.AsObject();
+    var (err, text) = McpProtocol.ParseCallResult(r);
+    t.False(err);
+    t.Equal("3 open issues\n[an image]", text);
+    var e = JsonNode.Parse("""{"content":[{"type":"text","text":"Not Found"}],"isError":true}""")!.AsObject();
+    t.True(McpProtocol.ParseCallResult(e).IsError);
+    var big = new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = new string('a', 7000) }) };
+    t.Contains("(cut;", McpProtocol.ParseCallResult(big).Text);
+    t.Equal("{\"n\":1}", McpProtocol.ParseCallResult(JsonNode.Parse("""{"content":[],"structuredContent":{"n":1}}""")!.AsObject()).Text);
+});
+
+t.Test("MCP safety: no mouse, keyboard or click tools; changes are known; protected paths refused", () =>
+{
+    var server = new Jarvis.Core.Mcp.McpServerConfig();
+    McpTool T(string name, string description = "", bool? ro = null) => new("win", name, description, new JsonObject(), ro);
+    t.NotNull(McpSafety.Refusal(T("Click-Tool", "Click on the screen"), server));
+    t.NotNull(McpSafety.Refusal(T("Type-Tool"), server));
+    t.NotNull(McpSafety.Refusal(T("typeText"), server));
+    t.NotNull(McpSafety.Refusal(T("Shortcut-Tool"), server));
+    t.NotNull(McpSafety.Refusal(T("Move-Tool", "Move the mouse cursor to x,y"), server));
+    t.Null(McpSafety.Refusal(T("move_file", "Move a file to a folder"), server));
+    t.Null(McpSafety.Refusal(T("list_issues", "List issues"), server));
+    t.Null(McpSafety.Refusal(T("get_file_info"), server));
+    var allowing = new Jarvis.Core.Mcp.McpServerConfig { Allow = ["describe_ui"], Block = ["delete_repo"] };
+    t.Null(McpSafety.Refusal(T("describe_ui", "Lists what's under the mouse pointer"), allowing));
+    t.NotNull(McpSafety.Refusal(T("click_button"), new Jarvis.Core.Mcp.McpServerConfig { Allow = ["click_button"] })); // never, even when allowed
+    t.NotNull(McpSafety.Refusal(T("delete_repo"), allowing));
+
+    t.Equal(Risk.Change, McpSafety.RiskOf(T("create_issue")));
+    t.Equal(Risk.Change, McpSafety.RiskOf(T("addComment")));
+    t.Equal(Risk.Read, McpSafety.RiskOf(T("list_issues")));
+    t.Equal(Risk.Read, McpSafety.RiskOf(T("search_code")));
+    t.Equal(Risk.Read, McpSafety.RiskOf(T("run_query", ro: true)));   // the server's hint wins
+    t.Equal(Risk.Change, McpSafety.RiskOf(T("get_thing", ro: false)));
+
+    t.NotNull(McpSafety.ArgumentProblem(new JsonObject { ["path"] = @"C:\Users\skyli\.ssh\id_rsa" }, @"C:\Jarvis", changes: false));
+    t.NotNull(McpSafety.ArgumentProblem(new JsonObject { ["files"] = new JsonArray(@"C:\work\.env") }, @"C:\Jarvis", changes: false));
+    t.NotNull(McpSafety.ArgumentProblem(new JsonObject { ["path"] = @"C:\Windows\System32\x.dll" }, @"C:\Jarvis", changes: true));
+    t.Null(McpSafety.ArgumentProblem(new JsonObject { ["path"] = @"C:\Windows\System32\x.dll" }, @"C:\Jarvis", changes: false));
+    t.Null(McpSafety.ArgumentProblem(new JsonObject { ["repo"] = "salem/Jarvis", ["n"] = 3 }, @"C:\Jarvis", changes: true));
+});
+
+t.Test("MCP launch: npx goes through cmd.exe without a window; quoting is right", () =>
+{
+    var path = new[] { @"C:\Windows\System32", @"C:\Program Files\nodejs" };
+    var exists = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\Program Files\nodejs\npx.cmd", @"C:\Windows\System32\cmd.exe", @"C:\Users\s\.local\bin\uvx.exe" };
+    var npx = McpLaunch.Resolve("npx", ["-y", "@modelcontextprotocol/server-everything"], path, exists.Contains)!.Value;
+    t.Equal("cmd.exe", npx.Exe);
+    t.Equal("/d /s /c \"\"C:\\Program Files\\nodejs\\npx.cmd\" -y @modelcontextprotocol/server-everything\"", npx.Arguments);
+    var uvx = McpLaunch.Resolve(@"C:\Users\s\.local\bin\uvx.exe", ["mcp-server-fetch", "a b"], [], exists.Contains)!.Value;
+    t.Equal(@"C:\Users\s\.local\bin\uvx.exe", uvx.Exe);
+    t.Equal("mcp-server-fetch \"a b\"", uvx.Arguments);
+    t.Null(McpLaunch.Resolve("docker", ["run"], path, exists.Contains));
+    t.Equal("\"say \\\"hi\\\"\"", McpLaunch.ArgvQuote("say \"hi\""));
+    t.Equal("\"C:\\x y\\\\\"", McpLaunch.ArgvQuote(@"C:\x y\"));
+    t.Equal("\"a&b\"", McpLaunch.CmdQuote("a&b"));
+});
+
+t.Test("MCP config: comments allowed, servers off unless enabled", () =>
+{
+    var c = Jarvis.Core.Mcp.McpConfig.Parse("""
+        // comment
+        { "servers": { "fetch": { "command": "uvx", "args": ["mcp-server-fetch"], "words": "url" },
+                       "github": { "enabled": false, "command": "docker", "env": { "GITHUB_READ_ONLY": "1" }, "trusted": true } } }
+        """);
+    t.Equal(2, c.Servers.Count);
+    t.True(c.Servers["fetch"].Enabled);
+    t.False(c.Servers["fetch"].Trusted);
+    t.False(c.Servers["github"].Enabled);
+    t.Equal("1", c.Servers["github"].Env["GITHUB_READ_ONLY"]);
+    var example = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "config", "mcp.example.json");
+    if (File.Exists(example)) t.True(Jarvis.Core.Mcp.McpConfig.Parse(File.ReadAllText(example)).Servers.Values.All(s => !s.Enabled), "the example turns nothing on");
+});
+
+t.Test("plugged-in tools are offered when his words point at them", () =>
+{
+    var trigger = ToolSelector.Trigger(["github", "issues", "pull", "requests"], "prs?|repos?");
+    var extra = new[] { (trigger, new[] { "mcp_github_list_issues", "mcp_github_create_issue" }) };
+    var available = new[] { "open_app", "focus_window", "mcp_github_list_issues", "mcp_github_create_issue", "brave_tabs" };
+    var picked = ToolSelector.For("any new issues on my Jarvis repo", [], available, extra: extra);
+    t.True(picked.Contains("mcp_github_list_issues"));
+    t.True(picked.Contains("mcp_github_create_issue"));
+    var other = ToolSelector.For("open Steam", [], available, extra: extra);
+    t.False(other.Contains("mcp_github_list_issues"));
+    t.True(ToolSelector.For("what plugins do you have", [], ["mcp_status", "open_app"]).Contains("mcp_status"));
+    var spec = new ToolSpec("mcp_x_y", "d", [], Risk.Read, (_, _) => Task.FromResult(ToolResult.Done("")),
+        Schema: new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["q"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } } } });
+    t.Equal("array", spec.ToOllama()["function"]!["parameters"]!["properties"]!["q"]!["type"]!.ToString());
+    var reg = new ToolRegistry().Add(spec);
+    t.True(reg.Remove("mcp_x_y"));
+    t.Null(reg.Get("mcp_x_y"));
+});
+
+t.Test("voice detector decides what counts as speech", () =>
+{
+    t.Equal(0.004f, VoiceGate.Level(0.004f, null, 0.01f));      // no detector: loudness as before
+    t.Equal(0.01f, VoiceGate.Level(0.004f, true, 0.01f));       // quiet speech still counts
+    t.Equal(0.005f, VoiceGate.Level(0.2f, false, 0.01f));       // a loud fan doesn't
+    t.Equal(0.3f, VoiceGate.Level(0.3f, true, 0.01f));
+});
+
+t.Test("OCR text: find what he named, join lines in reading order", () =>
+{
+    OcrWord W(string s, int x, int y) => new(s, new ScreenRect(x, y, x + s.Length * 9, y + 16));
+    var lines = new List<OcrLine>
+    {
+        new("STORE LIBRARY COMMUNITY", [W("STORE", 100, 10), W("LIBRARY", 180, 10), W("COMMUNITY", 270, 10)]),
+        new("Add a Game", [W("Add", 20, 600), W("a", 50, 600), W("Game", 62, 600)]),
+        new("Black Ops 6", [W("Black", 300, 200), W("Ops", 350, 200), W("6", 384, 200)]),
+    };
+    var lib = OcrText.Find(lines, "the library tab")!.Value;
+    t.Equal("LIBRARY", lib.Text);
+    t.Equal(180, lib.Rect.Left);
+    t.Equal("Add a Game", OcrText.Find(lines, "add a game button")!.Value.Text);
+    t.Null(OcrText.Find(lines, "black ops 2"));            // numbers must agree
+    t.Equal("Black Ops 6", OcrText.Find(lines, "black ops 6")!.Value.Text);
+    t.Null(OcrText.Find(lines, "settings"));
+    t.Equal("STORE LIBRARY COMMUNITY\nBlack Ops 6\nAdd a Game", OcrText.Join(lines));
+    var moved = OcrText.Offset(lines, 1920, 0);
+    t.Equal(2100, moved[0].Words[1].Rect.Left);
+});
+
+t.Test("notch Today page: calendar and reminders in time order, mail and timer kept", () =>
+{
+    var now = new DateTime(2026, 11, 26, 10, 0, 0);
+    DateTimeOffset At(int h, int m) => new(now.Date.AddHours(h).AddMinutes(m));
+    var events = new List<CalendarEvent>
+    {
+        new("Standup", At(9, 0), false),                    // over: gone
+        new("ECE 271 lab", At(14, 0), false),
+        new("Dentist", At(11, 30), false),
+        new("Thanksgiving", null, true),
+    };
+    var lines = TodayBoard.Lines(now, events, [(now.Date.AddHours(12), "Lunch")], null, null, null);
+    t.Equal("All day · Thanksgiving", lines[0]);
+    t.Equal("11:30 am · Dentist", lines[1]);
+    t.Equal("12 pm · Lunch", lines[2]);
+    t.Equal("2 pm · ECE 271 lab", lines[3]);
+    var busy = TodayBoard.Lines(now, events, [(now.Date.AddHours(12), "Lunch")], "Pizza in 4 min", 3, "Amazon");
+    t.Equal(4, busy.Count);
+    t.Equal("Timer · Pizza in 4 min", busy[2]);
+    t.Equal("✉ 3 unread · newest from Amazon", busy[3]);
+    t.Equal(0, TodayBoard.Lines(now, null, [], null, 0, null).Count);
+});
+
+t.Test("focus sessions are timers", () =>
+{
+    var c = QuickCommands.Match("Focus for 45 minutes")!;
+    t.Equal("set_timer", c.Tool);
+    t.Equal(2700, c.Args["seconds"]!.GetValue<int>());
+    t.Equal("Focus session", c.Args["label"]!.ToString());
+    t.Equal(1500, QuickCommands.Match("start a pomodoro")!.Args["seconds"]!.GetValue<int>());
+    t.Equal(1500, QuickCommands.Match("let's start a focus session")!.Args["seconds"]!.GetValue<int>());
+    t.Equal(3600, QuickCommands.Match("lock in for 60 minutes")!.Args["seconds"]!.GetValue<int>());
+    t.True(QuickCommands.Match("focus on chrome") is not { Tool: "set_timer" });
+});
+
+t.Test("conversation history: kept locally, found by words or meaning, secrets never kept", () =>
+{
+    var file = Path.Combine(Path.GetTempPath(), $"jarvis-history-{Guid.NewGuid():N}.jsonl");
+    try
+    {
+        var h = new ConversationHistory(file);
+        var now = new DateTime(2026, 11, 26, 18, 0, 0);
+        t.True(h.Add(new PastTurn(now.AddDays(-1).AddHours(-2), "recommend me a co-op game", "Try Chained Together, it's a climbing game for two."), now));
+        t.True(h.Add(new PastTurn(now.AddHours(-3), "what's the weather", "48 and cloudy."), now));
+        t.False(h.Add(new PastTurn(now, "my password is hunter2", "I won't keep that."), now));
+        t.Equal(2, new ConversationHistory(file).Count);                     // it's on disk
+        var game = h.Search("that co-op game you recommended", null, now);
+        t.Equal(1, game.Count);
+        t.Contains("Chained Together", game[0].Reply);
+        t.Equal(1, h.Search("what did we talk about yesterday", null, now).Count);
+        t.Contains("weather", h.Search("what did I ask today", null, now)[0].Said);
+        h.SetVector(now.AddHours(-3), "what's the weather", [1, 0, 0]);
+        var byMeaning = h.Search("is it going to rain", [0.9f, 0.1f, 0], now);
+        t.Equal(1, byMeaning.Count);
+        t.Contains("cloudy", byMeaning[0].Reply);
+        t.Equal(2, h.Forget());
+        t.Equal(0, new ConversationHistory(file).Count);
+    }
+    finally
+    {
+        File.Delete(file);
+    }
+});
+
+t.Test("remembered facts by meaning, when there are many", () =>
+{
+    var dir = Path.Combine(Path.GetTempPath(), $"jarvis-mem-{Guid.NewGuid():N}");
+    try
+    {
+        var m = new LongTermMemory(Path.Combine(dir, "memory.json"));
+        for (var i = 0; i < 9; i++) m.Add($"My filler fact number {i} is about topic{i}", t0);
+        m.Add("Steam library lives on the D drive", t0);
+        var steam = m.All().Last();
+        t.Equal(10, m.NeedVectors("nomic").Count);
+        var vectors = m.All().Select(f => (f.Id, f.Id == steam.Id ? new float[] { 0, 1 } : new float[] { 1, 0 })).ToList();
+        m.SetVectors("nomic", vectors);
+        t.Equal(0, m.NeedVectors("nomic").Count);
+        t.Equal(0, new LongTermMemory(Path.Combine(dir, "memory.json")).NeedVectors("nomic").Count); // saved
+        var found = m.Relevant("where are my games installed", 3, [0.1f, 0.99f]);
+        t.True(found.Any(f => f.Id == steam.Id), "found by meaning, no shared words");
+        t.False(m.Relevant("where are my games installed", 3).Any(f => f.Id == steam.Id), "words alone miss it");
+        t.Equal(10, m.NeedVectors("other-model").Count);                     // another model: start again
+    }
+    finally
+    {
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+    }
+    t.Equal(2, OllamaEmbedder.Parse("{\"embeddings\":[[0.1,0.2],[0.3,0.4]]}", 2)![1].Length);
+    t.Null(OllamaEmbedder.Parse("{\"embeddings\":[[0.1]]}", 2));
+    t.True(Math.Abs(Vectors.Cosine([1, 0], [1, 0]) - 1) < 1e-9);
+    t.Equal(3, Vectors.Unpack(Vectors.Pack([1f, 2f, 3f])).Length);
 });
 
 return await t.Finish();

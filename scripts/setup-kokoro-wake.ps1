@@ -5,6 +5,7 @@
 #   models\kokoro   kokoro-int8-multi-lang-v1_0, English parts only (about 145 MB)
 #   models\kws      keyword spotter, gigaspeech 3.3M int8 (about 5 MB)
 #   models\speaker  voice recognition for "your voice only" (about 26 MB)
+#   models\vad      Silero voice detector: a turn ends when you stop talking (about 2 MB)
 #   powershell -ExecutionPolicy Bypass -File scripts\setup-kokoro-wake.ps1
 #   add -Full for the full-precision Kokoro model (clearer voice, about 350 MB download, kept only at its exact size)
 param([switch]$Full)
@@ -99,6 +100,20 @@ if (-not ((Test-Path $speakerFile) -and (Get-Sha256 $speakerFile) -eq $speakerSh
     Move-Item "$speakerFile.download" $speakerFile -Force
 }
 Write-Host 'Your voice only: model ready (record your voice in HUD > Settings > Voice check).' -ForegroundColor Green
+
+# Voice detector (Silero VAD): tells speech from noise, so turns end when you stop talking
+$vad = Join-Path $root 'models\vad'
+$vadFile = Join-Path $vad 'silero_vad.onnx'
+if (-not ((Test-Path $vadFile) -and (Get-Item $vadFile).Length -gt 500000)) {
+    New-Item -ItemType Directory -Force $vad | Out-Null
+    Write-Host 'Downloading the voice detector ...'
+    & curl.exe --fail --location --progress-bar --output "$vadFile.download" "$base/asr-models/silero_vad.onnx"
+    if ($LASTEXITCODE -ne 0) { throw 'Download failed: voice detector' }
+    if ((Get-Item "$vadFile.download").Length -lt 500000) { Remove-Item "$vadFile.download" -Force; throw 'The voice detector download is too small. Nothing was kept.' }
+    Write-Host "SHA-256 (for the record): $(Get-Sha256 "$vadFile.download")"
+    Move-Item "$vadFile.download" $vadFile -Force
+}
+Write-Host 'Voice detector: ready.' -ForegroundColor Green
 
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 

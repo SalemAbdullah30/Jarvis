@@ -8,7 +8,7 @@ namespace Jarvis.App.Guide;
 /// <summary>What the notch shows, read from JARVIS a few times a second.</summary>
 internal sealed record NotchData(
     NowPlaying? Media, byte[]? Art, (byte R, byte G, byte B)? AlbumColor, Lyrics? Lyrics, bool LyricsOn,
-    int Volume, IReadOnlyList<string> Today, IReadOnlyList<string> Timers, IReadOnlyList<ShelfItem> Shelf);
+    int Volume, IReadOnlyList<string> Today, IReadOnlyList<string> Timers, IReadOnlyList<ShelfItem> Shelf, string? Weather = null);
 
 /// <summary>A file on the shelf as shown: its name, "2.4 MB" or "Folder", and a kind for its tile colour.</summary>
 internal sealed record ShelfItem(string Name, string Size, string Kind);
@@ -295,10 +295,12 @@ internal sealed partial class Island
             case NotchPage.Today:
                 var clock = DateTime.Now;
                 Text(clock.ToString("h:mm", CultureInfo.InvariantCulture), _bigFont, Rgb(244, 248, 252), 30, 22, 200, 70, DT_CENTER);
-                Text(clock.ToString("dddd d MMMM", CultureInfo.InvariantCulture), _labelFont, Rgb(160, 172, 186), 30, 76, 200, 92, DT_CENTER);
+                Text(clock.ToString("dddd d MMMM", CultureInfo.InvariantCulture), _labelFont, Rgb(160, 172, 186), 30, 72, 200, 88, DT_CENTER);
+                if (d.Weather is { Length: > 0 } weather) Text(weather, _labelFont, Rgb(accent.R, accent.G, accent.B), 30, 92, 200, 108, DT_CENTER);
                 if (d.Today.Count == 0) Text("Nothing else on today. Enjoy it, sir.", _font, Rgb(160, 172, 186), 220, 44, w - 30, 66, 0);
-                for (var i = 0; i < Math.Min(3, d.Today.Count); i++)
-                    Text(d.Today[i], _font, i == 0 ? Rgb(236, 244, 250) : Rgb(176, 188, 204), 220, 24 + i * 26, w - 30, 46 + i * 26, 0);
+                for (var i = 0; i < Math.Min(4, d.Today.Count); i++)
+                    Text(d.Today[i], _font, i == 0 ? Rgb(236, 244, 250) : d.Today[i].StartsWith('✉') ? Rgb(accent.R, accent.G, accent.B) : Rgb(176, 188, 204),
+                        220, 14 + i * 26, w - 30, 36 + i * 26, 0);
                 break;
             case NotchPage.Timers:
                 Text("TIMERS", _labelFont, Rgb(accent.R, accent.G, accent.B), 30, 8, 200, 24, 0);

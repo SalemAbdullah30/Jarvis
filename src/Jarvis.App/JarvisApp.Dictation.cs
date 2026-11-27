@@ -5,6 +5,7 @@ using Jarvis.Core.Browser;
 using Jarvis.Core.Chat;
 using Jarvis.Core.Hud;
 using Jarvis.Core.Modes;
+using Jarvis.Core.Screen;
 using Jarvis.Core.Tools;
 
 namespace Jarvis.App;
@@ -153,9 +154,21 @@ internal sealed partial class JarvisApp
             kind = $"{window.App} window";
             if (content.Trim().Length < 150)
             {
-                // Too little text to go on (a game, a picture, an app that hides its text): look at it instead.
-                _log.Write($"Summarize: {window.App} shows little text ({content.Trim().Length} chars); looking at the window.");
-                return await LookAsync(question ?? "Describe and summarize what this window shows.", window.App, ct).ConfigureAwait(false);
+                // Too little text through accessibility (a game, a launcher, a picture): read the window's pixels with Windows OCR.
+                var rect = Jarvis.App.Tools.DesktopControl.RectOf(hwnd);
+                var lines = await Task.Run(() => WindowOcr.Read(rect), ct).ConfigureAwait(false);
+                var seen = lines is null ? "" : OcrText.Join(lines);
+                if (seen.Length >= 150)
+                {
+                    _log.Write($"Summarize: {window.App} shares little text ({content.Trim().Length} chars); Windows OCR read {seen.Length}.");
+                    content = seen;
+                    kind = $"{window.App} window (its words, read by OCR)";
+                }
+                else
+                {
+                    _log.Write($"Summarize: {window.App} shows little text ({content.Trim().Length} chars, OCR {seen.Length}); looking at the window.");
+                    return await LookAsync(question ?? "Describe and summarize what this window shows.", window.App, ct).ConfigureAwait(false);
+                }
             }
         }
         _log.Write($"Summarize: read {content.Length} chars from {kind} \"{title}\".");

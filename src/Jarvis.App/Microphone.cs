@@ -33,6 +33,7 @@ internal sealed class Microphone : IDisposable
     private bool _recording;
     private Action<ReadOnlySpan<byte>>? _wakeSink;
     private long _sequence;
+    private int _lastCount;
 
     public Microphone(int sampleRate, string namePart)
     {
@@ -201,6 +202,7 @@ internal sealed class Microphone : IDisposable
         var count = (int)Math.Min(header.dwBytesRecorded, (uint)_bufferBytes);
         if (count == 0) return 0;
         Marshal.Copy(_data[index], _scratch, 0, count);
+        _lastCount = count;
         var level = AudioLevel.Rms(_scratch.AsSpan(0, count));
         if (_recording)
         {
@@ -237,6 +239,9 @@ internal sealed class Microphone : IDisposable
         var want = Math.Min(bytes.Length, (int)(seconds * _sampleRate) * 2);
         return bytes[^want..];
     }
+
+    /// <summary>The buffer that just arrived (valid until the next one), for the voice detector.</summary>
+    public ReadOnlySpan<byte> LastBuffer => _scratch.AsSpan(0, _lastCount);
 
     /// <summary>The turn's audio so far (for live words on screen while Salem is still talking).</summary>
     public byte[] Snapshot() => _recording ? _pcm.ToArray() : [];

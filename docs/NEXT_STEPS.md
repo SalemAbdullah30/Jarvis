@@ -683,3 +683,27 @@ Setup after updating: run `scripts\setup-browser.ps1`, then press reload on JARV
   - Saying the phrase runs every command instantly, no model. "Forget let's begin" removes it.
 - **The chat path can no longer claim to do things.** If a conversational reply says it's opening, closing or doing something, the request goes to the tools instead.
 - **"Open Claude" opened claude.ai in Brave** first. A name that's an installed app ("Claude") now opens the app; a web address still opens the site.
+
+## Ideas from other projects, built in (2026-11-26 evening)
+
+From the GitHub search (saved in the Jarvis project as jarvis-github-ideas.md). None of it moves the mouse, types or clicks.
+
+- **Plug-in tools (MCP).** Any MCP server you list in `config\mcp.json` becomes tools JARVIS can use, picked by the words you say (its name, its tool names, and the `words` you give it). Start from `config\mcp.example.json`: it has the official **GitHub** server (Docker, read-only by default) and **fetch** (reads web pages as text, needs uv), both off. Written by hand (JSON lines over stdin/stdout), no NuGet package; servers run hidden in a job object and close with JARVIS.
+  - Never offered: tools whose names are about clicking, typing, keys, the mouse or the cursor (Windows-MCP's Click/Type/Shortcut tools, for example). A description that mentions the mouse or keyboard also blocks a tool, unless you add it to `allow`.
+  - Tools that change things (create, send, delete, run…) wait for your "yes", decided in code like file moves, unless you mark the server `"trusted": true`. A path to a secret file is never passed on; a system folder is never passed to a tool that changes things.
+  - "What plug-ins do you have" lists them. Tokens go in the server's `env` in `config\mcp.json`, which is git-ignored and never logged.
+- **Voice detector (Silero VAD).** A turn now ends when you stop talking, not when the room goes quiet: a fan, game sound or typing no longer keeps it listening, and quiet speech still counts. Run `scripts\setup-kokoro-wake.ps1` once to download it (about 2 MB, from sherpa-onnx's releases). Without it, loudness decides as before. If it ever misses three loud turns in a row, it turns itself off. Off with `"vad": false` under audio.
+  - Already in JARVIS before this round: the "Jarvis" wake word and "your voice only" (both sherpa-onnx). I listed those in the search results as new; they weren't.
+- **Reading any app (Windows OCR).** Windows' own text recognition (built in, nothing to download) reads apps that share nothing with accessibility: Steam's store pages, launchers, games, videos, pictures.
+  - "What does this say", "read the screen": the new read_screen tool.
+  - "Show me the Library tab" in an app without controls: the text is found and pointed at exactly, before falling back to the vision model's guess.
+  - "Summarize this" in such an app reads the window's text instead of guessing.
+  - look_at_screen gives the vision model the screen's text too, and when the vision model isn't installed it answers from the text alone.
+  - Needs a Windows language with OCR (English has it).
+- **Notch Today page.** Your Google Calendar events (time order, ones that are over drop off), daily reminders, the next timer, "✉ 3 unread · newest from …", and the weather under the date (when a place is set under briefing). Refreshed every ten minutes, never while gaming.
+- **Focus sessions.** "Focus for 45 minutes", "start a pomodoro" (25 minutes): a "Focus session" timer that counts down on the notch.
+- **Memory by meaning (the mem0 idea, small and local).**
+  - Past conversations are kept in `data\history.jsonl`: 90 days, 3,000 turns at most, never turns with passwords, keys or card numbers.
+  - "What did you tell me about that game yesterday?", "what did we talk about this morning?": the recall_conversation tool. "Forget our conversations" (or today's, or yesterday's) deletes them.
+  - With the small embedding model in Ollama, facts and past turns are found by meaning ("where are my games" finds "Steam library is on D:"). To add it: `ollama pull nomic-embed-text` (about 270 MB). JARVIS doesn't download it. Without it, word matching works as before.
+- **Not done**: OmniParser (a big PyTorch + GPU model). Windows OCR plus the existing vision model cover the same need without it.

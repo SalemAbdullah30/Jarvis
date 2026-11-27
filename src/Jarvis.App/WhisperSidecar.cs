@@ -131,7 +131,7 @@ internal sealed class WhisperSidecar : IDisposable
         }
     }
 
-    private static IntPtr CreateKillOnCloseJob()
+    internal static IntPtr CreateKillOnCloseJob()
     {
         var job = CreateJobObjectW(IntPtr.Zero, null);
         if (job == IntPtr.Zero) return IntPtr.Zero;

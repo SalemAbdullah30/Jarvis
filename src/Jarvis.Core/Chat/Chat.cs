@@ -158,6 +158,9 @@ public sealed class Conversation(string persona, int maxTurns, TimeSpan forgetAf
 
     public int Turns => _turns.Count;
 
+    /// <summary>Every finished turn (what Salem said, what JARVIS said, when): kept in the history he can ask about later.</summary>
+    public event Action<string, string, DateTime>? Recorded;
+
     public IReadOnlyList<ChatMessage> Build(string userText, DateTime nowLocal, string situation)
     {
         // A command's context goes stale fast; a conversation is kept longer (three times as long), so
@@ -182,6 +185,7 @@ public sealed class Conversation(string persona, int maxTurns, TimeSpan forgetAf
         _turns.Add(turn);
         while (_turns.Count > maxTurns) _turns.RemoveAt(0);
         _lastTurn = nowLocal;
+        Recorded?.Invoke(userText, reply, nowLocal);
     }
 
     public void Forget() => _turns.Clear();

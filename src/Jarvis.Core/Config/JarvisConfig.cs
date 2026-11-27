@@ -151,6 +151,9 @@ public sealed class AudioSettings
     public int SampleRate { get; set; } = 16000;
     /// <summary>Loudness (RMS, 0..1) that counts as speech. Raise it if background noise keeps it listening.</summary>
     public float SpeechThreshold { get; set; } = 0.01f;
+    /// <summary>Tell speech from noise with the Silero voice detector (when models\vad\silero_vad.onnx is there).</summary>
+    public bool Vad { get; set; } = true;
+    public string VadModel { get; set; } = @"models\vad\silero_vad.onnx";
     public bool Tones { get; set; } = true;
     public float ToneVolume { get; set; } = 0.2f;
     /// <summary>Keep the last clip as data/recordings/last.wav (overwritten each time) for checking the mic.</summary>
@@ -170,6 +173,8 @@ public sealed class ModelSettings
     public int ContextTokens { get; set; } = 12288;
     /// <summary>For "what's on my screen" and pointing where accessibility can't. Must already be in Ollama.</summary>
     public string VisionModel { get; set; } = "qwen3-vl:8b";
+    /// <summary>For memory by meaning (facts and past conversations). Optional: word matching is used without it.</summary>
+    public string EmbedModel { get; set; } = "nomic-embed-text";
     public int TimeoutSeconds { get; set; } = 60;
     /// <summary>How many back-and-forth turns JARVIS remembers for follow-ups.</summary>
     public int MemoryTurns { get; set; } = 6;

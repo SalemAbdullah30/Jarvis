@@ -8,6 +8,8 @@ using Jarvis.Core.Hud;
 using Jarvis.Core.Modes;
 using Jarvis.Core.Tools;
 
+using Jarvis.Core.Schedule;
+
 namespace Jarvis.App;
 
 /// <summary>
@@ -67,21 +69,64 @@ internal sealed partial class JarvisApp
         }
         var key = media is null ? "" : media.Title + "|" + media.Artist;
         return new NotchData(media, art?.Pixels, art?.Color, key == _lyricsKey ? _lyrics : null, _lyricsOn, Math.Max(0, _volumeLevel),
-            TodayLines(), TimerLines(now), _shelf.Items.Select(ShelfShown).ToList());
+            TodayLines(), TimerLines(now), _shelf.Items.Select(ShelfShown).ToList(), TodayWeather());
     }
+
+    private IReadOnlyList<CalendarEvent>? _todayEvents;
+    private (int Count, string? From)? _todayMail;
+    private string? _todayWeather;
+    private DateTime _todayFetchedUtc = DateTime.MinValue;
+    private int _todayFetching;
 
     private List<string> TodayLines()
     {
         var local = DateTime.Now;
-        var lines = new List<string>();
-        foreach (var r in (_routines?.Reminders ?? []).Where(r => DueToday(r.Days, local.DayOfWeek)).OrderBy(r => r.Hour * 60 + r.Minute))
-        {
-            var at = local.Date.AddHours(r.Hour).AddMinutes(r.Minute);
-            if (at < local) continue;
-            lines.Add($"{at.ToString("h:mm tt", CultureInfo.InvariantCulture).ToLowerInvariant()} · {r.Label}");
-        }
-        if (_timers.List().FirstOrDefault() is { } next) lines.Add("Timer · " + TimerBook.Describe(next, DateTime.UtcNow));
+        RefreshTodayIfStale();
+        var routines = (_routines?.LaterToday(local) ?? []).Select(r => (local.Date.AddHours(r.Hour).AddMinutes(r.Minute), r.Label));
+        var next = _timers.List().FirstOrDefault() is { } t ? TimerBook.Describe(t, DateTime.UtcNow) : null;
+        var lines = TodayBoard.Lines(local, _todayEvents, routines, next, _todayMail?.Count, _todayMail?.From).ToList();
         return lines;
+    }
+
+    /// <summary>The weather for the Today page's left column ("48° cloudy"), when a place is set.</summary>
+    private string? TodayWeather() => _todayWeather;
+
+    /// <summary>Calendar, unread mail and weather, fetched in the background at most every ten minutes (never while gaming).</summary>
+    private void RefreshTodayIfStale()
+    {
+        if (_mode == PerformanceMode.Gaming || DateTime.UtcNow - _todayFetchedUtc < TimeSpan.FromMinutes(10)) return;
+        if (Interlocked.Exchange(ref _todayFetching, 1) == 1) return;
+        _todayFetchedUtc = DateTime.UtcNow;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                if (GoogleReady)
+                {
+                    _todayEvents = await CalendarEventsAsync(DateTime.Today, limit.Token).ConfigureAwait(false) ?? _todayEvents;
+                    if (await UnreadMailAsync(1, limit.Token).ConfigureAwait(false) is { } mail)
+                        _todayMail = (mail.Count, mail.Items.FirstOrDefault()?.From is { Length: > 0 } f ? MailSender(f) : null);
+                }
+                var (_, shortWeather) = await WeatherAsync(limit.Token).ConfigureAwait(false);
+                _todayWeather = shortWeather ?? _todayWeather;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+            {
+                _log.Write($"Notch Today: {ex.Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _todayFetching, 0);
+            }
+        });
+    }
+
+    /// <summary>"Amazon <no-reply@amazon.com>" → "Amazon".</summary>
+    private static string MailSender(string from)
+    {
+        var name = from.Split('<')[0].Trim().Trim('"');
+        return name.Length > 0 ? name : from.Trim('<', '>');
     }
 
     private static bool DueToday(string days, DayOfWeek today) => days.ToLowerInvariant() switch

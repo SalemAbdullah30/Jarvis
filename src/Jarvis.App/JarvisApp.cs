@@ -190,6 +190,7 @@ internal sealed partial class JarvisApp : IDisposable
         RegisterBatchBTools(_pc.Registry);
         RegisterHelperTools(_pc.Registry);
         RegisterScreenshotTools(_pc.Registry);
+        StartMcp(_pc.Registry);
         _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
         var monitors = _pc.ListMonitors();
         _log.Write($"Monitors ({_config.Desktop.MonitorOrder}): " + string.Join("; ", monitors.Select(m => $"{m.Describe(monitors)} [{m.Device}]")));
@@ -357,14 +358,15 @@ internal sealed partial class JarvisApp : IDisposable
 
     private void OnMicData(IntPtr device, IntPtr header)
     {
-        var level = _mic?.OnData(device, header);
-        if (level is not null)
+        var raw = _mic?.OnData(device, header);
+        if (raw is not null)
         {
-            _micLevel = level.Value;
-            if (level.Value >= _config.Audio.SpeechThreshold) _lastLoud = DateTime.UtcNow;
-            _ptt.AudioLevel(level.Value, DateTime.UtcNow);
+            var level = VoiceGate.Level(raw.Value, VoiceDetected(raw.Value), _config.Audio.SpeechThreshold);
+            _micLevel = level;
+            if (level >= _config.Audio.SpeechThreshold) _lastLoud = DateTime.UtcNow;
+            _ptt.AudioLevel(level, DateTime.UtcNow);
             // Talking over him (in a conversation he listens while he speaks): stop his voice, keep recording.
-            if (_ptt.State == PttState.Listening && _interruption is not null && _voice.IsSpeaking && _interruption.Hear(level.Value))
+            if (_ptt.State == PttState.Listening && _interruption is not null && _voice.IsSpeaking && _interruption.Hear(raw.Value))
             {
                 _voice.Stop();
                 _holdUntil = DateTime.MinValue;
@@ -553,6 +555,14 @@ internal sealed partial class JarvisApp : IDisposable
 
         var now = DateTime.Now;
 
+        // A yes or no to a plugged-in tool that's waiting: also decided in code.
+        if (await AnswerMcpPendingAsync(speech.Text, ct).ConfigureAwait(false) is { } mcpAnswer)
+        {
+            _conversation.Record(speech.Text, mcpAnswer, now);
+            _log.Write($"JARVIS: \"{mcpAnswer}\"");
+            return new TurnOutcome(speech.Text, mcpAnswer, null);
+        }
+
         // A yes or no to a file action that's waiting is decided here in code, never by the model.
         if (AnswerPending(speech.Text) is { } answered)
         {
@@ -588,10 +598,11 @@ internal sealed partial class JarvisApp : IDisposable
             });
         }
         var screen = await _pc!.ContextAsync(ct).ConfigureAwait(false);
+        await PrepareTurnVectorAsync(speech.Text, ct).ConfigureAwait(false);
         var extra = HelperSituation(speech.Text);
         if (effort == Effort.Deep)
             extra += (extra.Length > 0 ? "\n" : "") + "This needs care: work out every step Salem asked for, use tools to get real facts, check each result, then answer briefly.";
-        var offered = ToolSelector.For(speech.Text, RecentTools(), _pc.Registry.All.Select(t => t.Name));
+        var offered = ToolSelector.For(speech.Text, RecentTools(), _pc.Registry.All.Select(t => t.Name), extra: _mcpGroups);
         var messages = _conversation.Build(speech.Text, now, $"{situation}\n{screen}{(extra.Length > 0 ? "\n" + extra : "")}").ToList();
         var stepNumber = 0;
         var agent = new Agent(_chat, _pc.Registry, maxRounds: effort switch { Effort.Quick => 4, Effort.Deep => 10, _ => 6 }, onStep: step =>
@@ -638,6 +649,7 @@ internal sealed partial class JarvisApp : IDisposable
     /// </summary>
     private async Task<TurnOutcome?> ChatAsync(string text, DateTime now, DateTime started, System.Text.Json.Nodes.JsonNode keepAlive, string situation, CancellationToken ct)
     {
+        await PrepareTurnVectorAsync(text, ct).ConfigureAwait(false);
         var extra = HelperSituation(text);
         var talk = "This is conversation, not a command. You have no tools in this reply, so don't say you did anything on the PC. " +
                    "Talk with him the way the films' JARVIS talks with Tony: react to what he actually said, have a view of your own, " +
@@ -1201,6 +1213,8 @@ internal sealed partial class JarvisApp : IDisposable
         _overlay?.Dispose();
         _companion?.Dispose();
         _media?.Dispose();
+        _mcp?.Dispose();
+        _vad?.Dispose();
         _hud?.Close("JARVIS closing");
         _hudServer?.Dispose();
         _browser?.Dispose();

@@ -24,8 +24,8 @@ public static partial class ToolSelector
             ["search_files", "open_file", "read_file", "move_file", "rename_file", "recycle_file", "open_folder", "explorer_tabs", "explorer_switch_tab", "explorer_close_tab", "explorer_new_tab", "biggest_files", "folder_size"]),
         (G(@"\b(timers?|remind|reminder|alarm|minutes?|hours?|seconds?|at \d|o'clock|pm|am|tonight|tomorrow)\b"),
             ["set_timer", "list_timers", "cancel_timer", "reminder_at"]),
-        (G(@"\b(show me|how (do|to|can)|screen|see|look|read this|what does|error|button|press|do it|click it|for me|clipboard|copied|point|where is|where's|highlight|click|guide|step)\b"),
-            ["point_at", "click_control", "guide", "show_me", "screen_controls", "do_it", "look_at_screen", "point_on_screen", "stop_guide", "read_clipboard"]),
+        (G(@"\b(show me|how (do|to|can)|screen|see|look|read this|read (it|that|the|what)|says?|written|text|what does|error|button|press|do it|click it|for me|clipboard|copied|point|where is|where's|highlight|click|guide|step)\b"),
+            ["point_at", "click_control", "guide", "show_me", "screen_controls", "do_it", "look_at_screen", "read_screen", "point_on_screen", "stop_guide", "read_clipboard"]),
         (G(@"\b(brief|briefing|morning|calendar|schedule|meetings?|events?|e-?mails?|mail|inbox|gmail|google|weather|today|tomorrow)\b"),
             ["briefing", "calendar", "unread_mail", "google_connect", "google_disconnect"]),
         (G(@"\b(every (day|weekday|weekend|morning|night|evening)|daily|watch|watching|warn me|alert me|tell me (if|when)|routines?|keep an eye)\b"),
@@ -37,7 +37,11 @@ public static partial class ToolSelector
         (G(@"\b(projects?|code|repo|git|tests?|commits?|changes|build)\b"),
             ["list_projects", "project_changes", "run_project_tests"]),
         (G(@"\b(remember|forget|recall|you know|my \w+ (is|are)|what do you know|note that)\b"),
-            ["remember", "recall", "forget"]),
+            ["remember", "recall", "forget", "recall_conversation"]),
+        (G(@"\b((what|when) did (we|i|you)|did (i|you|we) (say|ask|tell|mention)|you (said|told me|mentioned|recommended|suggested)|i (told|asked) you|last time|earlier|yesterday|conversations?|we (talked|spoke|discussed|chatted)|our (chat|talk)s?)\b"),
+            ["recall_conversation", "forget_conversations", "recall"]),
+        (G(@"\b(mcp|plug-?ins?|plugged in|tool servers?|connectors?|integrations?)\b"),
+            ["mcp_status"]),
         (G(@"\b(mode|detail|detailed|brief|quiet|mute yourself|talk again|hud|dashboard|settings)\b"),
             ["answer_mode", "open_hud"]),
         (G(@"\b(windows?|apps?|open|close|minimi[sz]e|maximi[sz]e|restore|focus|monitor|screen|move|put|bring|switch to|what's open|running)\b"),
@@ -60,7 +64,8 @@ public static partial class ToolSelector
     ];
 
     /// <summary>Tools to offer for this request. recent: tools used in the last turns. available: all registered names.</summary>
-    public static IReadOnlySet<string> For(string request, IEnumerable<string> recent, IEnumerable<string> available, int max = 30)
+    public static IReadOnlySet<string> For(string request, IEnumerable<string> recent, IEnumerable<string> available, int max = 30,
+        IEnumerable<(Regex Trigger, string[] Tools)>? extra = null)
     {
         var have = available.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var chosen = new List<string>();
@@ -72,11 +77,27 @@ public static partial class ToolSelector
         foreach (var t in recent) Add(t);
         var text = request.ToLowerInvariant();
         var matched = Groups.Where(g => g.Trigger.IsMatch(text)).ToList();
-        if (matched.Count == 0) matched = [Groups[0], Groups[1], Groups[2]]; // nothing obvious: the everyday groups
+        // Plugged-in tools (MCP servers) come first when his words point at them: they're the reason he asked.
+        var plugged = (extra ?? []).Where(g => g.Trigger.IsMatch(text)).SelectMany(g => g.Tools).ToList();
+        if (plugged.Count > 0)
+        {
+            chosen.InsertRange(Math.Min(chosen.Count, 6), plugged.Where(have.Contains).Distinct(StringComparer.OrdinalIgnoreCase).Take(12)
+                .Where(p => !chosen.Contains(p, StringComparer.OrdinalIgnoreCase)));
+        }
+        if (matched.Count == 0 && plugged.Count == 0) matched = [Groups[0], Groups[1], Groups[2]]; // nothing obvious: the everyday groups
         foreach (var (_, tools) in matched)
             foreach (var t in tools)
                 Add(t);
         return chosen.Take(max).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A trigger for plugged-in tools: the server's name, the words in its tool names, and Salem's own words for it.</summary>
+    public static Regex Trigger(IEnumerable<string> words, string? extraPattern)
+    {
+        var parts = words.Where(w => w.Length >= 3).Distinct().Select(Regex.Escape).ToList();
+        var pattern = parts.Count == 0 ? "" : @"\b(" + string.Join("|", parts) + @")s?\b";
+        if (!string.IsNullOrWhiteSpace(extraPattern)) pattern = pattern.Length == 0 ? $"(?:{extraPattern})" : $"{pattern}|(?:{extraPattern})";
+        return pattern.Length == 0 ? new Regex("(?!)") : new Regex(pattern, RegexOptions.IgnoreCase);
     }
 
     private static Regex G(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);

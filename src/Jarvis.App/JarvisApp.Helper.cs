@@ -73,6 +73,7 @@ internal sealed partial class JarvisApp
     {
         _modes = ReplyModes.Load(ModesFile);
         _memory = new LongTermMemory(Path.Combine(_paths.Data, "memory.json"));
+        InitRecall();
         _speaker = new SpeakerCheck(_config.VoiceOnly, _paths, _paths.Resolve(_config.Voice.NativeFolder), _log.Write);
         InitAssistant();
         _log.Write($"Answers: {_modes.Summary()}. Memory: {_memory.All().Count} fact(s). " +
@@ -84,11 +85,13 @@ internal sealed partial class JarvisApp
     private void RegisterHelperTools(ToolRegistry r)
     {
         RegisterAssistantTools(r);
+        RegisterRecallTools(r);
         r.Add(new ToolSpec("remember", "Remember a fact Salem tells you to remember (a preference, where something is, a name). Kept on this PC.",
             [new ToolParam("fact", "string", "The fact in his words, e.g. \"my Steam games are on the D drive\".")], Risk.Change,
             (a, _) =>
             {
                 var (ok, message) = _memory!.Add(a.Text("fact")!, DateTime.Now);
+                if (ok) EmbedFactsLater();
                 return Task.FromResult(ok ? ToolResult.Done(message, message.StartsWith("Updated", StringComparison.Ordinal) ? "Updated." : "I'll remember that.") : ToolResult.Fail(message));
             }, QuickAction: true));
         r.Add(new ToolSpec("recall", "What Salem has asked you to remember, all of it or about a topic.",
@@ -96,7 +99,7 @@ internal sealed partial class JarvisApp
             (a, _) =>
             {
                 var topic = a.Text("topic");
-                var facts = topic is null or "everything" or "all" ? _memory!.All() : _memory!.Relevant(topic, 12);
+                var facts = topic is null or "everything" or "all" ? _memory!.All() : _memory!.Relevant(topic, 12, _turnVector);
                 return Task.FromResult(ToolResult.Done(facts.Count == 0 ? "Nothing remembered about that." : string.Join("\n", facts.Select(f => "- " + f.Text))));
             }));
         r.Add(new ToolSpec("forget", "Forget remembered facts about something (or \"everything\").",
@@ -361,7 +364,7 @@ internal sealed partial class JarvisApp
             1 => "Personality: a little dry wit is welcome, at most once in a while.",
             _ => "Personality: sassy. A dry, cheeky remark is welcome when it fits, one short one at most, after the answer.",
         });
-        if (_memory?.Note(request) is { } note) lines.Add(note);
+        if (_memory?.Note(request, _turnVector) is { } note) lines.Add(note);
         if (ShelfSituation() is { } shelf) lines.Add(shelf);
         if (_results.Describe(DateTime.UtcNow) is { } last) lines.Add(last);
         return string.Join("\n", lines);

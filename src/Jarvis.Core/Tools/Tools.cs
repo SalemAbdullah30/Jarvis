@@ -25,10 +25,17 @@ public sealed record ToolSpec(
     IReadOnlyList<ToolParam> Params,
     Risk Risk,
     Func<ToolArgs, CancellationToken, Task<ToolResult>> Handler,
-    bool QuickAction = false)
+    bool QuickAction = false,
+    JsonObject? Schema = null)
 {
     public JsonObject ToOllama()
     {
+        if (Schema is not null)
+            return new JsonObject
+            {
+                ["type"] = "function",
+                ["function"] = new JsonObject { ["name"] = Name, ["description"] = Description, ["parameters"] = Schema.DeepClone() },
+            };
         var properties = new JsonObject();
         foreach (var p in Params)
         {
@@ -83,9 +90,10 @@ public sealed class ToolArgs(JsonObject values)
 
 public sealed class ToolRegistry
 {
-    private readonly Dictionary<string, ToolSpec> _tools = new(StringComparer.OrdinalIgnoreCase);
+    // Concurrent: plugged-in (MCP) tools are added and removed from a background thread while turns read the list.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ToolSpec> _tools = new(StringComparer.OrdinalIgnoreCase);
 
-    public IReadOnlyCollection<ToolSpec> All => _tools.Values;
+    public IReadOnlyCollection<ToolSpec> All => _tools.Values.ToList();
 
     public ToolRegistry Add(ToolSpec spec)
     {
@@ -94,6 +102,8 @@ public sealed class ToolRegistry
     }
 
     public ToolSpec? Get(string name) => _tools.GetValueOrDefault(name);
+
+    public bool Remove(string name) => _tools.TryRemove(name, out _);
 
     public JsonArray ToOllama(IReadOnlySet<string>? only = null) =>
         new(_tools.Values.Where(t => only is null || only.Contains(t.Name)).Select(t => (JsonNode)t.ToOllama()).ToArray());

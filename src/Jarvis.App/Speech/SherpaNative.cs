@@ -230,6 +230,43 @@ internal static partial class SherpaNative
     [LibraryImport(Dll)]
     public static partial void SherpaOnnxOnlineStreamInputFinished(IntPtr stream);
 
+    // ------------------------------------------------------------ voice activity detection (Silero VAD)
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SileroVadConfig { public IntPtr Model; public float Threshold, MinSilenceDuration, MinSpeechDuration; public int WindowSize; public float MaxSpeechDuration; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VadModelConfig
+    {
+        public SileroVadConfig Silero;
+        public int SampleRate;
+        public int NumThreads;
+        public IntPtr Provider;
+        public int Debug;
+        public SileroVadConfig TenVad; // same layout as SherpaOnnxTenVadModelConfig; left empty
+    }
+
+    [LibraryImport(Dll)]
+    public static partial IntPtr SherpaOnnxCreateVoiceActivityDetector(ref VadModelConfig config, float bufferSizeInSeconds);
+
+    [LibraryImport(Dll)]
+    public static partial void SherpaOnnxDestroyVoiceActivityDetector(IntPtr vad);
+
+    [LibraryImport(Dll)]
+    public static unsafe partial void SherpaOnnxVoiceActivityDetectorAcceptWaveform(IntPtr vad, float* samples, int n);
+
+    [LibraryImport(Dll)]
+    public static partial int SherpaOnnxVoiceActivityDetectorEmpty(IntPtr vad);
+
+    [LibraryImport(Dll)]
+    public static partial int SherpaOnnxVoiceActivityDetectorDetected(IntPtr vad);
+
+    [LibraryImport(Dll)]
+    public static partial void SherpaOnnxVoiceActivityDetectorPop(IntPtr vad);
+
+    [LibraryImport(Dll)]
+    public static partial void SherpaOnnxVoiceActivityDetectorReset(IntPtr vad);
+
     /// <summary>UTF-8 strings that live until disposed (the C side only reads them during a call).</summary>
     public sealed class Utf8Strings : IDisposable
     {

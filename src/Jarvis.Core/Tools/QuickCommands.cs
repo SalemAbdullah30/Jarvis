@@ -134,6 +134,13 @@ public static partial class QuickCommands
         if (TeachMacro(text) is { } macro)
             return new QuickCommand("teach_macro", new JsonObject { ["phrase"] = macro.Phrase, ["commands"] = new JsonArray(macro.Commands.Select(c => (JsonNode)c).ToArray()) });
         if (Apps(loose) is { } intoApp) return intoApp;
+        // "Focus for 45 minutes", "start a pomodoro": a timer called Focus session (the notch shows it counting down).
+        if (FocusSession().Match(t) is { Success: true } focus)
+        {
+            var minutes = focus.Groups["n"].Success ? int.Parse(focus.Groups["n"].Value, System.Globalization.CultureInfo.InvariantCulture) : 25;
+            if (minutes is >= 1 and <= 240)
+                return new QuickCommand("set_timer", new JsonObject { ["seconds"] = minutes * 60, ["label"] = "Focus session" });
+        }
         if (Assistant(t) is { } assistant) return assistant;
         if (AppControl(t) is { } inApp) return inApp;
 
@@ -593,6 +600,9 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:show me how|teach me how|walk me through(?: how)?|guide me(?: through)?(?: how)?|show me where(?: is| are)?|point me to)\s+(?:to\s+|i can\s+|i\s+)?(?<goal>.{3,})$")]
     private static partial Regex ShowMeHow();
+
+    [GeneratedRegex(@"^(?:(?:let's |lets |let me |i want to |i need to |time to )?(?:start |begin )?(?:a |my )?(?:focus|pomodoro|deep work)(?: session| timer| mode| time)?(?: for (?<n>\d{1,3}) ?(?:minutes?|mins?))?|(?:let's |lets |let me |i need to |time to )?(?:focus|concentrate|lock in) for (?<n>\d{1,3}) ?(?:minutes?|mins?))$")]
+    private static partial Regex FocusSession();
 
     [GeneratedRegex(@"^(?:do it|do it for me|you do it|click it|click it for me|press it|press it for me|go ahead|go ahead and do it)$")]
     private static partial Regex GuideDoIt();

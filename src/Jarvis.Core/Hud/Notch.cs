@@ -325,3 +325,38 @@ public static class NotchShape
         return Math.Sqrt(ox * ox + oy * oy) + Math.Min(Math.Max(qx, qy), 0) - r;
     }
 }
+
+/// <summary>
+/// The notch's Today page: what's left of the day in time order (calendar events and his own daily
+/// reminders), the next timer, and unread mail. At most four lines, so it reads at a glance.
+/// </summary>
+public static class TodayBoard
+{
+    public static IReadOnlyList<string> Lines(DateTime nowLocal, IEnumerable<Jarvis.Core.Schedule.CalendarEvent>? events,
+        IEnumerable<(DateTime At, string Label)> routines, string? nextTimer, int? unread, string? newestFrom, int max = 4)
+    {
+        var timed = new List<(DateTime At, string Text)>();
+        var allDay = new List<string>();
+        foreach (var e in events ?? [])
+        {
+            var title = Short(e.Title, 34);
+            if (e.AllDay || e.Start is null) { allDay.Add("All day · " + title); continue; }
+            var at = e.Start.Value.LocalDateTime;
+            if (at.Date != nowLocal.Date || at < nowLocal.AddMinutes(-15)) continue; // started a while ago: gone from the board
+            timed.Add((at, $"{Clock(at)} · {title}"));
+        }
+        foreach (var (at, label) in routines)
+            if (at.Date == nowLocal.Date && at >= nowLocal) timed.Add((at, $"{Clock(at)} · {Short(label, 34)}"));
+        var lines = allDay.Take(1).Concat(timed.OrderBy(x => x.At).Select(x => x.Text)).ToList();
+        if (nextTimer is { Length: > 0 }) lines.Add("Timer · " + nextTimer);
+        if (unread is > 0) lines.Add($"✉ {unread} unread" + (newestFrom is { Length: > 0 } from ? $" · newest from {Short(from, 22)}" : ""));
+        // Keep the mail and timer lines when the day is busy: they matter now, the fifth event can wait.
+        if (lines.Count <= max) return lines;
+        var tail = lines.Where(l => l.StartsWith("Timer · ", StringComparison.Ordinal) || l.StartsWith('✉')).ToList();
+        return lines.Except(tail).Take(max - tail.Count).Concat(tail).ToList();
+    }
+
+    private static string Clock(DateTime t) => t.ToString(t.Minute == 0 ? "h tt" : "h:mm tt", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
+
+    private static string Short(string s, int n) => s.Length <= n ? s.Trim() : s[..(n - 1)].TrimEnd() + "…";
+}
