@@ -52,6 +52,9 @@ internal sealed partial class JarvisApp
              monitorParam], Risk.Change,
             (a, _) => Task.FromResult(GatherDesktop(a.Text("to"), a.Text("keep"), a.Text("monitor"))), QuickAction: true));
 
+        r.Add(new ToolSpec("arrange_desktop", "Line the Desktop icons up in a clean grid on a monitor: folders first, then shortcuts and programs, then files, no gaps (\"rearrange my desktop\", \"make my desktop look beautiful\"). Works on the monitor Salem focused, or the one he names. Undo puts them back.",
+            [monitorParam], Risk.Change, (a, _) => Task.FromResult(ArrangeDesktop(a.Text("monitor"))), QuickAction: true));
+
         r.Add(new ToolSpec("desktop_items", "List what's on the Desktop: its folders and files, by name (\"what's on my desktop\").", [], Risk.Read,
             (_, _) => Task.FromResult(DesktopItems())));
 

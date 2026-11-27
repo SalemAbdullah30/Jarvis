@@ -205,10 +205,10 @@ internal sealed partial class JarvisApp
             moves.Add(new JsonObject { ["from"] = file.FullName, ["to"] = target });
             groups[group] = groups.TryGetValue(group, out var count) ? count + 1 : 1;
         }
-        if (moves.Count == 0) return ToolResult.Done($"Nothing loose {where} to tidy.", $"Nothing loose {where} to tidy.");
+        if (moves.Count == 0) return ArrangeDesktop(monitor?.ToString());   // nothing loose: still line the icons up
 
         var summary = string.Join(", ", groups.Select(g => $"{g.Key} {g.Value}"));
-        var question = $"Move the {moves.Count} loose items {where} into folders ({summary})?";
+        var question = $"Move the {moves.Count} loose items {where} into folders ({summary}), then line the icons up in a clean grid?";
         var plan = new JsonObject { ["moves"] = moves, ["by"] = by };
         if (monitor is { } mon) plan["monitor"] = mon;
         lock (_pendingLock) _pending = new PendingAction("organize", plan, question, DateTime.UtcNow.AddMinutes(2));
@@ -261,15 +261,86 @@ internal sealed partial class JarvisApp
         _ => "Other files",
     };
 
-    /// <summary>Runs a tidy that Salem said yes to. Only moves files into folders; never overwrites anything.</summary>
+    private static int GroupRank(string path)
+    {
+        if (Directory.Exists(path)) return 0;                 // folders first
+        return DesktopPlan.IsAppOrGame(Path.GetFileName(path)) ? 1 : 2;   // then shortcuts and programs, then files
+    }
+
+    private int[] AllMonitors() => _pc!.ListMonitors().Select(s => s.Number).ToArray();
+
+    /// <summary>
+    /// Lines the desktop icons on the given monitors up in a clean grid, from the top left of each monitor, no gaps.
+    /// Only icons drawn on those monitors move. expect: folders that must show up first (new ones from a tidy).
+    /// </summary>
+    private (int Placed, Dictionary<string, (int X, int Y)> Before, string? Problem) ArrangeScreens(IReadOnlyList<int> monitors, IReadOnlyList<string>? expect = null)
+    {
+        var before = new Dictionary<string, (int X, int Y)>(StringComparer.OrdinalIgnoreCase);
+        var screens = _pc!.ListMonitors();
+        try
+        {
+            IReadOnlyList<Jarvis.App.Tools.DesktopIcons.Icon> icons = [];
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                icons = Jarvis.App.Tools.DesktopIcons.Read();
+                if (expect is null || expect.All(p => icons.Any(i => i.Path.Equals(p, StringComparison.OrdinalIgnoreCase)))) break;
+                Thread.Sleep(600);   // Explorer shows a new folder's icon a moment after it's made
+            }
+            var (w, h) = Jarvis.App.Tools.DesktopIcons.Spacing();
+            var spots = new List<(string Path, int X, int Y)>();
+            string? problem = null;
+            foreach (var number in monitors)
+            {
+                var screen = screens.FirstOrDefault(x => x.Number == number);
+                if (screen is null) continue;
+                var here = icons.Where(i => DesktopPlan.On(screen.Bounds, i.X, i.Y))
+                    .OrderBy(i => GroupRank(i.Path)).ThenBy(i => Path.GetFileName(i.Path), StringComparer.OrdinalIgnoreCase).ToList();
+                var grid = DesktopPlan.GridSpots(screen.Work, w, h, here.Count);
+                for (var i = 0; i < Math.Min(here.Count, grid.Count); i++)
+                {
+                    before[here[i].Path] = (here[i].X, here[i].Y);
+                    spots.Add((here[i].Path, grid[i].X, grid[i].Y));
+                }
+                if (grid.Count < here.Count)
+                    problem = $"Monitor {number} fits {grid.Count} icons in a grid, so {here.Count - grid.Count} stayed where they were.";
+            }
+            if (spots.Count == 0) return (0, before, problem);
+            var place = Jarvis.App.Tools.DesktopIcons.Place(spots);
+            return (spots.Count, before, place ?? problem);
+        }
+        catch (Exception e) when (e is InvalidOperationException or TimeoutException or COMException or InvalidCastException)
+        {
+            _log.Write($"Desktop icons: couldn't line them up ({e.Message})");
+            return (0, before, "I couldn't read or move the desktop icons, so they're unchanged.");
+        }
+    }
+
+    /// <summary>"Rearrange my desktop", "make it look beautiful": the icons on the focused monitor (or each, if none) in a clean grid. Undoable.</summary>
+    private ToolResult ArrangeDesktop(string? monitor)
+    {
+        var scope = MonitorNumber(monitor) ?? _focusedMonitor;
+        var lined = ArrangeScreens(scope is { } one ? new[] { one } : AllMonitors());
+        if (lined.Placed == 0)
+            return lined.Problem is null
+                ? ToolResult.Done("There's nothing on the desktop to line up there.", "Nothing to line up there.")
+                : ToolResult.Fail(lined.Problem);
+        _lastTidy = new TidyRecord([], [], lined.Before, scope);
+        var where = scope is { } m ? $"monitor {m}" : "every monitor";
+        var say = $"Lined up {lined.Placed} icons on {where} in a clean grid. Say undo to put them back." + (lined.Problem is null ? "" : " " + lined.Problem);
+        _actions.Write("arrange_desktop", new JsonObject { ["placed"] = lined.Placed, ["monitor"] = scope }, true, say);
+        _log.Write($"Arranged {lined.Placed} icons on {where}");
+        return ToolResult.Done(say, say);
+    }
+
+    /// <summary>Runs a tidy that Salem said yes to: moves the files, then lines every icon up in a clean grid. Never overwrites anything.</summary>
     private string ExecuteTidy(PendingAction pending)
     {
         var monitor = pending.Arguments["monitor"]?.GetValue<int>();
-        // Where each icon was, so "undo" can put it back in the same spot (and on the same monitor).
-        var spots = new Dictionary<string, (int X, int Y)>(StringComparer.OrdinalIgnoreCase);
+        // Every icon's spot before the tidy, so "undo" puts each one back where it was.
+        var snapshot = new Dictionary<string, (int X, int Y)>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (var icon in Jarvis.App.Tools.DesktopIcons.Read()) spots[icon.Path] = (icon.X, icon.Y);
+            foreach (var icon in Jarvis.App.Tools.DesktopIcons.Read()) snapshot[icon.Path] = (icon.X, icon.Y);
         }
         catch (Exception e) when (e is InvalidOperationException or TimeoutException or COMException or InvalidCastException)
         {
@@ -300,58 +371,31 @@ internal sealed partial class JarvisApp
                 stuck++;
             }
         }
-        _lastTidy = moved.Count > 0 ? new TidyRecord(moved, made, spots, monitor) : null;
 
-        // New folders appear where Windows puts new icons (the main monitor's top left): move them to the monitor he tidied.
-        var placedNote = "";
-        if (monitor is { } m && made.Count > 0 && PlaceOnMonitor(made, m) is { } trouble) placedNote = " " + trouble;
+        // Then the grid, on the monitor he tidied (or every monitor if none was focused). The new folders are lined up too.
+        var lined = ArrangeScreens(monitor is { } m ? new[] { m } : AllMonitors(), made);
+        _lastTidy = moved.Count > 0 || lined.Placed > 0 ? new TidyRecord(moved, made, snapshot, monitor) : null;
 
-        var where = monitor is { } n ? $" on monitor {n}" : " on the desktop";
-        var result = moved.Count == 0
+        var where = monitor is { } n ? $" on monitor {n}" : "";
+        var result = moved.Count == 0 && lined.Placed == 0
             ? "Nothing moved. Everything was in use or already there."
-            : $"Done. Moved {moved.Count} items into folders{where}."
+            : (moved.Count > 0 ? $"Done. Moved {moved.Count} items into folders{where}" : $"Done. Lined up the icons{where}")
+              + (moved.Count > 0 && lined.Placed > 0 ? $", and lined up {lined.Placed} icons in a clean grid" : "")
+              + "."
               + (stuck > 0 ? $" {stuck} stayed where they were, in use or already there." : "")
-              + placedNote + " Say undo to put them back.";
-        _actions.Write("organize_desktop", new JsonObject { ["moved"] = moved.Count, ["stuck"] = stuck, ["by"] = pending.Arguments["by"]?.GetValue<string>(), ["monitor"] = monitor }, moved.Count > 0, result);
+              + (lined.Problem is null ? "" : " " + lined.Problem)
+              + " Say undo to put them back.";
+        _actions.Write("organize_desktop", new JsonObject { ["moved"] = moved.Count, ["stuck"] = stuck, ["placed"] = lined.Placed, ["by"] = pending.Arguments["by"]?.GetValue<string>(), ["monitor"] = monitor }, moved.Count > 0 || lined.Placed > 0, result);
         _log.Write($"Tidy: {result}");
         return result;
     }
 
-    /// <summary>Puts these desktop items' icons in free grid spots on a monitor. Returns a problem in words, or null.</summary>
-    private string? PlaceOnMonitor(IReadOnlyList<string> paths, int monitor)
-    {
-        var screen = _pc!.ListMonitors().FirstOrDefault(s => s.Number == monitor);
-        if (screen is null) return null;
-        try
-        {
-            for (var attempt = 0; attempt < 4; attempt++)
-            {
-                Thread.Sleep(600);   // Explorer shows a new folder's icon a moment after it's made
-                var icons = Jarvis.App.Tools.DesktopIcons.Read();
-                if (!paths.All(p => icons.Any(i => i.Path.Equals(p, StringComparison.OrdinalIgnoreCase)))) continue;
-                var (w, h) = Jarvis.App.Tools.DesktopIcons.Spacing();
-                var taken = icons.Where(i => DesktopPlan.On(screen.Bounds, i.X, i.Y) && !paths.Contains(i.Path, StringComparer.OrdinalIgnoreCase)).Select(i => (i.X, i.Y));
-                var free = DesktopPlan.FreeSpots(screen.Work, taken, w, h, paths.Count);
-                if (free.Count < paths.Count) return $"Monitor {monitor} is full, so some new folders stayed where Windows put them.";
-                var problem = Jarvis.App.Tools.DesktopIcons.Place(paths.Select((p, i) => (p, free[i].X, free[i].Y)).ToList());
-                if (problem is null) _log.Write($"Placed {paths.Count} new folder(s) on monitor {monitor}.");
-                return problem is null ? null : $"The new folders stayed where Windows put them: {problem}";
-            }
-            return "Windows hadn't shown the new folders yet, so they're where it put them.";
-        }
-        catch (Exception e) when (e is InvalidOperationException or TimeoutException or COMException or InvalidCastException)
-        {
-            _log.Write($"Desktop icons: couldn't place the new folders ({e.Message})");
-            return "I couldn't move the new folders' icons, so they're where Windows put them.";
-        }
-    }
-
-    /// <summary>Puts the last tidy back: each file to where it was, its icon in its old spot, then the folders it made, if empty.</summary>
+    /// <summary>Puts the last tidy (or arrange) back: files to where they were, folders it made removed if empty, every icon in its old spot.</summary>
     private ToolResult UndoTidy()
     {
         if (_lastTidy is not { } tidy) return ToolResult.Fail("There's no tidy to undo.");
         _lastTidy = null;
-        var back = new List<string>();
+        var back = 0;
         foreach (var (from, to) in tidy.Moves.AsEnumerable().Reverse())
         {
             try
@@ -359,7 +403,7 @@ internal sealed partial class JarvisApp
                 if (!File.Exists(to) || File.Exists(from)) continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(from)!);
                 File.Move(to, from);
-                back.Add(from);
+                back++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -377,21 +421,25 @@ internal sealed partial class JarvisApp
                 _log.Write($"Undo tidy left {folder}: {ex.Message}");
             }
         }
-        // The icons come back where Windows puts new ones; put each in its old spot.
-        var spots = back.Where(tidy.Spots.ContainsKey).Select(p => (p, tidy.Spots[p].X, tidy.Spots[p].Y)).ToList();
-        if (spots.Count > 0)
+        // Every icon back in its old spot, wherever it is now.
+        var restore = tidy.Spots.Where(kv => File.Exists(kv.Key) || Directory.Exists(kv.Key))
+            .Select(kv => (Path: kv.Key, kv.Value.X, kv.Value.Y)).ToList();
+        var note = "";
+        if (restore.Count > 0)
         {
             try
             {
                 Thread.Sleep(900);
-                if (Jarvis.App.Tools.DesktopIcons.Place(spots) is { } problem) _log.Write($"Undo tidy: icons not all back in place ({problem})");
+                if (Jarvis.App.Tools.DesktopIcons.Place(restore) is { } problem) note = " " + problem;
             }
             catch (Exception e) when (e is InvalidOperationException or TimeoutException or COMException or InvalidCastException)
             {
                 _log.Write($"Undo tidy: couldn't put the icons back in their spots ({e.Message})");
+                note = " I couldn't put the icons back in their old spots.";
             }
         }
-        _actions.Write("undo_tidy", new JsonObject { ["back"] = back.Count }, back.Count > 0, $"Put {back.Count} back");
-        return ToolResult.Done($"Put {back.Count} items back on the desktop.", $"Put {back.Count} items back where they were.");
+        var said = (back > 0 ? $"Put {back} items back" : "Undid the last change") + (restore.Count > 0 ? " and the icons in their old places" : "") + ".";
+        _actions.Write("undo_tidy", new JsonObject { ["back"] = back, ["icons"] = restore.Count }, back > 0 || restore.Count > 0, said);
+        return ToolResult.Done(said + note, said + note);
     }
 }

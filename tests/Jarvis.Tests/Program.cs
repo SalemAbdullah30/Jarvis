@@ -1681,6 +1681,11 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     t.Equal("size", QuickCommands.Match("tidy up the desktop by size")!.Args["by"]!.GetValue<string>());
     t.Equal("too", QuickCommands.Match("Tidy up monitor too.")!.Args["monitor"]!.GetValue<string>());
     t.Null(QuickCommands.Match("tidy up")!.Args["monitor"]);
+    // The 06:08 and 08:21 logs: "Rearrange files" got a focus reply with no tool; "Tidy up my disk up" wasn't a tidy.
+    t.Equal("arrange_desktop", QuickCommands.Match("Rearrange files.")!.Tool);
+    t.Equal("arrange_desktop", QuickCommands.Match("make my desktop look beautiful")!.Tool);
+    t.Equal("two", QuickCommands.Match("rearrange my desktop on monitor two")!.Args["monitor"]!.GetValue<string>());
+    t.Equal("tidy_desktop", QuickCommands.Match("Tidy up my disk up.")!.Tool);
     t.Equal("desktop_items", QuickCommands.Match("What do you see on the desktop?")!.Tool);
     t.Equal("desktop_items", QuickCommands.Match("what's on my desktop")!.Tool);
     t.Null(QuickCommands.Match("clean the kitchen"));
@@ -1861,6 +1866,12 @@ t.Test("desktop by monitor: icons by where they're drawn, free spots column by c
     t.True(DesktopPlan.IsAppOrGame("Minecraft.lnk"));
     t.True(DesktopPlan.IsAppOrGame("Battlefield 6.url"));
     t.False(DesktopPlan.IsAppOrGame("notes.txt"));
+    // A clean grid: column by column from the top left, no gaps; a full column moves on to the next.
+    var grid = DesktopPlan.GridSpots(work, 80, 100, 11);
+    t.Equal(11, grid.Count);
+    t.Equal("-1918,2", $"{grid[0].X},{grid[0].Y}");
+    t.Equal("-1918,902", $"{grid[9].X},{grid[9].Y}");
+    t.Equal("-1838,2", $"{grid[10].X},{grid[10].Y}");
 });
 
 t.Test("tool selection: everyday tools always, groups by the words, recent tools kept", () =>
@@ -1876,7 +1887,7 @@ t.Test("tool selection: everyday tools always, groups by the words, recent tools
     t.True(ToolSelector.For("minimize it", ["guide"], all).Contains("guide"));
     t.True(ToolSelector.For("what's eating my disk space", [], all).Contains("disk_space"));
     // The 05:33 log: "Tidy up desktop" reached the model without the tidy tool and it called undo. The tidy tools are sent now.
-    var tidyAll = all.Concat(new[] { "tidy_desktop", "undo_tidy", "new_folder", "desktop_items", "focus_monitor", "undo" }).ToArray();
+    var tidyAll = all.Concat(new[] { "tidy_desktop", "arrange_desktop", "gather_desktop", "undo_tidy", "new_folder", "desktop_items", "focus_monitor", "undo" }).ToArray();
     t.True(ToolSelector.For("tidy up desktop", [], tidyAll).Contains("tidy_desktop"));
     t.True(ToolSelector.For("can you organise things on monitor 2", [], tidyAll).Contains("tidy_desktop"));
     t.True(ToolSelector.For("make a new folder", [], tidyAll).Contains("new_folder"));
@@ -1887,6 +1898,7 @@ t.Test("tool selection: everyday tools always, groups by the words, recent tools
     t.True(ToolSelector.For("delete the minecraft folder on my desktop", [], everyName).Contains("recycle_file"));
     t.True(ToolSelector.For("tidy up my desktop", [], everyName).Contains("tidy_desktop"));
     // The 06:08 log: "any file that is not a desktop app or a game, put it inside that Random Files folder" ended at move_file "*".
+    t.True(ToolSelector.For("rearrange my desktop", [], everyName).Contains("arrange_desktop"));
     t.True(ToolSelector.For("any file that is not a desktop app or a game, put it inside that Random Files folder", [], everyName.Append("gather_desktop").ToArray()).Contains("gather_desktop"));
     t.True(ToolSelector.For("remember that my main game is Halo", [], all).Contains("remember"));
     t.True(ToolSelector.For("hmm", [], all).Contains("youtube"), "nothing obvious: everyday groups");

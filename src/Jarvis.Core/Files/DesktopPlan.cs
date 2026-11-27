@@ -32,6 +32,20 @@ public static class DesktopPlan
         return spots;
     }
 
+    /// <summary>
+    /// A clean grid on a monitor's work area: column by column from the top left, no gaps. The first
+    /// count spots, so the icons fill the left-hand columns first and a full column moves on to the next.
+    /// </summary>
+    public static IReadOnlyList<(int X, int Y)> GridSpots(ScreenRect work, int cellW, int cellH, int count)
+    {
+        var spots = new List<(int X, int Y)>();
+        if (count <= 0 || cellW <= 0 || cellH <= 0) return spots;
+        for (var x = work.Left + 2; x + cellW <= work.Right && spots.Count < count; x += cellW)
+            for (var y = work.Top + 2; y + cellH <= work.Bottom && spots.Count < count; y += cellH)
+                spots.Add((x, y));
+        return spots;
+    }
+
     /// <summary>Apps and games on a desktop are shortcuts or programs: what "not a desktop app or a game" leaves out.</summary>
     public static bool IsAppOrGame(string fileName) =>
         Path.GetExtension(fileName).ToLowerInvariant() is ".lnk" or ".url" or ".exe" or ".appref-ms";

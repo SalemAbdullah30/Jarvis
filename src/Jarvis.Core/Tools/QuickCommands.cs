@@ -233,9 +233,16 @@ public static partial class QuickCommands
         if (FocusMonitor().Match(t) is { Success: true } mon)
             return new QuickCommand("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
         // Desktop tidying: "organize my desktop", "tidy up the desktop by date". Asks how if no way is said.
+        // "Rearrange files", "arrange my desktop", "make my desktop look beautiful": the icons in a clean grid, no gaps.
+        if (Regex.Match(t, @"^(?:please\s+)?(?:(?:re-?arrange|arrange|line\s+up|straighten(?:\s+out)?|align|neaten)\s+(?:up\s+)?(?:my\s+|the\s+|this\s+)?(?:files?|desktop|desk|disk|icons?|stuff|things|everything|screen)|make\s+(?:my\s+|the\s+|this\s+)?(?:desktop|desk|screen)\s+(?:look|looks)\s+(?:nice|beautiful|good|pretty|clean|neat|tidy|better|sorted))(?:\s+(?:on|for|in)\s+(?:my\s+|the\s+)?(?:desktop|screen))?(?:\s+(?:on\s+)?(?:(?:monitor|screen)\s+(?<mon>one|two|too|three|1|2|3|first|second|third|main|other)|(?<mon>one|two|too|three|1|2|3|first|second|third|main|other)\s+(?:monitor|screen)))?[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } arrange)
+        {
+            var arrangeArgs = new JsonObject();
+            if (arrange.Groups["mon"].Success) arrangeArgs["monitor"] = arrange.Groups["mon"].Value;
+            return new QuickCommand("arrange_desktop", arrangeArgs);
+        }
         // "Tidy up" on its own means the desktop (Salem: "if I say tidy up, then tidy it up"), and so does "tidy up monitor two":
         // every monitor shows the same Desktop folder. "Tadi"/"tidi" are how speech hears "tidy".
-        if (Regex.Match(t, @"^(?:(?:tidy|tidi|tadi|tidey|tidie|organi[sz]e)(?:\s+it)?(?:\s+up)?(?:\s+it)?(?:\s+(?:my\s+|the\s+|this\s+)?(?:desktop|screen|monitor\s+(?<mon>one|two|too|three|1|2|3)|(?<mon>first|second|third|main|other)\s+(?:monitor|screen)))?|(?:clean|sort)(?:\s+up|\s+out)?\s+(?:my\s+|the\s+|this\s+)?desktop)(?:\s+by\s+(?<by>type|date|size))?$") is { Success: true } tidy)
+        if (Regex.Match(t, @"^(?:(?:tidy|tidi|tadi|tidey|tidie|organi[sz]e)(?:\s+it)?(?:\s+up)?(?:\s+it)?(?:\s+(?:my\s+|the\s+|this\s+)?(?:desktop|desk|disk|screen|monitor\s+(?<mon>one|two|too|three|1|2|3)|(?<mon>first|second|third|main|other)\s+(?:monitor|screen)))?(?:\s+up)?|(?:clean|sort)(?:\s+up|\s+out)?\s+(?:my\s+|the\s+|this\s+)?desktop)(?:\s+by\s+(?<by>type|date|size))?$") is { Success: true } tidy)
         {
             var tidyArgs = new JsonObject();
             if (tidy.Groups["by"].Success) tidyArgs["by"] = tidy.Groups["by"].Value;
