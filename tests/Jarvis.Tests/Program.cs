@@ -1686,6 +1686,8 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     // Questions about the screen are looked at, not answered as if an action was taken.
     t.Equal("look_at_screen", QuickCommands.Match("What are you focused on?")!.Tool);
     t.Equal("look_at_screen", QuickCommands.Match("what am I looking at")!.Tool);
+    t.Equal("look_at_screen", QuickCommands.Match("Which monitor are you focused on?")!.Tool);
+    t.Equal("look_at_screen", QuickCommands.Match("which window am I in")!.Tool);
     t.True(QuickCommands.IsStandBy("Stand by."));
     t.True(QuickCommands.IsStandBy("Okay Jarvis, standby"));
     t.True(QuickCommands.IsStandBy("that's all"));

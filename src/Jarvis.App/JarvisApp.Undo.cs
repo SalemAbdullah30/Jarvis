@@ -41,8 +41,9 @@ internal sealed partial class JarvisApp
         r.After = AfterTool;
         r.OnFailure = (tool, ex) => _log.Write($"Tool {tool} threw {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}");
 
-        r.Add(new ToolSpec("undo", "Undo the last window or tab change (\"undo\", \"put it back\", \"actually no\").", [], Risk.Change,
-            async (_, ct) => await UndoAsync(ct).ConfigureAwait(false), QuickAction: true));
+        // "Undo" after a tidy of the desktop puts the files back; after a window or tab change, it undoes that (AfterTool clears the tidy).
+        r.Add(new ToolSpec("undo", "Undo the last change: a desktop tidy, a window or a tab (\"undo\", \"put it back\", \"actually no\").", [], Risk.Change,
+            async (_, ct) => _lastTidy is not null ? UndoTidy() : await UndoAsync(ct).ConfigureAwait(false), QuickAction: true));
 
         r.Add(new ToolSpec("swap_windows", "Swap the two windows that are side by side (left goes right, right goes left).", [], Risk.Change,
             (_, _) => Task.FromResult(SwapWindows()), QuickAction: true));
@@ -87,6 +88,7 @@ internal sealed partial class JarvisApp
             _undo.Add(entry);
             if (_undo.Count > 8) _undo.RemoveAt(0);
         }
+        _lastTidy = null;   // a window or tab change is now the latest thing to undo
     }
 
     private async Task<ToolResult> UndoAsync(CancellationToken ct)

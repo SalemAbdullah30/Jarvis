@@ -68,7 +68,8 @@ internal sealed partial class JarvisApp
         var t = text.ToLowerInvariant();
         if (Regex.IsMatch(t, @"\b(type|types|kind|kinds|extension|extensions)\b")) return "type";
         if (Regex.IsMatch(t, @"\b(date|dates|month|months|modified|when)\b")) return "date";
-        if (Regex.IsMatch(t, @"\b(size|sizes|big|bigger|biggest|large|larger|small|smaller|smallest)\b")) return "size";
+        // "bitesize" is how speech hears "bite size": small chunks, so size.
+        if (Regex.IsMatch(t, @"\b(size|sizes|big|bigger|biggest|large|larger|small|smaller|smallest|bite ?size|bite-sized|chunks?)\b")) return "size";
         return null;
     }
 

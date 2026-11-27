@@ -410,7 +410,7 @@ public static partial class QuickCommands
         if (AboutThis().Match(t) is { Success: true } about)
             return Q("summarize_page", new JsonObject { ["question"] = about.Value });
         // "What are you focused on?" is a question about the screen: look, then answer from what is there. No claim of an action.
-        if (Regex.IsMatch(t, @"^(?:what(?:'s| is)?\s+(?:are you|you're|you are)\s+(?:focused|looking)\s+(?:on|at)|what\s+am\s+i\s+(?:looking|focused)\s+(?:at|on)|what(?:'s| is)\s+(?:on|in front of)\s+(?:my|the)\s+screen(?:\s+right now)?|what(?:'s| is)\s+in\s+front)[.!?]?$", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(t, @"^(?:(?:what|which)(?:'s| is)?\s+(?:(?:monitor|screen|window|app|program)\s+)?(?:are you|you're|you are|am i|i am|i'm|is)\s+(?:focused|looking|on|in|using)(?:\s+(?:on|at|in))?|what\s+am\s+i\s+(?:looking|focused)\s+(?:at|on)|what(?:'s| is)\s+(?:on|in front of)\s+(?:my|the)\s+screen(?:\s+right now)?|what(?:'s| is)\s+in\s+front)[.!?]?$", RegexOptions.IgnoreCase))
             return new QuickCommand("look_at_screen", new JsonObject { ["question"] = "What is on the screen right now, and which app is in front?" }, ModelIfFails: true);
         if (Regex.IsMatch(t, @"^(?:please\s+)?(?:lock\s+(?:my\s+|the\s+|this\s+)?(?:pc|computer|screen|laptop|desktop|machine)|lock\s+it|lock\s+up)[.!?]?$", RegexOptions.IgnoreCase))
             return Q("lock_pc", new JsonObject());
