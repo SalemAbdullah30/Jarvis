@@ -131,6 +131,8 @@ public static partial class QuickCommands
         if (t.Length == 0 || t.Length > 80) return null;
         var loose = Loose(text); // keeps dots and "on YouTube"
 
+        if (TeachMacro(text) is { } macro)
+            return new QuickCommand("teach_macro", new JsonObject { ["phrase"] = macro.Phrase, ["commands"] = new JsonArray(macro.Commands.Select(c => (JsonNode)c).ToArray()) });
         if (Apps(loose) is { } intoApp) return intoApp;
         if (Assistant(t) is { } assistant) return assistant;
         if (AppControl(t) is { } inApp) return inApp;
@@ -400,6 +402,46 @@ public static partial class QuickCommands
         t = Spaces().Replace(t, " ").Trim();
         return Lead().Replace(t, "").Trim();
     }
+
+    /// <summary>
+    /// "When I say let's begin, open Brave and Claude": a phrase Salem teaches that runs several commands.
+    /// Each command must be one JARVIS can run instantly ("open brave"), and none may lean on the conversation
+    /// ("open these two"): those go to the model, which knows what "these" were.
+    /// </summary>
+    public static (string Phrase, IReadOnlyList<string> Commands)? TeachMacro(string text)
+    {
+        var s = text.Trim().ToLowerInvariant().Replace("\u201c", "\"").Replace("\u201d", "\"");
+        var m = MacroWhen().Match(s);
+        if (!m.Success) m = MacroMeans().Match(s);
+        if (!m.Success) return null;
+        var phrase = m.Groups["phrase"].Value.Trim().Trim('"', '\'', ',', '.', ' ');
+        var actions = m.Groups["actions"].Value;
+        actions = Regex.Replace(actions, @"\b(?:and that's it|that's it|that is it|that's all|okay|ok|alright|got it|do you understand(?: what i'm saying)?|do you remember|understood|please|for me|just)\b", " ");
+        actions = Regex.Replace(actions, @"[?!.]+", ",");
+        if (phrase.Length < 2 || phrase.Split(' ').Length > 8) return null;
+        var parts = Regex.Split(actions, @"\s*(?:,\s*and then|,\s*then|\s+and then|\s+then|,\s*and|\s+and|,)\s*")
+            .Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
+        var verb = MacroVerb().Match(phrase) is { Success: true } pv ? pv.Value : "open";
+        var commands = new List<string>();
+        foreach (var part in parts)
+        {
+            if (Regex.IsMatch(part, @"\b(?:these|those|them|both|everything|all of them|it|that)\b")) return null; // the model knows what these are
+            var cmd = MacroVerb().IsMatch(part) ? part : $"{verb} {part}";
+            if (MacroVerb().Match(cmd) is { Success: true } v) verb = v.Value;
+            if (Match(cmd) is null) return null; // only commands that run instantly
+            commands.Add(cmd);
+        }
+        return commands.Count == 0 ? null : (phrase, commands);
+    }
+
+    [GeneratedRegex(@"when(?:ever)? i (?:say|tell you)\s+[""]?(?<phrase>[^,"".?!]+?)[""]?(?:\s*[,:]\s*|\s+(?=(?:i mean|that means|it means|you |should|need to|have to|please|just|then|go ahead|i want you)\b))(?:(?:i mean|that means|it means|you (?:should|need to|have to|must|can|will)|should|need to|have to|please|just|then|go ahead and|i want you to)\s+)*(?<actions>.+)$")]
+    private static partial Regex MacroWhen();
+
+    [GeneratedRegex(@"^(?:(?:so|okay|ok|jarvis|now)[, ]+)*remember(?: that)?[,:]?\s+[""]?(?<phrase>[^,"".?!]+?)[""]?\s+means\s+(?<actions>.+)$")]
+    private static partial Regex MacroMeans();
+
+    [GeneratedRegex(@"^(?:open|close|launch|start|minimi[sz]e|maximi[sz]e|focus|play|pause|mute|unmute|turn|set|switch to|go to|show|hide|lock)\b")]
+    private static partial Regex MacroVerb();
 
     /// <summary>
     /// Straight into an app's own features: VS Code files and folders, Steam's library, downloads, friends and

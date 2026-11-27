@@ -3000,6 +3000,35 @@ t.Test("docked notch: flush with the top edge, flat top, rounded bottom, curved 
     t.Equal(900, dragged.CenterX);
 });
 
+t.Test("teaching a phrase: Salem's own words from the log", () =>
+{
+    var a = QuickCommands.TeachMacro("So I need you to remember one thing. When I say open everything I need, I mean brave and Claude, and then just, that's it, okay?");
+    t.Equal("open everything i need", a?.Phrase);
+    t.Equal("open brave|open claude", string.Join("|", a!.Value.Commands));
+    var b = QuickCommands.TeachMacro("When I say let's begin, open Brave and then open Claude.");
+    t.Equal("let's begin", b?.Phrase);
+    t.Equal(2, b!.Value.Commands.Count);
+    t.Equal("work mode", QuickCommands.TeachMacro("Whenever I say work mode, open VS Code, Brave and Claude")?.Phrase);
+    t.Equal(3, QuickCommands.TeachMacro("Whenever I say work mode, open VS Code, Brave and Claude")!.Value.Commands.Count);
+    t.Equal("game time", QuickCommands.TeachMacro("Remember that game time means open Steam and Discord")?.Phrase);
+    t.Null(QuickCommands.TeachMacro("When I say let's begin, open these two application. Do you remember?")); // the model knows which two
+    t.Null(QuickCommands.TeachMacro("Open Brave."));
+    t.Equal("teach_macro", QuickCommands.Match("When I say let's begin, open Brave and then open Claude.")?.Tool);
+    t.False(TalkKind.IsChat("When I say let's begin, open these two application. Do you remember?"), "teaching goes to the tools");
+    t.False(TalkKind.IsChat("Remember that I like dark mode"));
+
+    var file = Path.Combine(Path.GetTempPath(), $"learned-{Guid.NewGuid():N}.json");
+    var learned = new Learned(file);
+    learned.TeachMacro("Let's begin!", ["open brave", "open claude"]);
+    t.Equal(2, learned.Macro("let's begin")?.Count);
+    var again = new Learned(file);
+    again.Load();
+    t.Equal("open claude", again.Macro("Let's begin.")?[1], "kept after a restart");
+    t.True(again.Forget("let's begin"));
+    t.Null(again.Macro("let's begin"));
+    File.Delete(file);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

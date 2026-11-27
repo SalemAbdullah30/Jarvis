@@ -175,7 +175,10 @@ internal sealed partial class JarvisApp : IDisposable
                 talk: IslandClick,
                 hud: OpenHud) { FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor, Docked = _config.MiniHud.Docked };
         _browser = StartBrowserBridge();
-        _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write);
+        _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write)
+        {
+            CurrentRequest = () => _currentRequest,
+        };
         StartNotch();
         _pc.Registry.Add(new ToolSpec("open_hud", "Open (or bring forward) the JARVIS HUD: the full-screen dashboard with every control and setting.", [], Risk.Change,
             async (_, _) =>
@@ -564,6 +567,9 @@ internal sealed partial class JarvisApp : IDisposable
         _lane = "thinking"; // the model has it: the island's edge turns purple
         _understood = null;
 
+        // The brain has to be running: if Ollama isn't, start it and wait (instead of failing the turn).
+        await EnsureOllamaAsync(ct).ConfigureAwait(false);
+
         // Conversation ("how are you", "we have so much work to do"): the model talks, with no tools to misfire.
         if (TalkKind.IsChat(speech.Text) && await ChatAsync(speech.Text, now, started, keepAlive, situation, ct).ConfigureAwait(false) is { } talked)
             return talked;
@@ -648,6 +654,12 @@ internal sealed partial class JarvisApp : IDisposable
             return null;
         }
         var reply = OllamaChat.CleanReply(answer.Text);
+        if (ClaimCheck.LooksLikeClaim(reply))
+        {
+            // "Opening Brave. Opening Claude." with no tools: it was a request after all
+            _log.Write($"Conversation reply claimed an action (\"{reply}\"): handing it to the tools.");
+            return null;
+        }
         _conversation.Record(text, reply, now, chat: true);
         _log.Write($"JARVIS: \"{reply}\" ({(DateTime.UtcNow - started).TotalMilliseconds:0} ms, conversation, no tools)");
         return new TurnOutcome(text, reply, null);
@@ -955,6 +967,7 @@ internal sealed partial class JarvisApp : IDisposable
         MaintainWakeWord();
         _ = Task.Run(async () =>
         {
+            if (mode != PerformanceMode.Gaming) await EnsureOllamaAsync(CancellationToken.None).ConfigureAwait(false); // the brain ready before he asks
             var result = await _models.ApplyAsync(policy).ConfigureAwait(false);
             _log.Write($"Model ({policy.Label}): {result.Message}");
         });

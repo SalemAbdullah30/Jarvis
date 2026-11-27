@@ -20,7 +20,9 @@ public static partial class TalkKind
         t = Regex.Replace(t, @"\s+", " ").Trim();
         t = Regex.Replace(t, @"^(?:(?:jarvis|hey|hi jarvis|okay|ok|so|well|now|and|um|uh)\s+)+", "");
         if (t.Length == 0) return false;
-        if (Answer().IsMatch(t)) return false;      // "yes", "the second one": an answer to his question, with tools
+        if (Answer().IsMatch(t)) return false;
+        // teaching him something ("when I say…", "remember…") is for the tools, even with no PC word in it
+        if (Teaching().IsMatch(t)) return false;      // "yes", "the second one": an answer to his question, with tools
         // "Do you want to fight?", "can you help me with some code?": a question to him, not an order,
         // unless it names something on the PC ("can you open Steam" still has "open" in PcWords' reach below).
         var asking = QuestionToHim().IsMatch(t);
@@ -33,6 +35,9 @@ public static partial class TalkKind
     /// <summary>Whether the model said this was really an action ("ACTION", maybe with a full stop).</summary>
     public static bool SaysAction(string reply) => reply.Trim().TrimEnd('.', '!').Equals(ActionMarker, StringComparison.OrdinalIgnoreCase)
                                                    || reply.TrimStart().StartsWith(ActionMarker + ":", StringComparison.OrdinalIgnoreCase);
+
+    [GeneratedRegex(@"\bwhen(?:ever)? i (?:say|tell you)\b|\bremember\b|\bfrom now on\b|\bnext time i\b")]
+    private static partial Regex Teaching();
 
     [GeneratedRegex(@"^(?:yes|yeah|yep|yup|no|nope|nah|sure|ok|okay|accept|reject|confirm|cancel|do it|go ahead|that one|this one|the (?:first|second|third|last|other) one|first|second|third|both|neither|correct|right)$")]
     private static partial Regex Answer();

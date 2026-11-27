@@ -23,6 +23,7 @@ internal sealed partial class JarvisApp
         RegisterDictationTools(r);
         RegisterAppTools(r);
         RegisterNotchTools(r);
+        RegisterTeachTools(r);
         var app = new ToolParam("app", "string", "The app, e.g. Steam. Leave out for the window in front.", Required: false);
 
         r.Add(new ToolSpec("point_at",

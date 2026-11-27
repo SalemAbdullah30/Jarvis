@@ -673,3 +673,13 @@ Setup after updating: run `scripts\setup-browser.ps1`, then press reload on JARV
 - Between monitors: it slides up out of the top of one screen and drops down from the top of the other.
 - While the guide points at something, it detaches and floats beside the target as a pill, then goes back up.
 - Set `"docked": false` under mini_hud in config\jarvis.json for the old floating pill.
+
+## Log review (2026-11-26, 14:37–16:17): fixes
+
+- **"Close everything" closed Ollama**, JARVIS's brain, so the next requests failed ("Ollama isn't running"). Closing Ollama is now skipped unless you name it ("close Ollama").
+- **Ollama not running at all** (the startup check failed, and at 16:15 a request failed). JARVIS now starts the installed Ollama app himself when it isn't running (at startup and before he needs to think), shows "Waking up my brain", and waits for it. Nothing is downloaded. Off with `"start_ollama": false` under model in config\jarvis.json.
+- **Teach a phrase.** "When I say let's begin, open Brave and Claude" was answered with "Yes, sir." and nothing saved; then "let's begin" said "Opening Brave. Opening Claude." twice without doing it. Now:
+  - "When I say X, open A and B", "whenever I say X, …", "remember that X means …" saves X (in data\learned.json) and confirms what it'll do. "I mean Brave and Claude" and "open Brave and Claude" both work (the verb carries over). "Open these two" goes to the model, which knows which two from the conversation.
+  - Saying the phrase runs every command instantly, no model. "Forget let's begin" removes it.
+- **The chat path can no longer claim to do things.** If a conversational reply says it's opening, closing or doing something, the request goes to the tools instead.
+- **"Open Claude" opened claude.ai in Brave** first. A name that's an installed app ("Claude") now opens the app; a web address still opens the site.

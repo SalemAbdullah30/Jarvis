@@ -16,6 +16,9 @@ public sealed class Learned(string file)
     {
         public Dictionary<string, string> Corrections { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> Shortcuts { get; set; } = [];
+
+        /// <summary>Phrases Salem taught that run several commands ("let's begin" → "open brave", "open claude").</summary>
+        public Dictionary<string, List<string>> Macros { get; set; } = [];
         public List<Suggestion> Pending { get; set; } = [];
         public List<string> Rejected { get; set; } = [];
     }
@@ -53,6 +56,28 @@ public sealed class Learned(string file)
         var all = new Dictionary<string, string>(Corrections, StringComparer.OrdinalIgnoreCase);
         foreach (var kv in config) all[kv.Key] = kv.Value;
         return all;
+    }
+
+    /// <summary>The commands a taught phrase runs ("let's begin" → "open brave", "open claude"), or null.</summary>
+    public IReadOnlyList<string>? Macro(string text)
+    {
+        var key = LogLearner.Phrase(text);
+        lock (_lock) return key.Length > 0 && _state.Macros.TryGetValue(key, out var commands) ? commands.ToList() : null;
+    }
+
+    public int MacroCount { get { lock (_lock) return _state.Macros.Count; } }
+
+    /// <summary>Saves (or replaces) a phrase that runs several commands.</summary>
+    public void TeachMacro(string phrase, IEnumerable<string> commands)
+    {
+        var key = LogLearner.Phrase(phrase);
+        var list = commands.Select(c => c.Trim()).Where(c => c.Length > 0).ToList();
+        if (key.Length == 0 || list.Count == 0) return;
+        lock (_lock)
+        {
+            _state.Macros[key] = list;
+            Save();
+        }
     }
 
     /// <summary>A learned phrase's tool call, or null.</summary>
@@ -106,7 +131,7 @@ public sealed class Learned(string file)
     {
         lock (_lock)
         {
-            var gone = _state.Corrections.Remove(heard) | _state.Shortcuts.Remove(LogLearner.Phrase(heard));
+            var gone = _state.Corrections.Remove(heard) | _state.Shortcuts.Remove(LogLearner.Phrase(heard)) | _state.Macros.Remove(LogLearner.Phrase(heard));
             if (gone) Save();
             return gone;
         }

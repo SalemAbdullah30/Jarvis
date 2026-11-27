@@ -252,10 +252,12 @@ internal sealed partial class JarvisApp
         var explorer = _pc!.ForegroundApp() is "File Explorer" or "Explorer";
         // A phrase Salem taught JARVIS ("learn them") runs its tool straight away.
         var learnedCall = _learned?.Shortcut(text);
-        var steps = learnedCall is { } lc && _pc.Registry.Get(lc.Tool) is not null ? [new QuickCommand(lc.Tool, lc.Args)]
+        var steps = MacroSteps(text, explorer)
+            ?? (learnedCall is { } lc && _pc.Registry.Get(lc.Tool) is not null ? [new QuickCommand(lc.Tool, lc.Args)]
             : QuickCommands.Steps(text, explorer) is { } several ? several
-            : QuickCommands.Match(text, explorer) is { } one ? [one] : null;
+            : QuickCommands.Match(text, explorer) is { } one ? [one] : null);
         if (steps is null) return null;
+        steps = steps.Select(PreferInstalledApp).ToList();
         _understood = Jarvis.Core.Hud.IslandWords.Steps(steps);
         _lane = "instant"; // a plain command: the island's edge turns green
         _ = OnUi(() => { RefreshCompanion(); return true; });

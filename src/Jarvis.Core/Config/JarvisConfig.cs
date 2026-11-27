@@ -162,6 +162,9 @@ public sealed class ModelSettings
     public string OllamaUrl { get; set; } = "http://127.0.0.1:11434";
     public string Name { get; set; } = "qwen3:8b";
     public int KeepWarmMinutes { get; set; } = 60;
+
+    /// <summary>Start the installed Ollama app when it isn't running and JARVIS needs to think.</summary>
+    public bool StartOllama { get; set; } = true;
     public int MaxReplyTokens { get; set; } = 300;
     /// <summary>The model's context window. Ollama's default (about 4,000) is too small for JARVIS's tools and instructions.</summary>
     public int ContextTokens { get; set; } = 12288;

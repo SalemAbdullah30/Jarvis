@@ -46,6 +46,16 @@ internal sealed class PcTools
     public DesktopControl Desktop => _desktop;
     public SystemTools System => _system;
     public SoundControl Sound => _sound;
+
+    /// <summary>What Salem actually said this turn (so "close everything" never takes Ollama unless he named it).</summary>
+    public Func<string?>? CurrentRequest { get; set; }
+
+    /// <summary>The installed app with exactly this name ("Claude"), or null: "open Claude" prefers the app over the website.</summary>
+    public string? InstalledApp(string name)
+    {
+        var key = AppNames.Normalize(name);
+        return key.Length < 3 ? null : _apps.Names().FirstOrDefault(n => AppNames.Normalize(n) == key);
+    }
     public BrowserBridge? Browser => _browser;
     public TimerBook Timers => _timers;
     public FileTools Files => _files;
@@ -147,6 +157,10 @@ internal sealed class PcTools
             [app, new ToolParam("action", "string", "What to do.", Choices: ["minimize", "maximize", "restore", "close"])], Risk.Change,
             (a, _) => Task.FromResult(WithWindow(a.Text("app")!, w =>
             {
+                // Ollama is JARVIS's brain: "close everything" leaves it alone unless he names it.
+                if (a.Text("action") == "close" && AppNames.Normalize(w.App).Contains("ollama", StringComparison.Ordinal)
+                    && !(CurrentRequest?.Invoke() ?? "").Contains("ollama", StringComparison.OrdinalIgnoreCase))
+                    return ToolResult.Done("Left Ollama running: it's how JARVIS thinks.", "I left Ollama open. I need it to think.");
                 var (ok, message) = _desktop.SetState(w, a.Text("action")!.ToLowerInvariant());
                 return ok ? ToolResult.Done(message, message) : ToolResult.Fail(message);
             })), QuickAction: true));
