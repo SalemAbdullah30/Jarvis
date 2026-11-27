@@ -229,6 +229,9 @@ public static partial class QuickCommands
             return new QuickCommand("jarvis_version", new JsonObject());
         if (MinimizeAllWords().IsMatch(t))
             return new QuickCommand("minimize_all", new JsonObject());
+        // Monitors come before window names: "focus monitor one" is a monitor, not a window called "monitor one".
+        if (FocusMonitor().Match(t) is { Success: true } mon)
+            return new QuickCommand("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
         if (WindowVerb().Match(t) is { Success: true } win && AppOk(win.Groups["app"].Value))
         {
             var verb = win.Groups["verb"].Value;
@@ -368,6 +371,13 @@ public static partial class QuickCommands
             // With the app named, a miss is reported plainly; the model only guessed wrong tools here before.
             return new QuickCommand("click_control", args, ModelIfFails: app is null);
         }
+        // "show me where the Minecraft file is" is a file search, not a window to point at.
+        if (app is null && FileNoun().Match(thing) is { Success: true } file)
+            return new QuickCommand("search_files", new JsonObject
+            {
+                ["query"] = file.Groups["name"].Value,
+                ["kind"] = file.Groups["kind"].Value is "folder" ? "folder" : "file",
+            });
         args["thing"] = thing;
         return new QuickCommand("point_at", args);
     }
@@ -395,7 +405,9 @@ public static partial class QuickCommands
         if (SummarizeWords().Match(t) is { Success: true } sum) return Q("summarize_page", sum.Groups["q"].Success ? new JsonObject { ["question"] = sum.Groups["q"].Value } : null);
         if (AboutThis().Match(t) is { Success: true } about)
             return Q("summarize_page", new JsonObject { ["question"] = about.Value });
-        if (FocusMonitor().Match(t) is { Success: true } mon) return Q("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
+        // "What are you focused on?" is a question about the screen: look, then answer from what is there. No claim of an action.
+        if (Regex.IsMatch(t, @"^(?:what(?:'s| is)?\s+(?:are you|you're|you are)\s+(?:focused|looking)\s+(?:on|at)|what\s+am\s+i\s+(?:looking|focused)\s+(?:at|on)|what(?:'s| is)\s+(?:on|in front of)\s+(?:my|the)\s+screen(?:\s+right now)?|what(?:'s| is)\s+in\s+front)[.!?]?$", RegexOptions.IgnoreCase))
+            return new QuickCommand("look_at_screen", new JsonObject { ["question"] = "What is on the screen right now, and which app is in front?" }, ModelIfFails: true);
         if (Regex.IsMatch(t, @"^(?:please\s+)?(?:lock\s+(?:my\s+|the\s+|this\s+)?(?:pc|computer|screen|laptop|desktop|machine)|lock\s+it|lock\s+up)[.!?]?$", RegexOptions.IgnoreCase))
             return Q("lock_pc", new JsonObject());
         if (Reload().IsMatch(t)) return Q("brave_reload");
@@ -725,6 +737,9 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?<verb>show me where(?: is| are)?|show me where's|highlight|point at|point to|point me to)\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:is|are))?$")]
     private static partial Regex PointOnly();
 
+    [GeneratedRegex(@"^(?<name>.{2,40}?)\s+(?<kind>file|files|folder|document|doc|pdf)$")]
+    private static partial Regex FileNoun();
+
     [GeneratedRegex(@"^(?:click|press|tap)(?: on)?\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:button|tab|link))?$")]
     private static partial Regex PlainClick();
 
@@ -734,7 +749,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:please\s+)?remember(?:\s+that)?[,:]?\s+(?<fact>(?!(?:to|me)\b).{3,160})$", RegexOptions.IgnoreCase)]
     private static partial Regex RememberFact();
 
-    [GeneratedRegex(@"^(?:focus|go to|switch to|jump to)\s+(?:my\s+|the\s+)?(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|three)\s+(?:monitor|screen|display)$")]
+    [GeneratedRegex(@"^(?:focus|go to|switch to|jump to)\s+(?:(?:my|the)\s+)?(?:(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|three)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|three))$")]
     private static partial Regex FocusMonitor();
 
     [GeneratedRegex(@"^(?:undo|undo that|undo it|undo the last (?:one|thing|change)|put it back|put them back|put that back|go back to how it was|change it back|revert|revert that|actually no|no no|no undo that|no put it back|actually undo that|take that back|bring it back|bring that back|bring back the tab|bring the tab back|reopen it|reopen that|reopen the tab|open it again|open that again)$")]

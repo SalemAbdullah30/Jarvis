@@ -1666,6 +1666,18 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     t.Equal("lock_pc", QuickCommands.Match("please lock the computer.")!.Tool);
     t.Equal("lock_pc", QuickCommands.Match("lock it")!.Tool);
     t.Null(QuickCommands.Match("lock the file I downloaded yesterday"));
+    // Monitor words beat window names: "focus monitor one" is monitor 1, not a window called "monitor one".
+    t.Equal("focus_monitor", QuickCommands.Match("focus monitor one")!.Tool);
+    t.Equal("one", QuickCommands.Match("focus monitor one")!.Args["monitor"]!.GetValue<string>());
+    t.Equal("focus_monitor", QuickCommands.Match("Focus, monitor 1.")!.Tool);
+    t.Equal("focus_monitor", QuickCommands.Match("focus my second monitor")!.Tool);
+    t.Equal("focus_window", QuickCommands.Match("focus Steam")!.Tool);
+    // A file name goes to the file search, not to pointing at a window.
+    t.Equal("search_files", QuickCommands.Match("show me where the Minecraft file is")!.Tool);
+    t.Equal("minecraft", QuickCommands.Match("show me where the Minecraft file is")!.Args["query"]!.GetValue<string>());
+    // Questions about the screen are looked at, not answered as if an action was taken.
+    t.Equal("look_at_screen", QuickCommands.Match("What are you focused on?")!.Tool);
+    t.Equal("look_at_screen", QuickCommands.Match("what am I looking at")!.Tool);
     t.True(QuickCommands.IsStandBy("Stand by."));
     t.True(QuickCommands.IsStandBy("Okay Jarvis, standby"));
     t.True(QuickCommands.IsStandBy("that's all"));
