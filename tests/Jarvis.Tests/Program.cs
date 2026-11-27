@@ -1489,6 +1489,25 @@ t.Test("Kokoro text: unknown short words are spelled, compounds split, the rest 
     t.False(r.Unknown.Contains("qwenly"));
     t.Equal("opening steam", KokoroText.Prepare("**Opening** `Steam`", lexicon.Contains).Text);
 });
+t.Test("updates: counts, real edits and what each state says", () =>
+{
+    t.Equal(3, Jarvis.Core.Update.UpdateCheck.ParseCounts("0\t3\n")!.Value.Behind);
+    t.Null(Jarvis.Core.Update.UpdateCheck.ParseCounts("fatal: nope"));
+    var upToDate = Jarvis.Core.Update.UpdateCheck.Decide(true, "2\t0\n", "");
+    t.Equal(Jarvis.Core.Update.UpdateState.UpToDate, upToDate.State);
+    var offline = Jarvis.Core.Update.UpdateCheck.Decide(false, "0\t3", "");
+    t.Equal(Jarvis.Core.Update.UpdateState.CantCheck, offline.State);
+    var available = Jarvis.Core.Update.UpdateCheck.Decide(true, "0\t3", "0\t0\tconfig/jarvis.json\n");
+    t.Equal(Jarvis.Core.Update.UpdateState.Available, available.State);
+    t.Equal(3, available.Behind);
+    t.Contains("3 changes", available.Say);
+    var edited = Jarvis.Core.Update.UpdateCheck.Decide(true, "0\t3", "12\t0\tsrc/Jarvis.App/JarvisApp.cs\n");
+    t.Equal(Jarvis.Core.Update.UpdateState.Blocked, edited.State);
+    t.Contains("src/Jarvis.App/JarvisApp.cs", edited.Say);
+    var diverged = Jarvis.Core.Update.UpdateCheck.Decide(true, "1\t3", "");
+    t.Equal(Jarvis.Core.Update.UpdateState.Blocked, diverged.State);
+    t.Equal("1 change", Jarvis.Core.Update.UpdateCheck.Changes(1));
+});
 t.Test("Kokoro text: unknown words are spelled, plurals fall back to the singular", () =>
 {
     var known = new HashSet<string>(["question", "entry", "argument", "two", "the"]);
@@ -1555,6 +1574,9 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
 {
     QuickCommand Q(string text, bool explorer = false) => QuickCommands.Match(text, explorer) ?? throw new Exception($"no match: {text}");
     t.Equal("brave_switch_tab", Q("Open the first tab.").Tool);
+    t.Equal("update_jarvis", Q("update yourself").Tool);
+    t.Equal("update_jarvis", Q("Update me.").Tool);
+    t.Equal("check_update", Q("check for updates").Tool);
     t.Equal("minimize_all", Q("Minimize everything.").Tool);
     t.Equal("minimize_all", Q("Minimize every app you see.").Tool);
     t.Equal("minimize_all", Q("Minimize all windows").Tool);

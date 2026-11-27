@@ -1,0 +1,117 @@
+using System.Diagnostics;
+using Jarvis.Core.Hud;
+using Jarvis.Core.Modes;
+using Jarvis.Core.Tools;
+using Jarvis.Core.Update;
+using static Jarvis.App.Native;
+
+namespace Jarvis.App;
+
+/// <summary>
+/// Updating JARVIS from GitHub without PowerShell: checks for changes every few hours (a fetch, nothing is changed),
+/// says so once, and "update yourself" (or the Update button in Settings) pulls, rebuilds and restarts. The work is
+/// done by scripts\update.ps1, which waits for this copy to close first, since a running JARVIS.exe is locked.
+/// </summary>
+internal sealed partial class JarvisApp
+{
+    private bool _updateAnnounced;
+
+    private void RegisterUpdateTools(ToolRegistry r)
+    {
+        r.Add(new ToolSpec("check_update",
+            "Check GitHub for a new JARVIS update and say whether there is one. Nothing is changed.",
+            [], Risk.Read,
+            async (_, ct) =>
+            {
+                var status = await CheckForUpdateAsync(ct).ConfigureAwait(false);
+                return status.State is UpdateState.CantCheck or UpdateState.Blocked ? ToolResult.Fail(status.Say) : ToolResult.Done(status.Say, status.Say);
+            }, QuickAction: true));
+
+        r.Add(new ToolSpec("update_jarvis",
+            "Update JARVIS from GitHub and restart it: pulls the latest changes, rebuilds, and starts again (about a minute). Use only when Salem asks to update JARVIS.",
+            [], Risk.Change,
+            async (_, ct) => await ApplyUpdateAsync(ct).ConfigureAwait(false), QuickAction: true));
+    }
+
+    /// <summary>Fetches from GitHub (no password prompt, a time limit) and works out whether this copy is behind.</summary>
+    private async Task<UpdateStatus> CheckForUpdateAsync(CancellationToken ct)
+    {
+        var fetch = await GitAsync("fetch --quiet origin", 90, ct).ConfigureAwait(false);
+        var counts = await GitAsync("rev-list --left-right --count HEAD...origin/main", 20, ct).ConfigureAwait(false);
+        var numstat = await GitAsync("-c core.fileMode=false diff --ignore-cr-at-eol --numstat", 20, ct).ConfigureAwait(false);
+        return UpdateCheck.Decide(fetch.Ok, counts.Output, numstat.Output);
+    }
+
+    /// <summary>Starts scripts\update.ps1 with this process's id, then closes JARVIS so the build can replace its files.</summary>
+    private async Task<ToolResult> ApplyUpdateAsync(CancellationToken ct)
+    {
+        var status = await CheckForUpdateAsync(ct).ConfigureAwait(false);
+        if (status.State == UpdateState.Blocked) return ToolResult.Fail(status.Say);
+        var pull = status.State == UpdateState.Available;
+        var script = Path.Combine(_paths.Root, "scripts", "update.ps1");
+        if (!File.Exists(script)) return ToolResult.Fail("The update script is missing from the Jarvis folder, so I can't update.");
+
+        var info = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _paths.Root };
+        foreach (var arg in new[] { "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script, "-WaitPid", Environment.ProcessId.ToString() })
+            info.ArgumentList.Add(arg);
+        if (pull) info.ArgumentList.Add("-Pull");
+        Process.Start(info);
+
+        var message = pull
+            ? $"Updating now: {UpdateCheck.Changes(status.Behind)} from GitHub. I'll be back in a minute or two."
+            : "Rebuilding JARVIS from this PC's copy now. I'll be back in a minute or two.";
+        _log.Write($"Update: JARVIS closes so the update can run (pull: {pull}).");
+        _ = Task.Delay(TimeSpan.FromSeconds(4)).ContinueWith(_ => OnUi(() => { DestroyWindow(_window); return true; }));
+        return ToolResult.Done(message, message);
+    }
+
+    /// <summary>Once every six hours (first check two minutes after start), announces a new update, once per run.</summary>
+    private void StartUpdateWatch()
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromMinutes(2)).ConfigureAwait(false);
+            while (true)
+            {
+                try
+                {
+                    var status = await CheckForUpdateAsync(CancellationToken.None).ConfigureAwait(false);
+                    _log.Write($"Update check: {status.State} ({status.Say})");
+                    if (status.State == UpdateState.Available && !_updateAnnounced && _mode != PerformanceMode.Gaming)
+                    {
+                        _updateAnnounced = true;
+                        await OnUi(() => { SpeakAside(status.Say, chime: true, new IslandCard("JARVIS update", status.Say, [])); return true; }).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception e)
+                {
+                    _log.Write($"Update check failed: {e.Message}");
+                }
+                await Task.Delay(TimeSpan.FromHours(6)).ConfigureAwait(false);
+            }
+        });
+    }
+
+    /// <summary>Runs git in the Jarvis folder with no password prompt and a time limit.</summary>
+    private async Task<(bool Ok, string Output)> GitAsync(string arguments, int seconds, CancellationToken ct)
+    {
+        var info = new ProcessStartInfo("git") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = _paths.Root };
+        foreach (var part in new[] { "-c", $"safe.directory={_paths.Root}" }.Concat(arguments.Split(' '))) info.ArgumentList.Add(part);
+        info.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        try
+        {
+            using var process = Process.Start(info);
+            if (process is null) return (false, "");
+            var output = process.StandardOutput.ReadToEndAsync(ct);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(seconds));
+            await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+            return (process.ExitCode == 0, await output.ConfigureAwait(false));
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _log.Write($"git {arguments.Split(' ')[0]}: {e.Message}");
+            return (false, "");
+        }
+    }
+}

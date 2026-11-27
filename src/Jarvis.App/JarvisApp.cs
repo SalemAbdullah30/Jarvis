@@ -191,7 +191,9 @@ internal sealed partial class JarvisApp : IDisposable
         RegisterHelperTools(_pc.Registry);
         RegisterScreenshotTools(_pc.Registry);
         RegisterEverydayTools(_pc.Registry);
+        RegisterUpdateTools(_pc.Registry);
         InitEveryday();
+        StartUpdateWatch();
         StartMcp(_pc.Registry);
         _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
         var monitors = _pc.ListMonitors();

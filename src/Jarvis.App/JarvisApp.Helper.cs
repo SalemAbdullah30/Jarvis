@@ -577,6 +577,16 @@ internal sealed partial class JarvisApp
                 var (added, said) = _memory!.Add(body["text"]?.GetValue<string>() ?? "", DateTime.Now);
                 return added ? (200, new JsonObject { ["ok"] = true, ["message"] = said }) : Fail(said);
 
+            case ("POST", "/api/update/check"):
+            {
+                var status = await CheckForUpdateAsync(ct).ConfigureAwait(false);
+                return (200, new JsonObject { ["ok"] = true, ["state"] = status.State.ToString(), ["behind"] = status.Behind, ["message"] = status.Say });
+            }
+            case ("POST", "/api/update/apply"):
+            {
+                var result = await ApplyUpdateAsync(ct).ConfigureAwait(false);
+                return result.Ok ? (200, new JsonObject { ["ok"] = true, ["message"] = result.Message }) : Fail(result.Message);
+            }
             case ("POST", "/api/voice-check/noise"):
             {
                 var pcm = await CaptureAsync(2.5).ConfigureAwait(false);

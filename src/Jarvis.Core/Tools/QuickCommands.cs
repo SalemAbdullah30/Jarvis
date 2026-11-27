@@ -221,6 +221,10 @@ public static partial class QuickCommands
         // "close this Steam store page" / "close this website": the Brave tab in front, not an app
         if (Regex.IsMatch(t, @"^close\s+(?:this|that|the current)\b[\w' .-]*\b(?:tab|page|store|website|site|video|article|chat)$"))
             return new QuickCommand("brave_close_tab", new JsonObject { ["tab"] = "current" });
+        if (Regex.IsMatch(t, @"^(?:please\s+)?(?:update|upgrade)\s+(?:yourself|your\s*self|jarvis|you|me|the\s+app|to\s+the\s+latest(?:\s+version)?)[.!?]?$", RegexOptions.IgnoreCase))
+            return new QuickCommand("update_jarvis", new JsonObject());
+        if (Regex.IsMatch(t, @"^(?:check\s+for\s+(?:an\s+|any\s+)?updates?|(?:is\s+there|any)\s+(?:an\s+)?updates?(?:\s+(?:for\s+(?:you|jarvis)|available))?)[.!?]?$", RegexOptions.IgnoreCase))
+            return new QuickCommand("check_update", new JsonObject());
         if (MinimizeAllWords().IsMatch(t))
             return new QuickCommand("minimize_all", new JsonObject());
         if (WindowVerb().Match(t) is { Success: true } win && AppOk(win.Groups["app"].Value))

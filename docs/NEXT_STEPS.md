@@ -767,3 +767,12 @@ Tier 3 is the rest of Fenn's everyday list that fits JARVIS's rules (no syntheti
 Left out on purpose: QR codes (a full encoder, and nothing offline can check a code it makes), font detection (pixel matching against every installed font), phone link (needs a phone app), replacing the taskbar and Start menu (takes over Windows' own shell), file shelf and Lens search (large UI, and Lens needs an uploaded image).
 
 Unverified on Windows: the pen on a second monitor and whether the toolbar buttons take clicks without focus moving, the wallpaper change, the colour read on a multi-monitor setup, the colour picker's magnifier and clicks on a second monitor, and Ctrl+Alt+D itself.
+
+## Updating JARVIS from inside JARVIS (2026-11-26 evening)
+
+No more PowerShell to rebuild and restart. JARVIS checks GitHub every six hours (a fetch only; nothing changes) and says once when there's a new update. "Update yourself", "update me", or the Update JARVIS button in Settings > Updates runs scripts\update.ps1: it waits for JARVIS to close, pulls with fast-forward only, builds Release, and starts JARVIS again. The log is logs\update-<date>.log.
+
+It refuses (and says why) when the copy has edits in files the update would overwrite, or when this copy has commits GitHub doesn't have. The check itself needs GitHub sign-in to work from the app, so it says "couldn't reach GitHub" when it can't.
+
+Unverified on Windows: the fetch from the app (GitHub sign-in through Windows' credential store), the update script (never run yet; its log is the thing to read first), and the restart. Commits made on this PC are not on GitHub until pushed, so the first real update will report that the copy has changes GitHub doesn't.
+
