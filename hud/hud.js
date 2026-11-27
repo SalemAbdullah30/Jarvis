@@ -445,6 +445,16 @@ function bindHelper() {
   mode("m_detailed", "detailed", "brief");
   mode("m_quiet", "quiet", "talk");
   mode("m_muted", "mute", "talk");
+  $("updCheck").addEventListener("click", async () => {
+    $("updStatus").textContent = "Checking GitHub…";
+    const r = await api("update/check", {});
+    $("updStatus").textContent = r?.message ?? "Couldn't check for updates.";
+  });
+  $("updApply").addEventListener("click", async () => {
+    $("updStatus").textContent = "Updating… JARVIS will close and come back in a minute or two.";
+    const r = await api("update/apply", {});
+    $("updStatus").textContent = r?.message ?? "Couldn't start the update.";
+  });
   $("memAddBtn").addEventListener("click", async () => {
     const text = $("memAdd").value.trim();
     if (!text) return;
