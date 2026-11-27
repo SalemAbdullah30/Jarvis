@@ -80,7 +80,7 @@ internal sealed partial class JarvisApp
             case HotkeyMemo: _ = RunHotkeyAsync(ct => MemoAsync(_memoMic is null ? "start" : "stop", ct)); break;
             case HotkeyClips: _companion?.ShowPage(NotchPage.Clipboard, 12); break;
             case HotkeyNotes: _companion?.ShowPage(NotchPage.Notes, 12); break;
-            case HotkeyColor: _ = RunHotkeyAsync(_ => ColorUnderCursorAsync()); break;
+            case HotkeyColor: _ = RunHotkeyAsync(_ => Task.FromResult(StartColorPicker())); break;
             case HotkeyMarkup: _ = RunHotkeyAsync(_ => Task.FromResult(StartMarkup())); break;
             case HotkeyDraw: _ = RunHotkeyAsync(_ => Task.FromResult(StartMarkup(MarkupTool.Pen))); break;
         }

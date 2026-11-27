@@ -278,8 +278,8 @@ internal sealed class MarkupWindow : IDisposable
         return ((short)(v & 0xFFFF), (short)((v >> 16) & 0xFFFF));
     }
 
-    // Win32 for the markup window only. Kept private to this file.
-    private static class MarkupGdi
+    // Win32 for the markup and colour picker windows.
+    internal static class MarkupGdi
     {
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         public struct WndClassEx
@@ -340,6 +340,10 @@ internal sealed class MarkupWindow : IDisposable
         public static extern bool BitBlt(IntPtr dst, int x, int y, int width, int height, IntPtr src, int srcX, int srcY, uint rop);
         [DllImport("gdi32.dll")] public static extern IntPtr CreatePen(int style, int width, uint colour);
         [DllImport("gdi32.dll")] public static extern IntPtr CreateSolidBrush(uint colour);
+        [DllImport("gdi32.dll")] public static extern bool StretchBlt(IntPtr dst, int x, int y, int width, int height, IntPtr src, int srcX, int srcY, int srcWidth, int srcHeight, uint rop);
+        [DllImport("gdi32.dll")] public static extern int SetStretchBltMode(IntPtr hdc, int mode);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadCursorW(IntPtr instance, IntPtr name);
+        [DllImport("user32.dll")] public static extern IntPtr SetCursor(IntPtr cursor);
         [DllImport("gdi32.dll")] public static extern IntPtr GetStockObject(int obj);
         [DllImport("gdi32.dll")] public static extern bool Rectangle(IntPtr hdc, int left, int top, int right, int bottom);
         [DllImport("gdi32.dll")] public static extern bool MoveToEx(IntPtr hdc, int x, int y, IntPtr previous);

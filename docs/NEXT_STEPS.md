@@ -744,7 +744,8 @@ Built from fenn.click's feature list, the ones used every day. None of it presse
 
 Built, all of it read-only (no clicks, no keys typed, no focus taken):
 - Calculator: "what's 15 percent of 80", "12 times 4", "4 squared", "2 to the power of 10", "2 + 2". A small parser; no code runs. Refuses division by zero and anything that isn't arithmetic.
-- Colour under the mouse: Ctrl+Alt+P or "what's the colour under my cursor". Reads the one pixel under the pointer, copies its hex code, and says a plain name ("dark green").
+- Colour under the mouse: "what's the colour under my cursor" reads the one pixel under the pointer at that moment, copies its hex code, and says a plain name ("dark green").
+- Colour picker: Ctrl+Alt+P or "pick a colour". A magnifier (13 by 13 pixels, each shown as a square) follows the mouse over a frozen picture of that monitor. Click picks the exact pixel under the pointer, copies the hex code and shows RGB, HSL and a name. Right-click cancels; it closes itself after a minute. The window never takes focus and sends no clicks or keys.
 - Accent colour: "what's my accent colour" reads the Windows accent (DWM ColorizationColor). Windows takes that colour from the wallpaper when it's set to pick from the background. JARVIS does not decode the wallpaper image itself (no new library).
 - This month's calendar: "what's on my calendar this month" builds a month grid with a dot on days that have Google Calendar events.
 - System status: "how's my PC doing" routes to the existing system_status tool (RAM, CPU, top apps, GPU). The system monitor was already there; this adds the voice shortcut.
@@ -759,10 +760,10 @@ Unverified on Windows: the colour pixel read (screen DC; check on a multi-monito
 
 Tier 3 is the rest of Fenn's everyday list that fits JARVIS's rules (no synthetic input, no focus taken). Built:
 - Unit conversions, offline: "5 miles in km", "100 f to c", "2 kg to pounds", "5 cups in ml", "30 mph in km/h". Lengths, weights, volumes, speeds, temperatures; mixed kinds are refused. Money is not included, because it needs live rates.
-- Colour under the mouse now also gives RGB and HSL (OKLCH is not done).
+- Colour under the mouse now also gives RGB and HSL (OKLCH is not done). The colour picker (Ctrl+Alt+P) is the click-to-pick version of the same thing.
 - Wallpaper: "change my wallpaper" picks a random picture from his Pictures folder (not the last one). Nothing is deleted or moved.
 - Draw on the screen: Ctrl+Alt+D, "draw on my screen", or the draw_on_screen tool. It is the markup window with the Pen ready: freehand strokes, Undo takes a whole stroke, Clear empties the page, Save and Copy still work. It is a frozen picture of the monitor taken when it opens, not the live screen (video and games stay still).
 
 Left out on purpose: QR codes (a full encoder, and nothing offline can check a code it makes), font detection (pixel matching against every installed font), phone link (needs a phone app), replacing the taskbar and Start menu (takes over Windows' own shell), file shelf and Lens search (large UI, and Lens needs an uploaded image).
 
-Unverified on Windows: the pen on a second monitor and whether the toolbar buttons take clicks without focus moving, the wallpaper change, the colour read on a multi-monitor setup, and Ctrl+Alt+D itself.
+Unverified on Windows: the pen on a second monitor and whether the toolbar buttons take clicks without focus moving, the wallpaper change, the colour read on a multi-monitor setup, the colour picker's magnifier and clicks on a second monitor, and Ctrl+Alt+D itself.

@@ -34,6 +34,11 @@ internal sealed partial class JarvisApp
             "The colour under the mouse pointer, as a hex code and a plain name. The hex code is copied to the clipboard. Only reads the screen.", [], Risk.Read,
             (_, _) => ColorUnderCursorAsync()));
 
+        r.Add(new ToolSpec("pick_colour",
+            "Open a colour picker: a magnifier follows the mouse over a frozen picture of the screen, and Salem clicks the colour he wants (right-click cancels). The hex code is copied. Nothing is clicked for him.",
+            [], Risk.Read,
+            async (_, _) => await OnUi(() => StartColorPicker()).ConfigureAwait(false)));
+
         r.Add(new ToolSpec("accent_colour",
             "The Windows accent colour. Windows takes it from the wallpaper when it's set to pick an accent from the background. Read only.", [], Risk.Read,
             (_, _) =>

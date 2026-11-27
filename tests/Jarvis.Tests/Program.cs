@@ -3557,7 +3557,8 @@ t.Test("everyday words for the new tools", () =>
     t.Equal("calculate", QuickCommands.Match("what's 15 percent of 80")!.Tool);
     t.True(QuickCommands.Match("what's 3 o'clock") is not { Tool: "calculate" });   // not a sum, so not routed here
     t.Equal("color_under_cursor", QuickCommands.Match("what's the colour under my cursor")!.Tool);
-    t.Equal("color_under_cursor", QuickCommands.Match("pick the colour under my cursor")!.Tool);
+    t.Equal("pick_colour", QuickCommands.Match("pick the colour under my cursor")!.Tool);
+    t.Equal("pick_colour", QuickCommands.Match("colour picker")!.Tool);
     t.Equal("system_status", QuickCommands.Match("how's my pc doing")!.Tool);
     t.Equal("accent_colour", QuickCommands.Match("what's my accent colour")!.Tool);
     t.Equal("calendar_month", QuickCommands.Match("what's on my calendar this month")!.Tool);
@@ -3753,6 +3754,20 @@ t.Test("tier 3 words: conversions, draw on the screen and the wallpaper route to
     t.Equal("change_wallpaper", QuickCommands.Match("random wallpaper")!.Tool);
     t.Equal("calculate", QuickCommands.Match("2 + 2")!.Tool);
     t.Equal("D", Jarvis.Core.Everyday.ShortcutCatalog.DefaultKeys()["draw"]);
+});
+
+t.Test("colour picker: the pixel under a point, the magnifier kept on screen", () =>
+{
+    var pixels = new byte[] { 10, 20, 30, 255, 40, 50, 60, 255 }; // two pixels, blue-green-red order
+    t.Equal((30, 20, 10), Jarvis.Core.Everyday.ColorLoupe.Sample(pixels, 2, 1, 0, 0)!.Value);
+    t.Equal((60, 50, 40), Jarvis.Core.Everyday.ColorLoupe.Sample(pixels, 2, 1, 1, 0)!.Value);
+    t.Null(Jarvis.Core.Everyday.ColorLoupe.Sample(pixels, 2, 1, 2, 0));
+    t.Null(Jarvis.Core.Everyday.ColorLoupe.Sample(pixels, 2, 1, -1, 0));
+    t.Equal((28, 28), Jarvis.Core.Everyday.ColorLoupe.Place(10, 10, 1920, 1080));
+    t.Equal((1762, 28), Jarvis.Core.Everyday.ColorLoupe.Place(1910, 10, 1920, 1080));
+    t.Equal((1762, 896), Jarvis.Core.Everyday.ColorLoupe.Place(1910, 1070, 1920, 1080));
+    var (lx, ly) = Jarvis.Core.Everyday.ColorLoupe.Place(0, 0, 50, 50);
+    t.True(lx >= 0 && ly >= 0);
 });
 
 return await t.Finish();

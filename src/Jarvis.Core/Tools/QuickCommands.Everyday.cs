@@ -87,6 +87,7 @@ public static partial class QuickCommands
 
         if (SumWords().Match(t) is { Success: true } words && Jarvis.Core.Everyday.Calculator.Evaluate(words.Groups["expr"].Value).Ok)
             return Q("calculate", new JsonObject { ["expression"] = words.Groups["expr"].Value });
+        if (PickColour().IsMatch(t)) return Q("pick_colour");
         if (ColorUnder().IsMatch(t)) return Q("color_under_cursor");
         if (SystemWords().IsMatch(t)) return Q("system_status");
         if (AccentWords().IsMatch(t)) return Q("accent_colour");
@@ -111,6 +112,9 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:(?:what(?:'s| is)|calculate|work out|how much is|quick math)\s+)?(?<expr>[\d\(][\d\s\.\+\-\*/\^%\(\)]*)$", RegexOptions.IgnoreCase)]
     private static partial Regex SumSymbols();
+
+    [GeneratedRegex(@"^(?:(?:open|start|use|show|launch|bring up)\s+(?:the\s+|a\s+|my\s+)?)?(?:colou?r\s+picker|(?:pick|grab)\s+(?:a|the|some)?\s*colou?r(?:\s+(?:from|on|off|under)\s+(?:the\s+|my\s+)?(?:screen|cursor|mouse|pointer))?)$", RegexOptions.IgnoreCase)]
+    private static partial Regex PickColour();
 
     [GeneratedRegex(@"^(?:(?:what(?:'s| is)|tell me|pick|grab|read|get)\s+)?(?:the\s+)?(?:colou?r|hex code)(?:\s+(?:is\s+)?(?:under|at|on)\s+(?:my\s+)?(?:cursor|mouse|pointer|this spot)|\s+picker)$|^(?:pick|grab) (?:a|the) colou?r$", RegexOptions.IgnoreCase)]
     private static partial Regex ColorUnder();

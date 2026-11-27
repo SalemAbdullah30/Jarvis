@@ -15,7 +15,7 @@ public static class ShortcutCatalog
         new("memo", "Start or stop a voice memo", "R"),
         new("clips", "Show clipboard history", "H"),
         new("notes", "Open notes", "N"),
-        new("color", "Colour under the mouse", "P"),
+        new("color", "Pick a colour from the screen", "P"),
         new("markup", "Screenshot markup", "M"),
         new("draw", "Draw on the screen", "D"),
     ];
