@@ -17,6 +17,7 @@ public static class ShortcutCatalog
         new("notes", "Open notes", "N"),
         new("color", "Colour under the mouse", "P"),
         new("markup", "Screenshot markup", "M"),
+        new("draw", "Draw on the screen", "D"),
     ];
 
     /// <summary>The modifier choices the settings offer, with the words JARVIS shows for them.</summary>

@@ -92,6 +92,7 @@ public static partial class QuickCommands
         if (AccentWords().IsMatch(t)) return Q("accent_colour");
         if (MonthWords().IsMatch(t)) return Q("calendar_month");
         if (MarkupWords().IsMatch(t)) return Q("screenshot_markup");
+        if (WallpaperWords().IsMatch(t)) return Q("change_wallpaper");
         return null;
     }
 
@@ -143,8 +144,24 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:launch|open|start)\s+(?:(?:my|the)\s+)?quick ?launch\s+(?:number\s+|item\s+|pin\s+)?(?<item>.{1,40})$|^(?:launch|open|start)\s+(?:number\s+|item\s+)?(?<item>\w+(?: \w+)?)\s+(?:from|in|on)\s+(?:my\s+|the\s+)?quick ?launch$", RegexOptions.IgnoreCase)]
     private static partial Regex QuickLaunchOpen();
 
-    [GeneratedRegex(@"^(?:take a |make a |start a |do a )?(?:screenshot markup|mark ?up (?:my|the) (?:screen|screenshot)|annotate (?:my|the) screen|draw on (?:my|the) screen)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:take a |make a |start a |do a )?(?:screenshot markup|mark ?up (?:my|the) (?:screen|screenshot)|annotate (?:my|the) screen)$", RegexOptions.IgnoreCase)]
     private static partial Regex MarkupWords();
+
+    [GeneratedRegex(@"^(?:(?:please|jarvis|hey|can you)[\s,]+)*(?:draw|sketch|doodle|scribble)\s+(?:on|over)\s+(?:my\s+|the\s+)?screen[.!?]?$", RegexOptions.IgnoreCase)]
+    private static partial Regex DrawWords();
+
+    /// <summary>"Draw on the screen" is read from the raw words: the filler trim in Tidy would cut "on the screen" off.</summary>
+    private static QuickCommand? DrawCommand(string raw) =>
+        DrawWords().IsMatch(raw.Trim()) ? new QuickCommand("draw_on_screen", new JsonObject()) : null;
+
+    [GeneratedRegex(@"^(?:change|new|random|next|switch|rotate)\s+(?:my\s+|the\s+)?(?:desktop\s+)?(?:wallpaper|background)(?:\s+(?:picture|image))?$", RegexOptions.IgnoreCase)]
+    private static partial Regex WallpaperWords();
+
+    /// <summary>Unit conversions are read from the raw words ("5 miles in km"); only known units route.</summary>
+    private static QuickCommand? ConvertCommand(string raw) =>
+        Jarvis.Core.Everyday.Units.TryParse(raw, out var value, out var from, out var to)
+            ? new QuickCommand("convert_units", new JsonObject { ["value"] = value, ["from"] = from, ["to"] = to })
+            : null;
 
     [GeneratedRegex(@"^(?:what(?:'s| is)|show|tell me)\s+(?:my\s+|the\s+)?(?:windows\s+)?(?:accent|wallpaper|background) colou?r$", RegexOptions.IgnoreCase)]
     private static partial Regex AccentWords();

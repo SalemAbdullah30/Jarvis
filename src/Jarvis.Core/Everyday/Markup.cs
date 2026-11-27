@@ -1,11 +1,12 @@
 namespace Jarvis.Core.Everyday;
 
-/// <summary>What the markup toolbar can do. Boxes and arrows only; no keyboard, so every action is a button.</summary>
-public enum MarkupTool { Box, Arrow }
+/// <summary>What the markup toolbar can do: boxes, arrows and a freehand pen. No keyboard, so every action is a button.</summary>
+public enum MarkupTool { Box, Arrow, Pen }
 
-public enum MarkupAction { None, Box, Arrow, Undo, Save, Copy, Done }
+public enum MarkupAction { None, Box, Arrow, Pen, Undo, Clear, Save, Copy, Done }
 
-public readonly record struct MarkupShape(MarkupTool Tool, int X1, int Y1, int X2, int Y2);
+/// <summary>One line of markup. Pen strokes are many short segments sharing one <c>Stroke</c> number, so undo removes a whole stroke.</summary>
+public readonly record struct MarkupShape(MarkupTool Tool, int X1, int Y1, int X2, int Y2, int Stroke = 0);
 
 /// <summary>
 /// The markup on one screenshot: shapes dragged out with the mouse, undo, and the toolbar layout.
@@ -20,6 +21,9 @@ public sealed class MarkupBoard
     private MarkupTool _tool = MarkupTool.Box;
     private (int X, int Y)? _start;
     private (int X, int Y)? _at;
+    private (int X, int Y)? _last;     // the pen's last point
+    private int _strokes;              // numbers the pen strokes
+    private bool _strokeDrew;          // did this pen stroke add any segment
 
     public IReadOnlyList<MarkupShape> Shapes => _shapes;
     public MarkupTool Tool { get => _tool; set => _tool = value; }
@@ -29,18 +33,40 @@ public sealed class MarkupBoard
 
     public void Begin(int x, int y)
     {
+        if (_tool == MarkupTool.Pen)
+        {
+            _strokes++;
+            _last = (x, y);
+            _strokeDrew = false;
+            return;
+        }
         _start = (x, y);
         _at = (x, y);
     }
 
     public void Drag(int x, int y)
     {
+        if (_tool == MarkupTool.Pen)
+        {
+            if (_last is { } last && Distance(last.X, last.Y, x, y) >= 2)
+            {
+                _shapes.Add(new MarkupShape(MarkupTool.Pen, last.X, last.Y, x, y, _strokes));
+                _last = (x, y);
+                _strokeDrew = true;
+            }
+            return;
+        }
         if (_start is not null) _at = (x, y);
     }
 
-    /// <summary>Ends the drag. Returns true when a shape was kept (a long enough drag).</summary>
+    /// <summary>Ends the drag. Returns true when a shape was kept (a long enough drag, or a pen stroke that moved).</summary>
     public bool Finish(int x, int y)
     {
+        if (_tool == MarkupTool.Pen)
+        {
+            _last = null;
+            return _strokeDrew;
+        }
         if (_start is not { } s) return false;
         _start = null;
         _at = null;
@@ -53,14 +79,28 @@ public sealed class MarkupBoard
     {
         _start = null;
         _at = null;
+        _last = null;
     }
 
-    /// <summary>Removes the newest shape. False when there's nothing to undo.</summary>
+    /// <summary>Removes the newest shape, or the newest pen stroke as a whole. False when there's nothing to undo.</summary>
     public bool Undo()
     {
         if (_shapes.Count == 0) return false;
-        _shapes.RemoveAt(_shapes.Count - 1);
+        var newest = _shapes[^1];
+        if (newest.Stroke == 0)
+        {
+            _shapes.RemoveAt(_shapes.Count - 1);
+            return true;
+        }
+        while (_shapes.Count > 0 && _shapes[^1].Stroke == newest.Stroke) _shapes.RemoveAt(_shapes.Count - 1);
         return true;
+    }
+
+    /// <summary>Removes everything drawn on this screen.</summary>
+    public void Clear()
+    {
+        _shapes.Clear();
+        Cancel();
     }
 
     public static double Distance(int x1, int y1, int x2, int y2) => Math.Sqrt((double)(x2 - x1) * (x2 - x1) + (double)(y2 - y1) * (y2 - y1));
@@ -73,10 +113,12 @@ public static class Markup
     [
         (MarkupAction.Box, "Box", 12, 12, 84, 34),
         (MarkupAction.Arrow, "Arrow", 102, 12, 84, 34),
-        (MarkupAction.Undo, "Undo", 192, 12, 84, 34),
-        (MarkupAction.Save, "Save", 282, 12, 84, 34),
-        (MarkupAction.Copy, "Copy", 372, 12, 84, 34),
-        (MarkupAction.Done, "Done", 462, 12, 84, 34),
+        (MarkupAction.Pen, "Pen", 192, 12, 84, 34),
+        (MarkupAction.Undo, "Undo", 282, 12, 84, 34),
+        (MarkupAction.Clear, "Clear", 372, 12, 84, 34),
+        (MarkupAction.Save, "Save", 462, 12, 84, 34),
+        (MarkupAction.Copy, "Copy", 552, 12, 84, 34),
+        (MarkupAction.Done, "Done", 642, 12, 84, 34),
     ];
 
     public static MarkupAction HitToolbar(int x, int y)
@@ -107,7 +149,11 @@ public static class Markup
     {
         foreach (var s in shapes)
         {
-            if (s.Tool == MarkupTool.Box)
+            if (s.Tool == MarkupTool.Pen)
+            {
+                Line(bgra, width, height, s.X1, s.Y1, s.X2, s.Y2, thickness);
+            }
+            else if (s.Tool == MarkupTool.Box)
             {
                 Line(bgra, width, height, s.X1, s.Y1, s.X2, s.Y1, thickness);
                 Line(bgra, width, height, s.X2, s.Y1, s.X2, s.Y2, thickness);

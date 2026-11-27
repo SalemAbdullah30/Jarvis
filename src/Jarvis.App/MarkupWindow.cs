@@ -39,13 +39,14 @@ internal sealed class MarkupWindow : IDisposable
     /// <param name="pixels">The screenshot, top-down BGRA, opaque.</param>
     /// <param name="onAction">Called with Save or Copy and the annotated pixels.</param>
     /// <param name="onClosed">Called once, when the window goes away.</param>
-    public MarkupWindow(ScreenRect area, byte[] pixels, int width, int height, Action<MarkupAction, byte[]> onAction, Action onClosed)
+    public MarkupWindow(ScreenRect area, byte[] pixels, int width, int height, Action<MarkupAction, byte[]> onAction, Action onClosed, MarkupTool initialTool = MarkupTool.Box)
     {
         _pixels = pixels;
         _width = width;
         _height = height;
         _onAction = onAction;
         _onClosed = onClosed;
+        _board.Tool = initialTool;
         RegisterClass();
         _hwnd = MarkupGdi.CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, ClassName, "JARVIS markup", WS_POPUP,
             area.Left, area.Top, width, height, IntPtr.Zero, IntPtr.Zero, MarkupGdi.GetModuleHandleW(null), IntPtr.Zero);
@@ -171,7 +172,9 @@ internal sealed class MarkupWindow : IDisposable
         {
             case MarkupAction.Box: _board.Tool = MarkupTool.Box; break;
             case MarkupAction.Arrow: _board.Tool = MarkupTool.Arrow; break;
+            case MarkupAction.Pen: _board.Tool = MarkupTool.Pen; break;
             case MarkupAction.Undo: _board.Undo(); break;
+            case MarkupAction.Clear: _board.Clear(); break;
             case MarkupAction.Save:
             case MarkupAction.Copy:
                 _onAction(action, Annotated());
@@ -215,6 +218,12 @@ internal sealed class MarkupWindow : IDisposable
 
     private static void DrawShape(IntPtr hdc, MarkupShape s)
     {
+        if (s.Tool == MarkupTool.Pen)
+        {
+            MarkupGdi.MoveToEx(hdc, s.X1, s.Y1, IntPtr.Zero);
+            MarkupGdi.LineTo(hdc, s.X2, s.Y2);
+            return;
+        }
         if (s.Tool == MarkupTool.Box)
         {
             MarkupGdi.Rectangle(hdc, s.X1, s.Y1, s.X2, s.Y2);
@@ -237,7 +246,8 @@ internal sealed class MarkupWindow : IDisposable
         {
             var chosen = b.Action == MarkupAction.Done
                 || (b.Action == MarkupAction.Box && _board.Tool == MarkupTool.Box)
-                || (b.Action == MarkupAction.Arrow && _board.Tool == MarkupTool.Arrow);
+                || (b.Action == MarkupAction.Arrow && _board.Tool == MarkupTool.Arrow)
+                || (b.Action == MarkupAction.Pen && _board.Tool == MarkupTool.Pen);
             var rect = new MarkupGdi.Rect { Left = b.X, Top = b.Y, Right = b.X + b.W, Bottom = b.Y + b.H };
             var brush = MarkupGdi.CreateSolidBrush(chosen ? InkColour : ButtonColour);
             MarkupGdi.FillRect(hdc, ref rect, brush);

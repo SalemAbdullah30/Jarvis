@@ -755,3 +755,14 @@ Quick launch: "pin Spotify to my quick launch", "take Brave off my quick launch"
 
 Unverified on Windows: the colour pixel read (screen DC; check on a multi-monitor setup), the accent value on his machine, the calendar grid's data, the markup window (drawing on a second monitor, that the buttons take clicks without focus moving), and quick launch.
 
+## Everyday tools, from Fenn's list, tier 3 (2026-11-26 evening)
+
+Tier 3 is the rest of Fenn's everyday list that fits JARVIS's rules (no synthetic input, no focus taken). Built:
+- Unit conversions, offline: "5 miles in km", "100 f to c", "2 kg to pounds", "5 cups in ml", "30 mph in km/h". Lengths, weights, volumes, speeds, temperatures; mixed kinds are refused. Money is not included, because it needs live rates.
+- Colour under the mouse now also gives RGB and HSL (OKLCH is not done).
+- Wallpaper: "change my wallpaper" picks a random picture from his Pictures folder (not the last one). Nothing is deleted or moved.
+- Draw on the screen: Ctrl+Alt+D, "draw on my screen", or the draw_on_screen tool. It is the markup window with the Pen ready: freehand strokes, Undo takes a whole stroke, Clear empties the page, Save and Copy still work. It is a frozen picture of the monitor taken when it opens, not the live screen (video and games stay still).
+
+Left out on purpose: QR codes (a full encoder, and nothing offline can check a code it makes), font detection (pixel matching against every installed font), phone link (needs a phone app), replacing the taskbar and Start menu (takes over Windows' own shell), file shelf and Lens search (large UI, and Lens needs an uploaded image).
+
+Unverified on Windows: the pen on a second monitor and whether the toolbar buttons take clicks without focus moving, the wallpaper change, the colour read on a multi-monitor setup, and Ctrl+Alt+D itself.

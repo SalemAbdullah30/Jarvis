@@ -9,19 +9,23 @@ namespace Jarvis.App;
 /// <summary>Screenshot markup: Ctrl+Alt+M, or "mark up my screen". The window itself is in MarkupWindow.cs.</summary>
 internal sealed partial class JarvisApp
 {
-    private const int HotkeyMarkup = 47;
+    private const int HotkeyMarkup = 47, HotkeyDraw = 48;
     private MarkupWindow? _markup;
 
     private void RegisterMarkupTools(ToolRegistry r)
     {
         r.Add(new ToolSpec("screenshot_markup",
-            "Show a screenshot of the monitor the mouse is on, so Salem can draw boxes and arrows on it with the mouse. Buttons: Box, Arrow, Undo, Save, Copy, Done. Nothing is clicked or typed for him, and the window never takes focus.",
+            "Show a screenshot of the monitor the mouse is on, so Salem can draw boxes, arrows or freehand lines on it with the mouse. Buttons: Box, Arrow, Pen, Undo, Clear, Save, Copy, Done. Nothing is clicked or typed for him, and the window never takes focus.",
             [], Risk.Read,
-            async (_, _) => await OnUi(StartMarkup).ConfigureAwait(false)));
+            async (_, _) => await OnUi(() => StartMarkup()).ConfigureAwait(false)));
+        r.Add(new ToolSpec("draw_on_screen",
+            "Draw on the screen: a frozen picture of the monitor the mouse is on, opened with the pen ready, so Salem can sketch on it. It is a still picture, not the live screen. Nothing is clicked or typed for him.",
+            [], Risk.Read,
+            async (_, _) => await OnUi(() => StartMarkup(MarkupTool.Pen)).ConfigureAwait(false)));
     }
 
     /// <summary>Opens the markup window over the monitor under the mouse. A second press closes the first.</summary>
-    private ToolResult StartMarkup()
+    private ToolResult StartMarkup(MarkupTool? tool = null)
     {
         _markup?.Close();
         var monitors = _pc!.Desktop.Monitors();
@@ -34,7 +38,7 @@ internal sealed partial class JarvisApp
         {
             _markup = new MarkupWindow(monitor.Bounds, shot.Pixels, shot.Width, shot.Height,
                 (action, annotated) => _ = FinishMarkupAsync(action, annotated, shot.Width, shot.Height),
-                () => _markup = null);
+                () => _markup = null, tool ?? MarkupTool.Box);
         }
         catch (InvalidOperationException e)
         {

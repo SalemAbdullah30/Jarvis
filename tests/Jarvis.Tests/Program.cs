@@ -3584,7 +3584,8 @@ t.Test("screenshot markup: drags, undo, toolbar buttons, arrow heads and the dra
     t.True(b.Undo());
     t.False(b.Undo());
     t.Equal(Jarvis.Core.Everyday.MarkupAction.Box, Jarvis.Core.Everyday.Markup.HitToolbar(20, 20));
-    t.Equal(Jarvis.Core.Everyday.MarkupAction.Done, Jarvis.Core.Everyday.Markup.HitToolbar(500, 20));
+    t.Equal(Jarvis.Core.Everyday.MarkupAction.Done, Jarvis.Core.Everyday.Markup.HitToolbar(700, 20));
+    t.Equal(Jarvis.Core.Everyday.MarkupAction.Save, Jarvis.Core.Everyday.Markup.HitToolbar(500, 20));
     t.Equal(Jarvis.Core.Everyday.MarkupAction.None, Jarvis.Core.Everyday.Markup.HitToolbar(20, 200));
     var (left, right) = Jarvis.Core.Everyday.Markup.ArrowHead(0, 0, 100, 0);
     t.True(left.X < 100 && right.X < 100);
@@ -3672,6 +3673,86 @@ t.Test("taught phrases: matched without case or end marks, checked on save, and 
         Jarvis.Core.Tools.PhraseAliases.Current = [];
     }
     t.Equal("coffee", Jarvis.Core.Tools.PhraseAliases.Resolve("coffee"));
+});
+
+t.Test("tier 3: unit conversions work offline, refuse mixed kinds, and leave other sums alone", () =>
+{
+    t.True(Jarvis.Core.Everyday.Units.TryParse("5 miles in km", out var value, out var from, out var to));
+    t.Equal(5, value);
+    t.Equal("miles", from);
+    t.Equal("km", to);
+    t.True(Jarvis.Core.Everyday.Units.TryParse("what's 100 f to c?", out _, out _, out var celsius));
+    t.Equal("c", celsius);
+    t.False(Jarvis.Core.Everyday.Units.TryParse("2 to the power of 10", out _, out _, out _));
+    t.False(Jarvis.Core.Everyday.Units.TryParse("what's the weather in london", out _, out _, out _));
+    t.False(Jarvis.Core.Everyday.Units.TryParse("what's 15 percent of 80", out _, out _, out _));
+    t.Equal("5 mi is 8.0467 km.", Jarvis.Core.Everyday.Units.Convert(5, "miles", "km").Text);
+    t.Equal("212 °F is 100 °C.", Jarvis.Core.Everyday.Units.Convert(212, "f", "c").Text);
+    t.Equal("0 °C is 32 °F.", Jarvis.Core.Everyday.Units.Convert(0, "celsius", "fahrenheit").Text);
+    t.Equal("1 kg is 2.2046 lb.", Jarvis.Core.Everyday.Units.Convert(1, "kg", "pounds").Text);
+    t.False(Jarvis.Core.Everyday.Units.Convert(5, "miles", "kg").Ok);
+    t.Contains("don't convert", Jarvis.Core.Everyday.Units.Convert(5, "miles", "kg").Text);
+    t.False(Jarvis.Core.Everyday.Units.Convert(1, "furlong", "km").Ok);
+    t.Contains("furlong", Jarvis.Core.Everyday.Units.Convert(1, "furlong", "km").Text);
+});
+
+t.Test("colour formats: rgb and hsl for the colour under the pointer", () =>
+{
+    t.Equal("rgb(26, 43, 60)", Jarvis.Core.Everyday.ColorPick.Rgb(26, 43, 60));
+    t.Equal("hsl(0, 0%, 100%)", Jarvis.Core.Everyday.ColorPick.Hsl(255, 255, 255));
+    t.Equal("hsl(0, 100%, 50%)", Jarvis.Core.Everyday.ColorPick.Hsl(255, 0, 0));
+    t.Equal("hsl(120, 100%, 25%)", Jarvis.Core.Everyday.ColorPick.Hsl(0, 128, 0));
+});
+
+t.Test("draw on the screen: pen strokes, undo takes a whole stroke, clear, and the moved toolbar", () =>
+{
+    var b = new Jarvis.Core.Everyday.MarkupBoard();
+    b.Tool = Jarvis.Core.Everyday.MarkupTool.Pen;
+    b.Begin(0, 0);
+    b.Drag(5, 0);
+    b.Drag(10, 0);
+    t.True(b.Finish(10, 0));
+    t.Equal(2, b.Shapes.Count);
+    t.Equal(1, b.Shapes[0].Stroke);
+    b.Begin(50, 50);
+    b.Drag(51, 50);                                   // under two pixels: no segment, so not a stroke
+    t.False(b.Finish(51, 50));
+    t.Equal(2, b.Shapes.Count);
+    b.Begin(100, 100);
+    b.Drag(110, 100);
+    b.Drag(120, 100);
+    t.True(b.Finish(120, 100));
+    t.Equal(4, b.Shapes.Count);
+    t.True(b.Undo());
+    t.Equal(2, b.Shapes.Count);                       // the second stroke went as one piece
+    t.True(b.Undo());
+    t.Equal(0, b.Shapes.Count);
+    t.False(b.Undo());
+    b.Begin(0, 0);
+    b.Drag(10, 0);
+    b.Finish(10, 0);
+    b.Clear();
+    t.Equal(0, b.Shapes.Count);
+    t.Equal(Jarvis.Core.Everyday.MarkupAction.Pen, Jarvis.Core.Everyday.Markup.HitToolbar(200, 20));
+    t.Equal(Jarvis.Core.Everyday.MarkupAction.Undo, Jarvis.Core.Everyday.Markup.HitToolbar(300, 20));
+    t.Equal(Jarvis.Core.Everyday.MarkupAction.Clear, Jarvis.Core.Everyday.Markup.HitToolbar(400, 20));
+    t.Equal(Jarvis.Core.Everyday.MarkupAction.Copy, Jarvis.Core.Everyday.Markup.HitToolbar(600, 20));
+    var pixels = new byte[20 * 20 * 4];
+    Jarvis.Core.Everyday.Markup.Draw(pixels, 20, 20, [new Jarvis.Core.Everyday.MarkupShape(Jarvis.Core.Everyday.MarkupTool.Pen, 2, 10, 17, 10, 1)], 1);
+    t.Equal(0xE5, (int)pixels[(10 * 20 + 10) * 4 + 2]);
+});
+
+t.Test("tier 3 words: conversions, draw on the screen and the wallpaper route to their tools", () =>
+{
+    t.Equal("convert_units", QuickCommands.Match("5 miles in km")!.Tool);
+    t.Equal("km", QuickCommands.Match("5 miles in km")!.Args["to"]!.ToString());
+    t.Equal("draw_on_screen", QuickCommands.Match("draw on my screen")!.Tool);
+    t.Equal("draw_on_screen", QuickCommands.Match("sketch on the screen")!.Tool);
+    t.Equal("screenshot_markup", QuickCommands.Match("mark up my screen")!.Tool);
+    t.Equal("change_wallpaper", QuickCommands.Match("change my wallpaper")!.Tool);
+    t.Equal("change_wallpaper", QuickCommands.Match("random wallpaper")!.Tool);
+    t.Equal("calculate", QuickCommands.Match("2 + 2")!.Tool);
+    t.Equal("D", Jarvis.Core.Everyday.ShortcutCatalog.DefaultKeys()["draw"]);
 });
 
 return await t.Finish();

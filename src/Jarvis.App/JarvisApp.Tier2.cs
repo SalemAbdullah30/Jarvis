@@ -70,7 +70,7 @@ internal sealed partial class JarvisApp
         var name = ColorPick.Name(red, green, blue);
         var copied = Jarvis.App.Guide.ScreenTools.SetClipboardText(_window, hex);
         return Task.FromResult(ToolResult.Done(
-            $"{hex} ({name}){(copied ? ", copied to the clipboard" : "")}.",
+            $"{hex} ({name}), {ColorPick.Rgb(red, green, blue)}, {ColorPick.Hsl(red, green, blue)}{(copied ? ", copied to the clipboard" : "")}.",
             $"That's {name}, {hex}.{(copied ? " I've copied the code." : "")}"));
     }
 

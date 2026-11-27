@@ -150,6 +150,8 @@ public static partial class QuickCommands
                 return new QuickCommand("set_timer", new JsonObject { ["seconds"] = minutes * 60, ["label"] = "Focus session" });
         }
         if (BareSum(text) is { } bareSum) return bareSum;
+        if (ConvertCommand(text) is { } convert) return convert;
+        if (DrawCommand(text) is { } draw) return draw;
         if (Everyday(t) is { } everyday) return everyday;
         if (Assistant(t) is { } assistant) return assistant;
         if (AppControl(t) is { } inApp) return inApp;

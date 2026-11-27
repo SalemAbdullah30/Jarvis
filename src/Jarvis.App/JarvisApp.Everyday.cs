@@ -26,7 +26,7 @@ internal sealed partial class JarvisApp
     private static readonly (int Id, string Action)[] ShortcutSlots =
     [
         (HotkeyText, "text"), (HotkeyAwake, "awake"), (HotkeyMemo, "memo"), (HotkeyClips, "clips"),
-        (HotkeyNotes, "notes"), (HotkeyColor, "color"), (HotkeyMarkup, "markup"),
+        (HotkeyNotes, "notes"), (HotkeyColor, "color"), (HotkeyMarkup, "markup"), (HotkeyDraw, "draw"),
     ];
 
     private readonly ClipboardHistory _clips = new();
@@ -82,6 +82,7 @@ internal sealed partial class JarvisApp
             case HotkeyNotes: _companion?.ShowPage(NotchPage.Notes, 12); break;
             case HotkeyColor: _ = RunHotkeyAsync(_ => ColorUnderCursorAsync()); break;
             case HotkeyMarkup: _ = RunHotkeyAsync(_ => Task.FromResult(StartMarkup())); break;
+            case HotkeyDraw: _ = RunHotkeyAsync(_ => Task.FromResult(StartMarkup(MarkupTool.Pen))); break;
         }
     }
 
@@ -121,6 +122,7 @@ internal sealed partial class JarvisApp
     private void RegisterEverydayTools(ToolRegistry r)
     {
         RegisterTier2Tools(r);
+        RegisterTier3Tools(r);
         r.Add(new ToolSpec("clipboard_history", "What Salem copied recently (text and images, newest first, kept in memory only).", [], Risk.Read,
             async (_, _) =>
             {

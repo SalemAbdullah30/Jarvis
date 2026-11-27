@@ -54,6 +54,27 @@ public static class ColorPick
         return colour;
     }
 
+    /// <summary>"rgb(26, 43, 60)".</summary>
+    public static string Rgb(byte r, byte g, byte b) => $"rgb({r}, {g}, {b})";
+
+    /// <summary>"hsl(210, 39%, 17%)": hue in degrees, saturation and lightness in per cent.</summary>
+    public static string Hsl(byte r, byte g, byte b)
+    {
+        double rf = r / 255.0, gf = g / 255.0, bf = b / 255.0;
+        double max = Math.Max(rf, Math.Max(gf, bf)), min = Math.Min(rf, Math.Min(gf, bf));
+        double lightness = (max + min) / 2, hue = 0, saturation = 0;
+        if (max != min)
+        {
+            double d = max - min;
+            saturation = lightness > 0.5 ? d / (2 - max - min) : d / (max + min);
+            if (max == rf) hue = (gf - bf) / d + (gf < bf ? 6 : 0);
+            else if (max == gf) hue = (bf - rf) / d + 2;
+            else hue = (rf - gf) / d + 4;
+            hue *= 60;
+        }
+        return $"hsl({(int)Math.Round(hue) % 360}, {(int)Math.Round(saturation * 100)}%, {(int)Math.Round(lightness * 100)}%)";
+    }
+
     /// <summary>Black or white, whichever reads better on this colour (WCAG-style luminance).</summary>
     public static string TextOn(byte r, byte g, byte b)
     {
