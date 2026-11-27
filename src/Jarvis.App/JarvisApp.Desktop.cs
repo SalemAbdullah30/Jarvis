@@ -532,7 +532,9 @@ internal sealed partial class JarvisApp
         {
             // The Desktop's own window is titled "Program Manager".
             if (title.Equals("Program Manager", StringComparison.OrdinalIgnoreCase)) return _pc!.Files.Folder("desktop");
-            if (FindFolder(title) is { } viewed) return viewed;
+            // Downloads and Documents by their own names, else a folder inside them.
+            var viewed = _pc!.Files.Folder(title) ?? FindFolder(title);
+            if (viewed is not null) return viewed;
         }
         return _lastFolder;
     }
