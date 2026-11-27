@@ -380,6 +380,10 @@ internal sealed partial class Island : IDisposable
                 _ => ((byte)90, (byte)215, (byte)255),
             };
 
+        // A sleep card breathes slowly; a wake card pulses brighter, so an update reads as going down and coming back.
+        if (_cTone == "sleep") accent = Scale(accent, 0.55 + 0.45 * (0.5 + 0.5 * Math.Sin(_frame * 0.05)));
+        else if (_cTone == "wake") accent = Scale(accent, 0.7 + 0.3 * (0.5 + 0.5 * Math.Sin(_frame * 0.3)));
+
         var mic = Math.Clamp(_micLevel() * 14, 0, 1);
         var voice = Math.Clamp(_voiceLevel(), 0, 1);
         var level = state == "listening" ? mic : state == "speaking" ? voice : 0;
@@ -446,10 +450,15 @@ internal sealed partial class Island : IDisposable
         "thinking" => ((byte)165, (byte)150, (byte)255),
         "warn" => ((byte)255, (byte)180, (byte)70),
         "done" => ((byte)90, (byte)225, (byte)140),
+        "sleep" => ((byte)110, (byte)130, (byte)255),
+        "wake" => ((byte)120, (byte)255, (byte)230),
         _ => null,
     };
 
-    private bool Toned => _cTone is "guide" or "instant" or "thinking" or "warn" or "done" || _view.Alert;
+    private static (byte R, byte G, byte B) Scale((byte R, byte G, byte B) c, double f) =>
+        ((byte)Math.Clamp(c.R * f, 0, 255), (byte)Math.Clamp(c.G * f, 0, 255), (byte)Math.Clamp(c.B * f, 0, 255));
+
+    private bool Toned => _cTone is "guide" or "instant" or "thinking" or "warn" or "done" or "sleep" or "wake" || _view.Alert;
 
     // Rows: label at 34, text from 52 (two lines, 40 px), then the small line, the list rows, and the chips.
     private const int TextTop = 52, TextH = 40, RowH = 20, SmallH = 18, ChipsH = 26;

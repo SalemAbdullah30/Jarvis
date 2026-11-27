@@ -84,7 +84,7 @@ internal sealed partial class JarvisApp
         else if (state == "paused") view = new IslandView(state, null);
         else if (list is not null) view = new IslandView(state, null, Label: list.Title, Lines: list.Lines);
         else if (card is not null)
-            view = new IslandView(state, card.Card.Line, Label: card.Card.Title, Tone: card.Card.Tone is "warn" or "done" or "guide" ? card.Card.Tone : null,
+            view = new IslandView(state, card.Card.Line, Label: card.Card.Title, Tone: card.Card.Tone is "warn" or "done" or "guide" or "sleep" or "wake" ? card.Card.Tone : null,
                 Chips: card.Card.Chips.Count > 0 ? card.Card.Chips : null);
         else if (state == "speaking")
             view = new IslandView(state, _lastReply, Label: _lastQuick ? "Done · instant" : "JARVIS", Tone: _lastQuick && !_lastFailed ? "instant" : null,

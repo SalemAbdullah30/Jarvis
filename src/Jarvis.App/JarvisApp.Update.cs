@@ -73,13 +73,20 @@ internal sealed partial class JarvisApp
             ? $"Updating now: {UpdateCheck.Changes(status.Behind)} from GitHub. I'll be back in a minute or two."
             : "Rebuilding JARVIS from this PC's copy now. I'll be back in a minute or two.";
         _log.Write($"Update: JARVIS closes so the update can run (pull: {pull}).");
-        _ = Task.Delay(TimeSpan.FromSeconds(4)).ContinueWith(_ => OnUi(() => { DestroyWindow(_window); return true; }));
+        await OnUi(() => { SpeakAside(SleepLine, chime: false, new IslandCard("Updating", SleepLine, [], "sleep")); return true; }).ConfigureAwait(false);
+        _ = Task.Delay(TimeSpan.FromSeconds(7)).ContinueWith(_ => OnUi(() => { DestroyWindow(_window); return true; }));
         return ToolResult.Done(message, message);
     }
+
+    private const string SleepLine = "Let me sleep. I'll wake up stronger.";
+    private const string WakeLine = "I'm back, sir, and stronger than before.";
 
     /// <summary>Once every six hours (first check two minutes after start), announces a new update, once per run.</summary>
     private void StartUpdateWatch()
     {
+        // The copy that came back from an update says so (scripts\update.ps1 passes --updated only after a good build).
+        if (Environment.GetCommandLineArgs().Contains("--updated"))
+            _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => OnUi(() => { SpeakAside(WakeLine, chime: true, new IslandCard("Back online", WakeLine, [], "wake")); return true; }));
         _ = Task.Run(async () =>
         {
             await Task.Delay(TimeSpan.FromMinutes(2)).ConfigureAwait(false);

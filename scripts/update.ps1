@@ -22,7 +22,8 @@ if ($Pull) {
     Write-UpdateLog ('Pull exit ' + $LASTEXITCODE + ': ' + (($pullOut | ForEach-Object { "$_" }) -join ' | '))
 }
 $buildOut = & dotnet build (Join-Path $root 'Jarvis.slnx') -c Release 2>&1
-if ($LASTEXITCODE -eq 0) {
+$buildOk = ($LASTEXITCODE -eq 0)
+if ($buildOk) {
     Write-UpdateLog 'Build ok.'
 } else {
     Write-UpdateLog ('Build failed (exit ' + $LASTEXITCODE + '). Starting the last good build.')
@@ -30,8 +31,9 @@ if ($LASTEXITCODE -eq 0) {
 }
 $exe = Join-Path $root 'src\Jarvis.App\bin\Release\net10.0\JARVIS.exe'
 if (Test-Path $exe) {
-    Start-Process -FilePath $exe -ArgumentList '--after-restart' -WorkingDirectory $root
-    Write-UpdateLog 'Started JARVIS.'
+    $startArgs = if ($buildOk) { '--after-restart --updated' } else { '--after-restart' }
+    Start-Process -FilePath $exe -ArgumentList $startArgs -WorkingDirectory $root
+    Write-UpdateLog ('Started JARVIS (' + $startArgs + ').')
 } else {
     Write-UpdateLog 'No JARVIS.exe to start.'
 }
