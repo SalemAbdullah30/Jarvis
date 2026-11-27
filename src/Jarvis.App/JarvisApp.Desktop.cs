@@ -388,7 +388,7 @@ internal sealed partial class JarvisApp
     private string ExecuteTidy(PendingAction pending)
     {
         var monitor = pending.Arguments["monitor"]?.GetValue<int>();
-        var toDesktop = pending.Arguments["by"]?.GetValue<string>() == "games";
+        var toFolder = pending.Arguments["to"]?.GetValue<string>(); // set when the games went into a folder; null means the Desktop
         // Every icon's spot before the tidy, so "undo" puts each one back where it was.
         var snapshot = new Dictionary<string, (int X, int Y)>(StringComparer.OrdinalIgnoreCase);
         try
@@ -435,7 +435,7 @@ internal sealed partial class JarvisApp
         var where = monitor is { } n ? $" on monitor {n}" : "";
         var result = moved.Count == 0 && lined.Placed == 0
             ? "Nothing moved. Everything was in use or already there."
-            : (moved.Count > 0 ? $"Done. Moved {moved.Count} items {(toDesktop ? "to the desktop" : "into folders")}{where}" : $"Done. Lined up the icons{where}")
+            : (moved.Count > 0 ? $"Done. Moved {moved.Count} items {(string.IsNullOrEmpty(toFolder) ? "to the desktop" : $"to {toFolder}")}{where}" : $"Done. Lined up the icons{where}")
               + (moved.Count > 0 && lined.Placed > 0 ? $", and lined up {lined.Placed} icons in a clean grid" : "")
               + "."
               + (stuck > 0 ? $" {stuck} stayed where they were, in use or already there." : "")
@@ -594,6 +594,7 @@ internal sealed partial class JarvisApp
         var ask = $"Move {Plural(moves.Count, wanted.Count > 0 ? "item" : "game")} from {fromName} to {toLabel}: {list}?"
             + note + (already > 0 ? $" {already} are already there, so they stay." : "");
         var plan = new JsonObject { ["moves"] = moves, ["by"] = "games" };
+        if (toName.Length > 0) plan["to"] = Path.GetFileName(dest.TrimEnd('\\'));
         if (_focusedMonitor is { } mon) plan["monitor"] = mon;
         lock (_pendingLock) _pending = new PendingAction("organize", plan, ask, DateTime.UtcNow.AddMinutes(2));
         RememberFolder(toName.Length > 0 ? dest : source);
@@ -669,6 +670,10 @@ internal sealed partial class JarvisApp
         foreach (var root in roots)
             foreach (var dir in SubfoldersOf(root))
                 if (Path.GetFileName(dir).Equals(name, StringComparison.OrdinalIgnoreCase)) return dir;
+        // The same name written differently: "Super Chest Mod" is the folder super-chest-mod.
+        foreach (var root in roots)
+            foreach (var dir in SubfoldersOf(root))
+                if (SpokenNames.SameName(Path.GetFileName(dir), name)) return dir;
         return null;
     }
 
@@ -678,7 +683,7 @@ internal sealed partial class JarvisApp
         var full = Path.GetFileName(path);
         var stem = Path.GetFileNameWithoutExtension(path);
         return full.Equals(name, StringComparison.OrdinalIgnoreCase) || stem.Equals(name, StringComparison.OrdinalIgnoreCase)
-            || GameItems.SameTitle(stem, name);
+            || GameItems.SameTitle(stem, name) || SpokenNames.SameName(stem, name);
     }
 
     /// <summary>What's in a folder: its items, and the files one folder further down (a game kept in a subfolder). Never deeper.</summary>

@@ -139,7 +139,7 @@ internal static class DesktopIcons
         }) { IsBackground = true, Name = "Desktop icons" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        if (!thread.Join(TimeSpan.FromSeconds(6))) throw new TimeoutException("The desktop didn't answer in time.");
+        if (!thread.Join(TimeSpan.FromSeconds(12))) throw new TimeoutException("The desktop didn't answer in time.");
         if (error is not null) throw new InvalidOperationException(error.Message, error);
         return result;
     }

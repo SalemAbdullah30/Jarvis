@@ -1772,6 +1772,17 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     t.True(SpokenNames.IsDesktop("my desktop."));
     t.Equal("The Sims", SpokenNames.PointName("The Sims"));
     t.Equal("games", SpokenNames.PointName("file called games"));
+    // Names said out loud: "file name games", "the file games", "desktop monitor 1", "monitor 2 desktop", and folders that differ only in spacing or one misheard letter.
+    t.Equal("games", SpokenNames.Clean("file name games"));
+    t.Equal("games", SpokenNames.Clean("the file games"));
+    t.True(SpokenNames.IsDesktop("desktop monitor 1"));
+    t.True(SpokenNames.IsDesktop("monitor 2 desktop"));
+    t.True(SpokenNames.IsDesktop("desktop 2"));
+    t.False(SpokenNames.IsDesktop("desktop games"));
+    t.True(SpokenNames.SameName("Super Chest Mod", "super-chest-mod"));
+    t.True(SpokenNames.SameName("SuperChess mod", "Super Chest Mod"));
+    t.False(SpokenNames.SameName("games", "game"));
+    t.False(SpokenNames.SameName("Call of Duty", "Call of Duty II"));
     t.Equal("focus_monitor", QuickCommands.Match("focus my second monitor")!.Tool);
     t.Equal("focus_window", QuickCommands.Match("focus Steam")!.Tool);
     // "Show me where the Minecraft folder is" points at it with the arrow, on the desktop if no app has it.
