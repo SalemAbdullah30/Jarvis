@@ -48,6 +48,7 @@ internal sealed partial class Island : IDisposable
     private string? _note;
     private bool _wanted = true, _shown;
     private double _w = CompactW, _h = CompactH;
+    private int _frameW = CompactW, _frameH = CompactH; // the size last put on screen, for click hit-testing
     private int _centerX = int.MinValue, _top;
     private long _frame;
     private double _lookX, _lookY, _targetX, _targetY, _blink = 1, _scale = 1, _level;
@@ -260,11 +261,33 @@ internal sealed partial class Island : IDisposable
         return ((work.Left + work.Right) / 2, work.Top + 6);
     }
 
+    private const uint WM_NCHITTEST = 0x0084;
+    private static readonly IntPtr HitClient = (IntPtr)1, HitTransparent = (IntPtr)(-1);
+
+    /// <summary>
+    /// Whether a click at this screen point belongs to the island (true) or should reach the window beneath it (false).
+    /// The window is a full rectangle, so without this its glow and the empty space around a card block the app behind it.
+    /// </summary>
+    private bool ClickableAt(IntPtr lParam)
+    {
+        if (!GetWindowRect(_hwnd, out var r)) return true;
+        var x = (short)((long)lParam & 0xFFFF) - r.Left;
+        var y = (short)(((long)lParam >> 16) & 0xFFFF) - r.Top;
+        if (x < 0 || y < 0 || x >= _frameW || y >= _frameH) return false;
+        if (_shape[y * MaxW + x] < 128) return false; // outside the pill
+        // A card's body is read, not clicked: only the orb and label at the top, and the chips at the bottom, take clicks.
+        var card = _notchMode == 0 && _frameH > CompactH + 8;
+        if (!card || y < TextTop) return true;
+        return _cChips is not null && y >= _frameH - ChipsH - 2;
+    }
+
     private IntPtr Proc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (NotchInput(hwnd, msg, wParam, lParam)) return IntPtr.Zero;
         switch (msg)
         {
+            case WM_NCHITTEST:
+                return ClickableAt(lParam) ? HitClient : HitTransparent;
             case WM_MOUSEACTIVATE:
                 return MA_NOACTIVATE;
             case WM_LBUTTONDOWN:
@@ -692,6 +715,7 @@ internal sealed partial class Island : IDisposable
         }
         var dst = new POINT { X = (int)Math.Round(_drawX - w / 2.0), Y = (int)Math.Round(_drawTop) };
         var size = new SIZE { CX = w, CY = h };
+        (_frameW, _frameH) = (w, h);
         var src = new POINT { X = 0, Y = 0 };
         var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = 245, AlphaFormat = AC_SRC_ALPHA };
         UpdateLayeredWindow(_hwnd, IntPtr.Zero, ref dst, ref size, _memDc, ref src, 0, ref blend, ULW_ALPHA);
