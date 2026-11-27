@@ -16,6 +16,8 @@ internal sealed partial class JarvisApp
 
     private void RegisterTier2Tools(ToolRegistry r)
     {
+        RegisterMarkupTools(r);
+        RegisterQuickLaunchTools(r);
         r.Add(new ToolSpec("calculate",
             "Work out a sum Salem says or types: numbers with + - times divided by, percent of, squared, powers and brackets. No code runs.",
             [new ToolParam("expression", "string", "The sum, e.g. \"15 percent of 80\" or \"(2 + 3) times 4\".")], Risk.Read,

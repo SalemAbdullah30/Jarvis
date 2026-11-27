@@ -91,6 +91,7 @@ public static partial class QuickCommands
         if (SystemWords().IsMatch(t)) return Q("system_status");
         if (AccentWords().IsMatch(t)) return Q("accent_colour");
         if (MonthWords().IsMatch(t)) return Q("calendar_month");
+        if (MarkupWords().IsMatch(t)) return Q("screenshot_markup");
         return null;
     }
 
@@ -115,6 +116,35 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:how(?:'s| is| are)\s+(?:my\s+|the\s+)?(?:pc|computer|laptop|system)(?:\s+doing)?|(?:system|pc|computer) (?:status|health|stats|usage)|(?:check|show|what's) (?:my |the )?(?:pc|computer|system)(?: stats| status| health)?|(?:how much )?(?:cpu|memory|ram) (?:usage|is (?:it|being used))?)$", RegexOptions.IgnoreCase)]
     private static partial Regex SystemWords();
+
+    /// <summary>Quick launch is read from the raw words so the app names keep their capitals.</summary>
+    private static QuickCommand? QuickLaunchCommand(string raw)
+    {
+        var text = raw.Trim().TrimEnd('.', '!', '?').Trim();
+        if (PinApp().Match(text) is { Success: true } pin && pin.Groups["name"].Value.Trim().Length >= 2)
+            return new QuickCommand("quick_launch_pin", new JsonObject { ["name"] = pin.Groups["name"].Value.Trim() });
+        if (UnpinApp().Match(text) is { Success: true } unpin && unpin.Groups["name"].Value.Trim().Length >= 2)
+            return new QuickCommand("quick_launch_unpin", new JsonObject { ["name"] = unpin.Groups["name"].Value.Trim() });
+        if (QuickLaunchWords().IsMatch(text)) return new QuickCommand("quick_launch_list", []);
+        if (QuickLaunchOpen().Match(text) is { Success: true } open && open.Groups["item"].Value.Trim().Length >= 1)
+            return new QuickCommand("quick_launch_open", new JsonObject { ["item"] = open.Groups["item"].Value.Trim() });
+        return null;
+    }
+
+    [GeneratedRegex(@"^(?:(?:please|jarvis|hey|can you)[\s,]+)*(?:pin|add|put)\s+(?:the\s+|an?\s+)?(?<name>.{2,40}?)\s+(?:to|on|in)\s+(?:my\s+|the\s+)?quick ?launch$", RegexOptions.IgnoreCase)]
+    private static partial Regex PinApp();
+
+    [GeneratedRegex(@"^(?:(?:please|jarvis|hey|can you)[\s,]+)*(?:unpin|remove|take)\s+(?:the\s+)?(?<name>.{2,40}?)\s+(?:from|off of|off)\s+(?:my\s+|the\s+)?quick ?launch$", RegexOptions.IgnoreCase)]
+    private static partial Regex UnpinApp();
+
+    [GeneratedRegex(@"^(?:what(?:'s| is)?\s+(?:in|on)\s+(?:my\s+|the\s+)?quick ?launch|(?:show|list|read)\s+(?:me\s+)?(?:my\s+|the\s+)?quick ?launch(?:\s+(?:list|pins|apps))?)$", RegexOptions.IgnoreCase)]
+    private static partial Regex QuickLaunchWords();
+
+    [GeneratedRegex(@"^(?:launch|open|start)\s+(?:(?:my|the)\s+)?quick ?launch\s+(?:number\s+|item\s+|pin\s+)?(?<item>.{1,40})$|^(?:launch|open|start)\s+(?:number\s+|item\s+)?(?<item>\w+(?: \w+)?)\s+(?:from|in|on)\s+(?:my\s+|the\s+)?quick ?launch$", RegexOptions.IgnoreCase)]
+    private static partial Regex QuickLaunchOpen();
+
+    [GeneratedRegex(@"^(?:take a |make a |start a |do a )?(?:screenshot markup|mark ?up (?:my|the) (?:screen|screenshot)|annotate (?:my|the) screen|draw on (?:my|the) screen)$", RegexOptions.IgnoreCase)]
+    private static partial Regex MarkupWords();
 
     [GeneratedRegex(@"^(?:what(?:'s| is)|show|tell me)\s+(?:my\s+|the\s+)?(?:windows\s+)?(?:accent|wallpaper|background) colou?r$", RegexOptions.IgnoreCase)]
     private static partial Regex AccentWords();

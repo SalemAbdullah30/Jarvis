@@ -3563,6 +3563,74 @@ t.Test("everyday words for the new tools", () =>
     t.Equal("calendar_month", QuickCommands.Match("what's on my calendar this month")!.Tool);
 });
 
+t.Test("screenshot markup: drags, undo, toolbar buttons, arrow heads and the drawn marks", () =>
+{
+    var b = new Jarvis.Core.Everyday.MarkupBoard();
+    b.Begin(10, 10);
+    b.Drag(50, 40);
+    t.True(b.Finish(50, 40));
+    t.Equal(1, b.Shapes.Count);
+    t.Equal(10, b.Shapes[0].X1);
+    t.Equal(40, b.Shapes[0].Y2);
+    b.Begin(100, 100);
+    t.False(b.Finish(102, 101));                                                   // a stray click is not a shape
+    t.Equal(1, b.Shapes.Count);
+    b.Tool = Jarvis.Core.Everyday.MarkupTool.Arrow;
+    b.Begin(0, 0);
+    b.Drag(80, 0);
+    t.True(b.Finish(80, 0));
+    t.True(b.Undo());
+    t.Equal(1, b.Shapes.Count);
+    t.True(b.Undo());
+    t.False(b.Undo());
+    t.Equal(Jarvis.Core.Everyday.MarkupAction.Box, Jarvis.Core.Everyday.Markup.HitToolbar(20, 20));
+    t.Equal(Jarvis.Core.Everyday.MarkupAction.Done, Jarvis.Core.Everyday.Markup.HitToolbar(500, 20));
+    t.Equal(Jarvis.Core.Everyday.MarkupAction.None, Jarvis.Core.Everyday.Markup.HitToolbar(20, 200));
+    var (left, right) = Jarvis.Core.Everyday.Markup.ArrowHead(0, 0, 100, 0);
+    t.True(left.X < 100 && right.X < 100);
+    t.True(Math.Abs(left.Y + right.Y) < 0.001);                                    // mirror images either side of the shaft
+    t.True(Math.Abs(left.Y) > 1);
+    var pixels = new byte[20 * 20 * 4];
+    Jarvis.Core.Everyday.Markup.Draw(pixels, 20, 20, [new Jarvis.Core.Everyday.MarkupShape(Jarvis.Core.Everyday.MarkupTool.Box, 2, 2, 17, 17)], 1);
+    t.Equal(0xE5, (int)pixels[(10 * 20 + 2) * 4 + 2]);                              // red on the left edge
+    t.Equal(0, (int)pixels[(10 * 20 + 10) * 4 + 2]);                                // the middle stays clear
+});
+
+t.Test("quick launch: pin, find by number or name, unpin, saved as a list", () =>
+{
+    var q = new Jarvis.Core.Everyday.QuickLaunchList();
+    t.Equal(Jarvis.Core.Everyday.QuickLaunchList.PinResult.Added, q.Pin("Spotify"));
+    t.Equal(Jarvis.Core.Everyday.QuickLaunchList.PinResult.AlreadyPinned, q.Pin("spotify"));
+    t.Equal(Jarvis.Core.Everyday.QuickLaunchList.PinResult.Added, q.Pin("Brave"));
+    t.Equal("Brave", q.Find("two"));
+    t.Equal("Spotify", q.Find("first"));
+    t.Equal("Spotify", q.Find("spotify"));
+    t.Equal("Brave", q.Find("bra"));
+    t.Null(q.Find("3"));
+    t.Null(q.Find("calculator"));
+    t.Equal("1. Spotify", q.Lines()[0]);
+    t.True(q.Unpin("brave"));
+    t.False(q.Unpin("brave"));
+    var back = Jarvis.Core.Everyday.QuickLaunchList.FromJson(q.Json());
+    t.Equal(1, back.Names.Count);
+    t.Equal("Spotify", back.Names[0]);
+    t.Equal(0, Jarvis.Core.Everyday.QuickLaunchList.FromJson("not json").Names.Count);
+    for (var i = 0; i < 12; i++) q.Pin("App " + i);
+    t.Equal(Jarvis.Core.Everyday.QuickLaunchList.PinResult.Full, q.Pin("Overflow"));
+});
+
+t.Test("everyday words for markup and quick launch", () =>
+{
+    t.Equal("quick_launch_pin", QuickCommands.Match("pin Spotify to my quick launch")!.Tool);
+    t.Equal("Spotify", QuickCommands.Match("pin Spotify to my quick launch")!.Args["name"]!.ToString());
+    t.Equal("quick_launch_unpin", QuickCommands.Match("take Spotify off my quick launch")!.Tool);
+    t.Equal("quick_launch_list", QuickCommands.Match("what's in my quick launch")!.Tool);
+    t.Equal("quick_launch_open", QuickCommands.Match("launch number 2 from my quick launch")!.Tool);
+    t.Equal("2", QuickCommands.Match("launch number 2 from my quick launch")!.Args["item"]!.ToString());
+    t.Equal("screenshot_markup", QuickCommands.Match("mark up my screen")!.Tool);
+    t.Equal("screenshot_markup", QuickCommands.Match("annotate my screen")!.Tool);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

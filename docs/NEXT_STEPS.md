@@ -749,9 +749,9 @@ Built, all of it read-only (no clicks, no keys typed, no focus taken):
 - This month's calendar: "what's on my calendar this month" builds a month grid with a dot on days that have Google Calendar events.
 - System status: "how's my PC doing" routes to the existing system_status tool (RAM, CPU, top apps, GPU). The system monitor was already there; this adds the voice shortcut.
 
-Not built yet (say the word):
-- Screenshot markup: needs a drawing editor (rectangles, arrows, text) on top of the screen capture. A separate, larger job.
-- Quick launch pins: "open X" already launches apps by name; pinning favourites to the notch is still open.
+Screenshot markup (Ctrl+Alt+M, or "mark up my screen"): a screenshot of the monitor the mouse is on, with Box, Arrow, Undo, Save, Copy and Done buttons. The window never takes focus (it's created not-activating and refuses activation on click), so the app in front keeps the keyboard. Save writes a PNG with the marks baked in; Copy puts it on the clipboard. Right-click or Done closes it.
 
-Unverified on Windows: the colour pixel read (screen DC; check on a multi-monitor setup), the accent value on his machine, and the calendar grid's data.
+Quick launch: "pin Spotify to my quick launch", "take Brave off my quick launch", "what's in my quick launch", "launch number 2 from my quick launch". Up to 12 pins, saved in the data folder as quick-launch.json. Launching uses the same app finder as "open X".
+
+Unverified on Windows: the colour pixel read (screen DC; check on a multi-monitor setup), the accent value on his machine, the calendar grid's data, the markup window (drawing on a second monitor, that the buttons take clicks without focus moving), and quick launch.
 

@@ -40,9 +40,9 @@ internal sealed partial class JarvisApp
         if (_config.Notes.Shortcuts)
         {
             var taken = new List<string>();
-            foreach (var (id, key, name) in new[] { (HotkeyText, 'T', "T copy text"), (HotkeyAwake, 'C', "C keep awake"), (HotkeyMemo, 'R', "R voice memo"), (HotkeyClips, 'H', "H clipboard"), (HotkeyNotes, 'N', "N notes"), (HotkeyColor, 'P', "P colour under cursor") })
+            foreach (var (id, key, name) in new[] { (HotkeyText, 'T', "T copy text"), (HotkeyAwake, 'C', "C keep awake"), (HotkeyMemo, 'R', "R voice memo"), (HotkeyClips, 'H', "H clipboard"), (HotkeyNotes, 'N', "N notes"), (HotkeyColor, 'P', "P colour under cursor"), (HotkeyMarkup, 'M', "M screenshot markup") })
                 if (!RegisterHotKey(_window, id, 0x0001 | 0x0002 | 0x4000, key)) taken.Add(name); // Alt + Ctrl, no auto-repeat
-            _log.Write("Shortcuts: Ctrl+Alt+T copy text from the screen, C keep awake, R voice memo, H clipboard, N notes, P colour under cursor" +
+            _log.Write("Shortcuts: Ctrl+Alt+T copy text from the screen, C keep awake, R voice memo, H clipboard, N notes, P colour under cursor, M screenshot markup" +
                        (taken.Count > 0 ? $" (already used by another app: {string.Join(", ", taken)})." : "."));
         }
     }
@@ -57,6 +57,7 @@ internal sealed partial class JarvisApp
             case HotkeyClips: _companion?.ShowPage(NotchPage.Clipboard, 12); break;
             case HotkeyNotes: _companion?.ShowPage(NotchPage.Notes, 12); break;
             case HotkeyColor: _ = RunHotkeyAsync(_ => ColorUnderCursorAsync()); break;
+            case HotkeyMarkup: _ = RunHotkeyAsync(_ => Task.FromResult(StartMarkup())); break;
         }
     }
 

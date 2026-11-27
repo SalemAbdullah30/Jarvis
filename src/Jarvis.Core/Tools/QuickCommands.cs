@@ -124,6 +124,7 @@ public static partial class QuickCommands
             return new QuickCommand("remember", new JsonObject { ["fact"] = fact.Groups["fact"].Value.Trim() });
         // "Note that the lab is due Friday", "add eggs to my shopping list": his words, kept as he said them.
         if (NoteCommand(text) is { } note) return note;
+        if (QuickLaunchCommand(text) is { } quickLaunch) return quickLaunch;
         // "Type what I copied before that" is the clipboard history, not the words "what I copied".
         if (ClipPaste().Match(Tidy(text)) is { Success: true } copiedBefore)
             return new QuickCommand("clipboard_copy", new JsonObject { ["item"] = copiedBefore.Groups["before"].Success ? "before" : "last", ["into_box"] = true });
