@@ -669,8 +669,14 @@ internal sealed partial class JarvisApp : IDisposable
         var answer = await _chat.AskAsync(messages, keepAlive, ReplyTokens(text), ct, tools: null, think: false, temperature: 0.7).ConfigureAwait(false);
         if (!answer.Ok && answer.Error?.Contains("empty reply", StringComparison.OrdinalIgnoreCase) == true)
             answer = await _chat.AskAsync(messages, keepAlive, ReplyTokens(text), ct, tools: null, think: false, temperature: 0.7).ConfigureAwait(false);
+        if (!answer.Ok && answer.Error?.Contains("empty reply", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            _log.Write("Conversation came back empty twice: handing it to the tools.");
+            return null; // the tools path gets its own try instead of failing the turn
+        }
         if (!answer.Ok) return new TurnOutcome(text, null, $"Model: {answer.Error}");
-        if (TalkKind.SaysAction(answer.Text) || answer.Text.Trim().Length == 0)
+        // A tool call written out as plain text ("<tool_call> {...}") is a request too: never speak it.
+        if (TalkKind.SaysAction(answer.Text) || answer.Text.Trim().Length == 0 || answer.Text.Contains("<tool_call>", StringComparison.OrdinalIgnoreCase))
         {
             _log.Write("Conversation turned out to be a request: handing it to the tools.");
             return null;
