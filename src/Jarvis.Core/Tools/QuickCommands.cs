@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Jarvis.Core.Gaming;
 
 namespace Jarvis.Core.Tools;
 
@@ -136,6 +137,25 @@ public static partial class QuickCommands
         if (TypeInto(text) is { } typed) return typed;
         if (PasteWithCaption(text) is { } captioned) return captioned;
         var t = Tidy(text);
+        // "Move any file that isn't an application, a folder or a game to Random Files": the loose files go in, apps and games stay.
+        if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:move|put|send)\s+(?:any|every|all|the)\s+(?:loose\s+)?(?:files?|things|stuff|items)\s+(?:that|which)\s+(?:is|are)\s*(?:n'?t|not)\s+(?:an?\s+)?(?:app|application|game|folder|program|shortcut)s?(?:\s*,?\s*(?:or|and|nor)\s+(?:an?\s+)?(?:app|application|game|folder|program|shortcut)s?)*\s*,?\s+(?:to|into|in)\s+(?:the\s+)?(?:(?:file|folder)\s+)?(?:name\s+)?(?<to>.{1,60}?)(?:\s+folder)?[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } keepApps)
+            return new QuickCommand("gather_desktop", new JsonObject { ["to"] = keepApps.Groups["to"].Value.Trim(), ["keep"] = "apps and games" });
+        // "Move every game from this file into the desktop", "move the games from Random Files to my desktop": game shortcuts and game folders come back to the Desktop.
+        if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:move|put|send|take|bring)\s+(?:every|all|any|the|all\s+of\s+the|all\s+the|these|those)?\s*games?(?:\s+(?:from|out\s+of|off|in)\s+(?<from>.{1,60}?))?\s+(?:to|onto|into|on|back\s+(?:to|onto))\s+(?:the\s+|my\s+)?(?:desktop|desk)(?:\s+back)?[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } games)
+        {
+            var from = games.Groups["from"].Success ? games.Groups["from"].Value.Trim() : "";
+            // "this file", "that folder", "it": the folder in view, not a name.
+            if (Regex.IsMatch(from, @"^(?:this|that|the|current|open|here|it)(?:\s+(?:one|file|folder))?$", RegexOptions.IgnoreCase)) from = "";
+            return new QuickCommand("move_games", new JsonObject { ["from"] = from });
+        }
+        // "Move 007 First Light, Arc creators, and Call of Duty World War II to desktop": several named things back to the Desktop.
+        if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:move|put|send|take)\s+(?<names>.+?)(?:\s+(?:from|out\s+of|off)\s+(?<from>.{1,60}?))?\s+(?:to|onto|into)\s+(?:the\s+|my\s+)?(?:desktop|desk)[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } named
+            && GameItems.SplitNames(named.Groups["names"].Value) is { Count: >= 2 } names)
+        {
+            var args = new JsonObject { ["names"] = string.Join(", ", names), ["from"] = named.Groups["from"].Success ? named.Groups["from"].Value.Trim() : "" };
+            return new QuickCommand("move_games", args);
+        }
+
         if (t.Length == 0 || t.Length > 80) return null;
         var loose = Loose(text); // keeps dots and "on YouTube"
 
@@ -427,7 +447,7 @@ public static partial class QuickCommands
         if (AboutThis().Match(t) is { Success: true } about)
             return Q("summarize_page", new JsonObject { ["question"] = about.Value });
         // "What are you focused on?" is a question about the screen: look, then answer from what is there. No claim of an action.
-        if (Regex.IsMatch(t, @"^(?:(?:what|which)(?:'s| is)?\s+(?:(?:monitor|screen|window|app|program)\s+)?(?:are you|you're|you are|am i|i am|i'm|is)\s+(?:focused|looking|on|in|using)(?:\s+(?:on|at|in))?|what\s+am\s+i\s+(?:looking|focused)\s+(?:at|on)|what(?:'s| is)\s+(?:on|in front of)\s+(?:my|the)\s+screen(?:\s+right now)?|what(?:'s| is)\s+in\s+front)[.!?]?$", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(t, @"^(?:(?:what|which)(?:'s| is)?\s+(?:(?:monitor|screen|window|app|program|file|folder|tab|page)\s+)?(?:are you|you're|you are|am i|i am|i'm|is)\s+(?:focused|looking|on|in|using)(?:\s+(?:on|at|in))?(?:\s+right(?:\s+now)?)?|what\s+am\s+i\s+(?:looking|focused)\s+(?:at|on)|what(?:'s| is)\s+(?:on|in front of)\s+(?:my|the)\s+screen(?:\s+right(?:\s+now)?)?|what(?:'s| is)\s+in\s+front)[.!?]?$", RegexOptions.IgnoreCase))
             return new QuickCommand("look_at_screen", new JsonObject { ["question"] = "What is on the screen right now, and which app is in front?" }, ModelIfFails: true);
         if (Regex.IsMatch(t, @"^(?:please\s+)?(?:lock\s+(?:my\s+|the\s+|this\s+)?(?:pc|computer|screen|laptop|desktop|machine)|lock\s+it|lock\s+up)[.!?]?$", RegexOptions.IgnoreCase))
             return Q("lock_pc", new JsonObject());

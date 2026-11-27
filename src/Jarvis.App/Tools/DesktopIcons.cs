@@ -48,24 +48,29 @@ internal static class DesktopIcons
     {
         var (view, origin) = View();
         if (view.GetAutoArrange() == 0) return "Windows has \"Auto arrange icons\" on, so it places the icons itself.";
-        Check(view.ItemCount(SVGIO_ALLVIEW, out var count), "count the icons");
         var wanted = spots.ToDictionary(s => s.Path, s => s, StringComparer.OrdinalIgnoreCase);
-        var placed = 0;
-        for (var i = 0; i < count && placed < wanted.Count; i++)
+        var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Items moved onto the desktop reach Explorer's view a moment late: look again a few times before giving up.
+        for (var attempt = 0; attempt < 6 && done.Count < wanted.Count; attempt++)
         {
-            if (view.Item(i, out var pidl) != 0 || pidl == IntPtr.Zero) continue;
-            try
+            if (attempt > 0) Thread.Sleep(400);
+            Check(view.ItemCount(SVGIO_ALLVIEW, out var count), "count the icons");
+            for (var i = 0; i < count && done.Count < wanted.Count; i++)
             {
-                if (PathOf(pidl) is not { } path || !wanted.TryGetValue(path, out var spot)) continue;
-                var at = new[] { new POINT { X = spot.X - origin.X, Y = spot.Y - origin.Y } };
-                if (view.SelectAndPositionItems(1, [pidl], at, SVSI_POSITIONITEM) == 0) placed++;
-            }
-            finally
-            {
-                Marshal.FreeCoTaskMem(pidl);
+                if (view.Item(i, out var pidl) != 0 || pidl == IntPtr.Zero) continue;
+                try
+                {
+                    if (PathOf(pidl) is not { } path || done.Contains(path) || !wanted.TryGetValue(path, out var spot)) continue;
+                    var at = new[] { new POINT { X = spot.X - origin.X, Y = spot.Y - origin.Y } };
+                    if (view.SelectAndPositionItems(1, [pidl], at, SVSI_POSITIONITEM) == 0) done.Add(path);
+                }
+                finally
+                {
+                    Marshal.FreeCoTaskMem(pidl);
+                }
             }
         }
-        return placed == wanted.Count ? null : $"I placed {placed} of {wanted.Count}; Windows didn't show the rest yet.";
+        return done.Count == wanted.Count ? null : $"I placed {done.Count} of {wanted.Count}; Windows didn't show the rest yet.";
     });
 
     // ------------------------------------------------------------ the desktop's view

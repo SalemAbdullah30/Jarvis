@@ -411,6 +411,8 @@ internal sealed partial class JarvisApp
             var found = element is null ? null : items.FirstOrDefault(f => f.Element == element);
             if (found is null) continue;
             await PointOnlyAsync(found, icons, canDo: found.Element.CanDo && !Risky(found.Element.Name)).ConfigureAwait(false);
+            if (_pc!.Files.Folder("desktop") is { } desk && Directory.Exists(Path.Combine(desk, found.Element.Name)))
+                _lastFolder = Path.Combine(desk, found.Element.Name);
             _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = "Desktop" }, true, found.Element.Name);
             return ToolResult.Done($"Pointing at \"{found.Element.Name}\" on the desktop.", "Here it is, on the desktop.");
         }

@@ -52,6 +52,13 @@ internal sealed partial class JarvisApp
              monitorParam], Risk.Change,
             (a, _) => Task.FromResult(GatherDesktop(a.Text("to"), a.Text("keep"), a.Text("monitor"))), QuickAction: true));
 
+        r.Add(new ToolSpec("move_games", "Move the games out of a folder back onto the Desktop: game shortcuts (Steam, Epic) and game folders. "
+            + "\"Move every game from this file into the desktop\", \"move 007 First Light to the desktop\". Folder: the one in view when left out. "
+            + "Names: the items Salem named, instead of every game. Waits for Salem's yes. Undo puts them back.",
+            [new ToolParam("from", "string", "The folder's name, e.g. \"Random Files\". Leave out for the folder in view.", Required: false),
+             new ToolParam("names", "string", "Named items, separated by commas or \"and\". Leave out for every game in the folder.", Required: false)], Risk.Change,
+            (a, _) => Task.FromResult(MoveGames(a.Text("from"), a.Text("names"))), QuickAction: true));
+
         r.Add(new ToolSpec("arrange_desktop", "Line the Desktop icons up in a clean grid on a monitor: folders first, then shortcuts and programs, then files, no gaps (\"rearrange my desktop\", \"make my desktop look beautiful\"). Works on the monitor Salem focused, or the one he names. Undo puts them back.",
             [monitorParam], Risk.Change, (a, _) => Task.FromResult(ArrangeDesktop(a.Text("monitor"))), QuickAction: true));
 
@@ -172,6 +179,15 @@ internal sealed partial class JarvisApp
                     || Path.GetFileNameWithoutExtension(entry).Equals(bare, StringComparison.OrdinalIgnoreCase))
                     return entry;
             }
+        }
+        // Then one folder further down: a file kept inside Random Files, say.
+        foreach (var where in new[] { "desktop", "documents", "downloads" })
+        {
+            var folder = _pc!.Files.Folder(where);
+            if (folder is null) continue;
+            foreach (var dir in SubfoldersOf(folder))
+                foreach (var entry in EntriesOf(dir))
+                    if (NamedAs(entry, typed) || NamedAs(entry, bare)) return entry;
         }
         return null;
     }

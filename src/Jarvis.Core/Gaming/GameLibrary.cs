@@ -87,7 +87,8 @@ public static partial class GameLibrary
         return said.Count == title.Count ? 95 : 80;
     }
 
-    private static List<string> Tokens(string text) =>
+    /// <summary>The words of a title, numbers as digits, with "the", "of" and "a" left out.</summary>
+    public static List<string> Tokens(string text) =>
         Regex.Split(text.ToLowerInvariant(), "[^a-z0-9]+").Where(w => w.Length > 0)
             .Select(w => Numbers.GetValueOrDefault(w, w)).Where(w => w is not "the" and not "of" and not "a").ToList();
 

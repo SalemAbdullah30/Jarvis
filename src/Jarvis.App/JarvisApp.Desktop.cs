@@ -1,7 +1,10 @@
+using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Jarvis.Core.Files;
+using Jarvis.Core.Gaming;
 using Jarvis.Core.Tools;
 
 namespace Jarvis.App;
@@ -16,6 +19,8 @@ internal sealed partial class JarvisApp
     private DateTime? _tidyAskUntil;
     private int? _tidyMonitor;
     private TidyRecord? _lastTidy;
+    /// <summary>The folder JARVIS last worked on: "move every game from this file" with no folder in view means this one.</summary>
+    private string? _lastFolder;
 
     /// <summary>What the last tidy moved (from, to), the folders it made and where each icon was, so "undo" puts it all back.</summary>
     private sealed record TidyRecord(List<(string From, string To)> Moves, List<string> Made, Dictionary<string, (int X, int Y)> Spots, int? Monitor);
@@ -35,6 +40,7 @@ internal sealed partial class JarvisApp
         Directory.CreateDirectory(path);
         _actions.Write("new_folder", new JsonObject { ["path"] = path }, true, name);
         _log.Write($"Made folder {path}");
+        _lastFolder = path;
         return ToolResult.Done($"Made a folder called {name} in {Path.GetFileName(parent.TrimEnd('\\'))}.", $"Made the folder {name}.");
     }
 
@@ -238,6 +244,7 @@ internal sealed partial class JarvisApp
             if (File.Exists(dest) || Directory.Exists(dest)) continue;
             moves.Add(new JsonObject { ["from"] = file.FullName, ["to"] = dest });
         }
+        _lastFolder = target;
         var folderName = Path.GetFileName(target.TrimEnd('\\'));
         if (moves.Count == 0) return ToolResult.Done($"Nothing {where} to move into {folderName}.", $"Nothing {where} to move into {folderName}.");
         var question = $"Move {moves.Count} files {where} into {folderName}{(keepApps ? ", leaving the apps and games where they are" : "")}?";
@@ -336,6 +343,7 @@ internal sealed partial class JarvisApp
     private string ExecuteTidy(PendingAction pending)
     {
         var monitor = pending.Arguments["monitor"]?.GetValue<int>();
+        var toDesktop = pending.Arguments["by"]?.GetValue<string>() == "games";
         // Every icon's spot before the tidy, so "undo" puts each one back where it was.
         var snapshot = new Dictionary<string, (int X, int Y)>(StringComparer.OrdinalIgnoreCase);
         try
@@ -373,13 +381,16 @@ internal sealed partial class JarvisApp
         }
 
         // Then the grid, on the monitor he tidied (or every monitor if none was focused). The new folders are lined up too.
-        var lined = ArrangeScreens(monitor is { } m ? new[] { m } : AllMonitors(), made);
+        // The new folders, and any game or file that landed on the desktop itself, have to show before the grid is drawn.
+        var desktopRoot = _pc!.Files.Folder("desktop") ?? "";
+        var expect = made.Concat(moved.Where(mv => string.Equals(Path.GetDirectoryName(mv.To), desktopRoot, StringComparison.OrdinalIgnoreCase)).Select(mv => mv.To)).ToList();
+        var lined = ArrangeScreens(monitor is { } m ? new[] { m } : AllMonitors(), expect);
         _lastTidy = moved.Count > 0 || lined.Placed > 0 ? new TidyRecord(moved, made, snapshot, monitor) : null;
 
         var where = monitor is { } n ? $" on monitor {n}" : "";
         var result = moved.Count == 0 && lined.Placed == 0
             ? "Nothing moved. Everything was in use or already there."
-            : (moved.Count > 0 ? $"Done. Moved {moved.Count} items into folders{where}" : $"Done. Lined up the icons{where}")
+            : (moved.Count > 0 ? $"Done. Moved {moved.Count} items {(toDesktop ? "to the desktop" : "into folders")}{where}" : $"Done. Lined up the icons{where}")
               + (moved.Count > 0 && lined.Placed > 0 ? $", and lined up {lined.Placed} icons in a clean grid" : "")
               + "."
               + (stuck > 0 ? $" {stuck} stayed where they were, in use or already there." : "")
@@ -441,5 +452,267 @@ internal sealed partial class JarvisApp
         var said = (back > 0 ? $"Put {back} items back" : "Undid the last change") + (restore.Count > 0 ? " and the icons in their old places" : "") + ".";
         _actions.Write("undo_tidy", new JsonObject { ["back"] = back, ["icons"] = restore.Count }, back > 0 || restore.Count > 0, said);
         return ToolResult.Done(said + note, said + note);
+    }
+
+    // ------------------------------------------------------------ games back to the desktop
+
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int count);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    private static readonly string[] SearchRoots = ["desktop", "documents", "downloads"];
+
+    /// <summary>"Move every game from this file into the desktop", "move 007 First Light to the desktop": they come out, after a yes. Undo puts them back.</summary>
+    private ToolResult MoveGames(string? from, string? names)
+    {
+        var desktop = _pc!.Files.Folder("desktop");
+        if (desktop is null) return ToolResult.Fail("I can't find the Desktop.");
+        var spoken = (from ?? "").Trim().Trim('"');
+        var source = spoken.Length == 0 ? FolderInView() : _pc.Files.Folder(spoken) ?? FindFolder(spoken);
+        if (source is null)
+            return ToolResult.Fail(spoken.Length == 0
+                ? "Which folder should I take the games out of? Say its name, like Random Files."
+                : $"I can't find a folder called \"{spoken}\" on the Desktop, in Documents or in Downloads.");
+        if (ProtectedPaths.ChangeRefusal(source, _paths.Root) is { } refusal) return ToolResult.Fail($"I won't move things out of there: {refusal}");
+        _lastFolder = source;
+        var folderName = Path.GetFileName(source.TrimEnd('\\'));
+
+        // Named items are moved as named; otherwise every game in the folder.
+        var wanted = GameItems.SplitNames(names);
+        var items = ItemsIn(source);
+        var chosen = new List<(string Path, bool IsFolder)>();
+        var missing = new List<string>();
+        if (wanted.Count > 0)
+        {
+            foreach (var name in wanted)
+            {
+                var hit = items.FirstOrDefault(i => NamedAs(i.Path, name));
+                if (hit.Path is null) missing.Add(name);
+                else chosen.Add((hit.Path, hit.IsFolder));
+            }
+        }
+        else chosen = GameItemsIn(items, _pc.Games());
+
+        var moves = new JsonArray();
+        var labels = new List<string>();
+        var already = 0;
+        foreach (var (path, isFolder) in chosen)
+        {
+            var dest = Path.Combine(desktop, Path.GetFileName(path));
+            if (File.Exists(dest) || Directory.Exists(dest)) { already++; continue; }
+            if (ProtectedPaths.ChangeRefusal(path, _paths.Root) is not null) continue;
+            moves.Add(new JsonObject { ["from"] = path, ["to"] = dest });
+            labels.Add(isFolder ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path));
+        }
+        var note = missing.Count > 0 ? $" I can't find {string.Join(", ", missing)} in {folderName}." : "";
+        if (moves.Count == 0)
+        {
+            var nothing = already > 0 && labels.Count == 0 && chosen.Count > 0 ? "Those are already on the desktop."
+                : wanted.Count > 0 ? $"I can't find {string.Join(", ", missing)} in {folderName}."
+                : $"I didn't find any games in {folderName}.";
+            return ToolResult.Done(nothing, nothing);
+        }
+
+        var shown = labels.Take(6).ToList();
+        var list = string.Join(", ", shown) + (labels.Count > shown.Count ? $", and {labels.Count - shown.Count} more" : "");
+        var ask = $"Move {Plural(moves.Count, wanted.Count > 0 ? "item" : "game")} from {folderName} to the desktop: {list}?"
+            + note + (already > 0 ? $" {already} already on the desktop, so they stay where they are." : "");
+        var plan = new JsonObject { ["moves"] = moves, ["by"] = "games" };
+        if (_focusedMonitor is { } mon) plan["monitor"] = mon;
+        lock (_pendingLock) _pending = new PendingAction("organize", plan, ask, DateTime.UtcNow.AddMinutes(2));
+        _log.Write($"Waiting for a yes: {moves.Count} from {folderName} to the desktop");
+        return ToolResult.Done($"Waiting for Salem's yes: {ask} Nothing has moved yet.", ask + " Say yes to confirm.");
+    }
+
+    /// <summary>The folder Salem means by "this file": the one in front in File Explorer (or the Desktop), else the last one JARVIS worked on.</summary>
+    private string? FolderInView()
+    {
+        var title = ExplorerTitleInFront();
+        if (title is not null)
+        {
+            // The Desktop's own window is titled "Program Manager".
+            if (title.Equals("Program Manager", StringComparison.OrdinalIgnoreCase)) return _pc!.Files.Folder("desktop");
+            if (FindFolder(title) is { } viewed) return viewed;
+        }
+        return _lastFolder;
+    }
+
+    /// <summary>The title of the window in front when it's File Explorer (its title is the folder's name), else null.</summary>
+    private static string? ExplorerTitleInFront()
+    {
+        var hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero) return null;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        try
+        {
+            using var process = Process.GetProcessById((int)pid);
+            if (!process.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return null;
+        }
+        catch (ArgumentException) { return null; }
+        var text = new System.Text.StringBuilder(512);
+        GetWindowText(hwnd, text, text.Capacity);
+        return text.ToString().Trim();
+    }
+
+    /// <summary>A folder by its name: straight inside the Desktop, Documents or Downloads, else one folder further down in them.</summary>
+    private string? FindFolder(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var roots = SearchRoots.Select(r => _pc!.Files.Folder(r)).OfType<string>().ToList();
+        foreach (var root in roots)
+        {
+            var direct = Path.Combine(root, name);
+            if (Directory.Exists(direct)) return direct;
+        }
+        foreach (var root in roots)
+            foreach (var dir in SubfoldersOf(root))
+                if (Path.GetFileName(dir).Equals(name, StringComparison.OrdinalIgnoreCase)) return dir;
+        return null;
+    }
+
+    /// <summary>The item is the name Salem said: the full name, the name without its extension, or the same title.</summary>
+    internal static bool NamedAs(string path, string name)
+    {
+        var full = Path.GetFileName(path);
+        var stem = Path.GetFileNameWithoutExtension(path);
+        return full.Equals(name, StringComparison.OrdinalIgnoreCase) || stem.Equals(name, StringComparison.OrdinalIgnoreCase)
+            || GameItems.SameTitle(stem, name);
+    }
+
+    /// <summary>What's in a folder: its items, and the files one folder further down (a game kept in a subfolder). Never deeper.</summary>
+    private static List<(string Path, bool IsFolder, bool Deep)> ItemsIn(string folder)
+    {
+        var items = EntriesOf(folder).Select(e => (Path: e, IsFolder: Directory.Exists(e), Deep: false)).ToList();
+        foreach (var dir in SubfoldersOf(folder))
+            items.AddRange(EntriesOf(dir).Where(e => !Directory.Exists(e)).Select(e => (Path: e, IsFolder: false, Deep: true)));
+        return items;
+    }
+
+    /// <summary>The items that are games: named after an installed game, or a Steam or Epic launch link. Subfolders are never games unless named so.</summary>
+    private static List<(string Path, bool IsFolder)> GameItemsIn(List<(string Path, bool IsFolder, bool Deep)> items, IReadOnlyList<InstalledGame> games)
+    {
+        var lnks = items.Where(i => !i.IsFolder && Path.GetExtension(i.Path).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
+            .Select(i => i.Path).ToList();
+        var targets = ShortcutTexts(lnks);
+        var found = new List<(string Path, bool IsFolder)>();
+        foreach (var item in items)
+        {
+            var linkText = item.IsFolder ? null : targets.GetValueOrDefault(item.Path) ?? ReadLinkFile(item.Path);
+            if (GameItems.IsGame(Path.GetFileName(item.Path), item.IsFolder, games, linkText)) found.Add((item.Path, item.IsFolder));
+        }
+        return found;
+    }
+
+    /// <summary>A .url shortcut's text, where its Steam or Epic link is. Null for anything else, or a file too big to be one.</summary>
+    private static string? ReadLinkFile(string path)
+    {
+        if (!Path.GetExtension(path).Equals(".url", StringComparison.OrdinalIgnoreCase)) return null;
+        try
+        {
+            return new FileInfo(path).Length <= 64 * 1024 ? File.ReadAllText(path) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>
+    /// Each .lnk's target and arguments (Steam's launch link is in the arguments), read through the Windows Script Host
+    /// on one STA thread. A shortcut that can't be read is left out.
+    /// </summary>
+    private static Dictionary<string, string> ShortcutTexts(IReadOnlyList<string> lnks)
+    {
+        if (lnks.Count == 0) return new Dictionary<string, string>();
+        return OnStaThread(() =>
+        {
+            var texts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            object? shell = null;
+            try
+            {
+                var type = Type.GetTypeFromProgID("WScript.Shell");
+                if (type is null) return texts;
+                shell = Activator.CreateInstance(type);
+                foreach (var lnk in lnks)
+                {
+                    object? shortcut = null;
+                    try
+                    {
+                        shortcut = type.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, [lnk]);
+                        if (shortcut is null) continue;
+                        var target = shortcut.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, shortcut, null) as string ?? "";
+                        var args = shortcut.GetType().InvokeMember("Arguments", BindingFlags.GetProperty, null, shortcut, null) as string ?? "";
+                        texts[lnk] = $"{target} {args}".Trim();
+                    }
+                    catch (Exception e) when (e is COMException or TargetInvocationException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+                    {
+                        // This shortcut can't be read: it's judged by its name alone.
+                    }
+                    finally
+                    {
+                        if (shortcut is not null && Marshal.IsComObject(shortcut)) Marshal.ReleaseComObject(shortcut);
+                    }
+                }
+            }
+            catch (Exception e) when (e is COMException or TargetInvocationException or InvalidOperationException or UnauthorizedAccessException or ArgumentException or InvalidComObjectException)
+            {
+                // The Windows Script Host isn't available: shortcuts are judged by their names alone.
+            }
+            finally
+            {
+                if (shell is not null && Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
+            }
+            return texts;
+        }, new Dictionary<string, string>());
+    }
+
+    /// <summary>Runs work on a single-threaded-apartment thread (the Windows Script Host needs one) and waits for it. The fallback when it doesn't finish.</summary>
+    private static T OnStaThread<T>(Func<T> work, T fallback)
+    {
+        var result = fallback;
+        Exception? failure = null;
+        var thread = new Thread(() => { try { result = work(); } catch (Exception e) { failure = e; } });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        if (!thread.Join(TimeSpan.FromSeconds(6))) return fallback;
+        return failure is null ? result : fallback;
+    }
+
+    /// <summary>The subfolders of a folder (hidden and system ones left out). None when it can't be read.</summary>
+    private static IEnumerable<string> SubfoldersOf(string folder)
+    {
+        try
+        {
+            return Directory.EnumerateDirectories(folder).Where(d => !IsHiddenOrSystem(d)).ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>The items directly in a folder (hidden, system and desktop.ini left out). None when it can't be read.</summary>
+    private static IEnumerable<string> EntriesOf(string folder)
+    {
+        try
+        {
+            return Directory.EnumerateFileSystemEntries(folder)
+                .Where(e => !IsHiddenOrSystem(e) && !Path.GetFileName(e).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static bool IsHiddenOrSystem(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & (FileAttributes.Hidden | FileAttributes.System)) != 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 }

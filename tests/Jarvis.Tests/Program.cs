@@ -1102,6 +1102,30 @@ t.Test("games: \"launch Call of Duty from Steam\" finds the game, not Steam", ()
     t.Null(GameLibrary.Find(gameList, "Minecraft"));
     t.Null(GameLibrary.Find(gameList, "fortnite", "steam"));
     t.Equal("call of duty", GameLibrary.Strip("launch call of duty from steam"));
+    // Games lying loose as files: named after an installed game, or a Steam or Epic launch link.
+    var looseGames = new[]
+    {
+        new InstalledGame("Call of Duty: World War II", "Steam", "steam://rungameid/2011"),
+        new InstalledGame("007 First Light", "Steam", "steam://rungameid/1"),
+        new InstalledGame("Arc Creators", "Steam", "steam://rungameid/3"),
+    };
+    t.True(GameItems.SameTitle("Call of Duty World War II", "Call of Duty: World War II"));
+    t.True(GameItems.SameTitle("call of duty world war 2", "Call of Duty: World War II"));
+    t.False(GameItems.SameTitle("Camera", "Camera Simulator"));
+    t.True(GameItems.IsGame("007 First Light.lnk", false, looseGames, null));
+    t.True(GameItems.IsGame("Arc creators.lnk", false, looseGames, null));
+    t.True(GameItems.IsGame("Call of Duty World War II", true, looseGames, null));
+    t.True(GameItems.IsGame("Some Shortcut.url", false, looseGames, "[InternetShortcut]\nURL=steam://rungameid/999"));
+    t.True(GameItems.IsGame("Epic Thing.url", false, looseGames, "URL=com.epicgames.launcher://apps/abc%3Adef%3Aghi?action=launch"));
+    t.False(GameItems.IsGame("Budget 2026.xlsx", false, looseGames, null));
+    t.False(GameItems.IsGame("Camera.lnk", false, looseGames, null));
+    t.False(GameItems.IsGame("Random Files", true, looseGames, null));
+    t.True(GameItems.IsLauncherLink("C:\\Program Files (x86)\\Steam\\steam.exe steam://rungameid/1"));
+    t.False(GameItems.IsLauncherLink("C:\\Tools\\notes.exe"));
+    var spokenNames = GameItems.SplitNames("007 First Light, Arc creators, and Call of Duty World War II");
+    t.Equal(3, spokenNames.Count);
+    t.Equal("Call of Duty World War II", spokenNames[2]);
+    t.Equal(1, GameItems.SplitNames("Call of Duty World War II").Count);
 });
 
 // ---------- HUD server rules ----------
@@ -1692,6 +1716,27 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     t.Equal("new_folder", QuickCommands.Match("make a folder called Minecraft on the desktop")!.Tool);
     t.Equal("Minecraft", QuickCommands.Match("make a folder called Minecraft on the desktop")!.Args["name"]!.GetValue<string>());
     t.Equal("desktop", QuickCommands.Match("make a folder called Minecraft on the desktop")!.Args["where"]!.GetValue<string>());
+
+    // The 08:28-08:30 log: "move any file that isn't an application..." kept nothing; "move every game from this file" found nothing; named games failed.
+    var keepApps = QuickCommands.Match("Move any file that is not an application or a folder or a game to the file name random files.");
+    t.Equal("gather_desktop", keepApps?.Tool);
+    t.Equal("apps and games", keepApps!.Args["keep"]!.GetValue<string>());
+    t.Equal("random files", keepApps.Args["to"]!.GetValue<string>().ToLowerInvariant());
+    t.Equal("gather_desktop", QuickCommands.Match("Move every file that isn't an app or a game into Random Files.")?.Tool);
+    t.Equal("", QuickCommands.Match("Move every game from this file into the desktop.")!.Args["from"]!.GetValue<string>());
+    t.Equal("Random Files", QuickCommands.Match("Move every game from Random Files to my desktop")!.Args["from"]!.GetValue<string>());
+    t.Equal("", QuickCommands.Match("move the games back to the desktop")!.Args["from"]!.GetValue<string>());
+    t.Equal("move_games", QuickCommands.Match("Move all the games out of that folder onto the desktop.")?.Tool);
+    var namedGames = QuickCommands.Match("Move 007 First Light, Arc creators, and Call of Duty World War II to desktop.");
+    t.Equal("move_games", namedGames?.Tool);
+    t.Equal("007 First Light, Arc creators, Call of Duty World War II", namedGames!.Args["names"]!.GetValue<string>());
+    t.Equal("", namedGames.Args["from"]!.GetValue<string>());
+    t.Equal("Random Files", QuickCommands.Match("Move 007 First Light and Arc creators from Random Files to the desktop")!.Args["from"]!.GetValue<string>());
+    // One named thing is an ordinary move, and a folder isn't a game list.
+    t.True(QuickCommands.Match("move the minecraft folder to the desktop")?.Tool != "move_games");
+    // "What are you focused on right now?" (08:30 log): looked at, not claimed.
+    t.Equal("look_at_screen", QuickCommands.Match("What are you focused on right now?")?.Tool);
+    t.Equal("look_at_screen", QuickCommands.Match("What file are you focused in right now?")?.Tool);
     t.Equal("focus_monitor", QuickCommands.Match("focus my second monitor")!.Tool);
     t.Equal("focus_window", QuickCommands.Match("focus Steam")!.Tool);
     // "Show me where the Minecraft folder is" points at it with the arrow, on the desktop if no app has it.
@@ -1887,10 +1932,12 @@ t.Test("tool selection: everyday tools always, groups by the words, recent tools
     t.True(ToolSelector.For("minimize it", ["guide"], all).Contains("guide"));
     t.True(ToolSelector.For("what's eating my disk space", [], all).Contains("disk_space"));
     // The 05:33 log: "Tidy up desktop" reached the model without the tidy tool and it called undo. The tidy tools are sent now.
-    var tidyAll = all.Concat(new[] { "tidy_desktop", "arrange_desktop", "gather_desktop", "undo_tidy", "new_folder", "desktop_items", "focus_monitor", "undo" }).ToArray();
+    var tidyAll = all.Concat(new[] { "tidy_desktop", "arrange_desktop", "gather_desktop", "undo_tidy", "new_folder", "desktop_items", "focus_monitor", "undo", "move_games" }).ToArray();
     t.True(ToolSelector.For("tidy up desktop", [], tidyAll).Contains("tidy_desktop"));
     t.True(ToolSelector.For("can you organise things on monitor 2", [], tidyAll).Contains("tidy_desktop"));
     t.True(ToolSelector.For("make a new folder", [], tidyAll).Contains("new_folder"));
+    t.True(ToolSelector.For("move every game from this file into the desktop", [], tidyAll).Contains("move_games"));
+    t.True(ToolSelector.For("Move 007 First Light, Arc creators, and Call of Duty World War II to desktop.", [], tidyAll).Contains("move_games"));
     // Adding these must not push the arrow out: the model gets at most 30 tools.
     var everyName = typeof(ToolSelector).GetField("Groups", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null) is (System.Text.RegularExpressions.Regex, string[])[] gs
         ? gs.SelectMany(g => g.Item2).Concat(tidyAll).Distinct().ToArray() : tidyAll;
