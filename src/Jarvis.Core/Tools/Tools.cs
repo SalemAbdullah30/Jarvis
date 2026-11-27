@@ -116,6 +116,8 @@ public sealed class ToolRegistry
     public Func<string, JsonObject, CancellationToken, Task<object?>>? Before { get; set; }
 
     public Action<string, JsonObject, ToolResult, object?>? After { get; set; }
+    /// <summary>Called when a tool throws, with the exception (for the log).</summary>
+    public Action<string, Exception>? OnFailure { get; set; }
 
     public async Task<ToolResult> InvokeAsync(string name, JsonObject? arguments, CancellationToken ct)
     {
@@ -147,6 +149,7 @@ public sealed class ToolRegistry
         }
         catch (Exception ex)
         {
+            OnFailure?.Invoke(name, ex); // the log keeps the stack trace; Salem only hears the short message
             return ToolResult.Fail($"{name} failed: {ex.Message}");
         }
     }

@@ -49,6 +49,18 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
     public async Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
         CancellationToken ct = default, JsonArray? tools = null, bool? think = null, double? temperature = null)
     {
+        var result = await AskOnceAsync(messages, keepAlive, maxTokens, ct, tools, think, temperature).ConfigureAwait(false);
+        // An empty reply is often the model repeating itself at low temperature: one retry, a little warmer.
+        if (!result.Ok && result.Error == EmptyReply && !ct.IsCancellationRequested)
+            result = await AskOnceAsync(messages, keepAlive, maxTokens, ct, tools, think, 0.7).ConfigureAwait(false);
+        return result;
+    }
+
+    private const string EmptyReply = "the model gave an empty reply.";
+
+    private async Task<ChatResult> AskOnceAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
+        CancellationToken ct, JsonArray? tools, bool? think, double? temperature)
+    {
         var useThink = think ?? defaultThink;
         var payload = new JsonObject
         {
@@ -75,7 +87,7 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
             var calls = ParseToolCalls(message?["tool_calls"] as JsonArray);
             if (calls.Count > 0) return new ChatResult(true, text, null, calls);
             return text.Length == 0
-                ? new ChatResult(false, "", "the model gave an empty reply.")
+                ? new ChatResult(false, "", EmptyReply)
                 : new ChatResult(true, text);
         }
         catch (HttpRequestException)

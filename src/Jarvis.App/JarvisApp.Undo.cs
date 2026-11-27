@@ -39,6 +39,7 @@ internal sealed partial class JarvisApp
     {
         r.Before = BeforeToolAsync;
         r.After = AfterTool;
+        r.OnFailure = (tool, ex) => _log.Write($"Tool {tool} threw {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}");
 
         r.Add(new ToolSpec("undo", "Undo the last window or tab change (\"undo\", \"put it back\", \"actually no\").", [], Risk.Change,
             async (_, ct) => await UndoAsync(ct).ConfigureAwait(false), QuickAction: true));
