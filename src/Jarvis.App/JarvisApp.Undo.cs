@@ -80,6 +80,7 @@ internal sealed partial class JarvisApp
 
     private void AfterTool(string tool, JsonObject args, ToolResult result, object? snapshot)
     {
+        NoteTurnAction(tool, args, result);
         if (snapshot is not UndoEntry entry || !result.Ok) return;
         entry.What = result.Say ?? result.Message;
         entry.At = DateTime.UtcNow;

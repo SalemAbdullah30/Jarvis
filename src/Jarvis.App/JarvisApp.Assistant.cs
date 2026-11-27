@@ -44,6 +44,9 @@ internal sealed partial class JarvisApp
         _routines.Load();
         _learned = new Learned(Path.Combine(_paths.Data, "learned.json"));
         _learned.Load();
+        _lessons = new Jarvis.Core.Learning.Lessons(Path.Combine(_paths.Data, "lessons.json"));
+        _lessons.Load();
+        _log.Write($"Lessons: {_lessons.Count} taught by correction.");
         if (Environment.GetCommandLineArgs().Contains("--doctor")) RequestDoctorReport();
         _log.Write($"Routines: {_routines.Reminders.Count} daily reminder(s), {_routines.Watches.Count} watch(es). " +
                    $"Learned: {_learned.Corrections.Count} correction(s), {_learned.ShortcutCount} phrase(s); {_learned.Pending.Count} suggestion(s) waiting.");

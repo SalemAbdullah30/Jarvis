@@ -196,6 +196,7 @@ internal sealed partial class JarvisApp : IDisposable
         StartUpdateWatch();
         StartMcp(_pc.Registry);
         _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
+        CheckLessons();
         var monitors = _pc.ListMonitors();
         _log.Write($"Monitors ({_config.Desktop.MonitorOrder}): " + string.Join("; ", monitors.Select(m => $"{m.Describe(monitors)} [{m.Device}]")));
         SetTimer(_window, TimerTick, 1000, IntPtr.Zero);
@@ -575,6 +576,7 @@ internal sealed partial class JarvisApp : IDisposable
             return new TurnOutcome(speech.Text, mcpAnswer, null);
         }
 
+        StartTurnActions(); // a correction this turn can only point at what this turn did
         // A yes or no to a file action that's waiting is decided here in code, never by the model.
         if (AnswerPending(speech.Text) is { } answered)
         {
@@ -615,6 +617,8 @@ internal sealed partial class JarvisApp : IDisposable
         if (effort == Effort.Deep)
             extra += (extra.Length > 0 ? "\n" : "") + "This needs care: work out every step Salem asked for, use tools to get real facts, check each result, then answer briefly.";
         var offered = ToolSelector.For(speech.Text, RecentTools(), _pc.Registry.All.Select(t => t.Name), extra: _mcpGroups);
+        var lessons = LessonsFor(speech.Text);
+        if (lessons.Length > 0) extra += (extra.Length > 0 ? "\n" : "") + lessons;
         var messages = _conversation.Build(speech.Text, now, $"{situation}\n{screen}{(extra.Length > 0 ? "\n" + extra : "")}").ToList();
         var stepNumber = 0;
         var agent = new Agent(_chat, _pc.Registry, maxRounds: effort switch { Effort.Quick => 4, Effort.Deep => 10, _ => 6 }, onStep: step =>
@@ -667,6 +671,8 @@ internal sealed partial class JarvisApp : IDisposable
                    "Talk with him the way the films' JARVIS talks with Tony: react to what he actually said, have a view of your own, " +
                    "and when it fits, ask one natural follow-up question. Two or three spoken sentences at most. " +
                    $"If he is really asking you to do something on the PC or to look something up, reply with exactly {TalkKind.ActionMarker} and nothing else.";
+        var lessons = LessonsFor(text);
+        if (lessons.Length > 0) extra += (extra.Length > 0 ? "\n" : "") + lessons;
         var messages = _conversation.Build(text, now, $"{situation}\n{talk}{(extra.Length > 0 ? "\n" + extra : "")}").ToList();
         var answer = await _chat.AskAsync(messages, keepAlive, ReplyTokens(text), ct, tools: null, think: false, temperature: 0.7).ConfigureAwait(false);
         if (!answer.Ok && answer.Error?.Contains("empty reply", StringComparison.OrdinalIgnoreCase) == true)

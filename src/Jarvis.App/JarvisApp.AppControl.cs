@@ -22,6 +22,7 @@ internal sealed partial class JarvisApp
     private void RegisterAppControlTools(ToolRegistry r)
     {
         RegisterUndoTools(r);
+        RegisterLessonTools(r);
         RegisterDictationTools(r);
         RegisterAppTools(r);
         RegisterNotchTools(r);

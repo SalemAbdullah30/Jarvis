@@ -8,6 +8,7 @@ using Jarvis.Core.Chat;
 using Jarvis.Core.Config;
 using Jarvis.Core.Desktop;
 using Jarvis.Core.Files;
+using Jarvis.Core.Learning;
 using Jarvis.Core.Gaming;
 using Jarvis.Core.Hud;
 using Jarvis.Core.Infrastructure;
@@ -2539,6 +2540,37 @@ t.Test("learning: nothing is used until accepted; accepted ones persist", () =>
     t.Equal(0, again.Pending.Count); // turned down before: never asked again
     t.True(again.Forget("chirgbt"));
     t.False(again.Corrections.ContainsKey("chirgbt"));
+});
+
+t.Test("lessons: saved on correction, kept for good, read back, and checked against the tool list", () =>
+{
+    var file = Path.Combine(Path.GetTempPath(), $"lessons-{Guid.NewGuid():N}", "lessons.json");
+    var store = new Lessons(file);
+    store.Load();
+    store.Add("Move every file to games.", "put the loose files in the games folder", "'every file' with a folder name means move loose files into that folder.", "gather_desktop", """{"to":"games"}""");
+    store.Add("Show me file called games.", "point at the games folder", "'file called X' means a folder named X.", "point_at", """{"thing":"games"}""");
+    t.Equal(2, store.Count);
+    store.Add("show me FILE called games", "point at the games folder again", "same words again replace the old lesson.", "point_at", """{"thing":"games"}""");
+    t.Equal(2, store.Count);
+
+    var again = new Lessons(file);
+    again.Load();
+    t.Equal(2, again.Count); // saved to disk and read back after a restart
+    t.Equal("gather_desktop", again.All.First(l => l.Heard.StartsWith("Move every")).Tool);
+
+    var recalled = again.Recall("move every file into the games folder", 4);
+    t.Equal("gather_desktop", recalled[0].Tool); // the closest lesson comes first
+    t.Contains("Salem said \"Move every file to games.\" and meant", LessonPrompt.For(recalled));
+    t.Equal("", LessonPrompt.For(again.Recall("what's the weather in Corvallis", 4)));
+
+    // A lesson whose tool the router no longer offers for its own words is reported at startup.
+    var broken = again.Unreachable(_ => new HashSet<string> { "point_at" });
+    t.Equal(1, broken.Count);
+    t.Equal("gather_desktop", broken[0].Tool);
+
+    t.Equal(1, again.Forget("show me file called games"));
+    t.Equal(1, again.Count);
+    t.Equal(0, again.Forget("nothing like this"));
 });
 
 t.Test("google: read-only sign-in link and reading calendar and mail", () =>

@@ -33,6 +33,8 @@ public static partial class ToolSelector
             ["briefing", "calendar", "unread_mail", "google_connect", "google_disconnect"]),
         (G(@"\b(every (day|weekday|weekend|morning|night|evening)|daily|watch|watching|warn me|alert me|tell me (if|when)|routines?|keep an eye)\b"),
             ["daily_reminder", "watch", "routines", "remove_routine"]),
+        (G(@"\b(i meant|meant|didn'?t mean|not what i|i said|i wanted|wrong|should have|that's not|forget)\b"),
+            ["learn_lesson", "forget_lesson"]),
         (G(@"\b(learn|learned|learnt|suggestions?|noticed|check yourself|health|diagnos\w*|doctor|are you (ok|okay|working)|broken)\b"),
             ["doctor", "learning_review", "learning_accept", "learning_reject", "learning_forget", "learn_word"]),
         (G(@"\b(preset|layout|side by side|next to each other|split|work mode|setup|set up)\b"),
