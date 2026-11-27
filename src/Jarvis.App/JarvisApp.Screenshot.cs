@@ -148,7 +148,7 @@ internal sealed partial class JarvisApp
         var front = _pc.Desktop.Foreground();
         if (what is "screen" or "my screen" or "the screen" or "everything" or "this")
         {
-            var m = monitors.FirstOrDefault(x => front is not null && x.Number == front.Monitor) ?? monitors.FirstOrDefault(x => x.Primary) ?? monitors[0];
+            var m = monitors.FirstOrDefault(x => x.Number == _selectedMonitor) ?? monitors.FirstOrDefault(x => front is not null && x.Number == front.Monitor) ?? monitors.FirstOrDefault(x => x.Primary) ?? monitors[0];
             return (m.Bounds, null);
         }
         if (what.Contains("monitor") || what.Contains("display") || what is "main" or "other")

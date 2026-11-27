@@ -1662,6 +1662,10 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     t.Null(QuickCommands.Match("scroll down", explorerInFront: true));
     t.Null(QuickCommands.Match("open the first tab and close Steam then tell me the time"));
     t.Null(QuickCommands.Match("what's the first tab about?"));
+    t.Equal("lock_pc", QuickCommands.Match("lock my PC")!.Tool);
+    t.Equal("lock_pc", QuickCommands.Match("please lock the computer.")!.Tool);
+    t.Equal("lock_pc", QuickCommands.Match("lock it")!.Tool);
+    t.Null(QuickCommands.Match("lock the file I downloaded yesterday"));
     t.True(QuickCommands.IsStandBy("Stand by."));
     t.True(QuickCommands.IsStandBy("Okay Jarvis, standby"));
     t.True(QuickCommands.IsStandBy("that's all"));

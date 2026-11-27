@@ -45,9 +45,12 @@ internal sealed partial class JarvisApp
         _pc.AppTab = AppTabAsync;
         _pc.AppSearchOrNewTab = AppSearchOrNewTabAsync;
 
-        r.Add(new ToolSpec("focus_monitor", "Bring forward the window on a monitor (\"focus my second monitor\").",
+        r.Add(new ToolSpec("focus_monitor", "Bring forward the window on a monitor (\"focus my second monitor\"). An empty monitor is selected instead, so \"the screen\" means that one.",
             [new ToolParam("monitor", "string", "first, second, left, right, main, or a number.")], Risk.Change,
             (a, _) => Task.FromResult(FocusMonitor(a.Text("monitor") ?? "")), QuickAction: true));
+
+        r.Add(new ToolSpec("lock_pc", "Lock the PC (\"lock my PC\"). Nothing is closed; the sign-in screen comes up.", [], Risk.Change,
+            (_, _) => Task.FromResult(LockPc()), QuickAction: true));
 
         r.Add(new ToolSpec("brave_reload", "Reload the current Brave tab (\"refresh this page\").", [], Risk.Change,
             async (_, ct) => await ReloadTabAsync(ct).ConfigureAwait(false), QuickAction: true));
@@ -167,6 +170,26 @@ internal sealed partial class JarvisApp
         }
     }
 
+    /// <summary>The monitor picked by "focus monitor N" when nothing was open on it; "the screen" captures this one.</summary>
+    private int? _selectedMonitor;
+
+    private static ToolResult LockPc()
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("rundll32.exe", "user32.dll,LockWorkStation")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            return ToolResult.Done("Locked the PC.", "Locked.");
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return ToolResult.Fail($"Windows didn't let me lock the PC ({ex.Message}).");
+        }
+    }
+
     private ToolResult FocusMonitor(string which)
     {
         var monitors = _pc!.ListMonitors();
@@ -182,8 +205,14 @@ internal sealed partial class JarvisApp
         };
         if (target is null) return ToolResult.Fail($"There's no {which} monitor.");
         var window = _pc.Desktop.Windows().FirstOrDefault(x => x.Monitor == target.Number && x.State != WindowState.Minimized && x.Title != "JARVIS");
-        if (window is null) return ToolResult.Fail($"Nothing is open on monitor {target.Number}.");
+        if (window is null)
+        {
+            // Nothing to bring forward there. The monitor is selected instead, for "the screen"; nothing is focused or moved.
+            _selectedMonitor = target.Number;
+            return ToolResult.Done($"Monitor {target.Number} is selected. Nothing is open on it yet.", $"Monitor {target.Number}, selected.");
+        }
         if (!_pc.Desktop.Focus(window)) return ToolResult.Fail($"Windows didn't let me bring {window.App} to the front.");
+        _selectedMonitor = null;
         _pc.NoteApp(window.App);
         return ToolResult.Done($"{window.App} on monitor {target.Number} is in front.", $"{window.App}.");
     }

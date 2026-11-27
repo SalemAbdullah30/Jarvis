@@ -396,6 +396,8 @@ public static partial class QuickCommands
         if (AboutThis().Match(t) is { Success: true } about)
             return Q("summarize_page", new JsonObject { ["question"] = about.Value });
         if (FocusMonitor().Match(t) is { Success: true } mon) return Q("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
+        if (Regex.IsMatch(t, @"^(?:please\s+)?(?:lock\s+(?:my\s+|the\s+|this\s+)?(?:pc|computer|screen|laptop|desktop|machine)|lock\s+it|lock\s+up)[.!?]?$", RegexOptions.IgnoreCase))
+            return Q("lock_pc", new JsonObject());
         if (Reload().IsMatch(t)) return Q("brave_reload");
         if (DoctorWords().IsMatch(t)) return Q("doctor");
         if (LearnedWords().IsMatch(t)) return Q("learning_review");
