@@ -1737,6 +1737,41 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     // "What are you focused on right now?" (08:30 log): looked at, not claimed.
     t.Equal("look_at_screen", QuickCommands.Match("What are you focused on right now?")?.Tool);
     t.Equal("look_at_screen", QuickCommands.Match("What file are you focused in right now?")?.Tool);
+    // The 08:48-08:50 log, in Salem's words: "file" for folder, "this folder" as an answer, a destination, two steps in one sentence.
+    t.Equal("", QuickCommands.Match("Move every game from this file into my desktop.")!.Args["from"]!.GetValue<string>());
+    t.Equal("", QuickCommands.Match("Move every game from this file into my desktop.")!.Args["to"]!.GetValue<string>());
+    var fromDesk = QuickCommands.Match("Move every game from desktop to the new file called \"games\".");
+    t.Equal("move_games", fromDesk?.Tool);
+    t.Equal("desktop", fromDesk!.Args["from"]!.GetValue<string>());
+    t.Equal("games", fromDesk.Args["to"]!.GetValue<string>());
+    var toFile = QuickCommands.Match("Move every game to the file called \"games\".");
+    t.Equal("games", toFile!.Args["to"]!.GetValue<string>());
+    t.Equal("", toFile.Args["from"]!.GetValue<string>());
+    t.Equal("games", QuickCommands.Match("move every game from Random Files to games folder")!.Args["to"]!.GetValue<string>());
+    t.Equal("gather_desktop", QuickCommands.Match("Move every file to games.")?.Tool);
+    t.Equal("games", QuickCommands.Match("Move every file to games.")!.Args["to"]!.GetValue<string>());
+    t.Null(QuickCommands.Match("Move every file to the desktop."));
+    t.Equal("games", QuickCommands.Match("Show me file called \"games\".")!.Args["thing"]!.GetValue<string>());
+    t.Equal("", QuickCommands.Match("Show me.")!.Args["thing"]!.GetValue<string>());
+    t.Equal("games", QuickCommands.Match("make a new file called games")!.Args["name"]!.GetValue<string>());
+    t.Equal("focus_monitor", QuickCommands.Match("Focus Desktop Monitor 1")?.Tool);
+    // The whole sentence is three steps, not one: focus, make the folder, move the games into it.
+    var threeSteps = QuickCommands.Steps("Focus Desktop Monitor 1, make a new file called \"games\". Move every game from desktop to the new file called \"games\".");
+    t.Equal(3, threeSteps?.Count ?? 0);
+    t.Equal("focus_monitor", threeSteps![0].Tool);
+    t.Equal("new_folder", threeSteps[1].Tool);
+    t.Equal("move_games", threeSteps[2].Tool);
+    t.Equal("games", threeSteps[2].Args["to"]!.GetValue<string>());
+    // Names: "this folder" is not a name, "file called" and "folder" are taken off, "The Sims" keeps its article.
+    t.Equal("games", SpokenNames.Clean("the new file called \"games\"."));
+    t.Equal("", SpokenNames.Clean("this folder"));
+    t.True(SpokenNames.IsThisOne("it"));
+    t.False(SpokenNames.IsThisOne("Random files"));
+    t.Equal("Minecraft", SpokenNames.Clean("Minecraft folder"));
+    t.Equal("random files", SpokenNames.Clean("random files"));
+    t.True(SpokenNames.IsDesktop("my desktop."));
+    t.Equal("The Sims", SpokenNames.PointName("The Sims"));
+    t.Equal("games", SpokenNames.PointName("file called games"));
     t.Equal("focus_monitor", QuickCommands.Match("focus my second monitor")!.Tool);
     t.Equal("focus_window", QuickCommands.Match("focus Steam")!.Tool);
     // "Show me where the Minecraft folder is" points at it with the arrow, on the desktop if no app has it.

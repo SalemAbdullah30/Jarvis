@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Jarvis.App.Guide;
 using Jarvis.Core.Browser;
 using Jarvis.Core.Desktop;
+using Jarvis.Core.Files;
 using Jarvis.Core.Screen;
 using Jarvis.Core.Tools;
 
@@ -265,7 +266,10 @@ internal sealed partial class JarvisApp
     {
         thing = thing.Trim().TrimEnd('.', '?', '!');
         thing = System.Text.RegularExpressions.Regex.Replace(thing, @"^(?:the\s+)?(?:game|app|one|item|thing)\s+", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
-        if (thing.Length == 0) return ToolResult.Fail("Tell me what to point at.");
+        // "Show me file called games", "show me this folder", "show me." (the folder JARVIS worked on last).
+        thing = SpokenNames.PointName(thing);
+        if (thing.Length == 0 && LastFolder is { } last) thing = Path.GetFileName(last.TrimEnd('\\'));
+        if (thing.Length == 0) return ToolResult.Fail("Which one should I show you? Say its name.");
         if (NamedAppMissing(app) is { } missing) return ToolResult.Fail(missing);
         if (app is not null && PickWindow(app) is null) app = null; // "in my favorites" wasn't an app: look everywhere
         // "Focus monitor one" with nothing open on it means he's on the desktop: look at its icons first.
@@ -412,7 +416,7 @@ internal sealed partial class JarvisApp
             if (found is null) continue;
             await PointOnlyAsync(found, icons, canDo: found.Element.CanDo && !Risky(found.Element.Name)).ConfigureAwait(false);
             if (_pc!.Files.Folder("desktop") is { } desk && Directory.Exists(Path.Combine(desk, found.Element.Name)))
-                _lastFolder = Path.Combine(desk, found.Element.Name);
+                RememberFolder(Path.Combine(desk, found.Element.Name));
             _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = "Desktop" }, true, found.Element.Name);
             return ToolResult.Done($"Pointing at \"{found.Element.Name}\" on the desktop.", "Here it is, on the desktop.");
         }

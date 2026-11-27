@@ -56,8 +56,9 @@ internal sealed partial class JarvisApp
             + "\"Move every game from this file into the desktop\", \"move 007 First Light to the desktop\". Folder: the one in view when left out. "
             + "Names: the items Salem named, instead of every game. Waits for Salem's yes. Undo puts them back.",
             [new ToolParam("from", "string", "The folder's name, e.g. \"Random Files\". Leave out for the folder in view.", Required: false),
-             new ToolParam("names", "string", "Named items, separated by commas or \"and\". Leave out for every game in the folder.", Required: false)], Risk.Change,
-            (a, _) => Task.FromResult(MoveGames(a.Text("from"), a.Text("names"))), QuickAction: true));
+             new ToolParam("names", "string", "Named items, separated by commas or \"and\". Leave out for every game in the folder.", Required: false),
+             new ToolParam("to", "string", "The folder they go into, e.g. \"games\" (made if it's new). Leave out for the Desktop.", Required: false)], Risk.Change,
+            (a, _) => Task.FromResult(MoveGames(a.Text("from"), a.Text("names"), a.Text("to"))), QuickAction: true));
 
         r.Add(new ToolSpec("arrange_desktop", "Line the Desktop icons up in a clean grid on a monitor: folders first, then shortcuts and programs, then files, no gaps (\"rearrange my desktop\", \"make my desktop look beautiful\"). Works on the monitor Salem focused, or the one he names. Undo puts them back.",
             [monitorParam], Risk.Change, (a, _) => Task.FromResult(ArrangeDesktop(a.Text("monitor"))), QuickAction: true));
@@ -142,6 +143,7 @@ internal sealed partial class JarvisApp
     private TurnOutcomeText? AnswerPending(string text)
     {
         if (TidyAnswer(text) is { } tidy) return tidy;
+        if (FolderAnswer(text) is { } folder) return folder;
         PendingAction? pending;
         lock (_pendingLock)
         {

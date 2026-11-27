@@ -19,8 +19,46 @@ internal sealed partial class JarvisApp
     private DateTime? _tidyAskUntil;
     private int? _tidyMonitor;
     private TidyRecord? _lastTidy;
-    /// <summary>The folder JARVIS last worked on: "move every game from this file" with no folder in view means this one.</summary>
-    private string? _lastFolder;
+    private string? _lastFolderMemory;
+    private FolderAsk? _folderAsk;
+
+    /// <summary>"Which folder should I take the games out of?": Salem's next words are the answer, for a short while.</summary>
+    private sealed record FolderAsk(string? Names, string? To, DateTime UntilUtc);
+
+    /// <summary>
+    /// The folder JARVIS last worked on: "move every game from this file" with no folder in view means this one.
+    /// Kept in data/ so an update's restart doesn't lose it.
+    /// </summary>
+    private string? LastFolder
+    {
+        get
+        {
+            if (_lastFolderMemory is not null) return _lastFolderMemory;
+            try
+            {
+                var file = LastFolderFile;
+                if (File.Exists(file) && File.ReadAllText(file).Trim() is { Length: > 0 } saved && Directory.Exists(saved)) _lastFolderMemory = saved;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return _lastFolderMemory;
+        }
+    }
+
+    private string LastFolderFile => Path.Combine(_paths.Root, "data", "last-folder.txt");
+
+    private void RememberFolder(string path)
+    {
+        _lastFolderMemory = path;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(LastFolderFile)!);
+            File.WriteAllText(LastFolderFile, path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _log.Write($"Couldn't remember the folder {path}: {e.Message}");
+        }
+    }
 
     /// <summary>What the last tidy moved (from, to), the folders it made and where each icon was, so "undo" puts it all back.</summary>
     private sealed record TidyRecord(List<(string From, string To)> Moves, List<string> Made, Dictionary<string, (int X, int Y)> Spots, int? Monitor);
@@ -29,18 +67,25 @@ internal sealed partial class JarvisApp
 
     private ToolResult MakeFolder(string spoken, string? where)
     {
-        var name = spoken.Trim().Trim('"', '\'');
+        var name = SpokenNames.Clean(spoken);
         if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return ToolResult.Fail($"\"{spoken}\" isn't a valid folder name.");
         var parent = _pc!.Files.Folder(string.IsNullOrWhiteSpace(where) ? "desktop" : where);
         if (parent is null) return ToolResult.Fail($"I can't find the folder \"{where}\".");
         var path = Path.Combine(parent, name);
         if (ProtectedPaths.ChangeRefusal(path, _paths.Root) is { } refusal) return ToolResult.Fail($"I won't make that: {refusal}");
-        if (File.Exists(path) || Directory.Exists(path)) return ToolResult.Fail($"{name} is already there.");
+        if (Directory.Exists(path))
+        {
+            // "make a new file called games" when games is there already: that's the folder he means, so it's used as it is.
+            RememberFolder(path);
+            var there = $"There's already a folder called {name} in {Path.GetFileName(parent.TrimEnd('\\'))}, so I'll use that one.";
+            return ToolResult.Done(there, there);
+        }
+        if (File.Exists(path)) return ToolResult.Fail($"{name} is already there, as a file.");
         Directory.CreateDirectory(path);
         _actions.Write("new_folder", new JsonObject { ["path"] = path }, true, name);
         _log.Write($"Made folder {path}");
-        _lastFolder = path;
+        RememberFolder(path);
         return ToolResult.Done($"Made a folder called {name} in {Path.GetFileName(parent.TrimEnd('\\'))}.", $"Made the folder {name}.");
     }
 
@@ -244,7 +289,7 @@ internal sealed partial class JarvisApp
             if (File.Exists(dest) || Directory.Exists(dest)) continue;
             moves.Add(new JsonObject { ["from"] = file.FullName, ["to"] = dest });
         }
-        _lastFolder = target;
+        RememberFolder(target);
         var folderName = Path.GetFileName(target.TrimEnd('\\'));
         if (moves.Count == 0) return ToolResult.Done($"Nothing {where} to move into {folderName}.", $"Nothing {where} to move into {folderName}.");
         var question = $"Move {moves.Count} files {where} into {folderName}{(keepApps ? ", leaving the apps and games where they are" : "")}?";
@@ -462,20 +507,51 @@ internal sealed partial class JarvisApp
 
     private static readonly string[] SearchRoots = ["desktop", "documents", "downloads"];
 
-    /// <summary>"Move every game from this file into the desktop", "move 007 First Light to the desktop": they come out, after a yes. Undo puts them back.</summary>
-    private ToolResult MoveGames(string? from, string? names)
+    /// <summary>
+    /// "Move every game from this file into the desktop", "move every game from desktop to the new file called games",
+    /// "move 007 First Light to the desktop". The games come out of the folder said (or the one in view) and go to the
+    /// folder said (made if it's new), or the Desktop. Asks first; undo puts them back.
+    /// </summary>
+    private ToolResult MoveGames(string? from, string? names, string? to)
     {
         var desktop = _pc!.Files.Folder("desktop");
         if (desktop is null) return ToolResult.Fail("I can't find the Desktop.");
+
+        // Where they go: the Desktop, or a folder by its name (made with the move if it isn't there yet).
+        var toName = SpokenNames.IsDesktop(to) || SpokenNames.IsThisOne(to) ? "" : SpokenNames.Clean(to);
+        var dest = desktop;
+        var destNew = false;
+        if (toName.Length > 0)
+        {
+            if (toName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return ToolResult.Fail($"\"{to}\" isn't a folder name I can use.");
+            dest = _pc.Files.Folder(toName) ?? FindFolder(toName) ?? Path.Combine(desktop, toName);
+            destNew = !Directory.Exists(dest);
+            if (ProtectedPaths.ChangeRefusal(dest, _paths.Root) is { } badDest) return ToolResult.Fail($"I won't move things there: {badDest}");
+        }
+
+        // Where they come from: the folder said, the folder in view for "this file", or the Desktop when they're going to a folder.
         var spoken = (from ?? "").Trim().Trim('"');
-        var source = spoken.Length == 0 ? FolderInView() : _pc.Files.Folder(spoken) ?? FindFolder(spoken);
+        string? source;
+        if (SpokenNames.IsThisOne(spoken)) source = FolderInView();
+        else if (SpokenNames.IsDesktop(spoken)) source = desktop;
+        else source = _pc.Files.Folder(spoken) ?? FindFolder(spoken) ?? FindFolder(SpokenNames.Clean(spoken));
+        if (source is null && !SpokenNames.IsThisOne(spoken))
+            return ToolResult.Fail($"I can't find a folder called \"{SpokenNames.Clean(spoken)}\" on the Desktop, in Documents or in Downloads.");
         if (source is null)
-            return ToolResult.Fail(spoken.Length == 0
-                ? "Which folder should I take the games out of? Say its name, like Random Files."
-                : $"I can't find a folder called \"{spoken}\" on the Desktop, in Documents or in Downloads.");
+        {
+            if (toName.Length > 0) source = desktop;   // "move every game to games": they're on the Desktop
+            else
+            {
+                // Nothing in view and nothing said: ask, and his next words are the answer.
+                _folderAsk = new FolderAsk(names, to, DateTime.UtcNow.AddMinutes(2));
+                const string askAgain = "Which folder should I take the games out of? Say its name, like Random Files.";
+                return ToolResult.Done(askAgain, askAgain);
+            }
+        }
         if (ProtectedPaths.ChangeRefusal(source, _paths.Root) is { } refusal) return ToolResult.Fail($"I won't move things out of there: {refusal}");
-        _lastFolder = source;
-        var folderName = Path.GetFileName(source.TrimEnd('\\'));
+
+        var fromName = Same(source, desktop) ? "the Desktop" : Path.GetFileName(source.TrimEnd('\\'));
+        var toLabel = toName.Length == 0 ? "the Desktop" : Path.GetFileName(dest.TrimEnd('\\')) + (destNew ? " (a new folder)" : "");
 
         // Named items are moved as named; otherwise every game in the folder.
         var wanted = GameItems.SplitNames(names);
@@ -498,30 +574,54 @@ internal sealed partial class JarvisApp
         var already = 0;
         foreach (var (path, isFolder) in chosen)
         {
-            var dest = Path.Combine(desktop, Path.GetFileName(path));
-            if (File.Exists(dest) || Directory.Exists(dest)) { already++; continue; }
+            var target = Path.Combine(dest, Path.GetFileName(path));
+            if (Same(Path.GetDirectoryName(path), dest) || File.Exists(target) || Directory.Exists(target)) { already++; continue; }
             if (ProtectedPaths.ChangeRefusal(path, _paths.Root) is not null) continue;
-            moves.Add(new JsonObject { ["from"] = path, ["to"] = dest });
+            moves.Add(new JsonObject { ["from"] = path, ["to"] = target });
             labels.Add(isFolder ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path));
         }
-        var note = missing.Count > 0 ? $" I can't find {string.Join(", ", missing)} in {folderName}." : "";
+        var note = missing.Count > 0 ? $" I can't find {string.Join(", ", missing)} in {fromName}." : "";
         if (moves.Count == 0)
         {
-            var nothing = already > 0 && labels.Count == 0 && chosen.Count > 0 ? "Those are already on the desktop."
-                : wanted.Count > 0 ? $"I can't find {string.Join(", ", missing)} in {folderName}."
-                : $"I didn't find any games in {folderName}.";
+            var nothing = already > 0 && labels.Count == 0 ? "They're already where they're going."
+                : wanted.Count > 0 ? $"I can't find {string.Join(", ", missing)} in {fromName}."
+                : $"I didn't find any games in {fromName}.";
             return ToolResult.Done(nothing, nothing);
         }
 
         var shown = labels.Take(6).ToList();
         var list = string.Join(", ", shown) + (labels.Count > shown.Count ? $", and {labels.Count - shown.Count} more" : "");
-        var ask = $"Move {Plural(moves.Count, wanted.Count > 0 ? "item" : "game")} from {folderName} to the desktop: {list}?"
-            + note + (already > 0 ? $" {already} already on the desktop, so they stay where they are." : "");
+        var ask = $"Move {Plural(moves.Count, wanted.Count > 0 ? "item" : "game")} from {fromName} to {toLabel}: {list}?"
+            + note + (already > 0 ? $" {already} are already there, so they stay." : "");
         var plan = new JsonObject { ["moves"] = moves, ["by"] = "games" };
         if (_focusedMonitor is { } mon) plan["monitor"] = mon;
         lock (_pendingLock) _pending = new PendingAction("organize", plan, ask, DateTime.UtcNow.AddMinutes(2));
-        _log.Write($"Waiting for a yes: {moves.Count} from {folderName} to the desktop");
+        RememberFolder(toName.Length > 0 ? dest : source);
+        _log.Write($"Waiting for a yes: {moves.Count} from {fromName} to {toLabel}");
         return ToolResult.Done($"Waiting for Salem's yes: {ask} Nothing has moved yet.", ask + " Say yes to confirm.");
+    }
+
+    private static bool Same(string? a, string? b) =>
+        string.Equals(a?.TrimEnd('\\'), b?.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The answer to "which folder?" after a move: the name said, a no, or a yes that wants the name first.
+    /// Only short replies count, so a new request still gets through.
+    /// </summary>
+    private TurnOutcomeText? FolderAnswer(string text)
+    {
+        if (_folderAsk is not { } ask) return null;
+        _folderAsk = null;
+        if (DateTime.UtcNow > ask.UntilUtc) return null;
+        if (Answer.YesNo(text) == false) return new("Okay, I'll leave them where they are.");
+        if (text.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 4) return null;
+        if (Answer.YesNo(text) == true)
+        {
+            _folderAsk = ask with { UntilUtc = DateTime.UtcNow.AddMinutes(2) };
+            return new("Tell me the folder's name, like Random Files.");
+        }
+        var result = MoveGames(text, ask.Names, ask.To);
+        return new(result.Say ?? result.Message);
     }
 
     /// <summary>The folder Salem means by "this file": the one in front in File Explorer (or the Desktop), else the last one JARVIS worked on.</summary>
@@ -536,7 +636,7 @@ internal sealed partial class JarvisApp
             var viewed = _pc!.Files.Folder(title) ?? FindFolder(title);
             if (viewed is not null) return viewed;
         }
-        return _lastFolder;
+        return LastFolder;
     }
 
     /// <summary>The title of the window in front when it's File Explorer (its title is the folder's name), else null.</summary>

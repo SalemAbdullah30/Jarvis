@@ -63,6 +63,8 @@ public static partial class ToolSelector
             ["now_playing", "lyrics", "shelf", "notch_page", "media", "volume", "move_file", "open_file", "paste_screenshot"]),
         (G(@"\b(game|games|play|launch|steam|epic)\b"),
             ["launch_game", "open_app", "steam", "point_at", "search_in_app", "move_games"]),
+        (G(@"\b((file|folder)s? (called|named)|this (file|folder)|that (file|folder)|show me)\b"),
+            ["move_games", "gather_desktop", "new_folder", "point_at", "desktop_items"]),
         (G(@"\b(to|onto|into|on|back to) (the |my )?desk(top)?\b"),
             ["move_games", "desktop_items", "arrange_desktop", "move_file"]),
         (G(@"\b(vs ?code|visual studio|code|editor|new file|files?|line|project|workspace|main\.\w+|\w+\.(py|js|ts|cs|json|md|txt|html|css))\b"),

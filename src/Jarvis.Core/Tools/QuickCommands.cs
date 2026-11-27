@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Jarvis.Core.Files;
 using Jarvis.Core.Gaming;
 
 namespace Jarvis.Core.Tools;
@@ -140,21 +141,43 @@ public static partial class QuickCommands
         // "Move any file that isn't an application, a folder or a game to Random Files": the loose files go in, apps and games stay.
         if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:move|put|send)\s+(?:any|every|all|the)\s+(?:loose\s+)?(?:files?|things|stuff|items)\s+(?:that|which)\s+(?:is|are)\s*(?:n'?t|not)\s+(?:an?\s+)?(?:app|application|game|folder|program|shortcut)s?(?:\s*,?\s*(?:or|and|nor)\s+(?:an?\s+)?(?:app|application|game|folder|program|shortcut)s?)*\s*,?\s+(?:to|into|in)\s+(?:the\s+)?(?:(?:file|folder)\s+)?(?:name\s+)?(?<to>.{1,60}?)(?:\s+folder)?[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } keepApps)
             return new QuickCommand("gather_desktop", new JsonObject { ["to"] = keepApps.Groups["to"].Value.Trim(), ["keep"] = "apps and games" });
-        // "Move every game from this file into the desktop", "move the games from Random Files to my desktop": game shortcuts and game folders come back to the Desktop.
-        if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:move|put|send|take|bring)\s+(?:every|all|any|the|all\s+of\s+the|all\s+the|these|those)?\s*games?(?:\s+(?:from|out\s+of|off|in)\s+(?<from>.{1,60}?))?\s+(?:to|onto|into|on|back\s+(?:to|onto))\s+(?:the\s+|my\s+)?(?:desktop|desk)(?:\s+back)?[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } games)
+        // "Move every game from this file into the desktop", "move every game from desktop to the new file called games":
+        // game shortcuts and game folders go to the place said (the Desktop when none is).
+        if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:move|put|send|take|bring)\s+(?:every|all|any|the|all\s+of\s+the|all\s+the|these|those)?\s*games?(?:\s+(?:from|out\s+of|off|in)\s+(?<from>.{1,60}?))?\s+(?:to|onto|into|on|back\s+(?:to|onto))\s+(?<to>.{1,60}?)[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } games)
         {
             var from = games.Groups["from"].Success ? games.Groups["from"].Value.Trim() : "";
-            // "this file", "that folder", "it": the folder in view, not a name.
-            if (Regex.IsMatch(from, @"^(?:this|that|the|current|open|here|it)(?:\s+(?:one|file|folder))?$", RegexOptions.IgnoreCase)) from = "";
-            return new QuickCommand("move_games", new JsonObject { ["from"] = from });
+            var to = games.Groups["to"].Value;
+            return new QuickCommand("move_games", new JsonObject
+            {
+                ["from"] = SpokenNames.IsThisOne(from) ? "" : from,
+                ["to"] = SpokenNames.IsDesktop(to) ? "" : SpokenNames.Clean(to),
+            });
         }
         // "Move 007 First Light, Arc creators, and Call of Duty World War II to desktop": several named things back to the Desktop.
-        if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:move|put|send|take)\s+(?<names>.+?)(?:\s+(?:from|out\s+of|off)\s+(?<from>.{1,60}?))?\s+(?:to|onto|into)\s+(?:the\s+|my\s+)?(?:desktop|desk)[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } named
+        // Only "move"/"put", and only to the Desktop or to a named file or folder: "take a screenshot and paste it into Discord" is not this.
+        if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:move|put)\s+(?<names>.+?)(?:\s+(?:from|out\s+of|off)\s+(?<from>.{1,60}?))?\s+(?:to|onto|into)\s+(?<to>.{1,60}?)[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } named
+            && (SpokenNames.IsDesktop(named.Groups["to"].Value) || Regex.IsMatch(named.Groups["to"].Value, @"\b(?:file|folder)s?\b", RegexOptions.IgnoreCase))
             && GameItems.SplitNames(named.Groups["names"].Value) is { Count: >= 2 } names)
         {
-            var args = new JsonObject { ["names"] = string.Join(", ", names), ["from"] = named.Groups["from"].Success ? named.Groups["from"].Value.Trim() : "" };
-            return new QuickCommand("move_games", args);
+            var from = named.Groups["from"].Success ? named.Groups["from"].Value.Trim() : "";
+            var to = named.Groups["to"].Value;
+            return new QuickCommand("move_games", new JsonObject
+            {
+                ["names"] = string.Join(", ", names),
+                ["from"] = SpokenNames.IsThisOne(from) ? "" : from,
+                ["to"] = SpokenNames.IsDesktop(to) ? "" : SpokenNames.Clean(to),
+            });
         }
+        // "Move every file to games": the loose files go into that folder. The question says how many, so a no is easy.
+        if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:move|put|send)\s+(?:every|all|any)\s+(?:loose\s+)?files?\s+(?:to|into|in)\s+(?<to>.{1,60}?)[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } every
+            && !SpokenNames.IsDesktop(every.Groups["to"].Value))
+            return new QuickCommand("gather_desktop", new JsonObject { ["to"] = SpokenNames.Clean(every.Groups["to"].Value) });
+        // "Show me file called games": the arrow goes to that folder on the desktop (the name is cleaned in the app).
+        if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:show me|point (?:at|to)|where(?:'s| is))\s+(?:me\s+)?(?:the\s+|a\s+|my\s+)?(?<thing>(?:file|folder)s?\s+(?:called|named)\s+.{1,60}?)(?:\s+is)?[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } pointAt)
+            return new QuickCommand("point_at", new JsonObject { ["thing"] = SpokenNames.PointName(pointAt.Groups["thing"].Value) });
+        // "Show me." on its own: the folder JARVIS worked on last (the app decides which that is).
+        if (Regex.IsMatch(text.Trim().TrimEnd('.', '!', '?'), @"^(?:show me|show it|show me it|where is it|where's it|point at it)$", RegexOptions.IgnoreCase))
+            return new QuickCommand("point_at", new JsonObject { ["thing"] = "" });
 
         if (t.Length == 0 || t.Length > 80) return null;
         var loose = Loose(text); // keeps dots and "on YouTube"
@@ -275,7 +298,7 @@ public static partial class QuickCommands
         if (Regex.IsMatch(t, @"^(?:undo|revert)\s+(?:the\s+)?tidy(?:\s+up)?$|^put\s+(?:the\s+)?desktop\s+back$"))
             return new QuickCommand("undo_tidy", new JsonObject());
         // "make a folder called Minecraft" (on the Desktop, or "in Documents"). Matched on the words as said, for the name's capitals.
-        if (Regex.Match(text.Trim().TrimEnd('.', '!', '?'), @"^(?:please\s+)?(?:make|create|new|add)\s+(?:a\s+)?(?:new\s+)?folder\s+(?:called|named)\s+(?<name>.{1,60}?)(?:\s+(?:on|in)\s+(?:the\s+|my\s+)?(?<where>desktop|documents|downloads|pictures|music|videos))?$", RegexOptions.IgnoreCase) is { Success: true } make)
+        if (Regex.Match(text.Trim().TrimEnd('.', '!', '?'), @"^(?:please\s+)?(?:make|create|new|add)\s+(?:a\s+)?(?:new\s+)?(?:folder|file)\s+(?:called|named)\s+(?<name>.{1,60}?)(?:\s+(?:on|in)\s+(?:the\s+|my\s+)?(?<where>desktop|documents|downloads|pictures|music|videos))?$", RegexOptions.IgnoreCase) is { Success: true } make)
             return new QuickCommand("new_folder", make.Groups["where"].Success
                 ? new JsonObject { ["name"] = make.Groups["name"].Value, ["where"] = make.Groups["where"].Value }
                 : new JsonObject { ["name"] = make.Groups["name"].Value });
@@ -652,7 +675,7 @@ public static partial class QuickCommands
     [GeneratedRegex("(?:,\\s*)?(?:\"[^\"]*\"|(?<!\\w)'[^']*'(?!\\w)|\u201C[^\u201D]*\u201D)")]
     private static partial Regex QuotedSpan();
 
-    [GeneratedRegex(@"\s*(?:,\s*and then|\s+and then|,\s*then|\s+then|,\s*and|\s+and|,)\s+")]
+    [GeneratedRegex(@"\s*(?:,\s*and then|\s+and then|,\s*then|\s+then|,\s*and|\s+and|,|\.)\s+")]
     private static partial Regex StepSplit();
 
     [GeneratedRegex(@"^(?:take|grab|make|get|capture)?\s*(?:a|an|the)?\s*(?:screenshot|screen shot|screen capture|snip|snapshot)(?:\s+of\s+(?:the\s+|my\s+)?(?<what>screen|window|this window|area|part of the screen|monitor (?:1|2|one|two)|(?:first|second) monitor|[\w ]{2,20}?))?(?:\s+and\s+(?:paste|put|drop|send|share|post)\s+it\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}))?$")]
@@ -788,7 +811,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:please\s+)?remember(?:\s+that)?[,:]?\s+(?<fact>(?!(?:to|me)\b).{3,160})$", RegexOptions.IgnoreCase)]
     private static partial Regex RememberFact();
 
-    [GeneratedRegex(@"^(?:focus|go to|switch to|jump to)\s+(?:(?:my|the)\s+)?(?:(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|too|three)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|too|three))$")]
+    [GeneratedRegex(@"^(?:focus|go to|switch to|jump to)\s+(?:(?:my|the)\s+)?(?:desktop\s+)?(?:(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|too|three)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|too|three))$")]
     private static partial Regex FocusMonitor();
 
     [GeneratedRegex(@"^(?:undo|undo that|undo it|undo the last (?:one|thing|change)|put it back|put them back|put that back|go back to how it was|change it back|revert|revert that|actually no|no no|no undo that|no put it back|actually undo that|take that back|bring it back|bring that back|bring back the tab|bring the tab back|reopen it|reopen that|reopen the tab|open it again|open that again)$")]
