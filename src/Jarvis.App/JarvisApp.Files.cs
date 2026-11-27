@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Jarvis.App.Guide;
 using Jarvis.Core.Desktop;
 using Jarvis.Core.Files;
@@ -35,6 +36,18 @@ internal sealed partial class JarvisApp
         r.Add(new ToolSpec("recycle_file", "Send a file or folder to the Recycle Bin (recoverable). Asks Salem to say yes first. Never deletes permanently.",
             [file], Risk.Change, (a, _) => Task.FromResult(Propose("recycle", a.Values, a.Text("file")!, null)), QuickAction: true));
 
+        r.Add(new ToolSpec("new_folder", "Make a new folder on the Desktop, or in another place (\"in Documents\"). Made straight away; nothing is moved.",
+            [new ToolParam("name", "string", "The folder's name, e.g. \"Minecraft\"."),
+             new ToolParam("where", "string", "Where it goes: the Desktop if left out, or Documents, Downloads, a drive.", Required: false)], Risk.Change,
+            (a, _) => Task.FromResult(MakeFolder(a.Text("name") ?? "", a.Text("where"))), QuickAction: true));
+
+        r.Add(new ToolSpec("tidy_desktop", "Tidy the Desktop's loose files and shortcuts into folders, by type, date or size. Asks how first if no way is given, shows the plan, and waits for Salem's yes. Existing folders are left alone.",
+            [new ToolParam("by", "string", "type, date or size. Leave out to ask.", Required: false, Choices: ["type", "date", "size"])], Risk.Change,
+            (a, _) => Task.FromResult(StartTidy(a.Text("by"))), QuickAction: true));
+
+        r.Add(new ToolSpec("undo_tidy", "Put the Desktop's loose files back the way they were before the last tidy.", [], Risk.Change,
+            (_, _) => Task.FromResult(UndoTidy()), QuickAction: true));
+
         r.Add(new ToolSpec("read_file", "Read a text file (notes, code, logs, CSV...) to summarize or answer about it.", [file], Risk.Read,
             (a, _) => Task.FromResult(ReadText(a.Text("file")!))));
 
@@ -62,7 +75,7 @@ internal sealed partial class JarvisApp
 
     private ToolResult Propose(string action, JsonObject args, string fileSpoken, string? second)
     {
-        var path = _pc!.Files.Resolve(fileSpoken);
+        var path = _pc!.Files.Resolve(fileSpoken) ?? FindByName(fileSpoken);
         if (path is null) return ToolResult.Fail($"I can't find \"{fileSpoken}\". Search for it first (search_files) or give the full path.");
         if (ProtectedPaths.ChangeRefusal(path, _paths.Root) is { } refusal) return ToolResult.Fail($"I won't change {path}: {refusal}");
         var name = Path.GetFileName(path.TrimEnd('\\'));
@@ -91,7 +104,13 @@ internal sealed partial class JarvisApp
                 question = $"Rename {name} to {newName}?";
                 break;
             default:
-                question = $"Send {name} to the Recycle Bin?";
+                if (Directory.Exists(path))
+                {
+                    // A folder asks twice: it holds things, so the first yes is followed by a second one before it goes.
+                    question = $"Send the folder {name} to the Recycle Bin? It holds {ItemCount(path)}.";
+                    plan["stage"] = 1;
+                }
+                else question = $"Send {name} to the Recycle Bin?";
                 break;
         }
         lock (_pendingLock) _pending = new PendingAction(action, plan, question, DateTime.UtcNow.AddMinutes(1));
@@ -102,6 +121,7 @@ internal sealed partial class JarvisApp
     /// <summary>Called first for every turn: a yes or no to a waiting file action is handled here, not by the model.</summary>
     private TurnOutcomeText? AnswerPending(string text)
     {
+        if (TidyAnswer(text) is { } tidy) return tidy;
         PendingAction? pending;
         lock (_pendingLock)
         {
@@ -112,14 +132,42 @@ internal sealed partial class JarvisApp
             _pending = null;
             if (answer is null) return null;             // a new request instead: the waiting action is dropped
             if (answer == false) return new("Okay, I'll leave it.");
+            if (pending.Tool == "recycle" && pending.Arguments["stage"]?.GetValue<int>() == 1)
+            {
+                // The first yes for a folder: ask again before anything goes.
+                var again = FolderSecondYes(pending);
+                _pending = again;
+                return new(again.Question);
+            }
         }
         return new(Execute(pending));
+    }
+
+    /// <summary>A file or folder called this, on the Desktop, in Documents or in Downloads ("the Minecraft folder").</summary>
+    private string? FindByName(string spoken)
+    {
+        var typed = spoken.Trim().Trim('"');
+        var bare = Regex.Replace(typed, @"\s+(?:folder|file|icon|shortcut)$", "", RegexOptions.IgnoreCase).Trim();
+        foreach (var where in new[] { "desktop", "documents", "downloads" })
+        {
+            var folder = _pc!.Files.Folder(where);
+            if (folder is null) continue;
+            foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
+            {
+                var name = Path.GetFileName(entry);
+                if (name.Equals(typed, StringComparison.OrdinalIgnoreCase) || name.Equals(bare, StringComparison.OrdinalIgnoreCase)
+                    || Path.GetFileNameWithoutExtension(entry).Equals(bare, StringComparison.OrdinalIgnoreCase))
+                    return entry;
+            }
+        }
+        return null;
     }
 
     private sealed record TurnOutcomeText(string Reply);
 
     private string Execute(PendingAction pending)
     {
+        if (pending.Tool == "organize") return ExecuteTidy(pending);
         var path = pending.Arguments["path"]!.GetValue<string>();
         var to = pending.Arguments["to"]?.GetValue<string>();
         string result;

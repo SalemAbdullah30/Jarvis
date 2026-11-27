@@ -198,7 +198,7 @@ internal sealed partial class JarvisApp
         MonitorInfo? target = w switch
         {
             "first" or "1" or "one" or "main" => monitors.FirstOrDefault(m => m.Number == 1),
-            "second" or "2" or "two" or "other" => monitors.FirstOrDefault(m => m.Number == 2),
+            "second" or "2" or "two" or "too" or "other" => monitors.FirstOrDefault(m => m.Number == 2),   // "too": speech often hears "two" that way
             "third" or "3" or "three" => monitors.FirstOrDefault(m => m.Number == 3),
             "left" => monitors.OrderBy(m => m.Bounds.Left).FirstOrDefault(),
             "right" => monitors.OrderByDescending(m => m.Bounds.Left).FirstOrDefault(),

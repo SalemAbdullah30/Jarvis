@@ -232,6 +232,16 @@ public static partial class QuickCommands
         // Monitors come before window names: "focus monitor one" is a monitor, not a window called "monitor one".
         if (FocusMonitor().Match(t) is { Success: true } mon)
             return new QuickCommand("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
+        // Desktop tidying: "organize my desktop", "tidy up the desktop by date". Asks how if no way is said.
+        if (Regex.Match(t, @"^(?:please\s+)?(?:tidy|organi[sz]e|clean|sort)(?:\s+up)?\s+(?:my|the|this)\s+desktop(?:\s+by\s+(?<by>type|date|size))?$") is { Success: true } tidy)
+            return new QuickCommand("tidy_desktop", tidy.Groups["by"].Success ? new JsonObject { ["by"] = tidy.Groups["by"].Value } : new JsonObject());
+        if (Regex.IsMatch(t, @"^(?:undo|revert)\s+(?:the\s+)?tidy(?:\s+up)?$|^put\s+(?:the\s+)?desktop\s+back$"))
+            return new QuickCommand("undo_tidy", new JsonObject());
+        // "make a folder called Minecraft" (on the Desktop, or "in Documents"). Matched on the words as said, for the name's capitals.
+        if (Regex.Match(text.Trim().TrimEnd('.', '!', '?'), @"^(?:please\s+)?(?:make|create|new|add)\s+(?:a\s+)?(?:new\s+)?folder\s+(?:called|named)\s+(?<name>.{1,60}?)(?:\s+(?:on|in)\s+(?:the\s+|my\s+)?(?<where>desktop|documents|downloads|pictures|music|videos))?$", RegexOptions.IgnoreCase) is { Success: true } make)
+            return new QuickCommand("new_folder", make.Groups["where"].Success
+                ? new JsonObject { ["name"] = make.Groups["name"].Value, ["where"] = make.Groups["where"].Value }
+                : new JsonObject { ["name"] = make.Groups["name"].Value });
         if (WindowVerb().Match(t) is { Success: true } win && AppOk(win.Groups["app"].Value))
         {
             var verb = win.Groups["verb"].Value;
@@ -741,7 +751,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:please\s+)?remember(?:\s+that)?[,:]?\s+(?<fact>(?!(?:to|me)\b).{3,160})$", RegexOptions.IgnoreCase)]
     private static partial Regex RememberFact();
 
-    [GeneratedRegex(@"^(?:focus|go to|switch to|jump to)\s+(?:(?:my|the)\s+)?(?:(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|three)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|three))$")]
+    [GeneratedRegex(@"^(?:focus|go to|switch to|jump to)\s+(?:(?:my|the)\s+)?(?:(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|too|three)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|too|three))$")]
     private static partial Regex FocusMonitor();
 
     [GeneratedRegex(@"^(?:undo|undo that|undo it|undo the last (?:one|thing|change)|put it back|put them back|put that back|go back to how it was|change it back|revert|revert that|actually no|no no|no undo that|no put it back|actually undo that|take that back|bring it back|bring that back|bring back the tab|bring the tab back|reopen it|reopen that|reopen the tab|open it again|open that again)$")]

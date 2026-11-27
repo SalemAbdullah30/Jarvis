@@ -1670,6 +1670,14 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     t.Equal("focus_monitor", QuickCommands.Match("focus monitor one")!.Tool);
     t.Equal("one", QuickCommands.Match("focus monitor one")!.Args["monitor"]!.GetValue<string>());
     t.Equal("focus_monitor", QuickCommands.Match("Focus, monitor 1.")!.Tool);
+    t.Equal("focus_monitor", QuickCommands.Match("focus monitor too")!.Tool);
+    // Desktop tidying and new folders: the words are read, and the name keeps its capitals.
+    t.Equal("tidy_desktop", QuickCommands.Match("organize my desktop")!.Tool);
+    t.Equal("date", QuickCommands.Match("tidy up the desktop by date")!.Args["by"]!.GetValue<string>());
+    t.Equal("undo_tidy", QuickCommands.Match("undo tidy")!.Tool);
+    t.Equal("new_folder", QuickCommands.Match("make a folder called Minecraft on the desktop")!.Tool);
+    t.Equal("Minecraft", QuickCommands.Match("make a folder called Minecraft on the desktop")!.Args["name"]!.GetValue<string>());
+    t.Equal("desktop", QuickCommands.Match("make a folder called Minecraft on the desktop")!.Args["where"]!.GetValue<string>());
     t.Equal("focus_monitor", QuickCommands.Match("focus my second monitor")!.Tool);
     t.Equal("focus_window", QuickCommands.Match("focus Steam")!.Tool);
     // "Show me where the Minecraft folder is" points at it with the arrow, on the desktop if no app has it.
