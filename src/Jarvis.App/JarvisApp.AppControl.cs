@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Jarvis.App.Guide;
 using Jarvis.Core.Browser;
@@ -209,7 +210,7 @@ internal sealed partial class JarvisApp
         {
             // Nothing to bring forward there. The monitor is selected instead, for "the screen"; nothing is focused or moved.
             _selectedMonitor = target.Number;
-            return ToolResult.Done($"Monitor {target.Number} is selected. Nothing is open on it yet.", $"Monitor {target.Number}, selected.");
+            return ToolResult.Done($"Monitor {target.Number} is selected. Nothing is open on it, so it's the desktop.", $"Monitor {target.Number}, the desktop.");
         }
         if (!_pc.Desktop.Focus(window)) return ToolResult.Fail($"Windows didn't let me bring {window.App} to the front.");
         _selectedMonitor = null;
@@ -262,8 +263,14 @@ internal sealed partial class JarvisApp
         if (thing.Length == 0) return ToolResult.Fail("Tell me what to point at.");
         if (NamedAppMissing(app) is { } missing) return ToolResult.Fail(missing);
         if (app is not null && PickWindow(app) is null) app = null; // "in my favorites" wasn't an app: look everywhere
+        // "Focus monitor one" with nothing open on it means he's on the desktop: look at its icons first.
+        if (app is null && _selectedMonitor is not null && await PointAtDesktopAsync(thing, ct).ConfigureAwait(false) is { } onSelected)
+            return onSelected;
         var window = PickWindow(app);
-        if (window is null) return ToolResult.Fail("No app window is in front.");
+        // No window in front: the thing may be on the desktop ("show me where the Minecraft folder is").
+        if (window is null)
+            return await PointAtDesktopAsync(thing, ct).ConfigureAwait(false)
+                ?? ToolResult.Fail($"I can't see \"{thing}\" in an open window or on the desktop.");
         if (app is not null && _pc!.Desktop.Foreground()?.Handle != window.Handle)
         {
             // He named the app: bring it forward so the arrow points at something he can see.
@@ -297,6 +304,9 @@ internal sealed partial class JarvisApp
             _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = window.App }, true, found.Element.Name);
             return ToolResult.Done($"Pointing at {found.Element.Kind} \"{found.Element.Name}\" in {window.App}.", "Here it is.");
         }
+
+        // Nothing in the windows has that name: it may be an icon on the desktop.
+        if (app is null && await PointAtDesktopAsync(thing, ct).ConfigureAwait(false) is { } onDesktop) return onDesktop;
 
         // Steam knows its games by id: open the game's own library page (instant, nothing to scroll or search).
         if (SteamGamePage(thing, window) is { } page) return page;
@@ -361,6 +371,45 @@ internal sealed partial class JarvisApp
         var cx = (target.Left + target.Right) / 2;
         var cy = (target.Top + target.Bottom) / 2;
         return cx >= r.Left && cx < r.Right && cy >= r.Top && cy < r.Bottom;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string? cls, string? name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? cls, string? name);
+
+    /// <summary>The desktop's icon list (Explorer's SysListView32), so an icon can be pointed at like a row in an app.</summary>
+    private static WindowInfo? DesktopIcons(int monitor)
+    {
+        var host = FindWindow("Progman", null);
+        var view = FindWindowEx(host, IntPtr.Zero, "SHELLDLL_DefView", null);
+        var worker = IntPtr.Zero;
+        // With a split wallpaper, Explorer's icons sit under a WorkerW window instead.
+        while (view == IntPtr.Zero && (worker = FindWindowEx(IntPtr.Zero, worker, "WorkerW", null)) != IntPtr.Zero)
+            view = FindWindowEx(worker, IntPtr.Zero, "SHELLDLL_DefView", null);
+        var list = view == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
+        return list == IntPtr.Zero ? null : new WindowInfo(list.ToInt64(), "Desktop", "explorer.exe", monitor, WindowState.Normal);
+    }
+
+    /// <summary>"Show me where the Minecraft folder is" with nothing to point in: the desktop's icons, found by their label.</summary>
+    private async Task<ToolResult?> PointAtDesktopAsync(string thing, CancellationToken ct)
+    {
+        var icons = DesktopIcons(_selectedMonitor ?? 1);
+        if (icons is null) return null;
+        var bare = System.Text.RegularExpressions.Regex.Replace(thing, @"\s+(?:folder|file|icon|shortcut|app|program)$", "",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+        _uia ??= new Uia();
+        var hwnd = (IntPtr)icons.Handle;
+        var rect = Jarvis.App.Tools.DesktopControl.RectOf(icons.Handle);
+        var items = (await Task.Run(() => _uia.Elements(hwnd, rect, max: 600, withText: true), ct).ConfigureAwait(false)).ToList();
+        foreach (var name in new[] { thing, bare }.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var element = UiElements.Find(items.Select(f => f.Element).ToList(), name);
+            var found = element is null ? null : items.FirstOrDefault(f => f.Element == element);
+            if (found is null) continue;
+            await PointOnlyAsync(found, icons, canDo: found.Element.CanDo && !Risky(found.Element.Name)).ConfigureAwait(false);
+            _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = "Desktop" }, true, found.Element.Name);
+            return ToolResult.Done($"Pointing at \"{found.Element.Name}\" on the desktop.", "Here it is, on the desktop.");
+        }
+        return null;
     }
 
     private Task PointOnlyAsync(Uia.Found found, WindowInfo window, bool canDo = false) => OnUi(() =>

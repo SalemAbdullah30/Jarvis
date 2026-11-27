@@ -371,13 +371,7 @@ public static partial class QuickCommands
             // With the app named, a miss is reported plainly; the model only guessed wrong tools here before.
             return new QuickCommand("click_control", args, ModelIfFails: app is null);
         }
-        // "show me where the Minecraft file is" is a file search, not a window to point at.
-        if (app is null && FileNoun().Match(thing) is { Success: true } file)
-            return new QuickCommand("search_files", new JsonObject
-            {
-                ["query"] = file.Groups["name"].Value,
-                ["kind"] = file.Groups["kind"].Value is "folder" ? "folder" : "file",
-            });
+        // "show me where the Minecraft folder is" points at it on the desktop, the same as a game in Steam. No file search.
         args["thing"] = thing;
         return new QuickCommand("point_at", args);
     }
@@ -737,9 +731,6 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?<verb>show me where(?: is| are)?|show me where's|highlight|point at|point to|point me to)\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:is|are))?$")]
     private static partial Regex PointOnly();
-
-    [GeneratedRegex(@"^(?<name>.{2,40}?)\s+(?<kind>file|files|folder|document|doc|pdf)$")]
-    private static partial Regex FileNoun();
 
     [GeneratedRegex(@"^(?:click|press|tap)(?: on)?\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:button|tab|link))?$")]
     private static partial Regex PlainClick();

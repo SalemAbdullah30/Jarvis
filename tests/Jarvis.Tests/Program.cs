@@ -1672,9 +1672,9 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     t.Equal("focus_monitor", QuickCommands.Match("Focus, monitor 1.")!.Tool);
     t.Equal("focus_monitor", QuickCommands.Match("focus my second monitor")!.Tool);
     t.Equal("focus_window", QuickCommands.Match("focus Steam")!.Tool);
-    // A file name goes to the file search, not to pointing at a window.
-    t.Equal("search_files", QuickCommands.Match("show me where the Minecraft file is")!.Tool);
-    t.Equal("minecraft", QuickCommands.Match("show me where the Minecraft file is")!.Args["query"]!.GetValue<string>());
+    // "Show me where the Minecraft folder is" points at it with the arrow, on the desktop if no app has it.
+    t.Equal("point_at", QuickCommands.Match("show me where the Minecraft folder is")!.Tool);
+    t.Equal("minecraft folder", QuickCommands.Match("show me where the Minecraft folder is")!.Args["thing"]!.GetValue<string>());
     // Questions about the screen are looked at, not answered as if an action was taken.
     t.Equal("look_at_screen", QuickCommands.Match("What are you focused on?")!.Tool);
     t.Equal("look_at_screen", QuickCommands.Match("what am I looking at")!.Tool);
