@@ -2931,9 +2931,9 @@ t.Test("notch: now playing times, lyrics, album colour, shelf, pages, layout", (
 
     var pages = NotchPages.Available(media: true, lyrics: true);
     t.Equal(NotchPage.NowPlaying, pages[0]);
-    t.Equal(5, pages.Count);
-    t.Equal(3, NotchPages.Available(false, true).Count, "no music: no music pages");
-    t.Equal(NotchPage.Shelf, NotchPages.Step(pages, NotchPage.NowPlaying, -1), "wraps around");
+    t.Equal(7, pages.Count);
+    t.Equal(5, NotchPages.Available(false, true).Count, "no music: no music pages");
+    t.Equal(NotchPage.Notes, NotchPages.Step(pages, NotchPage.NowPlaying, -1), "wraps around");
     t.Equal(NotchPage.Timers, NotchPages.Named("my timers"));
 
     // layout: the buttons don't overlap, and clicks land on them
@@ -3295,6 +3295,192 @@ t.Test("remembered facts by meaning, when there are many", () =>
     t.Null(OllamaEmbedder.Parse("{\"embeddings\":[[0.1]]}", 2));
     t.True(Math.Abs(Vectors.Cosine([1, 0], [1, 0]) - 1) < 1e-9);
     t.Equal(3, Vectors.Unpack(Vectors.Pack([1f, 2f, 3f])).Length);
+});
+
+t.Test("clipboard history: newest first, private and secret copies skipped, picked by number or words", () =>
+{
+    var h = new Jarvis.Core.Everyday.ClipboardHistory();
+    var at = new DateTime(2026, 11, 26, 17, 0, 0);
+    t.True(h.Add(new(at, "https://kuwaitgates.com/products/42")));
+    t.True(h.Add(new(at, "123 Main St, Corvallis OR")));
+    t.True(h.Add(new(at, "Lab 5 due Friday")));
+    t.False(h.Add(new(at, "Lab 5 due Friday")));                                   // the same again
+    t.False(h.Add(new(at, "password: hunter2")));
+    t.False(h.Add(new(at, "sk-proj-abcdefghijklmnopqrstuvwxyz123456")));
+    t.False(h.Add(new(at, "4111 1111 1111 1111")));
+    t.False(h.Add(new(at, "   ")));
+    t.Equal("Lab 5 due Friday", h.Pick("last")!.Text);
+    t.Equal("123 Main St, Corvallis OR", h.Pick("before")!.Text);
+    t.Equal("123 Main St, Corvallis OR", h.Pick("2")!.Text);
+    t.Equal("123 Main St, Corvallis OR", h.Pick("second")!.Text);
+    t.Contains("kuwaitgates", h.Pick("the link")!.Text!);
+    t.Contains("Corvallis", h.Pick("the corvallis address")!.Text!);
+    t.Null(h.Pick("9"));
+    t.Null(h.Pick("pizza recipe"));
+    t.True(h.Add(new(at, "123 Main St, Corvallis OR")));                           // copied again: back on top
+    t.Equal("123 Main St, Corvallis OR", h.Items[0].Text);
+    t.Equal(3, h.Items.Count);
+    for (var i = 0; i < 10; i++) h.Add(new(at, null, [1, 2, (byte)i], 10, 10));
+    t.Equal(Jarvis.Core.Everyday.ClipboardHistory.MaxImages, h.Items.Count(i => i.IsImage));
+    t.Equal("an image, 10×10", h.Pick("the image")!.Preview());
+    t.Contains("1. an image", h.Describe());
+    t.Equal(11, h.Clear());
+});
+
+t.Test("notes: Markdown files, one line per thing said", () =>
+{
+    var dir = Path.Combine(Path.GetTempPath(), $"jarvis-notes-{Guid.NewGuid():N}");
+    try
+    {
+        var n = new Jarvis.Core.Everyday.NoteBook(dir);
+        t.Equal("Notes", Jarvis.Core.Everyday.NoteBook.Name(null));
+        t.Equal("Notes", Jarvis.Core.Everyday.NoteBook.Name("my notes"));
+        t.Equal("Shopping list", Jarvis.Core.Everyday.NoteBook.Name("my Shopping List"));
+        t.Equal("Ece 271", Jarvis.Core.Everyday.NoteBook.Name("ECE 271"));
+        t.Equal("Abc", Jarvis.Core.Everyday.NoteBook.Name("a/b:c?"));
+        var now = new DateTime(2026, 11, 26, 17, 5, 0);
+        t.Equal("Notes", n.Add("the lab is due Friday", null, now));
+        t.Equal("Shopping list", n.Add("eggs", "shopping list", now));
+        n.Add("milk", "shopping list", now);
+        t.Equal("Thu 26 Nov, 5:05 PM: The lab is due Friday", n.Lines(null)[0]);
+        t.Equal(2, n.Lines("shopping list").Count);
+        t.Equal("Milk", n.Lines("shopping list")[1]);
+        t.True(File.ReadAllText(Path.Combine(dir, "Shopping list.md")).StartsWith("# Shopping list\n\n- Eggs\n", StringComparison.Ordinal));
+        t.Equal(2, n.All().Count);
+        t.Equal(0, n.Lines("nothing here").Count);
+    }
+    finally
+    {
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+    }
+});
+
+t.Test("stopwatch, laps and the timer's progress", () =>
+{
+    var w = new Jarvis.Core.Everyday.LapWatch();
+    t.False(w.Used);
+    w.Start(t0);
+    t.Equal(S(30), w.Lap(t0 + S(30)));
+    t.Equal(S(45), w.Lap(t0 + S(75)));
+    t.Equal(S(90), w.Stop(t0 + S(90)));
+    t.False(w.Running);
+    t.Equal(S(90), w.Elapsed(t0 + S(500)));                                        // stopped: time doesn't move
+    w.Start(t0 + S(500));
+    t.Equal(S(100), w.Elapsed(t0 + S(510)));                                       // resumed where it stopped
+    t.Equal("1:40.0", Jarvis.Core.Everyday.LapWatch.Show(S(100)));
+    t.Equal("1:02:03", Jarvis.Core.Everyday.LapWatch.Show(TimeSpan.FromSeconds(3723)));
+    t.Equal("1 minute 40 seconds", Jarvis.Core.Everyday.LapWatch.Say(S(100)));
+    w.Reset();
+    t.False(w.Used);
+    t.Equal(0.5, Jarvis.Core.Everyday.TimerRing.Progress(t0 + S(300), 600, t0));
+    t.Equal(1.0, Jarvis.Core.Everyday.TimerRing.Progress(t0, 600, t0 + S(5)));
+});
+
+t.Test("sound devices by what he calls them", () =>
+{
+    var outputs = new[] { "Speakers (Realtek(R) Audio)", "Headset Earphone (Arctis Nova 7)", "LG ULTRAGEAR (NVIDIA High Definition Audio)" };
+    t.Equal(1, Jarvis.Core.Everyday.AudioPick.Best(outputs, "headset"));
+    t.Equal(1, Jarvis.Core.Everyday.AudioPick.Best(outputs, "my headphones"));
+    t.Equal(1, Jarvis.Core.Everyday.AudioPick.Best(outputs, "arctis"));
+    t.Equal(0, Jarvis.Core.Everyday.AudioPick.Best(outputs, "speakers"));
+    t.Equal(2, Jarvis.Core.Everyday.AudioPick.Best(outputs, "the monitor"));
+    t.Equal(2, Jarvis.Core.Everyday.AudioPick.Best(outputs, "LG"));
+    t.Equal(-1, Jarvis.Core.Everyday.AudioPick.Best(outputs, "airplane"));
+    var mics = new[] { "Microphone (Arctis Nova 7)", "Microphone (Realtek(R) Audio)" };
+    t.Equal(0, Jarvis.Core.Everyday.AudioPick.Best(mics, "arctis"));
+});
+
+t.Test("voice memos: names and chunks cut at pauses", () =>
+{
+    var existing = new HashSet<string> { "2026-11-26 1705" };
+    t.Equal("2026-11-26 1705 (2)", Jarvis.Core.Everyday.Memo.FileName(new DateTime(2026, 11, 26, 17, 5, 30), existing.Contains));
+    t.Equal("2026-11-26 1706", Jarvis.Core.Everyday.Memo.FileName(new DateTime(2026, 11, 26, 17, 6, 0), existing.Contains));
+    const int rate = 16000;
+    var pcm = new byte[rate * 2 * 60];                                             // a minute: loud, with a pause at 23.5 s
+    for (var i = 0; i < pcm.Length / 2; i++)
+    {
+        var sec = i / (double)rate;
+        short v = sec is > 23.4 and < 23.7 ? (short)0 : (short)(Math.Sin(i * 0.05) * 8000);
+        pcm[2 * i] = (byte)v; pcm[2 * i + 1] = (byte)(v >> 8);
+    }
+    var chunks = Jarvis.Core.Everyday.Memo.Chunks(pcm, rate);
+    t.Equal(pcm.Length, chunks.Sum(c => c.Length));
+    t.True(chunks.Count >= 3);
+    var firstCut = chunks[0].Length / 2.0 / rate;
+    t.True(firstCut is > 23.3 and < 23.8, $"cut at {firstCut:0.00} s, in the pause");
+    t.Equal("2:13", Jarvis.Core.Everyday.Memo.Length(TimeSpan.FromSeconds(133)));
+});
+
+t.Test("everyday commands by voice", () =>
+{
+    QuickCommand M(string s) => QuickCommands.Match(s)!;
+    var note = M("Note that the ECE lab is due Friday");
+    t.Equal("note_add", note.Tool);
+    t.Equal("the ECE lab is due Friday", note.Args["text"]!.ToString());
+    var list = M("add oat milk to my shopping list");
+    t.Equal("oat milk", list.Args["text"]!.ToString());
+    t.Equal("shopping list", list.Args["note"]!.ToString());
+    t.Equal("note_read", M("what's on my shopping list").Tool);
+    t.Equal("shopping list", M("what's on my shopping list").Args["note"]!.ToString());
+    t.Equal("note_read", M("read my notes").Tool);
+    t.Equal("note_open", M("open my notes").Tool);
+    t.Equal("start", M("start a voice memo").Args["action"]!.ToString());
+    t.Equal("stop", M("stop the memo").Args["action"]!.ToString());
+    t.False(M("stop the memo").ModelIfFails);
+    t.True(M("stop recording").ModelIfFails);                                     // could mean OBS
+    t.Equal(120.0, M("keep my PC awake for 2 hours").Args["minutes"]!.GetValue<double>());
+    t.Null(M("keep the screen on").Args["minutes"]);
+    t.Equal(true, M("let it sleep").Args["off"]!.GetValue<bool>());
+    t.Equal("keep_awake", M("caffeine mode").Tool);
+    t.Equal("start", M("start a stopwatch").Args["action"]!.ToString());
+    t.Equal("lap", M("lap").Args["action"]!.ToString());
+    t.Equal("stop", M("stop the stopwatch").Args["action"]!.ToString());
+    t.Equal("on", M("turn on dark mode").Args["value"]!.ToString());
+    t.Equal("off", M("light mode").Args["value"]!.ToString());
+    t.Equal("off", M("turn off dark mode").Args["value"]!.ToString());
+    t.Equal("40", M("set brightness to 40%").Args["value"]!.ToString());
+    t.Equal("2", M("brightness on monitor 2 to 70").Args["monitor"]!.ToString());
+    t.Equal("up", M("make it brighter").Args["value"]!.ToString());
+    t.Equal("down", M("dim the screen").Args["value"]!.ToString());
+    t.Equal("100", M("max brightness").Args["value"]!.ToString());
+    var wifi = M("turn off wi-fi");
+    t.Equal("wifi", wifi.Args["setting"]!.ToString());
+    t.Equal("off", wifi.Args["value"]!.ToString());
+    t.Equal("bluetooth", M("bluetooth on").Args["setting"]!.ToString());
+    t.Equal("on", M("turn bluetooth on").Args["value"]!.ToString());
+    var output = M("switch audio to my headset");
+    t.Equal("audio_device", output.Tool);
+    t.Equal("headset", output.Args["device"]!.ToString());
+    t.Equal("speakers", M("switch to my speakers").Args["device"]!.ToString());
+    t.Equal("input", M("switch my mic to the arctis").Args["kind"]!.ToString());
+    t.Equal("clipboard_history", M("show my clipboard").Tool);
+    t.Equal("clipboard_history", M("what did I copy").Tool);
+    var paste = M("paste what I copied before that");
+    t.Equal("clipboard_copy", paste.Tool);
+    t.Equal("before", paste.Args["item"]!.ToString());
+    t.Equal("second", M("copy the second one back").Args["item"]!.ToString());
+    t.Equal("clipboard_clear", M("clear my clipboard history").Tool);
+    t.Equal("copy_screen_text", M("copy the text from the screen").Tool);
+    t.Equal("copy_screen_text", M("grab the text from this image").Tool);
+    t.Equal("notch_page", M("show the notch on clipboard").Tool);
+    // and what they mustn't catch
+    t.True(QuickCommands.Match("open steam") is not { Tool: "note_add" or "audio_device" });
+    t.True(QuickCommands.Match("remember that my main game is Halo") is { Tool: "remember" });
+});
+
+t.Test("notch: clipboard and notes pages, clicks on clipboard rows", () =>
+{
+    var pages = NotchPages.Available(false, false);
+    t.True(pages.Contains(NotchPage.Clipboard));
+    t.True(pages.Contains(NotchPage.Notes));
+    t.Equal(NotchPage.Clipboard, NotchPages.Named("clipboard"));
+    t.Equal(NotchPage.Notes, NotchPages.Named("my notes"));
+    var row1 = NotchLayout.ClipRow(1);
+    t.Equal("clip:1", NotchLayout.HitTest(row1.Left + 10, row1.Top + 5, NotchPage.Clipboard, pages.Count, false));
+    t.Equal("clip:clear", NotchLayout.HitTest(NotchLayout.ClearAll.Left + 5, NotchLayout.ClearAll.Top + 5, NotchPage.Clipboard, pages.Count, false));
+    t.Equal("notes:open", NotchLayout.HitTest(200, 60, NotchPage.Notes, pages.Count, false));
+    var dots = NotchLayout.Dots(pages.Count);
+    t.True(dots[^1].Right < NotchLayout.Width - 40, "seven dots still fit");
 });
 
 return await t.Finish();

@@ -46,6 +46,15 @@ internal static unsafe class WindowOcr
         return lines is null ? null : OcrText.Offset(lines, area.Left, area.Top);
     }
 
+    /// <summary>The text in an image (top-down BGRA), with boxes in its own pixels.</summary>
+    public static IReadOnlyList<OcrLine>? ReadPixels(byte[] bgra, int width, int height)
+    {
+        IReadOnlyList<OcrLine>? lines = null;
+        var thread = new Thread(() => lines = Recognize(bgra, width, height)) { IsBackground = true, Name = "JARVIS OCR" };
+        thread.Start();
+        return thread.Join(8000) ? lines : null;
+    }
+
     private static IReadOnlyList<OcrLine>? Recognize(byte[] bgra, int width, int height)
     {
         RoInitialize(1); // multithreaded; fine if this thread already was

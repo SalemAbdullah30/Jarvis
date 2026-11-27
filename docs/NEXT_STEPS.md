@@ -707,3 +707,35 @@ From the GitHub search (saved in the Jarvis project as jarvis-github-ideas.md). 
   - "What did you tell me about that game yesterday?", "what did we talk about this morning?": the recall_conversation tool. "Forget our conversations" (or today's, or yesterday's) deletes them.
   - With the small embedding model in Ollama, facts and past turns are found by meaning ("where are my games" finds "Steam library is on D:"). To add it: `ollama pull nomic-embed-text` (about 270 MB). JARVIS doesn't download it. Without it, word matching works as before.
 - **Not done**: OmniParser (a big PyTorch + GPU model). Windows OCR plus the existing vision model cover the same need without it.
+
+## Everyday tools, from Fenn's list, tier 1 (2026-11-26 evening)
+
+Built from fenn.click's feature list, the ones used every day. None of it presses keys or clicks; the Ctrl+Alt shortcuts are keys you press.
+
+- **Clipboard history.** Everything you copy (text and pictures) is remembered, newest first, in memory only: never written to disk, gone when JARVIS closes. Copies that apps mark private (password managers) are skipped, and so is anything that looks like a password, key or card number. Up to 30 items, 8 pictures.
+  - "Show my clipboard" (or Ctrl+Alt+H, or the new Clipboard page on the notch).
+  - "Copy the second one back" or "copy the link back" puts it on the clipboard, and you paste with Ctrl+V. On the notch, click a row.
+  - "Paste what I copied before that" types it straight into the box you're in.
+  - "Clear my clipboard history."
+  - A picture goes back as PNG, which browsers, Discord, Office and Paint take; a few old apps only take bitmaps.
+- **Copy text off the screen** ("copy the text from the screen", Ctrl+Alt+T). Windows' snip overlay freezes the screen, you drag a box, and its words (from an image, a video, a game) are copied as text. Uses Windows' own OCR.
+- **Quick settings, changed for real** (no Settings window):
+  - "Dark mode" / "light mode".
+  - "Brightness 40", "brighter", "dim the screen", "brightness on monitor 2 to 70". This uses DDC/CI, the monitor's own control; if a monitor refuses, turn DDC/CI on in its menu.
+  - "Wi-Fi off/on", "Bluetooth on/off".
+  - "Switch to my headset", "use my speakers", "switch my mic to the Arctis", "list my audio devices".
+  - Night light isn't in this list; "open night light settings" still opens it.
+- **Notes**: Markdown files in Documents\JARVIS Notes.
+  - "Note that the lab is due Friday" goes into Notes.md with the time.
+  - "Add eggs to my shopping list" goes into Shopping list.md.
+  - "What's on my shopping list", "read my notes", "open my notes".
+  - A Notes page on the notch (Ctrl+Alt+N); click it to open the file.
+  - JARVIS only adds lines, never deletes.
+- **Voice memos** ("start a voice memo", "stop the memo", or Ctrl+Alt+R to start and stop).
+  - It records on its own mic stream, so you can still talk to JARVIS. The island shows "● Recording memo 0:42".
+  - It's saved to JARVIS Notes\Memos as a .wav. Whisper writes the transcript next to it as a .md, cut at pauses so no word is split, and a line with the start of it goes into Notes.
+  - It stops by itself after 30 minutes (`memo_max_minutes`).
+- **Keep awake** ("keep my PC awake for 2 hours", "keep the screen on", "caffeine mode", "let it sleep", Ctrl+Alt+C). No sleep and no screen-off until the time's up or you say so. The island shows ☕.
+- **Stopwatch** ("start a stopwatch", "lap", "stop the stopwatch", "reset the stopwatch"). It's shown on the Timers page and in the island.
+- **The island when idle:** a running timer or focus session now shows as a pill with its countdown and a progress line along its bottom edge. In order of priority it shows a memo recording, then lyrics, then a timer, the stopwatch, or ☕.
+- **Settings** (under `notes` in config\jarvis.json): `folder`, `clipboard_history`, `shortcuts`, `memo_max_minutes`.

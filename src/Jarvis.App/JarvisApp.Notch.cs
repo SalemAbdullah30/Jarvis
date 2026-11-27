@@ -8,6 +8,7 @@ using Jarvis.Core.Hud;
 using Jarvis.Core.Modes;
 using Jarvis.Core.Tools;
 
+using Jarvis.Core.Everyday;
 using Jarvis.Core.Schedule;
 
 namespace Jarvis.App;
@@ -68,8 +69,10 @@ internal sealed partial class JarvisApp
                 _volumeLevel = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
         }
         var key = media is null ? "" : media.Title + "|" + media.Artist;
+        var live = LiveLine();
         return new NotchData(media, art?.Pixels, art?.Color, key == _lyricsKey ? _lyrics : null, _lyricsOn, Math.Max(0, _volumeLevel),
-            TodayLines(), TimerLines(now), _shelf.Items.Select(ShelfShown).ToList(), TodayWeather());
+            TodayLines(), TimerLines(now), _shelf.Items.Select(ShelfShown).ToList(), TodayWeather(),
+            _clips.Items.Take(NotchLayout.ClipRows).Select(c => c.Preview(60)).ToList(), NoteLinesForNotch(), live.Line, live.Urgent, live.Ring);
     }
 
     private IReadOnlyList<CalendarEvent>? _todayEvents;
@@ -137,7 +140,31 @@ internal sealed partial class JarvisApp
         var d => d.Contains(today.ToString().ToLowerInvariant()[..3], StringComparison.Ordinal),
     };
 
-    private List<string> TimerLines(DateTime now) => _timers.List().Take(4).Select(t => TimerBook.Describe(t, now)).ToList();
+    private List<string> TimerLines(DateTime now)
+    {
+        var lines = _timers.List().Take(4).Select(t => TimerBook.Describe(t, now)).ToList();
+        if (_watch.Used) lines.Insert(0, $"Stopwatch · {LapWatch.Show(_watch.Elapsed(now))}{(_watch.Running ? "" : " (stopped)")}{(_watch.Laps.Count > 0 ? $" · {_watch.Laps.Count} laps" : "")}");
+        return lines.Take(4).ToList();
+    }
+
+    private IReadOnlyList<string>? _noteLines;
+    private DateTime _noteLinesAt;
+
+    /// <summary>The last lines of Notes, read from disk at most every five seconds.</summary>
+    private IReadOnlyList<string> NoteLinesForNotch()
+    {
+        if (_noteLines is not null && DateTime.UtcNow - _noteLinesAt < TimeSpan.FromSeconds(5)) return _noteLines;
+        _noteLinesAt = DateTime.UtcNow;
+        try
+        {
+            _noteLines = _notes?.Lines(null).TakeLast(4).ToList() ?? [];
+        }
+        catch (IOException)
+        {
+            _noteLines ??= [];
+        }
+        return _noteLines;
+    }
 
     private ShelfItem ShelfShown(string path)
     {
@@ -183,6 +210,16 @@ internal sealed partial class JarvisApp
                 break;
             case "lyrics:on":
                 SetLyrics(true);
+                break;
+            case "clip:clear":
+                _clips.Clear();
+                break;
+            case var clip when clip.StartsWith("clip:", StringComparison.Ordinal) && int.TryParse(clip[5..], out var row):
+                if (_clips.Items.ElementAtOrDefault(row) is { } item && PutOnClipboard(item))
+                    ShowCard(new IslandCard("Copied", item.Preview(), []), 4);
+                break;
+            case "notes:open":
+                if (_notes is not null && File.Exists(_notes.PathOf(null))) Native.ShellExecuteW(IntPtr.Zero, "open", _notes.PathOf(null), null, null, 1);
                 break;
         }
     }

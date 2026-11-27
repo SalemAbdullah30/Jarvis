@@ -8,7 +8,8 @@ namespace Jarvis.App.Guide;
 /// <summary>What the notch shows, read from JARVIS a few times a second.</summary>
 internal sealed record NotchData(
     NowPlaying? Media, byte[]? Art, (byte R, byte G, byte B)? AlbumColor, Lyrics? Lyrics, bool LyricsOn,
-    int Volume, IReadOnlyList<string> Today, IReadOnlyList<string> Timers, IReadOnlyList<ShelfItem> Shelf, string? Weather = null);
+    int Volume, IReadOnlyList<string> Today, IReadOnlyList<string> Timers, IReadOnlyList<ShelfItem> Shelf, string? Weather = null,
+    IReadOnlyList<string>? Clips = null, IReadOnlyList<string>? NoteLines = null, string? Live = null, bool LiveUrgent = false, double? Ring = null);
 
 /// <summary>A file on the shelf as shown: its name, "2.4 MB" or "Folder", and a kind for its tile colour.</summary>
 internal sealed record ShelfItem(string Name, string Size, string Kind);
@@ -312,6 +313,37 @@ internal sealed partial class Island
                 for (var i = 0; i < Math.Min(4, d.Timers.Count); i++)
                     Text(d.Timers[i], _font, Rgb(236, 244, 250), 40, 30 + i * 22, w - 40, 52 + i * 22, 0);
                 break;
+            case NotchPage.Clipboard:
+                Text("CLIPBOARD", _labelFont, Rgb(accent.R, accent.G, accent.B), 30, 8, 200, 24, 0);
+                var clips = d.Clips ?? [];
+                if (clips.Count == 0)
+                {
+                    Text("Nothing copied yet.", _font, Rgb(220, 230, 240), 40, 44, w - 40, 66, DT_CENTER);
+                    Text("Kept in memory only, never saved.", _labelFont, Rgb(150, 162, 176), 40, 70, w - 40, 86, DT_CENTER);
+                }
+                else
+                {
+                    var c = NotchLayout.ClearAll;
+                    Text("Clear", _labelFont, Rgb(255, 120, 120), c.Left, c.Top + 3, c.Right, c.Bottom, DT_CENTER);
+                }
+                for (var i = 0; i < Math.Min(NotchLayout.ClipRows, clips.Count); i++)
+                {
+                    var r = NotchLayout.ClipRow(i);
+                    var hover = _mouseX >= r.Left && _mouseX < r.Right && _mouseY >= r.Top && _mouseY < r.Bottom;
+                    Text($"{i + 1}  {clips[i]}", _font, hover ? Rgb(255, 255, 255) : i == 0 ? Rgb(236, 244, 250) : Rgb(176, 188, 204), r.Left, r.Top, r.Right, r.Bottom, 0);
+                }
+                break;
+            case NotchPage.Notes:
+                Text("NOTES", _labelFont, Rgb(accent.R, accent.G, accent.B), 30, 8, 200, 24, 0);
+                var notes = d.NoteLines ?? [];
+                if (notes.Count == 0)
+                {
+                    Text("No notes yet.", _font, Rgb(220, 230, 240), 40, 44, w - 40, 66, DT_CENTER);
+                    Text("Say \"note that…\" or \"add eggs to my shopping list\".", _labelFont, Rgb(150, 162, 176), 40, 70, w - 40, 86, DT_CENTER);
+                }
+                for (var i = 0; i < Math.Min(4, notes.Count); i++)
+                    Text(notes[i], _font, i == notes.Count - 1 ? Rgb(236, 244, 250) : Rgb(176, 188, 204), 34, 30 + i * 22, w - 34, 52 + i * 22, 0);
+                break;
             case NotchPage.Shelf:
                 Text("Shelf", _titleFont, Rgb(244, 248, 252), 30, 6, 200, 28, 0);
                 if (d.Shelf.Count > 0)
@@ -348,11 +380,14 @@ internal sealed partial class Island
     {
         if (_notchData is not { } d) return;
         var color = d.AlbumColor ?? accent;
+        if (d.Ring is { } progress && progress > 0)
+            FillRound(px, 12, h - 3, Math.Max(2, (int)((w - 24) * progress)), 2, 1, accent, w, h); // the timer's progress along the bottom edge
         if (_pillLine is { } line)
         {
             GdiFlush();
-            Text("♪", _font, Rgb(color.R / 2 + 120, color.G / 2 + 120, color.B / 2 + 120), 12, 8, 34, 28, DT_CENTER);
-            Text(line, _font, Rgb(244, 248, 252), 38, 8, w - 16, 28, 0);
+            var lyric = line != d.Live;
+            if (lyric) Text("♪", _font, Rgb(color.R / 2 + 120, color.G / 2 + 120, color.B / 2 + 120), 12, 8, 34, 28, DT_CENTER);
+            Text(line, _font, d.LiveUrgent && !lyric ? Rgb(255, 120, 110) : Rgb(244, 248, 252), lyric ? 38 : 16, 8, w - 16, 28, lyric ? 0 : DT_CENTER);
             GdiFlush();
             OpaqueText(px, w, h);
             return;

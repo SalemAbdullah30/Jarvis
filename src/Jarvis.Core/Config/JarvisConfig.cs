@@ -24,6 +24,7 @@ public sealed class JarvisConfig
     public BriefingSettings Briefing { get; set; } = new();
     public GoogleSettings Google { get; set; } = new();
     public LearningSettings Learning { get; set; } = new();
+    public NotesSettings Notes { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -295,6 +296,19 @@ public sealed class GoogleSettings
 }
 
 /// <summary>Learning from the logs: what to look at, and nothing is applied without a yes.</summary>
+/// <summary>Everyday tools: notes, clipboard history, shortcut keys.</summary>
+public sealed class NotesSettings
+{
+    /// <summary>Where notes and voice memos go. Empty: Documents\JARVIS Notes.</summary>
+    public string Folder { get; set; } = "";
+    /// <summary>Remember what's copied (in memory only; private copies and secrets are skipped).</summary>
+    public bool ClipboardHistory { get; set; } = true;
+    /// <summary>Ctrl+Alt+T copy text, C keep awake, R voice memo, H clipboard, N notes.</summary>
+    public bool Shortcuts { get; set; } = true;
+    /// <summary>A voice memo stops by itself after this long.</summary>
+    public int MemoMaxMinutes { get; set; } = 30;
+}
+
 public sealed class LearningSettings
 {
     public bool Enabled { get; set; } = true;

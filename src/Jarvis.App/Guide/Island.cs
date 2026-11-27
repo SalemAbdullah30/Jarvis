@@ -359,8 +359,9 @@ internal sealed partial class Island : IDisposable
         var tw = wide ? WideWidth() : CompactW;
         var th = wide ? WideHeight() : CompactH;
         var notch = Notch(now);
-        _notchMode = notch is null || wide ? 0 : NotchOpen(now, state) ? 2 : state == "ready" && notch.Media is { Playing: true } ? 1 : 0;
-        _pillLine = _notchMode == 1 ? LyricLine(notch!, now) : null;
+        _notchMode = notch is null || wide ? 0 : NotchOpen(now, state) ? 2 : state == "ready" && (notch.Media is { Playing: true } || notch.Live is not null) ? 1 : 0;
+        // A memo being recorded comes first, then the song's line, then a timer, stopwatch or "awake".
+        _pillLine = _notchMode == 1 ? (notch!.LiveUrgent ? notch.Live : null) ?? LyricLine(notch!, now) ?? notch.Live : null;
         if (_notchMode == 2) (tw, th) = (NotchLayout.Width, NotchLayout.Height);
         else if (_notchMode == 1) (tw, th) = (PillWidth(), CompactH);
         else if (!wide && Minimal && state == "ready") (tw, th) = (68, 24);

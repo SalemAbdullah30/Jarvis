@@ -15,3 +15,6 @@ data/google-token.bin
 
 # Plugged-in tool servers: may hold tokens
 config/mcp.json
+
+# Patches carried to the PC (not part of the project)
+patches/

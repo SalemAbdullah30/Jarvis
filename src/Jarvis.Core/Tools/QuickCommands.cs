@@ -122,6 +122,11 @@ public static partial class QuickCommands
         // "Remember that my Steam games are on the D drive": saved straight away, never just claimed.
         if (RememberFact().Match(text.Trim().TrimEnd('.', '!')) is { Success: true } fact && fact.Groups["fact"].Value.Trim().Length >= 3)
             return new QuickCommand("remember", new JsonObject { ["fact"] = fact.Groups["fact"].Value.Trim() });
+        // "Note that the lab is due Friday", "add eggs to my shopping list": his words, kept as he said them.
+        if (NoteCommand(text) is { } note) return note;
+        // "Type what I copied before that" is the clipboard history, not the words "what I copied".
+        if (ClipPaste().Match(Tidy(text)) is { Success: true } copiedBefore)
+            return new QuickCommand("clipboard_copy", new JsonObject { ["item"] = copiedBefore.Groups["before"].Success ? "before" : "last", ["into_box"] = true });
         // "Type what I say" starts dictation; it isn't a request to type the words "what I say".
         if (DictateWords().IsMatch(Tidy(text))) return new QuickCommand("dictation_start", []);
         // Typed words and captions can be long and need their own capitals, so they're read before the short-command checks.
@@ -141,6 +146,7 @@ public static partial class QuickCommands
             if (minutes is >= 1 and <= 240)
                 return new QuickCommand("set_timer", new JsonObject { ["seconds"] = minutes * 60, ["label"] = "Focus session" });
         }
+        if (Everyday(t) is { } everyday) return everyday;
         if (Assistant(t) is { } assistant) return assistant;
         if (AppControl(t) is { } inApp) return inApp;
 
@@ -729,7 +735,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:(?<clear>clear (?:the |my )?shelf|empty (?:the |my )?shelf|clear (?:the )?shelf files)|what(?:'s| is) on (?:the |my )?shelf|show (?:me )?(?:the |my )?shelf|open (?:the |my )?shelf)$")]
     private static partial Regex ShelfWords();
 
-    [GeneratedRegex(@"^(?:open|show|pull up|show me)\s+(?:the\s+)?(?:notch|island|dynamic island)(?:\s+(?:on|with)\s+(?:the\s+|my\s+)?(?<page>music|now playing|lyrics|today|calendar|timers|shelf))?$|^show (?:me )?(?:my |the )?(?<page>now playing|today page|today|notch timers)$")]
+    [GeneratedRegex(@"^(?:open|show|pull up|show me)\s+(?:the\s+)?(?:notch|island|dynamic island)(?:\s+(?:on|with)\s+(?:the\s+|my\s+)?(?<page>music|now playing|lyrics|today|calendar|timers|shelf|clipboard|notes))?$|^show (?:me )?(?:my |the )?(?<page>now playing|today page|today|notch timers|notch notes)$")]
     private static partial Regex NotchPageWords();
 
     private static string? NotchPageName(string spoken) => spoken.Trim() switch
@@ -740,6 +746,8 @@ public static partial class QuickCommands
         "today" or "today page" or "calendar" => "today",
         "timers" or "notch timers" => "timers",
         "shelf" => "shelf",
+        "clipboard" => "clipboard",
+        "notes" or "notch notes" => "notes",
         _ => null,
     };
 

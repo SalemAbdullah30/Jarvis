@@ -110,29 +110,155 @@ internal static class ScreenTools
             {
                 var pngFormat = RegisterClipboardFormatW("PNG");
                 if (IsClipboardFormatAvailable(pngFormat) && Bytes(GetClipboardData(pngFormat)) is { Length: > 8 } png) return png;
-                if (!IsClipboardFormatAvailable(CF_DIB) || Bytes(GetClipboardData(CF_DIB)) is not { } dib) return null;
-                var width = BitConverter.ToInt32(dib, 4);
-                var rawHeight = BitConverter.ToInt32(dib, 8);
-                var bits = BitConverter.ToInt16(dib, 14);
-                var compression = BitConverter.ToInt32(dib, 16);
-                var headerSize = BitConverter.ToInt32(dib, 0);
-                if (bits is not (24 or 32) || width <= 0 || rawHeight == 0) return null;
-                var height = Math.Abs(rawHeight);
-                var offset = headerSize + (compression == 3 ? 12 : 0); // BI_BITFIELDS: three colour masks follow
-                var stride = (width * bits / 8 + 3) & ~3;
-                var pixels = new byte[width * height * 4];
-                for (var y = 0; y < height; y++)
+                return DibPixels() is { } g ? Png.Encode(g.Pixels, g.Width, g.Height, maxSide: 4096) : null;
+            }
+            finally
+            {
+                CloseClipboard();
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The bitmap on the clipboard as top-down BGRA pixels (for OCR), or null.</summary>
+    public static (byte[] Pixels, int Width, int Height)? ClipboardImagePixels()
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            if (!OpenClipboard(IntPtr.Zero)) { Thread.Sleep(60); continue; }
+            try
+            {
+                return DibPixels();
+            }
+            finally
+            {
+                CloseClipboard();
+            }
+        }
+        return null;
+    }
+
+    /// <summary>CF_DIB decoded (24 or 32 bit). The clipboard must already be open.</summary>
+    private static (byte[] Pixels, int Width, int Height)? DibPixels()
+    {
+        if (!IsClipboardFormatAvailable(CF_DIB) || Bytes(GetClipboardData(CF_DIB)) is not { Length: > 40 } dib) return null;
+        var width = BitConverter.ToInt32(dib, 4);
+        var rawHeight = BitConverter.ToInt32(dib, 8);
+        var bits = BitConverter.ToInt16(dib, 14);
+        var compression = BitConverter.ToInt32(dib, 16);
+        var headerSize = BitConverter.ToInt32(dib, 0);
+        if (bits is not (24 or 32) || width <= 0 || rawHeight == 0 || width > 16384 || Math.Abs(rawHeight) > 16384) return null;
+        var height = Math.Abs(rawHeight);
+        var offset = headerSize + (compression == 3 ? 12 : 0); // BI_BITFIELDS: three colour masks follow
+        var stride = (width * bits / 8 + 3) & ~3;
+        var pixels = new byte[width * height * 4];
+        for (var y = 0; y < height; y++)
+        {
+            var srcRow = offset + (rawHeight > 0 ? height - 1 - y : y) * stride;
+            for (var x = 0; x < width; x++)
+            {
+                var src = srcRow + x * (bits / 8);
+                var d = (y * width + x) * 4;
+                if (src + 2 >= dib.Length) return null;
+                pixels[d] = dib[src]; pixels[d + 1] = dib[src + 1]; pixels[d + 2] = dib[src + 2]; pixels[d + 3] = 255;
+            }
+        }
+        return (pixels, width, height);
+    }
+
+    /// <summary>Puts a PNG image on the clipboard.</summary>
+    public static bool SetClipboardPng(IntPtr owner, byte[] png)
+    {
+        var mem = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)png.Length);
+        if (mem == IntPtr.Zero) return false;
+        var p = GlobalLock(mem);
+        Marshal.Copy(png, 0, p, png.Length);
+        GlobalUnlock(mem);
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            if (OpenClipboard(owner))
+            {
+                try
                 {
-                    var srcRow = offset + (rawHeight > 0 ? height - 1 - y : y) * stride;
-                    for (var x = 0; x < width; x++)
+                    EmptyClipboard();
+                    return SetClipboardData(RegisterClipboardFormatW("PNG"), mem) != IntPtr.Zero;
+                }
+                finally
+                {
+                    CloseClipboard();
+                }
+            }
+            Thread.Sleep(60);
+        }
+        GlobalFree(mem);
+        return false;
+    }
+
+    /// <summary>Puts text on the clipboard (Salem pastes it himself with Ctrl+V).</summary>
+    public static bool SetClipboardText(IntPtr owner, string text)
+    {
+        var bytes = (text.Length + 1) * 2;
+        var mem = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)bytes);
+        if (mem == IntPtr.Zero) return false;
+        var p = GlobalLock(mem);
+        Marshal.Copy(text.ToCharArray(), 0, p, text.Length);
+        Marshal.WriteInt16(p, text.Length * 2, 0);
+        GlobalUnlock(mem);
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            if (OpenClipboard(owner))
+            {
+                try
+                {
+                    EmptyClipboard();
+                    return SetClipboardData(CF_UNICODETEXT, mem) != IntPtr.Zero;
+                }
+                finally
+                {
+                    CloseClipboard();
+                }
+            }
+            Thread.Sleep(60);
+        }
+        GlobalFree(mem);
+        return false;
+    }
+
+    /// <summary>
+    /// What was just copied, for the clipboard history: text, or a picture as PNG. Null when the app
+    /// marked it private (password managers, Windows' own "don't keep in history" flags) or it's neither.
+    /// </summary>
+    public static (string? Text, byte[]? Png, int Width, int Height)? CopiedNow(bool images)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            if (!OpenClipboard(IntPtr.Zero)) { Thread.Sleep(40); continue; }
+            try
+            {
+                if (IsClipboardFormatAvailable(RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"))
+                    || IsClipboardFormatAvailable(RegisterClipboardFormatW("Clipboard Viewer Ignore"))) return null;
+                foreach (var flag in new[] { "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" })
+                {
+                    var format = RegisterClipboardFormatW(flag);
+                    if (IsClipboardFormatAvailable(format) && Bytes(GetClipboardData(format)) is { Length: >= 4 } v && BitConverter.ToInt32(v, 0) == 0) return null;
+                }
+                if (IsClipboardFormatAvailable(CF_UNICODETEXT))
+                {
+                    var handle = GetClipboardData(CF_UNICODETEXT);
+                    var ptr = handle == IntPtr.Zero ? IntPtr.Zero : GlobalLock(handle);
+                    try
                     {
-                        var s = srcRow + x * (bits / 8);
-                        var d = (y * width + x) * 4;
-                        if (s + 2 >= dib.Length) return null;
-                        pixels[d] = dib[s]; pixels[d + 1] = dib[s + 1]; pixels[d + 2] = dib[s + 2]; pixels[d + 3] = 255;
+                        var text = ptr == IntPtr.Zero ? null : Marshal.PtrToStringUni(ptr);
+                        return text is { Length: > 0 } ? (text, null, 0, 0) : null;
+                    }
+                    finally
+                    {
+                        if (ptr != IntPtr.Zero) GlobalUnlock(handle);
                     }
                 }
-                return Png.Encode(pixels, width, height, maxSide: 4096);
+                if (images && DibPixels() is { } g)
+                    return (null, Png.Encode(g.Pixels, g.Width, g.Height, maxSide: 2048), g.Width, g.Height);
+                return null;
             }
             finally
             {

@@ -190,6 +190,8 @@ internal sealed partial class JarvisApp : IDisposable
         RegisterBatchBTools(_pc.Registry);
         RegisterHelperTools(_pc.Registry);
         RegisterScreenshotTools(_pc.Registry);
+        RegisterEverydayTools(_pc.Registry);
+        InitEveryday();
         StartMcp(_pc.Registry);
         _log.Write($"PC tools ready: {_pc.Registry.All.Count} tools. Timers waiting: {_timers.List().Count}.");
         var monitors = _pc.ListMonitors();
@@ -291,11 +293,18 @@ internal sealed partial class JarvisApp : IDisposable
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)TimerTick:
                     CheckTimers();
+                    MemoTick();
                     AssistantTick();
                     RefreshCompanion();
                     return IntPtr.Zero;
                 case WakeMessage:
                     OnWakeWord();
+                    return IntPtr.Zero;
+                case WM_HOTKEY:
+                    OnHotkey((int)wParam);
+                    return IntPtr.Zero;
+                case WM_CLIPBOARDUPDATE:
+                    OnClipboardUpdate();
                     return IntPtr.Zero;
                 case UiWorkMessage:
                     while (_uiWork.TryDequeue(out var work)) work();
@@ -358,6 +367,7 @@ internal sealed partial class JarvisApp : IDisposable
 
     private void OnMicData(IntPtr device, IntPtr header)
     {
+        if (_memoMic?.OnData(device, header) is not null) return; // a voice memo's own stream
         var raw = _mic?.OnData(device, header);
         if (raw is not null)
         {
@@ -1214,6 +1224,8 @@ internal sealed partial class JarvisApp : IDisposable
         _companion?.Dispose();
         _media?.Dispose();
         _mcp?.Dispose();
+        DisposeEveryday();
+        _memoMic?.Dispose();
         _vad?.Dispose();
         _hud?.Close("JARVIS closing");
         _hudServer?.Dispose();

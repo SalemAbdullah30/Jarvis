@@ -191,7 +191,7 @@ public sealed class Shelf
 }
 
 /// <summary>The notch's pages, flipped by hovering the dots or by voice ("show my timers").</summary>
-public enum NotchPage { NowPlaying, Lyrics, Today, Timers, Shelf }
+public enum NotchPage { NowPlaying, Lyrics, Today, Timers, Shelf, Clipboard, Notes }
 
 public static class NotchPages
 {
@@ -201,7 +201,7 @@ public static class NotchPages
         var pages = new List<NotchPage>();
         if (media) pages.Add(NotchPage.NowPlaying);
         if (media && lyrics) pages.Add(NotchPage.Lyrics);
-        pages.AddRange([NotchPage.Today, NotchPage.Timers, NotchPage.Shelf]);
+        pages.AddRange([NotchPage.Today, NotchPage.Timers, NotchPage.Shelf, NotchPage.Clipboard, NotchPage.Notes]);
         return pages;
     }
 
@@ -221,6 +221,8 @@ public static class NotchPages
         "today" or "calendar" or "schedule" or "my day" or "agenda" or "reminders" => NotchPage.Today,
         "timers" or "timer" or "my timers" or "alarms" => NotchPage.Timers,
         "shelf" or "the shelf" or "files" or "my files" => NotchPage.Shelf,
+        "clipboard" or "the clipboard" or "clipboard history" or "copies" or "what i copied" => NotchPage.Clipboard,
+        "notes" or "my notes" or "note" => NotchPage.Notes,
         _ => null,
     };
 }
@@ -248,6 +250,10 @@ public static class NotchLayout
     public static ScreenRect PageLeft => new(NotchShape.Shoulder + 4, 52, NotchShape.Shoulder + 22, 76);
     public static ScreenRect PageRight => new(Width - NotchShape.Shoulder - 22, 52, Width - NotchShape.Shoulder - 4, 76);
     public static ScreenRect ClearAll => new(Width - 110, 10, Width - 26, 30);
+
+    // Clipboard: up to four rows; a click puts that copy back on the clipboard
+    public const int ClipRows = 4;
+    public static ScreenRect ClipRow(int i) => new(34, 30 + i * 22, Width - 34, 50 + i * 22);
 
     /// <summary>The dots under the page: one small hit box per page, centred.</summary>
     public static IReadOnlyList<ScreenRect> Dots(int count)
@@ -283,6 +289,14 @@ public static class NotchLayout
                 break;
             case NotchPage.Shelf:
                 if (In(ClearAll, x, y)) return "shelf:clear";
+                break;
+            case NotchPage.Clipboard:
+                if (In(ClearAll, x, y)) return "clip:clear";
+                for (var i = 0; i < ClipRows; i++)
+                    if (In(ClipRow(i), x, y)) return $"clip:{i}";
+                break;
+            case NotchPage.Notes:
+                if (In(new ScreenRect(34, 8, Width - 34, 122), x, y)) return "notes:open";
                 break;
         }
         return null;
