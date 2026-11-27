@@ -234,6 +234,24 @@
     </section>
 
     <section>
+      <h3>Shortcuts and phrases</h3>
+      <label class="switch-row"><span>Keyboard shortcuts</span><input type="checkbox" id="s_shortcuts"><i></i></label>
+      <div class="field"><label>Modifier keys</label><select id="s_shortcutmods"></select>
+        <small>Every shortcut starts with these. Pick a combination no other app uses.</small></div>
+      <div class="shortcut-list" id="shortcutList"></div>
+      <div class="row wrap" style="margin-top:8px"><button type="button" id="resetShortcuts">Reset to defaults</button></div>
+      <small id="shortcutNote"></small>
+      <h4 class="sub-title">Phrases you taught JARVIS</h4>
+      <small>When you say the first words, JARVIS does what the second words say. Capitals and full stops don't matter.</small>
+      <ul class="phrase-list" id="phraseList"></ul>
+      <div class="phrase-add">
+        <input type="text" id="phraseSay" maxlength="60" placeholder="You say, e.g. coffee" aria-label="What you say">
+        <input type="text" id="phraseDoes" maxlength="200" placeholder="JARVIS does, e.g. keep my pc awake" aria-label="What JARVIS does">
+        <button type="button" id="addPhrase">Add</button>
+      </div>
+    </section>
+
+    <section>
       <h3>Start-up and browser</h3>
       <label class="switch-row"><span>Start JARVIS when I sign in</span><input type="checkbox" id="s_startup"><i></i></label>
       <div class="field"><label>Mode at start</label>

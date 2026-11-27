@@ -106,6 +106,8 @@ public static partial class QuickCommands
     /// <summary>The command, or null. explorerInFront: "the second tab" then means File Explorer's tabs.</summary>
     public static QuickCommand? Match(string text, bool explorerInFront = false)
     {
+        // A phrase Salem taught ("coffee" → "keep my pc awake") is read as the command it points to.
+        text = PhraseAliases.Resolve(text);
         // Routines keep their own words and numbers ("at 8:30", "3.5 GB"), so they're read before tidying.
         if (Jarvis.Core.Schedule.RoutineWords.Daily(text) is { } daily)
             return new QuickCommand("daily_reminder", new JsonObject { ["time"] = daily.Time, ["label"] = daily.Label, ["days"] = daily.Days });

@@ -3631,6 +3631,49 @@ t.Test("everyday words for markup and quick launch", () =>
     t.Equal("screenshot_markup", QuickCommands.Match("annotate my screen")!.Tool);
 });
 
+t.Test("shortcut keys: codes for letters, digits and F-keys, the modifiers, and clashes", () =>
+{
+    var cat = Jarvis.Core.Everyday.ShortcutCatalog.Parse("T", "ctrl_alt");
+    t.Equal(0x4003u, cat!.Value.Modifiers);
+    t.Equal(0x54u, cat.Value.Key);
+    t.Equal(0x400Cu, Jarvis.Core.Everyday.ShortcutCatalog.Parse("f5", "win_shift")!.Value.Modifiers);
+    t.Equal(0x74u, Jarvis.Core.Everyday.ShortcutCatalog.Parse("f5", "win_shift")!.Value.Key);
+    t.Equal(0x31u, Jarvis.Core.Everyday.ShortcutCatalog.Parse("1", "ctrl_shift")!.Value.Key);
+    t.Null(Jarvis.Core.Everyday.ShortcutCatalog.Parse("F13", "ctrl_alt"));
+    t.Null(Jarvis.Core.Everyday.ShortcutCatalog.Parse("T", "none"));
+    t.Null(Jarvis.Core.Everyday.ShortcutCatalog.Parse("!", "ctrl_alt"));
+    t.Equal("Ctrl+Alt+T", Jarvis.Core.Everyday.ShortcutCatalog.Describe("t", "ctrl_alt"));
+    t.Equal(48, Jarvis.Core.Everyday.ShortcutCatalog.Keys.Count);
+    t.Equal(0, Jarvis.Core.Everyday.ShortcutCatalog.Validate(Jarvis.Core.Everyday.ShortcutCatalog.DefaultKeys(), "ctrl_alt").Count);
+    var clash = Jarvis.Core.Everyday.ShortcutCatalog.Validate(new Dictionary<string, string> { ["text"] = "C" }, "ctrl_alt");
+    t.Equal(1, clash.Count);
+    t.Contains("is used for both", clash[0]);
+    t.Equal(1, Jarvis.Core.Everyday.ShortcutCatalog.Validate(new Dictionary<string, string> { ["notes"] = "ESC" }, "ctrl_alt").Count);
+    t.Equal(1, Jarvis.Core.Everyday.ShortcutCatalog.Validate(new Dictionary<string, string>(), "alt_only").Count);
+    t.Contains("modifier", Jarvis.Core.Everyday.ShortcutCatalog.Validate(new Dictionary<string, string>(), "alt_only")[0]);
+});
+
+t.Test("taught phrases: matched without case or end marks, checked on save, and read as their command", () =>
+{
+    try
+    {
+        Jarvis.Core.Tools.PhraseAliases.Current = [new Jarvis.Core.Config.PhraseAlias("Coffee", "keep my pc awake")];
+        t.Equal("keep my pc awake", Jarvis.Core.Tools.PhraseAliases.Resolve("coffee!"));
+        t.Equal("keep my pc awake", Jarvis.Core.Tools.PhraseAliases.Resolve("  COFFEE "));
+        t.Equal("tea", Jarvis.Core.Tools.PhraseAliases.Resolve("tea"));
+        t.Equal("keep_awake", QuickCommands.Match("coffee")!.Tool);
+        t.Equal(0, Jarvis.Core.Tools.PhraseAliases.Validate([new("coffee", "keep my pc awake")]).Count);
+        t.Equal(1, Jarvis.Core.Tools.PhraseAliases.Validate([new("coffee", "keep my pc awake"), new("Coffee.", "keep my pc awake")]).Count);
+        t.Equal(1, Jarvis.Core.Tools.PhraseAliases.Validate([new("a", "keep my pc awake")]).Count);
+        t.Equal(1, Jarvis.Core.Tools.PhraseAliases.Validate([new("tea", " ")]).Count);
+    }
+    finally
+    {
+        Jarvis.Core.Tools.PhraseAliases.Current = [];
+    }
+    t.Equal("coffee", Jarvis.Core.Tools.PhraseAliases.Resolve("coffee"));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

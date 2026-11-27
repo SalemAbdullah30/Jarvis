@@ -21,7 +21,13 @@ internal sealed partial class JarvisApp
 {
     private const uint WM_HOTKEY = 0x0312, WM_CLIPBOARDUPDATE = 0x031D;
     private const int HotkeyText = 41, HotkeyAwake = 42, HotkeyMemo = 43, HotkeyClips = 44, HotkeyNotes = 45;
-    // HotkeyColor (46) lives in JarvisApp.Tier2.cs.
+    // HotkeyColor (46) lives in JarvisApp.Tier2.cs; HotkeyMarkup (47) in JarvisApp.Markup.cs.
+    // Which letter or key each of these uses is Salem's choice in Settings (Notes → shortcut keys).
+    private static readonly (int Id, string Action)[] ShortcutSlots =
+    [
+        (HotkeyText, "text"), (HotkeyAwake, "awake"), (HotkeyMemo, "memo"), (HotkeyClips, "clips"),
+        (HotkeyNotes, "notes"), (HotkeyColor, "color"), (HotkeyMarkup, "markup"),
+    ];
 
     private readonly ClipboardHistory _clips = new();
     private NoteBook? _notes;
@@ -37,14 +43,32 @@ internal sealed partial class JarvisApp
         _notes = new NoteBook(folder);
         if (_config.Notes.ClipboardHistory && !AddClipboardFormatListener(_window))
             _log.Write($"Clipboard history: Windows didn't let me listen (error {Marshal.GetLastPInvokeError()}).");
-        if (_config.Notes.Shortcuts)
+        // Taught phrases ("coffee" → "keep my pc awake") are read before any command words.
+        PhraseAliases.Current = _config.Commands.Phrases;
+        if (_config.Notes.Shortcuts) RegisterShortcuts();
+    }
+
+    /// <summary>Registers each shortcut with the key and modifiers Salem chose; a clash with another app is logged, not fatal.</summary>
+    private void RegisterShortcuts()
+    {
+        var modifiers = _config.Notes.ShortcutModifiers;
+        var shown = new List<string>();
+        var taken = new List<string>();
+        foreach (var (id, action) in ShortcutSlots)
         {
-            var taken = new List<string>();
-            foreach (var (id, key, name) in new[] { (HotkeyText, 'T', "T copy text"), (HotkeyAwake, 'C', "C keep awake"), (HotkeyMemo, 'R', "R voice memo"), (HotkeyClips, 'H', "H clipboard"), (HotkeyNotes, 'N', "N notes"), (HotkeyColor, 'P', "P colour under cursor"), (HotkeyMarkup, 'M', "M screenshot markup") })
-                if (!RegisterHotKey(_window, id, 0x0001 | 0x0002 | 0x4000, key)) taken.Add(name); // Alt + Ctrl, no auto-repeat
-            _log.Write("Shortcuts: Ctrl+Alt+T copy text from the screen, C keep awake, R voice memo, H clipboard, N notes, P colour under cursor, M screenshot markup" +
-                       (taken.Count > 0 ? $" (already used by another app: {string.Join(", ", taken)})." : "."));
+            var info = ShortcutCatalog.Actions.First(a => a.Id == action);
+            var key = _config.Notes.ShortcutKeys.TryGetValue(action, out var chosen) ? chosen : info.DefaultKey;
+            var label = info.Label.ToLowerInvariant();
+            if (ShortcutCatalog.Parse(key, modifiers) is not { } hk)
+            {
+                taken.Add($"{label} (\"{key}\" isn't a usable key)");
+                continue;
+            }
+            if (RegisterHotKey(_window, id, hk.Modifiers, hk.Key)) shown.Add($"{ShortcutCatalog.Describe(key, modifiers)} {label}");
+            else taken.Add($"{ShortcutCatalog.Describe(key, modifiers)} {label}");
         }
+        _log.Write($"Shortcuts: {string.Join(", ", shown)}" +
+                   (taken.Count > 0 ? $". Not registered (already used by another app, or not usable): {string.Join(", ", taken)}." : "."));
     }
 
     private void OnHotkey(int id)
@@ -380,7 +404,7 @@ internal sealed partial class JarvisApp
     {
         _awake?.Cancel();
         RemoveClipboardFormatListener(_window);
-        foreach (var id in new[] { HotkeyText, HotkeyAwake, HotkeyMemo, HotkeyClips, HotkeyNotes }) UnregisterHotKey(_window, id);
+        foreach (var (id, _) in ShortcutSlots) UnregisterHotKey(_window, id);
     }
 
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);

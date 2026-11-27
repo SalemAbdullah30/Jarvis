@@ -6,10 +6,12 @@ using Jarvis.App.Hud;
 using Jarvis.Core.Browser;
 using Jarvis.Core.Config;
 using Jarvis.Core.Desktop;
+using Jarvis.Core.Everyday;
 using Jarvis.Core.Hud;
 using Jarvis.Core.Input;
 using Jarvis.Core.Model;
 using Jarvis.Core.Modes;
+using Jarvis.Core.Tools;
 using Microsoft.Win32;
 using static Jarvis.App.Native;
 
@@ -413,6 +415,15 @@ internal sealed partial class JarvisApp
                 ["voice_current"] = _voice.CurrentListName,
                 ["models"] = installed is null ? null : new JsonArray(installed.Select(n => (JsonNode)n).ToArray()),
                 ["monitors"] = new JsonArray(_pc!.ListMonitors().Select(m => (JsonNode)m.Describe(_pc.ListMonitors())).ToArray()),
+                ["shortcuts"] = new JsonArray(ShortcutCatalog.Actions.Select(a => (JsonNode)new JsonObject
+                {
+                    ["id"] = a.Id, ["label"] = a.Label, ["default"] = a.DefaultKey,
+                }).ToArray()),
+                ["shortcut_modifiers"] = new JsonArray(ShortcutCatalog.Modifiers.Select(m => (JsonNode)new JsonObject
+                {
+                    ["id"] = m.Id, ["label"] = m.Label,
+                }).ToArray()),
+                ["shortcut_keys"] = new JsonArray(ShortcutCatalog.Keys.Select(k => (JsonNode)k).ToArray()),
             },
         };
     }
@@ -426,7 +437,8 @@ internal sealed partial class JarvisApp
             if (installed is null || !installed.Contains(model, StringComparer.OrdinalIgnoreCase))
                 return (400, new JsonObject { ["ok"] = false, ["problems"] = new JsonArray($"{model} isn't installed in Ollama, and JARVIS doesn't download models.") });
         }
-        var problems = ConfigLayers.Preview(_paths.ConfigFile, _paths.UserSettingsFile, changes);
+        var problems = ValidateEverydaySettings(changes);
+        if (problems.Count == 0) problems = ConfigLayers.Preview(_paths.ConfigFile, _paths.UserSettingsFile, changes).ToList();
         if (problems.Count > 0)
             return (400, new JsonObject { ["ok"] = false, ["problems"] = new JsonArray(problems.Select(p => (JsonNode)p).ToArray()) });
         ConfigLayers.SaveOverlay(_paths.UserSettingsFile, changes);
@@ -434,6 +446,29 @@ internal sealed partial class JarvisApp
         _ = Task.Delay(400).ContinueWith(_ => OnUi(() => { Restart("settings saved"); return true; }));
         return (200, new JsonObject { ["ok"] = true, ["restarting"] = true });
     }
+
+    /// <summary>Shortcut keys and taught phrases are checked against the values they'd have after saving, so a clash is named before anything is written.</summary>
+    private List<string> ValidateEverydaySettings(JsonObject changes)
+    {
+        var problems = new List<string>();
+        if (changes["notes"] is JsonObject notes)
+        {
+            var modifiers = notes["shortcut_modifiers"] is JsonValue mv && mv.TryGetValue<string>(out var m) ? m : _config.Notes.ShortcutModifiers;
+            var keys = new Dictionary<string, string>(_config.Notes.ShortcutKeys);
+            if (notes["shortcut_keys"] is JsonObject given)
+                foreach (var (action, node) in given)
+                    if (node is JsonValue v && v.TryGetValue<string>(out var key)) keys[action] = key;
+            problems.AddRange(ShortcutCatalog.Validate(keys, modifiers));
+        }
+        if (changes["commands"]?["phrases"] is JsonArray list)
+        {
+            var phrases = list.OfType<JsonObject>().Select(o => new PhraseAlias(TextOf(o["say"]), TextOf(o["does"]))).ToList();
+            problems.AddRange(PhraseAliases.Validate(phrases));
+        }
+        return problems;
+    }
+
+    private static string TextOf(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
 
     private async Task<(int, JsonNode)> VoicePreview(string? voice, CancellationToken ct)
     {

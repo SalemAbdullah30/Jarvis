@@ -25,6 +25,7 @@ public sealed class JarvisConfig
     public GoogleSettings Google { get; set; } = new();
     public LearningSettings Learning { get; set; } = new();
     public NotesSettings Notes { get; set; } = new();
+    public CommandSettings Commands { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -303,8 +304,12 @@ public sealed class NotesSettings
     public string Folder { get; set; } = "";
     /// <summary>Remember what's copied (in memory only; private copies and secrets are skipped).</summary>
     public bool ClipboardHistory { get; set; } = true;
-    /// <summary>Ctrl+Alt+T copy text, C keep awake, R voice memo, H clipboard, N notes.</summary>
+    /// <summary>Turn the everyday keyboard shortcuts on or off.</summary>
     public bool Shortcuts { get; set; } = true;
+    /// <summary>The letter or number each shortcut uses (text, awake, memo, clips, notes, color, markup). See ShortcutCatalog.</summary>
+    public Dictionary<string, string> ShortcutKeys { get; set; } = Jarvis.Core.Everyday.ShortcutCatalog.DefaultKeys();
+    /// <summary>The modifier keys in front of every shortcut: ctrl_alt, ctrl_shift, ctrl_alt_shift or win_shift.</summary>
+    public string ShortcutModifiers { get; set; } = "ctrl_alt";
     /// <summary>A voice memo stops by itself after this long.</summary>
     public int MemoMaxMinutes { get; set; } = 30;
 }
@@ -376,3 +381,13 @@ public sealed class VoiceOnlySettings
     /// <summary>0.2–0.8. Higher = stricter about it being you.</summary>
     public double Threshold { get; set; } = 0.45;
 }
+
+/// <summary>Commands you've taught JARVIS: when you say the first words, it does what the second words say.</summary>
+public sealed class CommandSettings
+{
+    public List<PhraseAlias> Phrases { get; set; } = [];
+}
+
+/// <summary>One phrase of your own. <see cref="Say"/> is what you say; <see cref="Does"/> is a command JARVIS already knows.</summary>
+public sealed record PhraseAlias(string Say, string Does);
+

@@ -540,6 +540,8 @@ async function openSettings() {
   $("s_startup").checked = settings.start_with_windows;
   $("s_startmode").value = v.start_mode;
   $("s_brave").checked = v.browser.enabled;
+  renderShortcuts();
+  loadPhrases();
   $("settingsFile").textContent = "Changes are saved in " + settings.user_settings_file + " (your jarvis.json stays as it is).";
 
   rangeUpdaters.forEach((u) => u());
@@ -603,6 +605,81 @@ function onCaptureMouse(e) {
   stopCapture();
 }
 
+// ---------------------------------------------------------------- shortcuts and taught phrases
+
+const MOD_WORDS = { ctrl_alt: "Ctrl+Alt", ctrl_shift: "Ctrl+Shift", ctrl_alt_shift: "Ctrl+Alt+Shift", win_shift: "Win+Shift" };
+let shortcutRows = [], phrases = [];
+
+function renderShortcuts() {
+  const v = settings.values, o = settings.options;
+  const mods = o.shortcut_modifiers || [];
+  $("s_shortcuts").checked = v.notes.shortcuts;
+  fillSelect("s_shortcutmods", mods.map((m) => m.id), v.notes.shortcut_modifiers, mods.map((m) => m.label));
+  const keys = o.shortcut_keys || [];
+  const chosen = v.notes.shortcut_keys || {};
+  shortcutRows = (o.shortcuts || []).map((a) => {
+    const select = el("select", { id: "sk_" + a.id, onchange: updateShortcuts });
+    select.replaceChildren(...keys.map((k) => el("option", { value: k, text: k })));
+    select.value = chosen[a.id] || a.default;
+    const combo = el("span", { class: "combo" });
+    const row = el("div", { class: "shortcut-row" }, el("span", { text: a.label }), el("div", { class: "row" }, select, combo));
+    return { id: a.id, label: a.label, def: a.default, select, combo, row };
+  });
+  $("shortcutList").replaceChildren(...shortcutRows.map((r) => r.row));
+  updateShortcuts();
+}
+
+// Shows each shortcut's combination and flags any two actions that share one, before Save is pressed.
+function updateShortcuts() {
+  const on = $("s_shortcuts").checked;
+  const mods = $("s_shortcutmods").value;
+  const word = MOD_WORDS[mods] || mods;
+  $("shortcutList").classList.toggle("off", !on);
+  const groups = {};
+  for (const r of shortcutRows) {
+    r.combo.textContent = `${word}+${r.select.value}`;
+    (groups[r.select.value] ||= []).push(r);
+  }
+  const clashes = [];
+  for (const [key, rows] of Object.entries(groups)) {
+    const clash = rows.length > 1;
+    for (const r of rows) r.row.classList.toggle("clash", clash);
+    if (clash) clashes.push(`${word}+${key} is used for both ${rows.map((r) => r.label.toLowerCase()).join(" and ")}.`);
+  }
+  const note = $("shortcutNote");
+  note.className = clashes.length ? "bad" : "";
+  note.textContent = clashes.length ? clashes.join(" ")
+    : "Shortcuts use keyboard keys, so mouse buttons can't be used. Changes apply after Save and restart.";
+}
+
+function resetShortcuts() {
+  for (const r of shortcutRows) r.select.value = r.def;
+  updateShortcuts();
+}
+
+function loadPhrases() {
+  phrases = (settings.values.commands?.phrases || []).map((p) => ({ say: p.say, does: p.does }));
+  drawPhrases();
+}
+
+function drawPhrases() {
+  $("phraseList").replaceChildren(...(phrases.length ? phrases.map((p, i) => el("li", {},
+    el("span", {}, el("b", { text: p.say }), " → " + p.does),
+    el("button", { type: "button", text: "Remove", onclick: () => { phrases.splice(i, 1); drawPhrases(); } }))) : [el("li", { text: "No phrases yet." })]));
+}
+
+function addPhrase() {
+  const say = $("phraseSay").value.trim().toLowerCase().replace(/[.!?]+$/, "").trim();
+  const does = $("phraseDoes").value.trim();
+  if (!say || !does) { toast("Type what you'll say and what JARVIS should do.", true); return; }
+  if (phrases.some((p) => p.say === say)) { toast(`"${say}" is already taught. Remove it first to change it.`, true); return; }
+  if (phrases.length >= 50) { toast("Up to 50 phrases.", true); return; }
+  phrases.push({ say, does });
+  $("phraseSay").value = "";
+  $("phraseDoes").value = "";
+  drawPhrases();
+}
+
 const KOKORO_LABELS = {
   bm_fable: "Fable", bm_george: "George", bm_lewis: "Lewis", bm_daniel: "Daniel", bf_emma: "Emma",
   bf_isabella: "Isabella", bf_alice: "Alice", bf_lily: "Lily", am_michael: "Michael", am_adam: "Adam", af_heart: "Heart", af_bella: "Bella",
@@ -644,6 +721,12 @@ function collectSettings() {
     desktop: { monitor_order: $("s_monorder").value },
     gaming: { detect: $("s_gamedetect").checked, game_folders: $("s_gamefolders").value.split("\n").map((s) => s.trim()).filter(Boolean) },
     browser: { enabled: $("s_brave").checked },
+    notes: {
+      shortcuts: $("s_shortcuts").checked,
+      shortcut_modifiers: $("s_shortcutmods").value,
+      shortcut_keys: Object.fromEntries(shortcutRows.map((r) => [r.id, r.select.value])),
+    },
+    commands: { phrases },
   };
 }
 
@@ -750,6 +833,11 @@ function wire() {
     b.addEventListener("click", () => act("open-folder", { which: b.dataset.folder }, null));
   $("restartBtn").addEventListener("click", () => act("restart", {}, null).then(() => restarting()));
   $("quitBtn").addEventListener("click", () => act("quit", {}, null).then(() => restarting("JARVIS has quit. You can close this window.")));
+  $("s_shortcuts").addEventListener("change", updateShortcuts);
+  $("s_shortcutmods").addEventListener("change", updateShortcuts);
+  $("resetShortcuts").addEventListener("click", resetShortcuts);
+  $("addPhrase").addEventListener("click", addPhrase);
+  $("phraseDoes").addEventListener("keydown", (e) => { if (e.key === "Enter") addPhrase(); });
   $("saveSettings").addEventListener("click", saveSettings);
   bindHelper();
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && drawerOpen && !$("keyCapture").classList.contains("waiting")) closeSettings(); });
