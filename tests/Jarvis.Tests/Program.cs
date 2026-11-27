@@ -1577,6 +1577,8 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     t.Equal("update_jarvis", Q("update yourself").Tool);
     t.Equal("update_jarvis", Q("Update me.").Tool);
     t.Equal("check_update", Q("check for updates").Tool);
+    t.Equal("jarvis_version", Q("What version are you?").Tool);
+    t.Equal("jarvis_version", Q("what's your version").Tool);
     t.Equal("minimize_all", Q("Minimize everything.").Tool);
     t.Equal("minimize_all", Q("Minimize every app you see.").Tool);
     t.Equal("minimize_all", Q("Minimize all windows").Tool);

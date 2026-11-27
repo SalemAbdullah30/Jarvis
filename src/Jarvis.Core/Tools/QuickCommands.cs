@@ -225,6 +225,8 @@ public static partial class QuickCommands
             return new QuickCommand("update_jarvis", new JsonObject());
         if (Regex.IsMatch(t, @"^(?:check\s+for\s+(?:an\s+|any\s+)?updates?|(?:is\s+there|any)\s+(?:an\s+)?updates?(?:\s+(?:for\s+(?:you|jarvis)|available))?)[.!?]?$", RegexOptions.IgnoreCase))
             return new QuickCommand("check_update", new JsonObject());
+        if (Regex.IsMatch(t, @"^(?:what\s+(?:version|build)\s+(?:are\s+you|is\s+(?:this|jarvis|running))|what(?:'s|\s+is)\s+(?:your|jarvis'?s?)\s+version|jarvis\s+version|version)[.!?]?$", RegexOptions.IgnoreCase))
+            return new QuickCommand("jarvis_version", new JsonObject());
         if (MinimizeAllWords().IsMatch(t))
             return new QuickCommand("minimize_all", new JsonObject());
         if (WindowVerb().Match(t) is { Success: true } win && AppOk(win.Groups["app"].Value))

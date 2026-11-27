@@ -27,6 +27,18 @@ internal sealed partial class JarvisApp
                 return status.State is UpdateState.CantCheck or UpdateState.Blocked ? ToolResult.Fail(status.Say) : ToolResult.Done(status.Say, status.Say);
             }, QuickAction: true));
 
+        r.Add(new ToolSpec("jarvis_version",
+            "Say which version of JARVIS is running: the git commit it was built from and when it was built. Use it to check an update took effect.",
+            [], Risk.Read,
+            async (_, ct) =>
+            {
+                var head = await GitAsync("rev-parse --short HEAD", 10, ct).ConfigureAwait(false);
+                var commit = head.Ok && head.Output.Trim().Length > 0 ? head.Output.Trim() : "unknown";
+                var built = Environment.ProcessPath is { } exe ? File.GetLastWriteTime(exe) : DateTime.Now;
+                var text = $"JARVIS is running commit {commit}, built {built:d MMM yyyy} at {built:h:mm tt}.";
+                return ToolResult.Done(text, text);
+            }, QuickAction: true));
+
         r.Add(new ToolSpec("update_jarvis",
             "Update JARVIS from GitHub and restart it: pulls the latest changes, rebuilds, and starts again (about a minute). Use only when Salem asks to update JARVIS.",
             [], Risk.Change,
