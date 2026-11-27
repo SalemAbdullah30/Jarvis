@@ -233,8 +233,13 @@ public static partial class QuickCommands
         if (FocusMonitor().Match(t) is { Success: true } mon)
             return new QuickCommand("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
         // Desktop tidying: "organize my desktop", "tidy up the desktop by date". Asks how if no way is said.
-        if (Regex.Match(t, @"^(?:please\s+)?(?:tidy|organi[sz]e|clean|sort)(?:\s+up)?\s+(?:my|the|this)\s+desktop(?:\s+by\s+(?<by>type|date|size))?$") is { Success: true } tidy)
+        // "Tidy up" on its own means the desktop (Salem: "if I say tidy up, then tidy it up"), and so does "tidy up monitor two":
+        // every monitor shows the same Desktop folder. "Tadi"/"tidi" are how speech hears "tidy".
+        if (Regex.Match(t, @"^(?:(?:tidy|tidi|tadi|tidey|tidie|organi[sz]e)(?:\s+it)?(?:\s+up)?(?:\s+it)?(?:\s+(?:my\s+|the\s+|this\s+)?(?:desktop|screen|monitor\s+(?:one|two|too|three|1|2|3)|(?:first|second|third|main|other|left|right)\s+(?:monitor|screen)))?|(?:clean|sort)(?:\s+up|\s+out)?\s+(?:my\s+|the\s+|this\s+)?desktop)(?:\s+by\s+(?<by>type|date|size))?$") is { Success: true } tidy)
             return new QuickCommand("tidy_desktop", tidy.Groups["by"].Success ? new JsonObject { ["by"] = tidy.Groups["by"].Value } : new JsonObject());
+        // "What do you see on the desktop?" / "what's on my desktop": the Desktop folder's contents, read straight from disk.
+        if (Regex.IsMatch(t, @"^(?:what(?:'s| is| do you see| can you see| have i got| do i have)|show me what's|list(?: what's)?)\s+(?:on|in)\s+(?:my|the)\s+desktop$"))
+            return new QuickCommand("desktop_items", new JsonObject());
         if (Regex.IsMatch(t, @"^(?:undo|revert)\s+(?:the\s+)?tidy(?:\s+up)?$|^put\s+(?:the\s+)?desktop\s+back$"))
             return new QuickCommand("undo_tidy", new JsonObject());
         // "make a folder called Minecraft" (on the Desktop, or "in Documents"). Matched on the words as said, for the name's capitals.

@@ -36,6 +36,30 @@ internal sealed partial class JarvisApp
         return ToolResult.Done($"Made a folder called {name} in {Path.GetFileName(parent.TrimEnd('\\'))}.", $"Made the folder {name}.");
     }
 
+    // ------------------------------------------------------------ what's on the desktop
+
+    /// <summary>The Desktop folder's folders and loose files, by name. Read only.</summary>
+    private ToolResult DesktopItems()
+    {
+        var desktop = _pc!.Files.Folder("desktop");
+        if (desktop is null) return ToolResult.Fail("I can't find the Desktop.");
+        var entries = Directory.EnumerateFileSystemEntries(desktop)
+            .Where(e => !Path.GetFileName(e).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
+            .Where(e => (File.GetAttributes(e) & (FileAttributes.Hidden | FileAttributes.System)) == 0)
+            .ToList();
+        var folders = entries.Where(Directory.Exists).Select(Path.GetFileName).OrderBy(n => n).ToList();
+        var files = entries.Where(File.Exists).Select(e => Path.GetFileNameWithoutExtension(e)).OrderBy(n => n).ToList();
+        if (folders.Count == 0 && files.Count == 0) return ToolResult.Done("The desktop is empty.", "The desktop is empty.");
+        string Few(List<string?> names) => string.Join(", ", names.Take(8)) + (names.Count > 8 ? $", and {names.Count - 8} more" : "");
+        var say = $"On the desktop: {Plural(folders.Count, "folder")} and {Plural(files.Count, "file")}."
+            + (folders.Count > 0 ? $" Folders: {Few(folders)}." : "")
+            + (files.Count > 0 ? $" Files include {Few(files!)}." : "");
+        var full = $"Desktop ({desktop}):\nFolders: {string.Join(", ", folders)}\nFiles: {string.Join(", ", entries.Where(File.Exists).Select(Path.GetFileName))}";
+        return ToolResult.Done(full, say);
+    }
+
+    private static string Plural(int n, string word) => n == 1 ? $"1 {word}" : $"{n} {word}s";
+
     // ------------------------------------------------------------ folder deletes: a second yes
 
     /// <summary>How much a folder holds, said in words: "empty", "3 items", "over 1000 items".</summary>

@@ -45,6 +45,9 @@ internal sealed partial class JarvisApp
             [new ToolParam("by", "string", "type, date or size. Leave out to ask.", Required: false, Choices: ["type", "date", "size"])], Risk.Change,
             (a, _) => Task.FromResult(StartTidy(a.Text("by"))), QuickAction: true));
 
+        r.Add(new ToolSpec("desktop_items", "List what's on the Desktop: its folders and files, by name (\"what's on my desktop\").", [], Risk.Read,
+            (_, _) => Task.FromResult(DesktopItems())));
+
         r.Add(new ToolSpec("undo_tidy", "Put the Desktop's loose files back the way they were before the last tidy.", [], Risk.Change,
             (_, _) => Task.FromResult(UndoTidy()), QuickAction: true));
 

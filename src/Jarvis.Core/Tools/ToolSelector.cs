@@ -20,8 +20,11 @@ public static partial class ToolSelector
             ["volume", "media", "youtube"]),
         (G(@"\b(ram|memory|cpu|gpu|slow|lag|temperature|hot|process|processes|kill|force|disk|space|storage|drive|drives|internet|wi-?fi|network|online|ping|installed|programs|admin|terminal|eating|using)\b"),
             ["system_status", "top_processes", "kill_process", "disk_space", "biggest_folders", "biggest_files", "folder_size", "installed_apps", "network_status", "open_admin_terminal"]),
+        // Tidying the desktop and making folders: these come first, so "tidy up" never ends at undo or focus_monitor.
+        (G(@"\b(tidy|tidi|tadi|tidey|organi[sz]e|organi[sz]ing|clean ?up|messy|mess|sort (out|my|the)|new folder|make (a )?folder|create (a )?folder)\b"),
+            ["tidy_desktop", "undo_tidy", "new_folder", "desktop_items", "rename_file", "recycle_file", "move_file"]),
         (G(@"\b(files?|folders?|pdf|docs?|document|downloads|desktop|documents|pictures|find|rename|delete|recycle|move .* to .*folder|read|explorer|newest|oldest|path)\b"),
-            ["search_files", "open_file", "read_file", "move_file", "rename_file", "recycle_file", "open_folder", "explorer_tabs", "explorer_switch_tab", "explorer_close_tab", "explorer_new_tab", "biggest_files", "folder_size"]),
+            ["search_files", "open_file", "read_file", "move_file", "rename_file", "recycle_file", "open_folder", "new_folder", "desktop_items", "explorer_tabs", "explorer_switch_tab", "explorer_close_tab", "explorer_new_tab", "biggest_files", "folder_size"]),
         (G(@"\b(timers?|remind|reminder|alarm|minutes?|hours?|seconds?|at \d|o'clock|pm|am|tonight|tomorrow)\b"),
             ["set_timer", "list_timers", "cancel_timer", "reminder_at"]),
         (G(@"\b(show me|how (do|to|can)|screen|see|look|read this|read (it|that|the|what)|says?|written|text|what does|error|button|press|do it|click it|for me|clipboard|copied|point|where is|where's|highlight|click|guide|step)\b"),

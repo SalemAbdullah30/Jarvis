@@ -50,7 +50,7 @@ internal sealed partial class JarvisApp
     {
         var fetch = await GitAsync("fetch --quiet origin", 90, ct).ConfigureAwait(false);
         var counts = await GitAsync("rev-list --left-right --count HEAD...origin/main", 20, ct).ConfigureAwait(false);
-        var numstat = await GitAsync("-c core.fileMode=false diff --ignore-cr-at-eol --numstat", 20, ct).ConfigureAwait(false);
+        var numstat = await GitAsync("-c core.fileMode=false diff --ignore-cr-at-eol --numstat", 60, ct).ConfigureAwait(false);
         return UpdateCheck.Decide(fetch.Ok, counts.Output, numstat.Output);
     }
 
@@ -115,16 +115,29 @@ internal sealed partial class JarvisApp
     private async Task<(bool Ok, string Output)> GitAsync(string arguments, int seconds, CancellationToken ct)
     {
         var info = new ProcessStartInfo("git") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = _paths.Root };
-        foreach (var part in new[] { "-c", $"safe.directory={_paths.Root}" }.Concat(arguments.Split(' '))) info.ArgumentList.Add(part);
+        // core.safecrlf=false: no line-ending warning per file (it was 180 lines of noise on every check).
+        foreach (var part in new[] { "-c", $"safe.directory={_paths.Root}", "-c", "core.safecrlf=false" }.Concat(arguments.Split(' '))) info.ArgumentList.Add(part);
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
         try
         {
             using var process = Process.Start(info);
             if (process is null) return (false, "");
             var output = process.StandardOutput.ReadToEndAsync(ct);
+            // Read the errors too: git writes a line-ending warning per file there, and an unread pipe fills and stalls it.
+            var errors = process.StandardError.ReadToEndAsync(ct);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(TimeSpan.FromSeconds(seconds));
-            await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+            try
+            {
+                await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                _log.Write($"git {arguments.Split(' ')[0]} took longer than {seconds} s and was stopped.");
+                return (false, "");
+            }
+            _ = await errors.ConfigureAwait(false);
             return (process.ExitCode == 0, await output.ConfigureAwait(false));
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)

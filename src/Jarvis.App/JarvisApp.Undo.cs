@@ -42,7 +42,7 @@ internal sealed partial class JarvisApp
         r.OnFailure = (tool, ex) => _log.Write($"Tool {tool} threw {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}");
 
         // "Undo" after a tidy of the desktop puts the files back; after a window or tab change, it undoes that (AfterTool clears the tidy).
-        r.Add(new ToolSpec("undo", "Undo the last change: a desktop tidy, a window or a tab (\"undo\", \"put it back\", \"actually no\").", [], Risk.Change,
+        r.Add(new ToolSpec("undo", "Undo the last change Salem asked to undo (\"undo\", \"put it back\", \"actually no\"). Only when he says undo; never to tidy or organize.", [], Risk.Change,
             async (_, ct) => _lastTidy is not null ? UndoTidy() : await UndoAsync(ct).ConfigureAwait(false), QuickAction: true));
 
         r.Add(new ToolSpec("swap_windows", "Swap the two windows that are side by side (left goes right, right goes left).", [], Risk.Change,

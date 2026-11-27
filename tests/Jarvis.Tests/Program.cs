@@ -1675,6 +1675,13 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     t.Equal("tidy_desktop", QuickCommands.Match("organize my desktop")!.Tool);
     t.Equal("date", QuickCommands.Match("tidy up the desktop by date")!.Args["by"]!.GetValue<string>());
     t.Equal("undo_tidy", QuickCommands.Match("undo tidy")!.Tool);
+    // The words from the 05:32-05:33 log, each of which went to the model and ended at undo or focus_monitor.
+    foreach (var said in new[] { "Tidy up monitor too.", "Tadi up.", "Tidy up desktop.", "tidy up", "now tidy it up", "organize the second monitor", "clean up my desktop" })
+        t.Equal("tidy_desktop", QuickCommands.Match(said)?.Tool, said);
+    t.Equal("size", QuickCommands.Match("tidy up the desktop by size")!.Args["by"]!.GetValue<string>());
+    t.Equal("desktop_items", QuickCommands.Match("What do you see on the desktop?")!.Tool);
+    t.Equal("desktop_items", QuickCommands.Match("what's on my desktop")!.Tool);
+    t.Null(QuickCommands.Match("clean the kitchen"));
     t.Equal("new_folder", QuickCommands.Match("make a folder called Minecraft on the desktop")!.Tool);
     t.Equal("Minecraft", QuickCommands.Match("make a folder called Minecraft on the desktop")!.Args["name"]!.GetValue<string>());
     t.Equal("desktop", QuickCommands.Match("make a folder called Minecraft on the desktop")!.Args["where"]!.GetValue<string>());
@@ -1851,6 +1858,17 @@ t.Test("tool selection: everyday tools always, groups by the words, recent tools
     t.False(timer.Contains("page_click"));
     t.True(ToolSelector.For("minimize it", ["guide"], all).Contains("guide"));
     t.True(ToolSelector.For("what's eating my disk space", [], all).Contains("disk_space"));
+    // The 05:33 log: "Tidy up desktop" reached the model without the tidy tool and it called undo. The tidy tools are sent now.
+    var tidyAll = all.Concat(new[] { "tidy_desktop", "undo_tidy", "new_folder", "desktop_items", "focus_monitor", "undo" }).ToArray();
+    t.True(ToolSelector.For("tidy up desktop", [], tidyAll).Contains("tidy_desktop"));
+    t.True(ToolSelector.For("can you organise things on monitor 2", [], tidyAll).Contains("tidy_desktop"));
+    t.True(ToolSelector.For("make a new folder", [], tidyAll).Contains("new_folder"));
+    // Adding these must not push the arrow out: the model gets at most 30 tools.
+    var everyName = typeof(ToolSelector).GetField("Groups", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null) is (System.Text.RegularExpressions.Regex, string[])[] gs
+        ? gs.SelectMany(g => g.Item2).Concat(tidyAll).Distinct().ToArray() : tidyAll;
+    t.True(ToolSelector.For("show me where the minecraft folder is on the desktop", [], everyName).Contains("point_at"));
+    t.True(ToolSelector.For("delete the minecraft folder on my desktop", [], everyName).Contains("recycle_file"));
+    t.True(ToolSelector.For("tidy up my desktop", [], everyName).Contains("tidy_desktop"));
     t.True(ToolSelector.For("remember that my main game is Halo", [], all).Contains("remember"));
     t.True(ToolSelector.For("hmm", [], all).Contains("youtube"), "nothing obvious: everyday groups");
 });
