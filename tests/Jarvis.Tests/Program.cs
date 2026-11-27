@@ -1561,14 +1561,25 @@ t.Test("human delivery: a breath comes on a long reply, never before the first w
     var none = HumanDelivery.Plan(chunks, new HumanSpeechSettings { Breaths = false }, new Random(3));
     t.Equal(0, none.Count(b => b.Kind == BeatKind.Breath));
 });
-t.Test("speech sound: breath swells and fades quietly, joins don't click", () =>
+t.Test("speech sound: a breath recording is read, resampled, mixed to mono and eased", () =>
 {
-    var breath = SpeechSound.Breath(24000, new Random(5));
-    t.Equal(10080, breath.Length);
-    t.True(Math.Abs(breath[0]) < 50, breath[0].ToString());
-    t.True(Math.Abs(breath[^1]) < 50, breath[^1].ToString());
-    var peak = breath.Max(s => Math.Abs((int)s));
-    t.True(peak > 500 && peak < short.MaxValue / 4, peak.ToString());
+    // a 48 kHz stereo 16-bit WAV, 0.1 s of constant signal
+    var frames = 4800;
+    var data = new MemoryStream();
+    using (var w = new BinaryWriter(data, Encoding.ASCII, leaveOpen: true))
+    {
+        w.Write("RIFF"u8); w.Write(36 + frames * 4); w.Write("WAVE"u8);
+        w.Write("fmt "u8); w.Write(16); w.Write((short)1); w.Write((short)2); w.Write(48000); w.Write(48000 * 4); w.Write((short)4); w.Write((short)16);
+        w.Write("data"u8); w.Write(frames * 4);
+        for (var i = 0; i < frames; i++) { w.Write((short)10000); w.Write((short)10000); }
+    }
+    var sound = SpeechSound.LoadWav(data.ToArray(), 24000);
+    t.True(sound is not null);
+    t.Equal(2400, sound!.Length);
+    t.True(Math.Abs((int)sound[0]) < 50 && Math.Abs((int)sound[^1]) < 50);
+    t.True(Math.Abs((int)sound[1200] - 4915) < 20, sound[1200].ToString());
+    t.Null(SpeechSound.LoadWav("not a wav file at all, just text"u8.ToArray(), 24000));
+    t.Null(SpeechSound.LoadWav(Array.Empty<byte>(), 24000));
     t.Equal(4800, SpeechSound.Silence(200, 24000).Length);
     var piece = Enumerable.Repeat((short)20000, 2400).ToArray();
     SpeechSound.Ease(piece, 24000);

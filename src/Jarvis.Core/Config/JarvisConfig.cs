@@ -245,6 +245,8 @@ public sealed class HumanSpeechSettings
     public int PauseMinMs { get; set; } = 180;
     public int PauseMaxMs { get; set; } = 320;
     public int BreathEveryWords { get; set; } = 14;
+    /// <summary>A short recording of a real breath, 16-bit WAV. Without it, breaths are skipped and only the pauses remain.</summary>
+    public string BreathFile { get; set; } = @"data\breath.wav";
 }
 
 /// <summary>Say "Jarvis" to start listening. Heard on this PC only; off while gaming.</summary>

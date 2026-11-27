@@ -21,6 +21,8 @@ internal sealed class VoiceOut : IDisposable
     private CancellationTokenSource? _current;
     private volatile bool _making;
     private readonly Random _random = new();
+    private short[]? _breath;
+    private int _breathRate;
 
     public VoiceOut(VoiceSettings settings, AppPaths paths, Action<string> log)
     {
@@ -105,6 +107,27 @@ internal sealed class VoiceOut : IDisposable
         _player.Stop();
     }
 
+    /// <summary>The breath recording (data\breath.wav), read once per voice rate. Null when there isn't one, so no breath is played.</summary>
+    private short[]? BreathFor(int rate)
+    {
+        if (_breathRate == rate) return _breath;
+        _breathRate = rate;
+        _breath = null;
+        var path = _paths.Resolve(_settings.Human.BreathFile);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            _breath = SpeechSound.LoadWav(File.ReadAllBytes(path), rate);
+            if (_breath is null) _log($"Voice: {_settings.Human.BreathFile} isn't a usable 16-bit WAV, so no breaths.");
+            else _log($"Voice: breath recording loaded ({_breath.Length / (double)rate:0.00} s).");
+        }
+        catch (IOException ex)
+        {
+            _log($"Voice: couldn't read the breath recording: {ex.Message}");
+        }
+        return _breath;
+    }
+
     private async Task SpeakAsync(string text, string? voiceOverride, CancellationToken ct)
     {
         var spoken = SpokenText.Prepare(text);
@@ -122,8 +145,8 @@ internal sealed class VoiceOut : IDisposable
                 if (beat.Kind != BeatKind.Speech)
                 {
                     var rate = _kokoro.SampleRate;
-                    var gap = beat.Kind == BeatKind.Breath ? SpeechSound.Breath(rate, _random) : SpeechSound.Silence(beat.Ms, rate);
-                    if (!_player.Enqueue(gap, rate)) { _log($"Voice: {_player.LastProblem}"); return; }
+                    var gap = beat.Kind == BeatKind.Breath ? BreathFor(rate) : SpeechSound.Silence(beat.Ms, rate);
+                    if (gap is not null && !_player.Enqueue(gap, rate)) { _log($"Voice: {_player.LastProblem}"); return; }
                     continue;
                 }
                 var started = DateTime.UtcNow;
