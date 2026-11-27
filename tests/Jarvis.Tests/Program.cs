@@ -2080,6 +2080,10 @@ t.Test("quick commands: 'show me how' always starts the guide", () =>
     t.Equal("guide", QuickCommands.Match("show me how to subscribe to this channel")!.Tool);
     t.True(QuickCommands.IsGuideDoIt("do it for me"));
     t.True(QuickCommands.IsGuideNext("next step"));
+    // Spoken as a step is done: "Done. Now what's next?" moves the guide on instead of the model inventing a step.
+    t.True(QuickCommands.IsGuideNext("Done. Now what's next?"));
+    t.True(QuickCommands.IsGuideNext("Okay, what's next?"));
+    t.False(QuickCommands.IsGuideNext("what's the weather"));
     t.False(QuickCommands.IsGuideDoIt("do it later"));
 });
 

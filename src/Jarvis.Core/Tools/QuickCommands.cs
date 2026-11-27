@@ -641,7 +641,8 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:do it|do it for me|you do it|click it|click it for me|press it|press it for me|go ahead|go ahead and do it)$")]
     private static partial Regex GuideDoIt();
 
-    [GeneratedRegex(@"^(?:next|next step|skip|skip it|skip this step|what's next)$")]
+    // "Done. Now what's next?" and "Okay, what's next?" are the same question as "next": the guide moves on, the model doesn't improvise.
+    [GeneratedRegex(@"^(?:(?:done|ok|okay|yes|right|got it|now|and)\s+)*(?:next|next step|skip|skip it|skip this step|what's next|what is next|what's the next step|what is the next step)$")]
     private static partial Regex GuideNextStep();
 
     [GeneratedRegex(@"\b(tabs?|page|video|videos|music|song|timers?|guide|link|result|me|how|everything|all|this one|that one)\b")]
