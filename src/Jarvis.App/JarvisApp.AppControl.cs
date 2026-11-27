@@ -173,6 +173,7 @@ internal sealed partial class JarvisApp
 
     /// <summary>The monitor picked by "focus monitor N" when nothing was open on it; "the screen" captures this one.</summary>
     private int? _selectedMonitor;
+    private int? _focusedMonitor;
 
     private static ToolResult LockPc()
     {
@@ -205,12 +206,16 @@ internal sealed partial class JarvisApp
             _ => null,
         };
         if (target is null) return ToolResult.Fail($"There's no {which} monitor.");
+        _focusedMonitor = target.Number;   // "tidy up" now means this monitor's desktop icons
         var window = _pc.Desktop.Windows().FirstOrDefault(x => x.Monitor == target.Number && x.State != WindowState.Minimized && x.Title != "JARVIS");
         if (window is null)
         {
             // Nothing to bring forward there. The monitor is selected instead, for "the screen"; nothing is focused or moved.
             _selectedMonitor = target.Number;
-            return ToolResult.Done($"Monitor {target.Number} is selected. Nothing is open on it, so it's the desktop.", $"Monitor {target.Number}, the desktop.");
+            var icons = IconsOn(target.Number, out _);
+            var what = icons is null ? "" : icons.Count == 0 ? " No icons on it." : $" {icons.Count} icon{(icons.Count == 1 ? "" : "s")} on it.";
+            return ToolResult.Done($"Monitor {target.Number} is selected. Nothing is open on it, so it's the desktop.{what} Tidy, folders and \"show me\" now work on this screen.",
+                $"I'm on monitor {target.Number}'s desktop.{what} Tidying works on this screen now.");
         }
         if (!_pc.Desktop.Focus(window)) return ToolResult.Fail($"Windows didn't let me bring {window.App} to the front.");
         _selectedMonitor = null;
@@ -377,7 +382,7 @@ internal sealed partial class JarvisApp
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? cls, string? name);
 
     /// <summary>The desktop's icon list (Explorer's SysListView32), so an icon can be pointed at like a row in an app.</summary>
-    private static WindowInfo? DesktopIcons(int monitor)
+    private static WindowInfo? DesktopIconList(int monitor)
     {
         var host = FindWindow("Progman", null);
         var view = FindWindowEx(host, IntPtr.Zero, "SHELLDLL_DefView", null);
@@ -392,7 +397,7 @@ internal sealed partial class JarvisApp
     /// <summary>"Show me where the Minecraft folder is" with nothing to point in: the desktop's icons, found by their label.</summary>
     private async Task<ToolResult?> PointAtDesktopAsync(string thing, CancellationToken ct)
     {
-        var icons = DesktopIcons(_selectedMonitor ?? 1);
+        var icons = DesktopIconList(_selectedMonitor ?? 1);
         if (icons is null) return null;
         var bare = System.Text.RegularExpressions.Regex.Replace(thing, @"\s+(?:folder|file|icon|shortcut|app|program)$", "",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();

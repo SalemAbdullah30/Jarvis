@@ -235,8 +235,13 @@ public static partial class QuickCommands
         // Desktop tidying: "organize my desktop", "tidy up the desktop by date". Asks how if no way is said.
         // "Tidy up" on its own means the desktop (Salem: "if I say tidy up, then tidy it up"), and so does "tidy up monitor two":
         // every monitor shows the same Desktop folder. "Tadi"/"tidi" are how speech hears "tidy".
-        if (Regex.Match(t, @"^(?:(?:tidy|tidi|tadi|tidey|tidie|organi[sz]e)(?:\s+it)?(?:\s+up)?(?:\s+it)?(?:\s+(?:my\s+|the\s+|this\s+)?(?:desktop|screen|monitor\s+(?:one|two|too|three|1|2|3)|(?:first|second|third|main|other|left|right)\s+(?:monitor|screen)))?|(?:clean|sort)(?:\s+up|\s+out)?\s+(?:my\s+|the\s+|this\s+)?desktop)(?:\s+by\s+(?<by>type|date|size))?$") is { Success: true } tidy)
-            return new QuickCommand("tidy_desktop", tidy.Groups["by"].Success ? new JsonObject { ["by"] = tidy.Groups["by"].Value } : new JsonObject());
+        if (Regex.Match(t, @"^(?:(?:tidy|tidi|tadi|tidey|tidie|organi[sz]e)(?:\s+it)?(?:\s+up)?(?:\s+it)?(?:\s+(?:my\s+|the\s+|this\s+)?(?:desktop|screen|monitor\s+(?<mon>one|two|too|three|1|2|3)|(?<mon>first|second|third|main|other)\s+(?:monitor|screen)))?|(?:clean|sort)(?:\s+up|\s+out)?\s+(?:my\s+|the\s+|this\s+)?desktop)(?:\s+by\s+(?<by>type|date|size))?$") is { Success: true } tidy)
+        {
+            var tidyArgs = new JsonObject();
+            if (tidy.Groups["by"].Success) tidyArgs["by"] = tidy.Groups["by"].Value;
+            if (tidy.Groups["mon"].Success) tidyArgs["monitor"] = tidy.Groups["mon"].Value;
+            return new QuickCommand("tidy_desktop", tidyArgs);
+        }
         // "What do you see on the desktop?" / "what's on my desktop": the Desktop folder's contents, read straight from disk.
         if (Regex.IsMatch(t, @"^(?:what(?:'s| is| do you see| can you see| have i got| do i have)|show me what's|list(?: what's)?)\s+(?:on|in)\s+(?:my|the)\s+desktop$"))
             return new QuickCommand("desktop_items", new JsonObject());

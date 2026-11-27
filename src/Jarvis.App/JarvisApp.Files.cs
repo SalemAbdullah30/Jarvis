@@ -41,9 +41,16 @@ internal sealed partial class JarvisApp
              new ToolParam("where", "string", "Where it goes: the Desktop if left out, or Documents, Downloads, a drive.", Required: false)], Risk.Change,
             (a, _) => Task.FromResult(MakeFolder(a.Text("name") ?? "", a.Text("where"))), QuickAction: true));
 
-        r.Add(new ToolSpec("tidy_desktop", "Tidy the Desktop's loose files and shortcuts into folders, by type, date or size. Asks how first if no way is given, shows the plan, and waits for Salem's yes. Existing folders are left alone.",
-            [new ToolParam("by", "string", "type, date or size. Leave out to ask.", Required: false, Choices: ["type", "date", "size"])], Risk.Change,
-            (a, _) => Task.FromResult(StartTidy(a.Text("by"))), QuickAction: true));
+        var monitorParam = new ToolParam("monitor", "string", "Only the icons on this monitor (1, 2). Leave out for the monitor Salem last focused.", Required: false);
+        r.Add(new ToolSpec("tidy_desktop", "Tidy the Desktop's loose files and shortcuts into folders, by type, date or size (\"tidy up\", \"organize my desktop\"). Works on the monitor Salem focused. Asks how first if no way is given, shows the plan, and waits for Salem's yes. Existing folders are left alone.",
+            [new ToolParam("by", "string", "type, date or size. Leave out to ask.", Required: false, Choices: ["type", "date", "size"]), monitorParam], Risk.Change,
+            (a, _) => Task.FromResult(StartTidy(a.Text("by"), a.Text("monitor"))), QuickAction: true));
+
+        r.Add(new ToolSpec("gather_desktop", "Move many loose Desktop files into one folder at once (\"put every file that isn't an app or a game into Random Files\"). The folder is made if it's new. Waits for Salem's yes. Folders are never moved.",
+            [new ToolParam("to", "string", "The folder's name, e.g. \"Random Files\"."),
+             new ToolParam("keep", "string", "What stays on the desktop: \"apps and games\" (shortcuts and programs), or \"nothing\".", Required: false, Choices: ["apps and games", "nothing"]),
+             monitorParam], Risk.Change,
+            (a, _) => Task.FromResult(GatherDesktop(a.Text("to"), a.Text("keep"), a.Text("monitor"))), QuickAction: true));
 
         r.Add(new ToolSpec("desktop_items", "List what's on the Desktop: its folders and files, by name (\"what's on my desktop\").", [], Risk.Read,
             (_, _) => Task.FromResult(DesktopItems())));

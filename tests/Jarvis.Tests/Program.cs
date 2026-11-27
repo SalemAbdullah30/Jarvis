@@ -1679,6 +1679,8 @@ t.Test("quick commands: tabs, scrolling, clicking and stand by, without the mode
     foreach (var said in new[] { "Tidy up monitor too.", "Tadi up.", "Tidy up desktop.", "tidy up", "now tidy it up", "organize the second monitor", "clean up my desktop" })
         t.Equal("tidy_desktop", QuickCommands.Match(said)?.Tool, said);
     t.Equal("size", QuickCommands.Match("tidy up the desktop by size")!.Args["by"]!.GetValue<string>());
+    t.Equal("too", QuickCommands.Match("Tidy up monitor too.")!.Args["monitor"]!.GetValue<string>());
+    t.Null(QuickCommands.Match("tidy up")!.Args["monitor"]);
     t.Equal("desktop_items", QuickCommands.Match("What do you see on the desktop?")!.Tool);
     t.Equal("desktop_items", QuickCommands.Match("what's on my desktop")!.Tool);
     t.Null(QuickCommands.Match("clean the kitchen"));
@@ -1846,6 +1848,21 @@ t.Test("game routine: general settings plus the game's own rule", () =>
     t.True(GameRoutinePlan.For(new GameRoutine(), "x").DoesAnything, "pause media by default");
 });
 
+t.Test("desktop by monitor: icons by where they're drawn, free spots column by column, apps and games told apart", () =>
+{
+    var left = new ScreenRect(-1920, 0, 0, 1080);
+    t.True(DesktopPlan.On(left, -1900, 10));
+    t.False(DesktopPlan.On(left, 5, 10));
+    var work = new ScreenRect(-1920, 0, 0, 1040);
+    // One icon already in the first spot: the next free spots are under it, in the same column.
+    var spots = DesktopPlan.FreeSpots(work, [(-1918, 2)], 80, 100, 2);
+    t.Equal("-1918,102|-1918,202", string.Join("|", spots.Select(p => $"{p.X},{p.Y}")));
+    t.Equal(0, DesktopPlan.FreeSpots(work, [], 80, 100, 0).Count);
+    t.True(DesktopPlan.IsAppOrGame("Minecraft.lnk"));
+    t.True(DesktopPlan.IsAppOrGame("Battlefield 6.url"));
+    t.False(DesktopPlan.IsAppOrGame("notes.txt"));
+});
+
 t.Test("tool selection: everyday tools always, groups by the words, recent tools kept", () =>
 {
     var all = new[] { "focus_window", "window_action", "move_window", "open_app", "launch_game", "brave_switch_tab", "page_click", "youtube",
@@ -1869,6 +1886,8 @@ t.Test("tool selection: everyday tools always, groups by the words, recent tools
     t.True(ToolSelector.For("show me where the minecraft folder is on the desktop", [], everyName).Contains("point_at"));
     t.True(ToolSelector.For("delete the minecraft folder on my desktop", [], everyName).Contains("recycle_file"));
     t.True(ToolSelector.For("tidy up my desktop", [], everyName).Contains("tidy_desktop"));
+    // The 06:08 log: "any file that is not a desktop app or a game, put it inside that Random Files folder" ended at move_file "*".
+    t.True(ToolSelector.For("any file that is not a desktop app or a game, put it inside that Random Files folder", [], everyName.Append("gather_desktop").ToArray()).Contains("gather_desktop"));
     t.True(ToolSelector.For("remember that my main game is Halo", [], all).Contains("remember"));
     t.True(ToolSelector.For("hmm", [], all).Contains("youtube"), "nothing obvious: everyday groups");
 });
