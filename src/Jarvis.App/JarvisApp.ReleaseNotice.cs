@@ -9,15 +9,19 @@ using Jarvis.Core.Update;
 namespace Jarvis.App;
 
 /// <summary>
-/// For people who installed JARVIS from a release (no git folder): with updates turned on in settings, JARVIS
-/// checks GitHub's latest release every six hours and, once per version, tells you: a notification by the clock,
-/// one spoken line, and a card in the HUD. It never downloads or installs anything itself, and it never moves focus.
+/// For everyone (cloned or downloaded): with updates turned on in settings, JARVIS checks GitHub's latest published
+/// release every ten minutes. When a newer one appears, it shows a notification by the clock and a card in the HUD,
+/// and says one line out loud once it is allowed to speak (not while a game runs, and not when muted or quiet).
+/// It never downloads or installs anything itself, and it never moves focus.
 /// </summary>
 internal sealed partial class JarvisApp
 {
     private static readonly HttpClient ReleaseHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly TimeSpan ReleaseEvery = TimeSpan.FromMinutes(10);
     private ReleaseInfo? _release; // the newest release, when it is newer than the copy running
     private readonly Lock _releaseLock = new();
+    private string? _releaseEtag; // GitHub's version tag for the answer we last got: unchanged means a cheap 304
+    private string? _trayNoticeFor; // the version the notification by the clock was already shown for
 
     private bool IsGitCheckout => Directory.Exists(Path.Combine(_paths.Root, ".git"));
 
@@ -60,36 +64,53 @@ internal sealed partial class JarvisApp
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd("JARVIS/" + RunningVersion());
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        if (_releaseEtag is not null) request.Headers.TryAddWithoutValidation("If-None-Match", _releaseEtag);
         using var response = await ReleaseHttp.SendAsync(request, ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        ReleaseInfo? release;
+        if (response.StatusCode == System.Net.HttpStatusCode.NotModified)
         {
-            _log.Write($"Update check: GitHub answered {(int)response.StatusCode}; trying again in six hours.");
-            return;
+            // Nothing new on GitHub since the last check: use what we already know.
+            lock (_releaseLock) release = _release;
         }
-        var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (json.Length > 512 * 1024) return; // a release answer is never this big: refuse rather than parse it
-        var release = Releases.Parse(json, "https://github.com/" + _config.Updates.Repo + "/releases");
-        if (release is null || !Releases.IsNewer(release.Version, RunningVersion()))
+        else
         {
-            lock (_releaseLock) _release = null;
-            return;
+            if (!response.IsSuccessStatusCode)
+            {
+                _log.Write($"Update check: GitHub answered {(int)response.StatusCode}; trying again in ten minutes.");
+                return;
+            }
+            _releaseEtag = response.Headers.ETag?.ToString();
+            var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (json.Length > 512 * 1024) return; // a release answer is never this big: refuse rather than parse it
+            release = Releases.Parse(json, "https://github.com/" + _config.Updates.Repo + "/releases");
+            if (release is not null && !Releases.IsNewer(release.Version, RunningVersion())) release = null;
+            lock (_releaseLock) _release = release;
+            if (release is not null) _log.Write($"Update available: JARVIS {release.Version} (this copy is {RunningVersion()}), {release.Url}");
         }
-        lock (_releaseLock) _release = release;
-        _log.Write($"Update available: JARVIS {release.Version} (this copy is {RunningVersion()}), {release.Url}");
-        if (AnnouncedVersion() == release.Version) return; // already said once for this version
+        if (release is null) return;
+        if (_trayNoticeFor != release.Version)
+        {
+            _trayNoticeFor = release.Version;
+            await OnUi(() =>
+            {
+                _tray?.ShowMessage("JARVIS update", $"JARVIS {release.Version} is available. Say \"what's new\" to hear the changes.");
+                return true;
+            }).ConfigureAwait(false);
+        }
+        // Spoken once per version. If a game or quiet mode blocks it now, it waits here and is said at a later check.
+        if (AnnouncedVersion() == release.Version) return;
+        if (_mode == PerformanceMode.Gaming || _modes.Muted || _modes.EffectivelyQuiet) return;
         RememberAnnounced(release.Version);
         await AnnounceReleaseAsync(release).ConfigureAwait(false);
     }
 
-    /// <summary>The notification by the clock, one spoken line (not in gaming or when quiet), and a HUD card.</summary>
+    /// <summary>One spoken line and a HUD card. The caller has already checked that speaking is allowed right now.</summary>
     private async Task AnnounceReleaseAsync(ReleaseInfo release)
     {
         var line = $"Good news, {Jarvis.Core.Config.Owner.Name}. JARVIS {release.Version} is out. Say what's new to hear the changes.";
         await OnUi(() =>
         {
-            _tray?.ShowMessage("JARVIS update", $"JARVIS {release.Version} is available. Say \"what's new\" to hear the changes.");
-            if (_mode != PerformanceMode.Gaming && !_modes.Muted && !_modes.EffectivelyQuiet)
-                SpeakAside(line, chime: true, new IslandCard("JARVIS update", line, []));
+            SpeakAside(line, chime: true, new IslandCard("JARVIS update", line, []));
             return true;
         }).ConfigureAwait(false);
     }

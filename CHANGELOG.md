@@ -11,5 +11,5 @@ First public version of JARVIS V3 (Native Edition).
   Brave tabs, files (moves, renames and recycles wait for a yes; nothing is deleted permanently), screenshots.
 - Lessons from correction: JARVIS saves what you taught him after he does the right thing.
 - A HUD with settings and modes, and gaming detection that keeps JARVIS quiet while a game runs.
-- Optional release notices from GitHub (`updates.check`, off by default).
+- Release notices from GitHub every ten minutes (`updates.check`; on by default, set it to false to turn it off).
 - Optional read-only Gmail and Calendar after you say "connect Google".

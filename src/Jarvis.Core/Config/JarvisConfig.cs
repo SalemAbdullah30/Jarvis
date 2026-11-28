@@ -415,7 +415,10 @@ public sealed record PhraseAlias(string Say, string Does);
 /// <summary>Release checks: whether to look for a newer JARVIS on GitHub, and which repository to look at.</summary>
 public sealed class UpdateSettings
 {
-    /// <summary>Off by default. Turn on to be told when a new release is out (one request to GitHub every six hours).</summary>
-    public bool Check { get; set; } = false;
+    /// <summary>
+    /// On by default, so people using JARVIS hear about new releases. One request to GitHub about every ten minutes
+    /// (GitHub answers "no change" cheaply). Set to false to turn it off.
+    /// </summary>
+    public bool Check { get; set; } = true;
     public string Repo { get; set; } = "SalemAbdullah30/Jarvis";
 }

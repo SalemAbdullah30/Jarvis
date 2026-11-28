@@ -43,7 +43,7 @@ JARVIS after a change. A bad value is logged and the default is used.
 | `owner_name` | The name JARVIS uses for you. Letters, spaces, apostrophes and hyphens, up to 40. Defaults to "Sir". |
 | `push_to_talk.key` | The key or mouse button that starts listening. |
 | `wake_word` | The "Jarvis" wake word and its sensitivity. |
-| `updates.check` | `true` to be told when a new release is published. Off by default. |
+| `updates.check` | `true` by default, so people hear about new releases. Set `false` to turn the check off. |
 | `updates.repo` | The GitHub repository to check, as `owner/name`. |
 | `model.ollama_url` | Must be a loopback address (`127.0.0.1`). Anything else is refused at startup. |
 
@@ -53,8 +53,7 @@ JARVIS after a change. A bad value is logged and the default is used.
   Ollama. Audio of your last turn is kept in `data\recordings\last.wav` and overwritten each time.
 - **Your data stays on the PC.** Logs go to `logs\`, and history, lessons and reminders go to `data\`. Both
   are git-ignored, so they are never committed or published with the code.
-- **Network access is opt-in.** The outbound connections are: the release check (only if `updates.check` is
-  on), and Gmail and Calendar, read-only, only after you say "connect Google". The Brave extension talks to
+- **Network access is limited.** The outbound connections are: the release check (on by default; `updates.check` `false` turns it off), and Gmail and Calendar, read-only, only after you say "connect Google". The Brave extension talks to
   JARVIS on `127.0.0.1` only.
 - **Secrets stay out of the repository.** The Google client file (`config\google-client.json`) and your
   sign-in token (`data\google-token.bin`, encrypted with Windows DPAPI for your account) are git-ignored.
@@ -63,8 +62,7 @@ See [SECURITY.md](SECURITY.md) for what JARVIS does and does not do to your PC.
 
 ## Updates
 
-When `updates.check` is on, JARVIS checks the latest GitHub release every six hours. If there is a newer
-one, it shows a tray notification and a card on the HUD, and says so once (not while a game is running).
+JARVIS checks the latest published GitHub release about every ten minutes, from the first minute after it starts. When a newer one is published, it shows a tray notification and a card on the HUD right away, and says so out loud once it is allowed to speak (not during a game, muted, or quiet mode; it waits until then).
 Ask "what's new" to hear the release notes. JARVIS never downloads or installs a release by itself. To update,
 close JARVIS, get the new version, and run `scripts\build.ps1` again.
 

@@ -15,7 +15,6 @@ namespace Jarvis.App;
 /// </summary>
 internal sealed partial class JarvisApp
 {
-    private bool _updateAnnounced;
 
     private void RegisterUpdateTools(ToolRegistry r)
     {
@@ -83,7 +82,10 @@ internal sealed partial class JarvisApp
     private const string SleepLine = "Let me sleep. I'll wake up stronger.";
     private const string WakeLine = "I'm back, sir, and stronger than before.";
 
-    /// <summary>Once every six hours (first check two minutes after start), announces a new update, once per run.</summary>
+    /// <summary>
+    /// Checks GitHub's latest release every ten minutes (first check a minute after start) for every install, cloned or
+    /// downloaded. Pushing code does nothing by itself; publishing a GitHub release is what tells people.
+    /// </summary>
     private void StartUpdateWatch()
     {
         // The copy that came back from an update says so (scripts\update.ps1 passes --updated only after a good build).
@@ -91,34 +93,15 @@ internal sealed partial class JarvisApp
             _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => OnUi(() => { SpeakAside(WakeLine, chime: true, new IslandCard("Back online", WakeLine, [], "wake")); return true; }));
         _ = Task.Run(async () =>
         {
-            await Task.Delay(TimeSpan.FromMinutes(2)).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromMinutes(1)).ConfigureAwait(false);
             while (true)
             {
-                if (!IsGitCheckout)
-                {
-                    try { await CheckReleaseAsync(CancellationToken.None).ConfigureAwait(false); }
-                    catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or JsonException)
-                    {
-                        _log.Write($"Update check failed: {e.Message}");
-                    }
-                    await Task.Delay(TimeSpan.FromHours(6)).ConfigureAwait(false);
-                    continue;
-                }
-                try
-                {
-                    var status = await CheckForUpdateAsync(CancellationToken.None).ConfigureAwait(false);
-                    _log.Write($"Update check: {status.State} ({status.Say})");
-                    if (status.State == UpdateState.Available && !_updateAnnounced && _mode != PerformanceMode.Gaming)
-                    {
-                        _updateAnnounced = true;
-                        await OnUi(() => { SpeakAside(status.Say, chime: true, new IslandCard("JARVIS update", status.Say, [])); return true; }).ConfigureAwait(false);
-                    }
-                }
-                catch (Exception e)
+                try { await CheckReleaseAsync(CancellationToken.None).ConfigureAwait(false); }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or JsonException)
                 {
                     _log.Write($"Update check failed: {e.Message}");
                 }
-                await Task.Delay(TimeSpan.FromHours(6)).ConfigureAwait(false);
+                await Task.Delay(ReleaseEvery).ConfigureAwait(false);
             }
         });
     }

@@ -31,7 +31,7 @@ statements are in `AGENTS.md`.
 ## Network
 
 - **Ollama**: `127.0.0.1` by default. Non-local addresses are refused.
-- **Release check**: only when `updates.check` is on. One request about every six hours to
+- **Release check**: on by default; `updates.check` set to `false` turns it off. About one request every ten minutes to
   `api.github.com`, sent with a User-Agent that contains the JARVIS version. Nothing is downloaded.
 - **Google**: only after you say "connect Google". Read-only Gmail and Calendar. The token is encrypted with
   Windows DPAPI for your account.
