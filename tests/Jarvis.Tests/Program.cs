@@ -3910,6 +3910,18 @@ t.Test("everyday words for the new tools", () =>
     t.Equal("accent_colour", QuickCommands.Match("what's my accent colour")!.Tool);
     t.Equal("calendar_month", QuickCommands.Match("what's on my calendar this month")!.Tool);
 });
+t.Test("keys and processes: press enter or control s, RAM questions, and spoken remarks aren't app names", () =>
+{
+    t.Equal("press_keys", QuickCommands.Match("press enter")!.Tool);
+    t.Equal("enter", QuickCommands.Match("press enter")!.Args["keys"]!.ToString());
+    t.Equal("control+s", QuickCommands.Match("press control s")!.Args["keys"]!.ToString());
+    t.Equal("press_keys", QuickCommands.Match("Press Ctrl+Shift+T.")!.Tool);
+    t.Equal("top_processes", QuickCommands.Match("what app is taking much of my RAM?")!.Tool);
+    t.Equal("memory", QuickCommands.Match("what app is taking much of my RAM?")!.Args["by"]!.ToString());
+    t.Equal("cpu", QuickCommands.Match("what's using my CPU")!.Args["by"]!.ToString());
+    t.Null(QuickCommands.Match("focus, not bad"));
+    t.Equal("focus_window", QuickCommands.Match("focus notepad")!.Tool);
+});
 
 t.Test("screenshot markup: drags, undo, toolbar buttons, arrow heads and the drawn marks", () =>
 {

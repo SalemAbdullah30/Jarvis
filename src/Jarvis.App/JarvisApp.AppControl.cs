@@ -590,9 +590,14 @@ internal sealed partial class JarvisApp
         return cleared ? ToolResult.Done($"Cleared \"{focused.Element.Name}\".", "Cleared it.") : ToolResult.Fail(why);
     }
 
+    /// <summary>A document or code area (Notepad's "Text editor", a code editor): typed as keystrokes, not set as a value.</summary>
+    private static bool IsDocumentBox(Uia.Found box) =>
+        System.Text.RegularExpressions.Regex.IsMatch(box.Element.Name, @"editor content|text editor|^editor\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     /// <summary>
     /// "Type Battlefield 6" while a desktop app is in front: fills the box the guide is pointing at, or the
-    /// window's search box, through its accessibility value. No keystrokes.
+    /// window's search box, through its accessibility value; in a document, or where there's no box, it types
+    /// keystrokes into the window in front.
     /// </summary>
     private async Task<ToolResult> TypeIntoAppAsync(string text, CancellationToken ct)
     {
@@ -616,16 +621,24 @@ internal sealed partial class JarvisApp
                 box = boxes.Count == 1 ? boxes[0] : null;
             }
         }
-        bool codeEditor = box is not null && System.Text.RegularExpressions.Regex.IsMatch(box.Element.Name, @"editor content|text editor|^editor\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (box is null || codeEditor)
+        if (box is null || IsDocumentBox(box))
         {
-            // JARVIS never types into a desktop app (no keystrokes). It puts the text on the clipboard, and you paste it.
-            var copied = await OnUi(() => ScreenTools.SetClipboardText(_window, text)).ConfigureAwait(false);
-            _actions.Write("type_in_app", new JsonObject { ["app"] = window.App, ["text"] = text }, copied, copied ? "copied to clipboard" : "clipboard busy");
-            if (!copied) return ToolResult.Fail($"I can't type into {window.App}, and the clipboard is busy right now. Try again in a moment.");
-            var why = codeEditor ? $"I won't type into {window.App}'s code editor, so it could never replace your code." : $"I can't type into {window.App} for you.";
-            return ToolResult.Done($"{why} I've copied the text to the clipboard. Click where you want it and press Ctrl+V.",
-                $"{why} It's on the clipboard. Click where you want it and press Control V.");
+            // No box JARVIS can set directly (Notepad's document, PowerShell, a code editor, a plain window): the owner
+            // asked for keystrokes, so they go where the cursor is in the window in front. Never into another window.
+            if (_pc!.Desktop.Foreground()?.Handle != window.Handle)
+            {
+                _pc.Desktop.Focus(window);
+                await Task.Delay(350, ct).ConfigureAwait(false);
+            }
+            if (_pc.Desktop.Foreground()?.Handle != window.Handle)
+            {
+                _actions.Write("type_in_app", new JsonObject { ["app"] = window.App, ["text"] = text }, false, "not in front");
+                return ToolResult.Fail($"Windows wouldn't put {window.App} in front, so I didn't type anything.");
+            }
+            var typed = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.TypeText(text), ct).ConfigureAwait(false);
+            _actions.Write("type_in_app", new JsonObject { ["app"] = window.App, ["text"] = text, ["method"] = "keys" }, typed, typed ? "typed" : "keys refused");
+            if (!typed) return ToolResult.Fail($"Windows didn't accept the keys for {window.App}. If it runs as administrator, Windows blocks typing into it.");
+            return ToolResult.Done($"Typed it into {window.App}.", "Typed it.");
         }
 
         var (ok, message) = Uia.SetText(box, text);

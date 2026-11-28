@@ -23,6 +23,31 @@ internal sealed partial class JarvisApp
             ], Risk.Change,
             async (a, ct) => await TypeInPageAsync(a.Text("text") ?? "", a.Text("target"), SaidSend(a), ct).ConfigureAwait(false),
             QuickAction: true));
+        r.Add(new ToolSpec("press_keys",
+            "Press a key or shortcut in the app in front: enter (runs a PowerShell command, sends a line), tab, escape, backspace, space, " +
+            "arrows, f1-f12, or a combination such as ctrl+s, ctrl+a, ctrl+z, ctrl+shift+t.",
+            [new ToolParam("keys", "string", "The key or combination, e.g. enter, ctrl+s.")], Risk.Change,
+            async (a, ct) => await PressKeysAsync(a.Text("keys") ?? "", ct).ConfigureAwait(false),
+            QuickAction: true));
+    }
+
+    private async Task<ToolResult> PressKeysAsync(string keys, CancellationToken ct)
+    {
+        keys = keys.Trim();
+        if (keys.Length == 0) return ToolResult.Fail("Tell me which key to press.");
+        var window = PickWindow(null);
+        if (window is null) return ToolResult.Fail("No app window is in front to press keys in.");
+        if (_pc!.Desktop.Foreground()?.Handle != window.Handle)
+        {
+            _pc.Desktop.Focus(window);
+            await Task.Delay(350, ct).ConfigureAwait(false);
+        }
+        if (_pc.Desktop.Foreground()?.Handle != window.Handle)
+            return ToolResult.Fail($"Windows wouldn't put {window.App} in front, so I didn't press anything.");
+        var pressed = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.Press(keys), ct).ConfigureAwait(false);
+        _actions.Write("press_keys", new JsonObject { ["app"] = window.App, ["keys"] = keys }, pressed, pressed ? "pressed" : "unknown key");
+        return pressed ? ToolResult.Done($"Pressed {keys} in {window.App}.", $"Pressed {keys}.")
+            : ToolResult.Fail($"I don't know the key \"{keys}\". Try enter, tab, escape, backspace, or ctrl plus a letter.");
     }
 
     private async Task<ToolResult> TypeInPageAsync(string text, string? target, bool send, CancellationToken ct)

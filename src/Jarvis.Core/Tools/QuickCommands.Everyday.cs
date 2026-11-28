@@ -122,7 +122,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:(?:what(?:'s| is)|tell me|pick|grab|read|get)\s+)?(?:the\s+)?(?:colou?r|hex code)(?:\s+(?:is\s+)?(?:under|at|on)\s+(?:my\s+)?(?:cursor|mouse|pointer|this spot)|\s+picker)$|^(?:pick|grab) (?:a|the) colou?r$", RegexOptions.IgnoreCase)]
     private static partial Regex ColorUnder();
 
-    [GeneratedRegex(@"^(?:what(?:'s| is)\s+(?:the\s+)?(?:app|program|process|thing)s?\s+(?:is\s+|are\s+)?(?:taking|using|eating|hogging)\s+(?:up\s+)?(?:much\s+of\s+|most\s+of\s+|the\s+most\s+|all\s+)?(?:my\s+|the\s+)?(?<by>ram|ramp|memory|cpu|processor)|what(?:'s| is)\s+(?:eating|using|hogging)\s+(?:my\s+|the\s+)?(?<by>ram|ramp|memory|cpu|processor))[.!?]?$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:what(?:'s| is)?\s+(?:the\s+)?(?:app|program|process|thing)s?\s+(?:is\s+|are\s+)?(?:taking|using|eating|hogging)\s+(?:up\s+)?(?:much\s+of\s+|most\s+of\s+|the\s+most\s+|all\s+)?(?:my\s+|the\s+)?(?<by>ram|ramp|memory|cpu|processor)|what(?:'s| is)\s+(?:eating|using|hogging)\s+(?:my\s+|the\s+)?(?<by>ram|ramp|memory|cpu|processor))[.!?]?$", RegexOptions.IgnoreCase)]
     private static partial Regex TopProcessWords();
 
     [GeneratedRegex(@"^(?:how(?:'s| is| are)\s+(?:my\s+|the\s+)?(?:pc|computer|laptop|system)(?:\s+doing)?|(?:system|pc|computer) (?:status|health|stats|usage)|(?:check|show|what's) (?:my |the )?(?:pc|computer|system)(?: stats| status| health)?|(?:how much )?(?:cpu|memory|ram) (?:usage|is (?:it|being used))?)$", RegexOptions.IgnoreCase)]

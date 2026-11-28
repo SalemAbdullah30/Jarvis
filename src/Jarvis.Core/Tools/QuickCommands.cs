@@ -251,6 +251,9 @@ public static partial class QuickCommands
         if (PasteShot().Match(t) is { Success: true } paste)
             return new QuickCommand("paste_screenshot", new JsonObject { ["target"] = paste.Groups["target"].Value });
 
+        // "press enter", "press control s": keys into the app in front. Only key names, so "press Play" still clicks.
+        if (Regex.Match(t, @"^(?:please\s+)?press\s+(?<keys>enter|return|tab|escape|esc|backspace|delete|space|f\d{1,2}|(?:ctrl|control|shift|alt)(?:\s+\w+)+)$") is { Success: true } press)
+            return new QuickCommand("press_keys", new JsonObject { ["keys"] = press.Groups["keys"].Value.Replace(" ", "+") });
         if (OpenSite().Match(loose) is { Success: true } siteFirst) // "go to example.com" is a site, not a window
             return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = siteFirst.Groups["host"].Value }, ModelIfFails: true);
         if (MoveApp().Match(t) is { Success: true } move && AppOk(move.Groups["app"].Value))
@@ -709,7 +712,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:(?:done|ok|okay|yes|right|got it|now|and)\s+)*(?:next|next step|skip|skip it|skip this step|what's next|what is next|what's the next step|what is the next step)$")]
     private static partial Regex GuideNextStep();
 
-    [GeneratedRegex(@"\b(tabs?|page|video|videos|music|song|timers?|guide|link|result|me|how|everything|all|this one|that one)\b")]
+    [GeneratedRegex(@"\b(tabs?|page|video|videos|music|song|timers?|guide|link|result|me|how|everything|all|this one|that one|not bad|not good|good|bad|fine|okay|great|nice|cool)\b")]
     private static partial Regex NotAnApp();
 
     [GeneratedRegex(@"^(?<verb>minimi[sz]e|maximi[sz]e|restore|close|focus|switch to|bring up|go to)\s+(?:on\s+)?(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+(?:window|app))?$")]
