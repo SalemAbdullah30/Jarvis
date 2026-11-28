@@ -3922,6 +3922,23 @@ t.Test("keys and processes: press enter or control s, RAM questions, and spoken 
     t.Null(QuickCommands.Match("focus, not bad"));
     t.Equal("focus_window", QuickCommands.Match("focus notepad")!.Tool);
 });
+t.Test("typing: git heard as get, lower-case asks, and send words", () =>
+{
+    t.Equal("git remote remove origin", TypedText.Clean("get remote remove origin"));
+    t.Equal("git remote remove origin", TypedText.Clean("GIT remote remove origin."));
+    t.Equal("git remove origin", TypedText.Clean("in lower case GIT then remove origin."));
+    t.Equal("hello, how are you?", TypedText.Clean("hello, how are you?"));
+    t.Equal("git push", TypedText.Clean("get push"));
+    t.True(TypedText.IsSendWord("send it."));
+    t.True(TypedText.IsSendWord("press send"));
+    t.False(TypedText.IsSendWord("send me a poem about rain"));
+    t.Equal("press_keys", QuickCommands.Match("hit enter in powershell")!.Tool);
+    t.Equal("powershell", QuickCommands.Match("hit enter in powershell")!.Args["app"]!.ToString());
+    t.Equal("press_keys", QuickCommands.Match("press space")!.Tool);
+    t.True(QuickCommands.Match("now focus")?.Tool != "set_timer");
+    t.Equal("focus_window", QuickCommands.Match("focus notepad")!.Tool);
+});
+
 
 t.Test("screenshot markup: drags, undo, toolbar buttons, arrow heads and the drawn marks", () =>
 {

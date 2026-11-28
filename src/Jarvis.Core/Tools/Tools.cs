@@ -248,7 +248,8 @@ public static partial class ClaimCheck
     public static bool LooksLikeClaim(string reply) => Claim().IsMatch(reply);
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"\b(open(ing|ed)|clos(ing|ed)|mov(ing|ed)|minimi[sz](ing|ed)|maximi[sz](ing|ed)|restor(ing|ed)|focus(ing|ed)|" +
+        @"\b(arrang(ing|ed)|eras(ing|ed)|cleared|typed|pressed|sent|pasted|delet(ing|ed)|remov(ing|ed)|resiz(ing|ed)|" +
+        @"open(ing|ed)|clos(ing|ed)|mov(ing|ed)|minimi[sz](ing|ed)|maximi[sz](ing|ed)|restor(ing|ed)|focus(ing|ed)|" +
         @"launch(ing|ed)|start(ing|ed)|kill(ing|ed)|mut(ing|ed)|unmut(ing|ed)|paus(ing|ed)|resum(ing|ed)|skipp(ing|ed)|" +
         @"cancel+(ing|ed)|search(ing|ed)|found|turn(ing|ed) (it )?(up|down)|done|is now|now (open|in front|on)|" +
         @"in front|in focus|pasted|typed|sent|saved|copied|clicked|pressed|scrolled|wrote|took a screenshot|taken|resized|accepted|reviewed|learned|learnt|added|removed|connected|scheduled|checked|remembered|noted|got it noted|i'll remember|i will remember|already (open|closed|running|on)|timer (is )?set|set (a|the|your) \w+ timer|" +

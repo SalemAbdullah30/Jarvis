@@ -27,7 +27,8 @@ internal sealed partial class JarvisApp
     }
 
     private static readonly HashSet<string> WindowTools =
-        ["move_window", "resize_window", "side_by_side", "swap_windows", "window_action", "focus_window", "focus_monitor", "start_preset"];
+        ["move_window", "resize_window", "side_by_side", "swap_windows", "window_action", "focus_monitor", "start_preset"];
+    // Bringing a window forward isn't a change to take back, so it never shows up as "undo" (it said "It was already like that").
 
     private static readonly HashSet<string> TabTools = ["brave_close_tab", "brave_switch_tab", "brave_new_tab", "brave_go", "open_website"];
 
@@ -95,6 +96,13 @@ internal sealed partial class JarvisApp
     private async Task<ToolResult> UndoAsync(CancellationToken ct)
     {
         UndoEntry? entry;
+        if (_lastKeys is { } keys && DateTime.UtcNow - keys.At < TimeSpan.FromMinutes(10))
+        {
+            DateTime newestChange;
+            lock (_undoLock) newestChange = _undo.Count > 0 ? _undo[^1].At : DateTime.MinValue;
+            if (keys.At > newestChange)
+                return ToolResult.Fail($"I typed those keys into {keys.App}, and I can't take keystrokes back. Press Control Z there to undo them.");
+        }
         if (_lastTyped is { } typed && DateTime.UtcNow - typed.At < TimeSpan.FromMinutes(10))
         {
             DateTime newest;

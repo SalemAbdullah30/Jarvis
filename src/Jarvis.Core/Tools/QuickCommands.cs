@@ -189,7 +189,8 @@ public static partial class QuickCommands
         if (FocusSession().Match(t) is { Success: true } focus)
         {
             var minutes = focus.Groups["n"].Success ? int.Parse(focus.Groups["n"].Value, System.Globalization.CultureInfo.InvariantCulture) : 25;
-            if (minutes is >= 1 and <= 240)
+            // A bare "now focus" is not a timer: it needs a length, or the word session or pomodoro.
+            if (minutes is >= 1 and <= 240 && (focus.Groups["n"].Success || t.Contains("session") || t.Contains("pomodoro")))
                 return new QuickCommand("set_timer", new JsonObject { ["seconds"] = minutes * 60, ["label"] = "Focus session" });
         }
         if (BareSum(text) is { } bareSum) return bareSum;
@@ -252,8 +253,13 @@ public static partial class QuickCommands
             return new QuickCommand("paste_screenshot", new JsonObject { ["target"] = paste.Groups["target"].Value });
 
         // "press enter", "press control s": keys into the app in front. Only key names, so "press Play" still clicks.
-        if (Regex.Match(t, @"^(?:please\s+)?press\s+(?<keys>enter|return|tab|escape|esc|backspace|delete|space|f\d{1,2}|(?:ctrl|control|shift|alt)(?:\s+\w+)+)$") is { Success: true } press)
-            return new QuickCommand("press_keys", new JsonObject { ["keys"] = press.Groups["keys"].Value.Replace(" ", "+") });
+        // "hit enter", "head enter" (voice), "press enter in PowerShell": the key, pressed in that app.
+        if (PressKeys().Match(t) is { Success: true } press)
+        {
+            var keyArgs = new JsonObject { ["keys"] = press.Groups["keys"].Value.Replace(" ", "+") };
+            if (press.Groups["app"].Success) keyArgs["app"] = press.Groups["app"].Value.Trim();
+            return new QuickCommand("press_keys", keyArgs);
+        }
         if (OpenSite().Match(loose) is { Success: true } siteFirst) // "go to example.com" is a site, not a window
             return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = siteFirst.Groups["host"].Value }, ModelIfFails: true);
         if (MoveApp().Match(t) is { Success: true } move && AppOk(move.Groups["app"].Value))
@@ -438,6 +444,13 @@ public static partial class QuickCommands
         if (!ThingOk(thing)) return null;
         var args = new JsonObject();
         if (app is not null) args["app"] = app;
+        // "press space" in an app is a key, not a button called Space in the browser.
+        if (verb == "press" && thing.Trim().ToLowerInvariant() is "enter" or "return" or "tab" or "space" or "escape" or "esc" or "backspace" or "delete")
+        {
+            var keyArgs = new JsonObject { ["keys"] = thing.Trim().ToLowerInvariant() };
+            if (app is not null) keyArgs["app"] = app;
+            return new QuickCommand("press_keys", keyArgs);
+        }
         if (verb is "click" or "press" or "tap" or "select" or "open")
         {
             args["control"] = thing;
@@ -717,6 +730,9 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?<verb>minimi[sz]e|maximi[sz]e|restore|close|focus|switch to|bring up|go to)\s+(?:on\s+)?(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+(?:window|app))?$")]
     private static partial Regex WindowVerb();
+
+    [GeneratedRegex(@"^(?:please\s+)?(?:press|hit|head)\s+(?<keys>enter|return|tab|escape|esc|backspace|delete|space|f\d{1,2}|(?:ctrl|control|shift|alt)(?:\s+(?:shift|alt|ctrl|control|[a-z0-9]|f\d{1,2}|enter|tab|space|escape|backspace|delete))+)(?:\s+in\s+(?:the\s+)?(?<app>[\w' .-]{1,30}?))?$")]
+    private static partial Regex PressKeys();
 
     /// <summary>"minimize everything", "minimize every app you see", "minimize all windows": no single app named.</summary>
     [GeneratedRegex(@"^(?:please\s+|jarvis[\s,]+)*(?:minimi[sz]e|hide)\s+(?:all(?:\s+(?:the\s+)?(?:apps?|windows?|programs?))?|everything|every\s+(?:app|window|program|thing)s?)(?:\s+(?:you\s+see|open|on\s+(?:the\s+)?screen|that'?s\s+open))?[.!?]?$", RegexOptions.IgnoreCase)]

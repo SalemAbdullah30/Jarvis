@@ -26,17 +26,18 @@ internal sealed partial class JarvisApp
         r.Add(new ToolSpec("press_keys",
             "Press a key or shortcut in the app in front: enter (runs a PowerShell command, sends a line), tab, escape, backspace, space, " +
             "arrows, f1-f12, or a combination such as ctrl+s, ctrl+a, ctrl+z, ctrl+shift+t.",
-            [new ToolParam("keys", "string", "The key or combination, e.g. enter, ctrl+s.")], Risk.Change,
-            async (a, ct) => await PressKeysAsync(a.Text("keys") ?? "", ct).ConfigureAwait(false),
+            [new ToolParam("keys", "string", "The key or combination, e.g. enter, ctrl+s."),
+             new ToolParam("app", "string", "The app to press them in, when he names one (\"in PowerShell\"). Leave out for the app in front.", Required: false)], Risk.Change,
+            async (a, ct) => await PressKeysAsync(a.Text("keys") ?? "", a.Text("app"), ct).ConfigureAwait(false),
             QuickAction: true));
     }
 
-    private async Task<ToolResult> PressKeysAsync(string keys, CancellationToken ct)
+    private async Task<ToolResult> PressKeysAsync(string keys, string? app, CancellationToken ct)
     {
         keys = keys.Trim();
         if (keys.Length == 0) return ToolResult.Fail("Tell me which key to press.");
-        var window = PickWindow(null);
-        if (window is null) return ToolResult.Fail("No app window is in front to press keys in.");
+        var window = PickWindow(string.IsNullOrWhiteSpace(app) ? null : app);
+        if (window is null) return ToolResult.Fail(app is null ? "No app window is in front to press keys in." : $"I can't find {app} open to press keys in.");
         if (_pc!.Desktop.Foreground()?.Handle != window.Handle)
         {
             _pc.Desktop.Focus(window);
@@ -54,6 +55,10 @@ internal sealed partial class JarvisApp
     {
         text = text.Trim();
         if (text.Length == 0) return ToolResult.Fail("Tell me what to type.");
+        // "send it" presses Send; it is never typed as the word "send".
+        var sendOnly = TypedText.IsSendWord(text);
+        text = sendOnly ? text : TypedText.Clean(text);
+        send |= sendOnly;
 
         var t = (target ?? "").Trim();
         var here = t.Length == 0 || AppNames.Normalize(t) is "here" or "this" or "thispage" or "thistab" or "currenttab" or "chat" or "same" or "there";
@@ -90,7 +95,8 @@ internal sealed partial class JarvisApp
         JsonNode? result = null;
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            result = await _browser.SendAsync("type", new JsonObject { ["tabId"] = tab.Id, ["text"] = text, ["send"] = send }, ct, 30000).ConfigureAwait(false);
+            // A send-only request goes as a single space: the page's Send button fires, and nothing is typed.
+            result = await _browser.SendAsync("type", new JsonObject { ["tabId"] = tab.Id, ["text"] = sendOnly ? " " : text, ["send"] = send }, ct, 30000).ConfigureAwait(false);
             if (result?["ok"]?.GetValue<bool>() == true || result?["error_code"]?.GetValue<string>() != "PASTE_NO_TARGET") break;
             await Task.Delay(1500, ct).ConfigureAwait(false); // the page may still be loading
         }

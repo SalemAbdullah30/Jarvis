@@ -445,6 +445,9 @@ internal sealed partial class JarvisApp
 
     private void NoteTyped(string app, int tabId, Uia.Found? box) => _lastTyped = new TypedBox(app, tabId, box, DateTime.UtcNow);
 
+    /// <summary>The last keystrokes JARVIS typed into an app: keystrokes can't be taken back by JARVIS, so undo says so.</summary>
+    private (string App, DateTime At)? _lastKeys;
+
     /// <summary>Fills the app's own search box with the name (Steam: "Search by Name"). Returns the box's name, or null.</summary>
     private async Task<string?> SearchAppForAsync(WindowInfo window, string text, CancellationToken ct)
     {
@@ -603,7 +606,9 @@ internal sealed partial class JarvisApp
     {
         var window = PickWindow(null);
         if (window is null) return ToolResult.Fail("No app window is in front to type into.");
-        var guided = _guideTarget is { Native: not null } g && g.Element.Kind is "text box" or "dropdown" && Uia.TakesText(g) ? g : null;
+        if (TypedText.IsSendWord(text)) return await PressKeysAsync("enter", null, ct).ConfigureAwait(false); // "send it": Enter sends in most apps
+        text = TypedText.Clean(text);
+        var guided =_guideTarget is { Native: not null } g && g.Element.Kind is "text box" or "dropdown" && Uia.TakesText(g) ? g : null;
         var box = guided;
         if (box is null)
         {
@@ -638,6 +643,7 @@ internal sealed partial class JarvisApp
             var typed = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.TypeText(text), ct).ConfigureAwait(false);
             _actions.Write("type_in_app", new JsonObject { ["app"] = window.App, ["text"] = text, ["method"] = "keys" }, typed, typed ? "typed" : "keys refused");
             if (!typed) return ToolResult.Fail($"Windows didn't accept the keys for {window.App}. If it runs as administrator, Windows blocks typing into it.");
+            _lastKeys = (window.App, DateTime.UtcNow);
             return ToolResult.Done($"Typed it into {window.App}.", "Typed it.");
         }
 
