@@ -4172,6 +4172,20 @@ t.Test("colour picker: the pixel under a point, the magnifier kept on screen", (
     t.True(lx >= 0 && ly >= 0);
 });
 
+t.Test("this round: remarks, 'make it even smaller', 'open it', and typed words", () =>
+{
+    t.True(QuickCommands.IsRemark("Close, not bad."));
+    t.True(QuickCommands.IsRemark("Not bad."));
+    t.False(QuickCommands.IsRemark("close steam"));
+    var even = QuickCommands.Match("make it even smaller")!;
+    t.Equal("resize_window", even.Tool);
+    t.Equal("it", even.Args["app"]!.GetValue<string>());
+    t.Equal("smaller", even.Args["size"]!.GetValue<string>());
+    t.Equal("smaller", QuickCommands.Match("make PowerShell even smaller")!.Args["size"]!.GetValue<string>());
+    t.True(QuickCommands.IsGuideOpen("Open it."));
+    t.False(QuickCommands.IsGuideOpen("open brave"));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

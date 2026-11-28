@@ -8,7 +8,8 @@ namespace Jarvis.App.Tools;
 /// </summary>
 internal static class KeyboardInput
 {
-    private const uint InputKeyboard = 1;
+    private const uint InputMouse = 0, InputKeyboard = 1;
+    private const uint MouseEventLeftDown = 0x0002, MouseEventLeftUp = 0x0004;
     private const uint KeyEventKeyUp = 0x0002;
     private const uint KeyEventUnicode = 0x0004;
     private const ushort VkReturn = 0x0D, VkTab = 0x09, VkBack = 0x08;
@@ -54,8 +55,24 @@ internal static class KeyboardInput
         return SendChunked(inputs);
     }
 
+    /// <summary>Moves the pointer to a screen point and double-clicks it, which is how Windows opens a desktop icon or a file.</summary>
+    public static bool DoubleClick(int x, int y)
+    {
+        if (!SetCursorPos(x, y)) return false;
+        var inputs = new List<Input>();
+        for (var i = 0; i < 2; i++)
+        {
+            inputs.Add(Mouse(MouseEventLeftDown));
+            inputs.Add(Mouse(MouseEventLeftUp));
+        }
+        return SendChunked(inputs);
+    }
+
     private static Input Key(ushort vk, uint flags) =>
         new() { Type = InputKeyboard, U = new InputUnion { Ki = new KeyboardInputData { Vk = vk, Flags = flags } } };
+
+    private static Input Mouse(uint flags) =>
+        new() { Type = InputMouse, U = new InputUnion { Mi = new MouseInputData { Flags = flags } } };
 
     private static bool SendChunked(List<Input> inputs)
     {
@@ -110,4 +127,7 @@ internal static class KeyboardInput
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetCursorPos(int x, int y);
 }

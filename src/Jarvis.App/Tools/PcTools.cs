@@ -576,6 +576,8 @@ internal sealed class PcTools
     {
         var windows = _desktop.Windows();
         var window = WindowFinder.Find(windows, spoken, LastApp);
+        if (window is null && LastApp is null && spoken.Trim().ToLowerInvariant() is "it" or "that" or "this")
+            return ToolResult.Fail("Which window do you mean? Tell me the app.");
         if (window is null)
         {
             var open = string.Join(", ", windows.Select(w => w.App).Distinct().Take(15));

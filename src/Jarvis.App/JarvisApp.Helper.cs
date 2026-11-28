@@ -223,6 +223,14 @@ internal sealed partial class JarvisApp
             _log.Write($"JARVIS: \"{welcome}\"{(showing ? " (guide closed)" : "")}");
             return new TurnOutcome(text, welcome, null);
         }
+        if (QuickCommands.IsRemark(text))
+        {
+            // "Close, not bad." is Salem judging the last result, not a window command.
+            const string glad = "Glad to hear it, sir.";
+            _conversation.Record(text, glad, now);
+            _log.Write($"JARVIS: \"{glad}\"");
+            return new TurnOutcome(text, glad, null);
+        }
         if (GuideActive && QuickCommands.IsGuideExit(text))
         {
             // "Go back", "stop showing me", "thank you" while a guide is up: close it and say so, no model needed.
@@ -235,6 +243,11 @@ internal sealed partial class JarvisApp
         if (_guideTarget is not null && QuickCommands.IsGuideDoIt(text))
         {
             _ = OnUi(() => { OnGuideDoIt(); return true; });
+            return new TurnOutcome(text, "", null);
+        }
+        if (_guideTarget is not null && QuickCommands.IsGuideOpen(text))
+        {
+            _ = OnUi(() => { OnGuideDoIt(open: true); return true; });
             return new TurnOutcome(text, "", null);
         }
         if (_guideGoal is not null && QuickCommands.IsGuideNext(text))

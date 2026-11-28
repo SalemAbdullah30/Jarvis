@@ -38,6 +38,12 @@ public static partial class QuickCommands
     /// <summary>While a guide is showing: "do it", "do it for me", "click it for me".</summary>
     public static bool IsGuideDoIt(string text) => GuideDoIt().IsMatch(Tidy(text));
 
+    /// <summary>While a guide is showing: "open it", "open that". Double-clicks a desktop icon or file instead of selecting it.</summary>
+    public static bool IsGuideOpen(string text) => GuideOpen().IsMatch(Tidy(text));
+
+    /// <summary>"Not bad.", "Close, not bad.", "Focus good.": Salem judging the last result, not a window command.</summary>
+    public static bool IsRemark(string text) => Remark().IsMatch(Bare(text));
+
     /// <summary>While a guide is showing: "next", "next step", "skip this step".</summary>
     public static bool IsGuideNext(string text) => GuideNextStep().IsMatch(Tidy(text));
 
@@ -339,7 +345,8 @@ public static partial class QuickCommands
                 });
         }
         if (Opening(t, loose, explorerInFront) is { } opening) return opening;
-        if (Resize().Match(t) is { Success: true } resize && AppOk(resize.Groups["app"].Value) && resize.Groups["app"].Value is not ("them" or "both" or "it" or "all"))
+        // "it" / "that" resolve to the last app he used, inside the window tool (WithWindow).
+        if (Resize().Match(t) is { Success: true } resize && AppOk(resize.Groups["app"].Value) && resize.Groups["app"].Value is not ("them" or "both" or "all"))
         {
             var size = resize.Groups["size"].Value switch
             {
@@ -738,6 +745,12 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:do it|do it for me|you do it|click it|click it for me|press it|press it for me|go ahead|go ahead and do it)$")]
     private static partial Regex GuideDoIt();
 
+    [GeneratedRegex(@"^(?:please\s+)?open\s+(?:it|that|this|them|that one|this one)$")]
+    private static partial Regex GuideOpen();
+
+    [GeneratedRegex(@"^(?:(?:close|focus|open|minimi[sz]e|maximi[sz]e|that's|that is|it's|it is|yeah|yes|so|and)\s+)?(?:not bad|not good)$|^(?:close|focus|open|minimi[sz]e|maximi[sz]e)\s+(?:good|bad|fine|great|nice|cool)$")]
+    private static partial Regex Remark();
+
     // "Done. Now what's next?" and "Okay, what's next?" are the same question as "next": the guide moves on, the model doesn't improvise.
     [GeneratedRegex(@"^(?:(?:done|ok|okay|yes|right|got it|now|and)\s+)*(?:next|next step|skip|skip it|skip this step|what's next|what is next|what's the next step|what is the next step)$")]
     private static partial Regex GuideNextStep();
@@ -948,7 +961,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:stop watching|don't watch|stop the daily reminder(?: to| for| about)?|cancel (?:the |my )?daily reminder(?: to| for| about)?|remove (?:the |my )?(?:daily reminder|watch|routine)(?: to| for| about| on)?)\s+(?<which>.{2,40})$")]
     private static partial Regex RoutineRemove();
 
-    [GeneratedRegex(@"^(?:make|set|resize|turn)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:a\s+)?(?:(?:little\s+)?bit\s+|lot\s+)?(?<size>smaller|bigger|larger|normal size|normal|regular size|default size|half (?:the )?screen|half size|left half|right half|full screen|fullscreen)$|^(?<size>shrink|enlarge)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?$|^(?:put|snap|move)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:on|to)\s+the\s+(?<size>left half|right half)(?:\s+of\s+the\s+screen)?$")]
+    [GeneratedRegex(@"^(?:make|set|resize|turn)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:(?:a|even|little|bit|lot|much|more|slightly|way)\s+)*(?<size>smaller|bigger|larger|normal size|normal|regular size|default size|half (?:the )?screen|half size|left half|right half|full screen|fullscreen)$|^(?<size>shrink|enlarge)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?$|^(?:put|snap|move)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:on|to)\s+the\s+(?<size>left half|right half)(?:\s+of\s+the\s+screen)?$")]
     private static partial Regex Resize();
 
     [GeneratedRegex(@"^(?:youtube|google|amazon|github|reddit|maps)$")]

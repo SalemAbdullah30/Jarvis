@@ -238,6 +238,15 @@ internal sealed partial class JarvisApp
     }
 
     /// <summary>Presses a control: its accessibility action, or (on a Brave page) a click through the extension.</summary>
+    private static (bool Ok, string Message) OpenByDoubleClick(Uia.Found found, ScreenRect rect)
+    {
+        var x = (rect.Left + rect.Right) / 2;
+        var y = (rect.Top + rect.Bottom) / 2;
+        return Jarvis.App.Tools.KeyboardInput.DoubleClick(x, y)
+            ? (true, $"Opened \"{found.Element.Name}\".")
+            : (false, $"Windows wouldn't let me open \"{found.Element.Name}\". Please double-click it yourself.");
+    }
+
     private (bool Ok, string Message) Press(Uia.Found found)
     {
         if (found.Native is not null) return Uia.DoIt(found);
@@ -260,7 +269,7 @@ internal sealed partial class JarvisApp
 
     private void ShowGuide(GuideStep step, Uia.Found? target)
     {
-        _overlay ??= new GuideOverlay(OnGuideDoIt, () => GuideNext("Next step."), EndGuide, () => _companion is { Wanted: true } ? _companion : null);
+        _overlay ??= new GuideOverlay(() => OnGuideDoIt(), () => GuideNext("Next step."), EndGuide, () => _companion is { Wanted: true } ? _companion : null);
         _guideTarget = target;
         _overlay.Show(step, _pc!.ListMonitors());
         _guideWatch?.Cancel();
@@ -302,7 +311,8 @@ internal sealed partial class JarvisApp
         }, watch.Token);
     }
 
-    private void OnGuideDoIt()
+    /// <summary>"Do it" presses the step's control. "Open it" on a native item (a desktop icon, a file) double-clicks it, the way Windows opens it.</summary>
+    private void OnGuideDoIt(bool open = false)
     {
         var target = _guideTarget;
         if (target is null) return;
@@ -313,7 +323,9 @@ internal sealed partial class JarvisApp
                 await OnUi(() => { SpeakAside($"\"{target.Element.Name}\" deletes or uninstalls something, so please click it yourself.", chime: false); return true; });
                 return;
             }
-            var (ok, message) = Press(target);
+            var (ok, message) = open && target.Native is not null && target.Element.Rect is { Width: > 0, Height: > 0 } rect
+                ? OpenByDoubleClick(target, rect)
+                : Press(target);
             _actions.Write("guide_do_it", new JsonObject { ["control"] = target.Element.Name }, ok, message);
             _log.Write($"Guide: {message}");
             await OnUi(() =>

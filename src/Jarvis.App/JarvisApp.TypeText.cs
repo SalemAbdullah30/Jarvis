@@ -25,7 +25,8 @@ internal sealed partial class JarvisApp
             QuickAction: true));
         r.Add(new ToolSpec("press_keys",
             "Press a key or shortcut in the app in front: enter (runs a PowerShell command, sends a line), tab, escape, backspace, space, " +
-            "arrows, f1-f12, or a combination such as ctrl+s, ctrl+a, ctrl+z, ctrl+shift+t.",
+            "arrows, f1-f12, or a combination such as ctrl+s, ctrl+a, ctrl+z, ctrl+shift+t. " +
+            "Words that aren't a key are typed as they are. Never invent a folder path or a command Salem didn't say.",
             [new ToolParam("keys", "string", "The key or combination, e.g. enter, ctrl+s."),
              new ToolParam("app", "string", "The app to press them in, when he names one (\"in PowerShell\"). Leave out for the app in front.", Required: false)], Risk.Change,
             async (a, ct) => await PressKeysAsync(a.Text("keys") ?? "", a.Text("app"), ct).ConfigureAwait(false),
@@ -46,6 +47,15 @@ internal sealed partial class JarvisApp
         if (_pc.Desktop.Foreground()?.Handle != window.Handle)
             return ToolResult.Fail($"Windows wouldn't put {window.App} in front, so I didn't press anything.");
         var pressed = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.Press(keys), ct).ConfigureAwait(false);
+        if (!pressed && keys.Contains(' '))
+        {
+            // Words, not a key ("go to the project directory"): type them into the window he named, exactly as given.
+            var typed = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.TypeText(keys), ct).ConfigureAwait(false);
+            _actions.Write("type_in_app", new JsonObject { ["app"] = window.App, ["text"] = keys }, typed, typed ? "typed" : "refused");
+            if (!typed) return ToolResult.Fail($"Windows refused the keystrokes in {window.App}.");
+            _lastKeys = (window.App, DateTime.UtcNow);
+            return ToolResult.Done($"Typed it into {window.App}.", "Typed it.");
+        }
         _actions.Write("press_keys", new JsonObject { ["app"] = window.App, ["keys"] = keys }, pressed, pressed ? "pressed" : "unknown key");
         return pressed ? ToolResult.Done($"Pressed {keys} in {window.App}.", $"Pressed {keys}.")
             : ToolResult.Fail($"I don't know the key \"{keys}\". Try enter, tab, escape, backspace, or ctrl plus a letter.");
