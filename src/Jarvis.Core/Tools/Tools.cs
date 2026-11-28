@@ -231,7 +231,9 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
             var allQuick = true;
             foreach (var call in answer.Calls)
             {
-                var key = call.Name + call.Arguments.ToJsonString();
+                // The same call with its arguments in another order is still the same call ("typed it" twice).
+                var key = call.Name + string.Join("&", call.Arguments.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                    .Select(kv => kv.Key + "=" + (kv.Value?.ToJsonString() ?? "null")));
                 var result = seen.Add(key)
                     ? await tools.InvokeAsync(call.Name, call.Arguments, ct).ConfigureAwait(false)
                     : ToolResult.Fail("Already done in this request; don't repeat it.");

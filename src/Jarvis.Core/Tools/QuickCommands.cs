@@ -262,8 +262,12 @@ public static partial class QuickCommands
 
         // "press enter", "press control s": keys into the app in front. Only key names, so "press Play" still clicks.
         // "remove the last screenshot": the Recycle Bin, after he says yes (recycle_file asks first).
-        if (Regex.IsMatch(t, @"^(?:please\s+)?(?:remove|delete|recycle|trash|bin)\s+(?:the\s+|that\s+|my\s+)?(?:last\s+|latest\s+|newest\s+)?screenshot\s*$"))
-            return new QuickCommand("recycle_file", new JsonObject { ["file"] = "last screenshot" });
+        // "delete the first screenshot in Claude": the screenshot itself, never typed into the chat.
+        if (Regex.Match(t, @"^(?:please\s+)?(?:remove|delete|recycle|trash|bin)\s+(?:the\s+|that\s+|my\s+|this\s+)?(?<ord>(?:first|second|third|fourth|fifth|last|latest|newest|previous)\s+)?screenshot(?:\s+(?:in|on|from|to)\s+[\w ]+)?\s*$") is { Success: true } removeShot)
+            return new QuickCommand("recycle_file", new JsonObject { ["file"] = (removeShot.Groups["ord"].Success ? removeShot.Groups["ord"].Value.Trim() : "last") + " screenshot" });
+        // "paste" on its own: the screenshot goes where he last pasted it.
+        if (Regex.IsMatch(t, @"^(?:please\s+)?paste(?:\s+(?:it|that|the screenshot|the image|it there))?\s*$"))
+            return new QuickCommand("paste_screenshot", new JsonObject());
         // "hit enter", "head enter" (voice), "press enter in PowerShell": the key, pressed in that app.
         if (PressKeys().Match(t) is { Success: true } press)
         {

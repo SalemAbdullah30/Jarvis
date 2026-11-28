@@ -81,7 +81,9 @@ internal sealed partial class JarvisApp
             {
                 var png = _lastShot?.Png ?? await OnUi(ScreenTools.ClipboardImagePng).ConfigureAwait(false);
                 if (png is null) return ToolResult.Fail("There's no screenshot yet. Say \"take a screenshot\" first.");
-                return await DeliverAsync(png, a.Text("target"), a.Text("message"), SaidSend(a), ct).ConfigureAwait(false);
+                // "Paste." with no place named: the place he last pasted into, not a guess.
+                var where = string.IsNullOrWhiteSpace(a.Text("target")) && _lastPasteTab is { } last ? SpokenSite(last.Site) : a.Text("target");
+                return await DeliverAsync(png, where, a.Text("message"), SaidSend(a), ct).ConfigureAwait(false);
             }, QuickAction: true));
     }
 

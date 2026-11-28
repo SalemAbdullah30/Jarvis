@@ -95,15 +95,25 @@ internal sealed partial class JarvisApp
     // ------------------------------------------------------------ file actions with a yes
 
     /// <summary>"the last screenshot": the newest screenshot JARVIS saved (Pictures\Screenshots\JARVIS or its own folder).</summary>
+    /// <summary>
+    /// "the first screenshot": the first one saved today; "the last screenshot" or just "the screenshot": the newest.
+    /// Null when he didn't name a screenshot, or there isn't one of that number today.
+    /// </summary>
     private string? LatestScreenshot(string spoken)
     {
-        if (!Regex.IsMatch(spoken.Trim().TrimEnd('.', '!', '?'), @"^(?:the |my |that |this )?(?:last |latest |newest |most recent |recent )?screenshot$", RegexOptions.IgnoreCase))
-            return null;
+        var m = Regex.Match(spoken.Trim().TrimEnd('.', '!', '?'),
+            @"^(?:the |my |that |this )?(?:(?<ord>first|second|third|fourth|fifth|last|latest|newest|previous|recent)\s+)?screenshot$", RegexOptions.IgnoreCase);
+        if (!m.Success) return null;
         var folders = new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots", "JARVIS"), Path.Combine(_paths.Data, "screenshots") };
-        return folders.Where(Directory.Exists)
-            .SelectMany(f => Directory.EnumerateFiles(f, "*.png"))
-            .OrderByDescending(File.GetLastWriteTimeUtc)
-            .FirstOrDefault();
+        var files = folders.Where(Directory.Exists).SelectMany(f => Directory.EnumerateFiles(f, "*.png")).ToList();
+        var ord = m.Groups["ord"].Value.ToLowerInvariant();
+        var index = Array.IndexOf(new[] { "first", "second", "third", "fourth", "fifth" }, ord);
+        if (index >= 0)
+        {
+            var today = files.Where(f => File.GetLastWriteTime(f).Date == DateTime.Today).OrderBy(File.GetLastWriteTime).ToList();
+            return index < today.Count ? today[index] : null;
+        }
+        return files.OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
     }
 
     private ToolResult Propose(string action, JsonObject args, string fileSpoken, string? second)

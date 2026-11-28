@@ -3954,6 +3954,14 @@ t.Test("several things in one sentence: each part is counted, and plus only spli
     t.Equal(2, QuickCommands.PartCount("open notepad and close the youtube tab"));
     t.Equal(3, QuickCommands.Steps("open notepad, plus focus claude, then pause")!.Count);
 });
+t.Test("screenshots: delete the first one in Claude is a delete, and paste alone pastes", () =>
+{
+    t.Equal("recycle_file", QuickCommands.Match("delete the first screenshot in claude")!.Tool);
+    t.Equal("first screenshot", QuickCommands.Match("delete the first screenshot in claude")!.Args["file"]!.ToString());
+    t.Equal("recycle_file", QuickCommands.Match("Delete the first screenshot.")!.Tool);
+    t.Equal("paste_screenshot", QuickCommands.Match("paste")!.Tool);
+});
+
 
 
 
