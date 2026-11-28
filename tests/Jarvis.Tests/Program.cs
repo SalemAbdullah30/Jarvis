@@ -784,7 +784,7 @@ t.Test("websites: names, addresses and searches", () =>
 t.Equal("https://www.google.com/search?q=Example%20Store", Websites.Address("Example Store", null)); // no built-in shop list: unknown names are searched
     t.Equal("https://example.org/", Websites.Address("example dot org", null));
     t.Equal("https://www.youtube.com/results?search_query=lofi%20beats", Websites.Address("youtube", "lofi beats"));
-    t.Equal("https://www.google.com/search?q=weather%20corvallis", Websites.Address(null, "weather corvallis"));
+    t.Equal("https://www.google.com/search?q=weather%20Springfield", Websites.Address(null, "weather Springfield"));
     t.Equal("https://www.google.com/search?q=best%20pizza", Websites.Address("best pizza", null));
     t.Null(Websites.Address(null, null));
 });
@@ -1862,8 +1862,8 @@ t.Test("follow-ups: 'open the second one' uses whatever the last list was", () =
     var video = memory.Resolve("open", 2, t0).Command!;
     t.Equal("page_click", video.Tool);
     t.Equal("Dogs", video.Args["text"]!.GetValue<string>());
-    memory.RememberFromTool("list_projects", new JsonObject(), "Projects:\n1. Jarvis (C:\\Users\\s\\Desktop\\Jarvis)", t0);
-    t.Equal("C:\\Users\\s\\Desktop\\Jarvis", memory.Resolve("open", 1, t0).Command!.Args["folder"]!.GetValue<string>());
+    memory.RememberFromTool("list_projects", new JsonObject(), "Projects:\n1. Jarvis (C:\\Users\\example\\Desktop\\Jarvis)", t0);
+    t.Equal("C:\\Users\\example\\Desktop\\Jarvis", memory.Resolve("open", 1, t0).Command!.Args["folder"]!.GetValue<string>());
     t.Null(memory.Resolve("close", 1, t0).Command);
 });
 t.Test("quick commands: follow-ups, modes and several steps in one sentence", () =>
@@ -2611,7 +2611,7 @@ t.Test("lessons: saved on correction, kept for good, read back, and checked agai
     var recalled = again.Recall("move every file into the games folder", 4);
     t.Equal("gather_desktop", recalled[0].Tool); // the closest lesson comes first
     t.Contains("Salem said \"Move every file to games.\" and meant", LessonPrompt.For(recalled));
-    t.Equal("", LessonPrompt.For(again.Recall("what's the weather in Corvallis", 4)));
+    t.Equal("", LessonPrompt.For(again.Recall("what's the weather in Springfield", 4)));
 
     // A lesson whose tool the router no longer offers for its own words is reported at startup.
     var broken = again.Unreachable(_ => new HashSet<string> { "point_at" });
@@ -3649,7 +3649,7 @@ t.Test("clipboard history: newest first, private and secret copies skipped, pick
     var h = new Jarvis.Core.Everyday.ClipboardHistory();
     var at = new DateTime(2026, 11, 26, 17, 0, 0);
     t.True(h.Add(new(at, "https://examplestore.com/products/42")));
-    t.True(h.Add(new(at, "123 Main St, Corvallis OR")));
+    t.True(h.Add(new(at, "123 Main St, Springfield OR")));
     t.True(h.Add(new(at, "Lab 5 due Friday")));
     t.False(h.Add(new(at, "Lab 5 due Friday")));                                   // the same again
     t.False(h.Add(new(at, "password: hunter2")));
@@ -3657,15 +3657,15 @@ t.Test("clipboard history: newest first, private and secret copies skipped, pick
     t.False(h.Add(new(at, "4111 1111 1111 1111")));
     t.False(h.Add(new(at, "   ")));
     t.Equal("Lab 5 due Friday", h.Pick("last")!.Text);
-    t.Equal("123 Main St, Corvallis OR", h.Pick("before")!.Text);
-    t.Equal("123 Main St, Corvallis OR", h.Pick("2")!.Text);
-    t.Equal("123 Main St, Corvallis OR", h.Pick("second")!.Text);
+    t.Equal("123 Main St, Springfield OR", h.Pick("before")!.Text);
+    t.Equal("123 Main St, Springfield OR", h.Pick("2")!.Text);
+    t.Equal("123 Main St, Springfield OR", h.Pick("second")!.Text);
     t.Contains("examplestore", h.Pick("the link")!.Text!);
-    t.Contains("Corvallis", h.Pick("the corvallis address")!.Text!);
+    t.Contains("Springfield", h.Pick("the Springfield address")!.Text!);
     t.Null(h.Pick("9"));
     t.Null(h.Pick("pizza recipe"));
-    t.True(h.Add(new(at, "123 Main St, Corvallis OR")));                           // copied again: back on top
-    t.Equal("123 Main St, Corvallis OR", h.Items[0].Text);
+    t.True(h.Add(new(at, "123 Main St, Springfield OR")));                           // copied again: back on top
+    t.Equal("123 Main St, Springfield OR", h.Items[0].Text);
     t.Equal(3, h.Items.Count);
     for (var i = 0; i < 10; i++) h.Add(new(at, null, [1, 2, (byte)i], 10, 10));
     t.Equal(Jarvis.Core.Everyday.ClipboardHistory.MaxImages, h.Items.Count(i => i.IsImage));

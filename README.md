@@ -93,4 +93,4 @@ docs\               GOOGLE_SETUP.md and PLAN.md (design notes)
 
 ## License
 
-Not yet chosen. Until the author adds a `LICENSE` file, all rights are reserved.
+MIT. See [LICENSE](LICENSE).
