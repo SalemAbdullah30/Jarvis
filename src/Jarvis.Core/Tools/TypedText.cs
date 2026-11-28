@@ -37,6 +37,7 @@ public static partial class TypedText
     [GeneratedRegex(@"^(?:in\s+|all\s+)?lower\s*case\s+(?<rest>.+)$", RegexOptions.IgnoreCase)]
     private static partial Regex LowerCaseAsk();
 
-    [GeneratedRegex(@"^(?:send|send it|send that|send now|press send|send the message)$", RegexOptions.IgnoreCase)]
+    // Voice hears "send" as "head sent", "had send", "hit send": all of them mean press Send.
+    [GeneratedRegex(@"^(?:send|send it|send that|send now|send the message|press send|hit send|head send|head sent|had sent|had send|sent it|send it off)$", RegexOptions.IgnoreCase)]
     private static partial Regex SendWord();
 }

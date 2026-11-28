@@ -3938,6 +3938,15 @@ t.Test("typing: git heard as get, lower-case asks, and send words", () =>
     t.True(QuickCommands.Match("now focus")?.Tool != "set_timer");
     t.Equal("focus_window", QuickCommands.Match("focus notepad")!.Tool);
 });
+t.Test("voice slips: head sent is send, two things at once aren't pointed at, and the last screenshot can be removed", () =>
+{
+    t.True(TypedText.IsSendWord("head sent"));
+    t.True(TypedText.IsSendWord("And send it"[4..]));
+    t.True(QuickCommands.Match("show me where jarvis and claude is")?.Tool != "point_at");
+    t.Equal("recycle_file", QuickCommands.Match("remove the last screenshot")!.Tool);
+    t.Equal("last screenshot", QuickCommands.Match("remove the last screenshot")!.Args["file"]!.ToString());
+});
+
 
 
 t.Test("screenshot markup: drags, undo, toolbar buttons, arrow heads and the drawn marks", () =>

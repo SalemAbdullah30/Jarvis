@@ -253,6 +253,9 @@ public static partial class QuickCommands
             return new QuickCommand("paste_screenshot", new JsonObject { ["target"] = paste.Groups["target"].Value });
 
         // "press enter", "press control s": keys into the app in front. Only key names, so "press Play" still clicks.
+        // "remove the last screenshot": the Recycle Bin, after he says yes (recycle_file asks first).
+        if (Regex.IsMatch(t, @"^(?:please\s+)?(?:remove|delete|recycle|trash|bin)\s+(?:the\s+|that\s+|my\s+)?(?:last\s+|latest\s+|newest\s+)?screenshot\s*$"))
+            return new QuickCommand("recycle_file", new JsonObject { ["file"] = "last screenshot" });
         // "hit enter", "head enter" (voice), "press enter in PowerShell": the key, pressed in that app.
         if (PressKeys().Match(t) is { Success: true } press)
         {
@@ -508,7 +511,8 @@ public static partial class QuickCommands
 
     /// <summary>A thing to find by name: not "to do X" (that's a guide), not "the second video" (a position), not "it".</summary>
     private static bool ThingOk(string thing) =>
-        thing.Length is >= 2 and <= 40 && !OrdinalStart().IsMatch(thing) && !GuideGoalStart().IsMatch(thing)
+        // "X and Y" names two things: pointing at one of them silently was the "Share" and "Found it" mistake.
+        thing.Length is >= 2 and <= 40 && !thing.Contains(" and ", StringComparison.Ordinal) && !OrdinalStart().IsMatch(thing) && !GuideGoalStart().IsMatch(thing)
         && thing is not ("it" or "that" or "this" or "here" or "there" or "them" or "me" or "it for me" or "that one" or "this one");
 
     private static bool NameOk(string name) =>

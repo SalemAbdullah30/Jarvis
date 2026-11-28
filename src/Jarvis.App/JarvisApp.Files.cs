@@ -94,9 +94,21 @@ internal sealed partial class JarvisApp
 
     // ------------------------------------------------------------ file actions with a yes
 
+    /// <summary>"the last screenshot": the newest screenshot JARVIS saved (Pictures\Screenshots\JARVIS or its own folder).</summary>
+    private string? LatestScreenshot(string spoken)
+    {
+        if (!Regex.IsMatch(spoken.Trim().TrimEnd('.', '!', '?'), @"^(?:the |my |that |this )?(?:last |latest |newest |most recent |recent )?screenshot$", RegexOptions.IgnoreCase))
+            return null;
+        var folders = new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots", "JARVIS"), Path.Combine(_paths.Data, "screenshots") };
+        return folders.Where(Directory.Exists)
+            .SelectMany(f => Directory.EnumerateFiles(f, "*.png"))
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .FirstOrDefault();
+    }
+
     private ToolResult Propose(string action, JsonObject args, string fileSpoken, string? second)
     {
-        var path = _pc!.Files.Resolve(fileSpoken) ?? FindByName(fileSpoken);
+        var path = LatestScreenshot(fileSpoken) ?? _pc!.Files.Resolve(fileSpoken) ?? FindByName(fileSpoken);
         if (path is null) return ToolResult.Fail($"I can't find \"{fileSpoken}\". Search for it first (search_files) or give the full path.");
         if (ProtectedPaths.ChangeRefusal(path, _paths.Root) is { } refusal) return ToolResult.Fail($"I won't change {path}: {refusal}");
         var name = Path.GetFileName(path.TrimEnd('\\'));
@@ -105,7 +117,7 @@ internal sealed partial class JarvisApp
         switch (action)
         {
             case "move":
-                var folder = second is null ? null : _pc.Files.Folder(second);
+                var folder = second is null ? null : _pc!.Files.Folder(second);
                 if (folder is null) return ToolResult.Fail($"I don't know the folder \"{second}\".");
                 if (ProtectedPaths.ChangeRefusal(folder, _paths.Root) is { } badTarget) return ToolResult.Fail($"I won't move things into {folder}: {badTarget}");
                 if (File.Exists(Path.Combine(folder, name)) || Directory.Exists(Path.Combine(folder, name)))

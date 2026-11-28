@@ -204,10 +204,12 @@ internal sealed class PcTools
 
         r.Add(new ToolSpec("open_app", "Start an installed app by name (anything in Start, plus Settings, Task Manager, Terminal...). Not for games: use launch_game.",
             [new ToolParam("name", "string", "The app's name as Salem said it.")], Risk.Change,
-            (a, _) =>
+            async (a, ct) =>
             {
-                var (ok, message, say) = OpenAppOrGame(a.Text("name")!);
-                return Task.FromResult(ok ? ToolResult.Done(message, say) : ToolResult.Fail(message));
+                var name = a.Text("name")!;
+                var (ok, message, say) = OpenAppOrGame(name);
+                if (ok) await BringOpenedToFrontAsync(name, ct).ConfigureAwait(false);
+                return ok ? ToolResult.Done(message, say) : ToolResult.Fail(message);
             }, QuickAction: true));
 
         r.Add(new ToolSpec("launch_game",
@@ -555,6 +557,20 @@ internal sealed class PcTools
 
     private static string Label(BrowserTab t) =>
         t.Site.Length > 0 ? char.ToUpperInvariant(t.Site[0]) + t.Site[1..] : $"tab {t.Index + 1}";
+
+    /// <summary>A new app's window often opens behind the one he was using, so typing went into the wrong window. Wait for it, then bring it up.</summary>
+    private async Task BringOpenedToFrontAsync(string name, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            await Task.Delay(400, ct).ConfigureAwait(false);
+            var window = WindowFinder.Find(_desktop.Windows(), name);
+            if (window is null) continue;
+            _desktop.Focus(window);
+            NoteApp(window.App);
+            return;
+        }
+    }
 
     private ToolResult WithWindow(string spoken, Func<WindowInfo, ToolResult> action)
     {
