@@ -230,7 +230,8 @@ internal sealed partial class JarvisApp
                 return ok ? ToolResult.Done("Opened a new Windows Terminal tab.", "New terminal tab.") : ToolResult.Fail("Windows Terminal didn't open a tab.");
             }
             if (front.App == "VS Code") return ToolResult.Fail("In VS Code, say \"make a new file called …\" and I'll start it.");
-            return null;
+            // Not a browser and no tabs I can open here: say so, rather than quietly opening Brave.
+            return ToolResult.Fail($"{front.App} doesn't have tabs I can open. Say a website, or \"new tab\" with Brave in front.");
         }
 
         if (front.App == "VS Code" && VsCodeFolder(front) is { } folder)

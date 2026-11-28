@@ -307,7 +307,7 @@ public static partial class QuickCommands
             var verb = win.Groups["verb"].Value;
             var app = win.Groups["app"].Value;
             return verb is "focus" or "switch to" or "bring up" or "go to"
-                ? new QuickCommand("focus_window", new JsonObject { ["app"] = app }, ModelIfFails: true)
+                ? new QuickCommand("focus_window", new JsonObject { ["app"] = app }) // failure is said plainly: the model has no window tools' answer to add
                 : new QuickCommand("window_action", new JsonObject
                 {
                     ["action"] = verb.StartsWith("minimi") ? "minimize" : verb.StartsWith("maximi") ? "maximize" : verb == "restore" ? "restore" : "close",

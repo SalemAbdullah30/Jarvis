@@ -616,10 +616,17 @@ internal sealed partial class JarvisApp
                 box = boxes.Count == 1 ? boxes[0] : null;
             }
         }
-        if (box is not null && System.Text.RegularExpressions.Regex.IsMatch(box.Element.Name, @"editor content|text editor|^editor\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-            return ToolResult.Fail($"I won't type into {window.App}'s code editor: it could replace your code. Tell me what to open, find or explain instead.");
-        if (box is null)
-            return ToolResult.Fail($"I can't find a box to type into in {window.App}. Say \"show me the search box\", then ask me to type again.");
+        bool codeEditor = box is not null && System.Text.RegularExpressions.Regex.IsMatch(box.Element.Name, @"editor content|text editor|^editor\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (box is null || codeEditor)
+        {
+            // JARVIS never types into a desktop app (no keystrokes). It puts the text on the clipboard, and you paste it.
+            var copied = await OnUi(() => ScreenTools.SetClipboardText(_window, text)).ConfigureAwait(false);
+            _actions.Write("type_in_app", new JsonObject { ["app"] = window.App, ["text"] = text }, copied, copied ? "copied to clipboard" : "clipboard busy");
+            if (!copied) return ToolResult.Fail($"I can't type into {window.App}, and the clipboard is busy right now. Try again in a moment.");
+            var why = codeEditor ? $"I won't type into {window.App}'s code editor, so it could never replace your code." : $"I can't type into {window.App} for you.";
+            return ToolResult.Done($"{why} I've copied the text to the clipboard. Click where you want it and press Ctrl+V.",
+                $"{why} It's on the clipboard. Click where you want it and press Control V.");
+        }
 
         var (ok, message) = Uia.SetText(box, text);
         if (ok) NoteTyped(window.App, 0, box);

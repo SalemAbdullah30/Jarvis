@@ -139,15 +139,27 @@ internal sealed class PcTools
         r.Add(new ToolSpec("focus_window", "Bring an open app's window to the front so Salem can use it.", [app], Risk.Change,
             (a, _) => Task.FromResult(WithWindow(a.Text("app")!, w =>
                 _desktop.Focus(w)
-                    ? ToolResult.Done($"{w.App} is in front.", $"{w.App}.")
+                    ? ToolResult.Done($"{w.App} is in front.", $"Focused {w.App}.")
                     : ToolResult.Fail(DesktopControl.AdminReason(w, "bring forward") ?? $"Windows didn't let me bring {w.App} to the front."))), QuickAction: true));
 
-        r.Add(new ToolSpec("move_window", "Move an open app's window to another monitor. Keeps it maximized if it was.",
-            [app, new ToolParam("monitor", "string", "Target: \"1\", \"2\", \"left\", \"right\", \"main\" or \"other\".")], Risk.Change,
+        r.Add(new ToolSpec("move_window", "Move an open app's window to another monitor (a different screen). Keeps it maximized if it was. " +
+            "For the left or right side of the SAME screen, use resize_window with left_half or right_half instead.",
+            [app, new ToolParam("monitor", "string", "Target monitor: \"1\", \"2\", \"main\" or \"other\". Use \"left\" or \"right\" only for a different monitor on that side.")], Risk.Change,
             (a, _) => Task.FromResult(WithWindow(a.Text("app")!, w =>
             {
                 var monitors = _desktop.Monitors();
+                var wanted = (a.Text("monitor") ?? "").Trim().ToLowerInvariant();
                 var target = Monitors.Resolve(a.Text("monitor")!, monitors, w.Monitor);
+                if (wanted is "left" or "right" && (monitors.Count == 1 || target?.Number == w.Monitor))
+                {
+                    // "Put Claude on the right": there's no other screen on that side, so he means the half of this one.
+                    var here = monitors.FirstOrDefault(m => m.Number == w.Monitor) ?? monitors.FirstOrDefault(m => m.Primary) ?? monitors.FirstOrDefault();
+                    if (here is null) return ToolResult.Fail("Windows didn't report any monitors.");
+                    var fillsHalf = w.State != WindowState.Normal;
+                    var half = Layout.Resized(wanted + "_half", fillsHalf ? here.Work : DesktopControl.RectOf(w.Handle), here.Work, fillsHalf);
+                    if (half is null || !_desktop.PlaceIn(w, half)) return ToolResult.Fail($"Windows didn't let me put {w.App} on the {wanted} half.");
+                    return ToolResult.Done($"{w.App} is on the {wanted} half.", $"{w.App} is on the {wanted} half.");
+                }
                 if (target is null) return ToolResult.Fail($"There's no monitor \"{a.Text("monitor")}\"; Salem has {monitors.Count}.");
                 var (ok, message) = _desktop.MoveToMonitor(w, target);
                 return ok ? ToolResult.Done(message, message) : ToolResult.Fail(message);

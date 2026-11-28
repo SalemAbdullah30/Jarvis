@@ -178,7 +178,15 @@ internal sealed partial class JarvisApp
         if (folder is not null)
         {
             var file = Path.Combine(folder, $"Screenshot {DateTime.Now:yyyy-MM-dd HHmmss}.png");
-            await File.WriteAllBytesAsync(file, png, ct).ConfigureAwait(false);
+            try
+            {
+                Directory.CreateDirectory(folder); // Pictures\Screenshots\JARVIS may not exist yet
+                await File.WriteAllBytesAsync(file, png, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return ToolResult.Fail($"I couldn't save the screenshot in {Path.GetFileName(folder.TrimEnd('\\'))}: {ex.Message}");
+            }
             return ToolResult.Done($"Saved the screenshot to {file}.", $"Saved it to {Path.GetFileName(folder.TrimEnd('\\'))}.");
         }
 
