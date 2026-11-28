@@ -176,6 +176,12 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
         "If Salem asked for an action or for information about the PC, call the right tool now. " +
         "If no tool fits, say plainly that you can't do it. Do not claim anything you didn't get from a tool.";
 
+    /// <summary>Sent back when a multi-part request isn't finished: says what's done, so the model runs the rest.</summary>
+    private static string NotFinished(string request, int parts, List<AgentStep> steps) =>
+        $"Not finished: Salem asked for {parts} things in one sentence: \"{request}\". " +
+        $"So far {steps.Count} tool call(s) ran: {string.Join("; ", steps.Select(s => s.Tool))}. " +
+        "Call the tool for each remaining part now, one at a time, then stop. Don't repeat the ones already done.";
+
     public async Task<AgentReply> RunAsync(List<ChatMessage> messages, JsonNode keepAlive, int maxTokens, CancellationToken ct,
         IReadOnlySet<string>? only = null, bool? think = null)
     {
@@ -184,6 +190,12 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
         var toolList = tools.ToOllama(only);
         var start = messages.Count;
         var nudged = false;
+        // One sentence can ask for several things ("open X, then close Y, plus Z"). Each one must be attempted,
+        // not just the first the model picks: the loop only ends once every part has had a tool call.
+        var request = messages.LastOrDefault(m => m.Role == "user")?.Content ?? "";
+        var parts = QuickCommands.PartCount(request);
+        var partNudges = 0;
+        var quickSays = new List<string>();
 
         for (var round = 0; round < maxRounds; round++)
         {
@@ -194,6 +206,14 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
             if (!answer.Ok) return Reply(false, "", steps, messages, start, answer.Error);
             if (answer.Calls.Count == 0)
             {
+                // It stopped early: some of the things he asked for haven't been tried yet.
+                if (parts > 1 && steps.Count < parts && partNudges < 2 && round + 1 < maxRounds)
+                {
+                    partNudges++;
+                    messages.Add(new ChatMessage("assistant", answer.Text));
+                    messages.Add(new ChatMessage("user", NotFinished(request, parts, steps)));
+                    continue;
+                }
                 // No tool ran this turn, yet the reply says something was done or quotes PC data: don't believe it.
                 if (steps.Count == 0 && ClaimCheck.LooksLikeClaim(answer.Text))
                 {
@@ -224,7 +244,14 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
                 if (quick) says.Add(result.Ok ? result.Say! : result.Message);
                 allQuick &= quick;
             }
-            if (allQuick && says.Count > 0) return Reply(true, string.Join(" ", says), steps, messages, start);
+            quickSays.AddRange(says);
+            var unfinished = parts > 1 && steps.Count < parts;
+            if (allQuick && quickSays.Count > 0 && !unfinished) return Reply(true, string.Join(" ", quickSays), steps, messages, start);
+            if (unfinished && round + 1 < maxRounds)
+            {
+                messages.Add(new ChatMessage("user", NotFinished(request, parts, steps)));
+                continue;
+            }
         }
 
         // Out of rounds: one last answer from what was found, without more tools.

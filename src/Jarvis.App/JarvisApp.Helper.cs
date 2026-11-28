@@ -321,7 +321,8 @@ internal sealed partial class JarvisApp
             trace.Add(new ChatMessage("assistant", "", [new ToolCall(step.Tool, step.Args)]));
             trace.Add(new ChatMessage("tool", (result.Ok ? "" : "FAILED: ") + result.Message, ToolName: step.Tool));
             says.Add(result.Ok ? result.Say ?? Short(result.Message) : result.Message);
-            if (!result.Ok) { failed = true; break; } // later steps usually depend on this one
+            // A failed part doesn't cancel the others: he asked for all of them, so each one is tried and reported.
+            if (!result.Ok) failed = true;
         }
         var said = string.Join(" ", says);
         if (steps.Count == 1)

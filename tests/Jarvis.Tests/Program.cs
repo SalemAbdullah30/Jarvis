@@ -3946,6 +3946,15 @@ t.Test("voice slips: head sent is send, two things at once aren't pointed at, an
     t.Equal("recycle_file", QuickCommands.Match("remove the last screenshot")!.Tool);
     t.Equal("last screenshot", QuickCommands.Match("remove the last screenshot")!.Args["file"]!.ToString());
 });
+t.Test("several things in one sentence: each part is counted, and plus only splits before a command", () =>
+{
+    t.Equal(3, QuickCommands.PartCount("open notepad, then close the youtube tab, plus focus claude"));
+    t.Equal(3, QuickCommands.PartCount("pause, minimize brave and turn the volume down"));
+    t.Equal(1, QuickCommands.PartCount("what's 2 plus 2"));
+    t.Equal(2, QuickCommands.PartCount("open notepad and close the youtube tab"));
+    t.Equal(3, QuickCommands.Steps("open notepad, plus focus claude, then pause")!.Count);
+});
+
 
 
 

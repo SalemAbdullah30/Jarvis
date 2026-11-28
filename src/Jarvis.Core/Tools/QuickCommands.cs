@@ -105,6 +105,14 @@ public static partial class QuickCommands
         return steps;
     }
 
+    /// <summary>How many separate things one sentence asks for ("open X, then close Y, plus Z" → 3). 1 for a single request.</summary>
+    public static int PartCount(string text)
+    {
+        var quoted = new List<string>();
+        var shielded = QuotedSpan().Replace(text.Trim().TrimEnd('.', '!', '?'), m => { quoted.Add(m.Value); return $"\u0001{quoted.Count - 1}\u0002"; });
+        return Math.Max(1, StepSplit().Split(shielded).Count(p => p.Trim().Length > 0));
+    }
+
     /// <summary>The command, or null. explorerInFront: "the second tab" then means File Explorer's tabs.</summary>
     public static QuickCommand? Match(string text, bool explorerInFront = false)
     {
@@ -695,7 +703,8 @@ public static partial class QuickCommands
     [GeneratedRegex("(?:,\\s*)?(?:\"[^\"]*\"|(?<!\\w)'[^']*'(?!\\w)|\u201C[^\u201D]*\u201D)")]
     private static partial Regex QuotedSpan();
 
-    [GeneratedRegex(@"\s*(?:,\s*and then|\s+and then|,\s*then|\s+then|,\s*and|\s+and|,|\.)\s+")]
+    // "plus" splits only before a command word, so "what's 2 plus 2" stays one question.
+    [GeneratedRegex(@"\s*(?:,\s*and then|\s+and then|,\s*then|\s+then|,\s*and|\s+and|,\s*plus|\s+plus(?=\s+(?:open|close|minimi[sz]e|maximi[sz]e|focus|press|hit|type|click|paste|take|show|move|resize|play|pause|mute|undo|switch|go|start|run|send|search|scroll|remove|delete|make|new|turn|set)\b)|,?\s*after that,?|,|\.)\s+")]
     private static partial Regex StepSplit();
 
     [GeneratedRegex(@"^(?:take|grab|make|get|capture)?\s*(?:a|an|the)?\s*(?:screenshot|screen shot|screen capture|snip|snapshot)(?:\s+of\s+(?:the\s+|my\s+)?(?<what>screen|window|this window|area|part of the screen|monitor (?:1|2|one|two)|(?:first|second) monitor|[\w ]{2,20}?))?(?:\s+and\s+(?:paste|put|drop|send|share|post)\s+it\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}))?$")]
