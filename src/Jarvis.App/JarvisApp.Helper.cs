@@ -253,7 +253,7 @@ internal sealed partial class JarvisApp
         }
 
         var explorer = _pc!.ForegroundApp() is "File Explorer" or "Explorer";
-        // A phrase Salem taught JARVIS ("learn them") runs its tool straight away.
+        // A phrase the owner taught JARVIS ("learn them") runs its tool straight away.
         var learnedCall = _learned?.Shortcut(text);
         var steps = MacroSteps(text, explorer)
             ?? (learnedCall is { } lc && _pc.Registry.Get(lc.Tool) is not null ? [new QuickCommand(lc.Tool, lc.Args)]
@@ -304,7 +304,7 @@ internal sealed partial class JarvisApp
             }
             if (!result.Ok && step.ModelIfFails && i == 0)
             {
-                // "Open Kuwait Gates" wasn't an app after all: let the model look at it instead of failing.
+                // "Open My Shop" wasn't an app after all: let the model look at it instead of failing.
                 _log.Write($"Quick try {step.Tool} {JsonText.Compact(step.Args)} didn't work ({Short(result.Message)}); asking the model.");
                 _stepLine = null;
                 return null;
@@ -477,7 +477,7 @@ internal sealed partial class JarvisApp
 
     // ------------------------------------------------------------ your voice only
 
-    /// <summary>"Jarvis" heard: with a voiceprint, check it's Salem's voice first (the last 1.6 s include the word).</summary>
+    /// <summary>"Jarvis" heard: with a voiceprint, check it's the owner's voice first (the last 1.6 s include the word).</summary>
     private void WakeWithVoiceCheck(Action proceed)
     {
         if (_speaker is not { Active: true } || _mic is null)
@@ -502,7 +502,7 @@ internal sealed partial class JarvisApp
         });
     }
 
-    /// <summary>A conversation turn (no key pressed): only Salem's voice counts.</summary>
+    /// <summary>A conversation turn (no key pressed): only the owner's voice counts.</summary>
     private void StartTurnIfSalem(byte[] pcm, Task<string?>? live = null)
     {
         var wav = Jarvis.Core.Audio.WavFile.Build(pcm, _config.Audio.SampleRate);

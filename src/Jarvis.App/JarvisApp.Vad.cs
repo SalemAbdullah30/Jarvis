@@ -3,7 +3,7 @@ using Jarvis.App.Speech;
 namespace Jarvis.App;
 
 /// <summary>
-/// The Silero voice detector, used while a turn records. If it ever stops hearing Salem (three turns
+/// The Silero voice detector, used while a turn records. If it ever stops hearing the owner (three turns
 /// in a row where the mic was clearly loud and it heard no speech), it's switched off and plain
 /// loudness takes over again, so a bad model can never make JARVIS deaf.
 /// </summary>

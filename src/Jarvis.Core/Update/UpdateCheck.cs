@@ -1,7 +1,7 @@
 namespace Jarvis.Core.Update;
 
 /// <summary>
-/// Where this PC's copy of JARVIS stands against GitHub. Only the outcome matters to Salem:
+/// Where this PC's copy of JARVIS stands against GitHub. Only the outcome matters to the owner:
 /// up to date, an update he can apply, an update that would overwrite his own edits or conflicts with
 /// commits GitHub doesn't have, or no way to check (no network, or GitHub asks for sign-in).
 /// </summary>

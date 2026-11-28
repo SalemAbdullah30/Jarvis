@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Jarvis.Core.Hud;
 using Jarvis.Core.Modes;
 using Jarvis.Core.Tools;
@@ -57,6 +58,7 @@ internal sealed partial class JarvisApp
     /// <summary>Starts scripts\update.ps1 with this process's id, then closes JARVIS so the build can replace its files.</summary>
     private async Task<ToolResult> ApplyUpdateAsync(CancellationToken ct)
     {
+        if (!IsGitCheckout) return ReleaseUpdateAnswer();
         var status = await CheckForUpdateAsync(ct).ConfigureAwait(false);
         if (status.State == UpdateState.Blocked) return ToolResult.Fail(status.Say);
         var pull = status.State == UpdateState.Available;
@@ -92,6 +94,16 @@ internal sealed partial class JarvisApp
             await Task.Delay(TimeSpan.FromMinutes(2)).ConfigureAwait(false);
             while (true)
             {
+                if (!IsGitCheckout)
+                {
+                    try { await CheckReleaseAsync(CancellationToken.None).ConfigureAwait(false); }
+                    catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or JsonException)
+                    {
+                        _log.Write($"Update check failed: {e.Message}");
+                    }
+                    await Task.Delay(TimeSpan.FromHours(6)).ConfigureAwait(false);
+                    continue;
+                }
                 try
                 {
                     var status = await CheckForUpdateAsync(CancellationToken.None).ConfigureAwait(false);

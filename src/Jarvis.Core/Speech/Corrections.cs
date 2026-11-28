@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Jarvis.Core.Speech;
 
-/// <summary>Replaces words speech-to-text keeps getting wrong ("KuwaitGate.com" → "kuwaitgates.com"), whole words only, longest first.</summary>
+/// <summary>Replaces words speech-to-text keeps getting wrong ("ExampleStore.com" → "example.com"), whole words only, longest first.</summary>
 public static class Corrections
 {
     public static string Apply(string text, IReadOnlyDictionary<string, string>? fixes)

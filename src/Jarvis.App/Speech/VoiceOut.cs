@@ -75,6 +75,7 @@ internal sealed class VoiceOut : IDisposable
     /// <summary>Starts speaking (replacing anything he was saying). Returns at once.</summary>
     public void Speak(string text, string? voiceOverride = null)
     {
+        text = Jarvis.Core.Config.Owner.Fill(text);
         if (!_settings.Enabled && voiceOverride is null) return;
         Stop();
         var cancel = _current = new CancellationTokenSource();

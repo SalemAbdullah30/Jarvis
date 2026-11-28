@@ -64,9 +64,9 @@
     "threads": 8,
     "language": "en",
     // Words Whisper keeps getting wrong: heard → meant.
-    "corrections": { "kuwaitgate.com": "kuwaitgates.com", "kuwait gate.com": "kuwaitgates.com", "kuwait gates.com": "kuwaitgates.com", "kuwait gate": "KuwaitGates", "kuwait gates": "KuwaitGates", "kuwaitgate": "KuwaitGates", "screw shot": "screenshot", "screen shot": "screenshot", "chatgbt": "ChatGPT", "chirgbt": "ChatGPT", "button field": "Battlefield", "venomize": "minimize", "base it": "paste it", "based it": "paste it", "your gpt": "ChatGPT", "jarvisgbt": "ChatGPT", "jarvis gbt": "ChatGPT", "jarvis gpt": "ChatGPT", "chair gbt": "ChatGPT", "chirgpt": "ChatGPT", "chat gbt": "ChatGPT", "chat gpt": "ChatGPT" },
+    "corrections": { "screw shot": "screenshot", "screen shot": "screenshot", "chatgbt": "ChatGPT", "chirgbt": "ChatGPT", "button field": "Battlefield", "venomize": "minimize", "base it": "paste it", "based it": "paste it", "your gpt": "ChatGPT", "jarvisgbt": "ChatGPT", "jarvis gbt": "ChatGPT", "jarvis gpt": "ChatGPT", "chair gbt": "ChatGPT", "chirgpt": "ChatGPT", "chat gbt": "ChatGPT", "chat gpt": "ChatGPT" },
     // Names and words Whisper should expect, so they come out spelled right.
-    "vocabulary": "Jarvis, Salem, Halqa, KuwaitGates, kuwaitgates.com, ChatGPT, Claude, Steam, Brave, File Explorer, PowerShell, YouTube, minimize, maximize, pause, monitor, tab."
+    "vocabulary": "Jarvis, ChatGPT, Claude, Steam, Brave, File Explorer, PowerShell, YouTube, minimize, maximize, pause, monitor, tab."
   },
 
   "voice": {

@@ -22,8 +22,9 @@ public sealed record BriefFacts(
 public static class Briefing
 {
     /// <summary>A short spoken briefing, a few sentences, in the order he'd want it.</summary>
-    public static string Compose(BriefFacts f, string name = "Salem")
+    public static string Compose(BriefFacts f, string? name = null)
     {
+        name ??= Jarvis.Core.Config.Owner.Name;
         var c = CultureInfo.InvariantCulture;
         var sb = new StringBuilder();
         var greeting = f.Now.Hour < 12 ? "Good morning" : f.Now.Hour < 18 ? "Good afternoon" : "Good evening";
@@ -83,7 +84,7 @@ public static class Briefing
     }
 
     /// <summary>
-    /// When to brief by himself: once a day, between the configured times, when Salem is actually at the PC
+    /// When to brief by himself: once a day, between the configured times, when the owner is actually at the PC
     /// (input in the last minute), and never in a game, a call, or while JARVIS is talking or listening.
     /// </summary>
     public static bool ShouldAutoRun(DateTime nowLocal, bool briefedToday, TimeSpan after, TimeSpan until, TimeSpan idle, bool blocked) =>

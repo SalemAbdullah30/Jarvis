@@ -8,7 +8,7 @@ using Jarvis.Core.Tools;
 namespace Jarvis.Core.Mcp;
 
 /// <summary>
-/// One MCP tool server Salem chose to plug in (config\mcp.json). JARVIS starts it hidden, lists its
+/// One MCP tool server the owner chose to plug in (config\mcp.json). JARVIS starts it hidden, lists its
 /// tools and offers them to the model next to his own. Nothing is started that isn't in the file.
 /// </summary>
 public sealed class McpServerConfig
@@ -200,7 +200,7 @@ public static partial class McpProtocol
         return copy;
     }
 
-    /// <summary>The words in a tool's name and its server's, for picking tools by what Salem says.</summary>
+    /// <summary>The words in a tool's name and its server's, for picking tools by what the owner says.</summary>
     public static IReadOnlyList<string> Words(McpTool tool) =>
         NonWord().Split(Camel().Replace(tool.Server + " " + tool.Name, "$1 $2").ToLowerInvariant())
             .Where(w => w.Length >= 3 && !Common.Contains(w)).Distinct().ToList();
@@ -215,7 +215,7 @@ public static partial class McpProtocol
 }
 
 /// <summary>
-/// What JARVIS lets an MCP server do. Salem's rule holds for plugged-in tools too: nothing that moves
+/// What JARVIS lets an MCP server do. the owner's rule holds for plugged-in tools too: nothing that moves
 /// the mouse, presses keys or clicks. Tools that change things wait for his yes unless he marked the
 /// server trusted, and no tool gets a path JARVIS itself wouldn't touch.
 /// </summary>

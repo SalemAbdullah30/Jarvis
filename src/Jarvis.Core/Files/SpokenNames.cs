@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Jarvis.Core.Files;
 
 /// <summary>
-/// The name inside what Salem says. He calls folders "files", puts "the", "a", "new" and "this" around names,
+/// The name inside what the owner says. He calls folders "files", puts "the", "a", "new" and "this" around names,
 /// and answers a question with just the name ("Random files."). None of those words belong in a name.
 /// </summary>
 public static partial class SpokenNames

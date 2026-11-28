@@ -3,7 +3,7 @@ using Jarvis.Core.Config;
 namespace Jarvis.Core.Tools;
 
 /// <summary>
-/// Phrases Salem taught JARVIS, e.g. "coffee" means "keep my PC awake". A taught phrase is rewritten into the
+/// Phrases the owner taught JARVIS, e.g. "coffee" means "keep my PC awake". A taught phrase is rewritten into the
 /// command it points to, once, before the normal command words are read, so the command itself does the work.
 /// </summary>
 public static class PhraseAliases

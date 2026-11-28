@@ -12,7 +12,7 @@ namespace Jarvis.App;
 /// <summary>
 /// Named things in desktop apps, without the model: "in Steam, show me where Battlefield 6 is" points at
 /// it, "click Library" presses it, "type Battlefield 6" fills the search box. Everything goes through
-/// Windows accessibility (no mouse, no keystrokes). The window is brought forward only when Salem names the app.
+/// Windows accessibility (no mouse, no keystrokes). The window is brought forward only when the owner names the app.
 /// </summary>
 internal sealed partial class JarvisApp
 {
@@ -23,6 +23,7 @@ internal sealed partial class JarvisApp
     {
         RegisterUndoTools(r);
         RegisterLessonTools(r);
+        RegisterReleaseTools(r);
         RegisterDictationTools(r);
         RegisterAppTools(r);
         RegisterNotchTools(r);
@@ -148,7 +149,7 @@ internal sealed partial class JarvisApp
     }
 
     private static string? SiteIn(string thing) =>
-        System.Text.RegularExpressions.Regex.Match(thing, @"\b(youtube|chatgpt|gmail|github|kuwaitgates)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
+        System.Text.RegularExpressions.Regex.Match(thing, @"\b(youtube|chatgpt|gmail|github)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
             ? m.Value.ToLowerInvariant() : null;
 
     /// <summary>Switches Brave to the tab for a site ("youtube") if one is open; returns Brave's window.</summary>

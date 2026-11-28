@@ -45,7 +45,7 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern bool ReleaseCapture();
     [DllImport("user32.dll")] public static extern IntPtr GetCapture();
 
-    // The notch: hover in and out, and files dropped on it (Salem's own drag; JARVIS never drags).
+    // The notch: hover in and out, and files dropped on it (the owner's own drag; JARVIS never drags).
     public const uint WM_MOUSELEAVE = 0x02A3, WM_DROPFILES = 0x0233, TME_LEAVE = 0x00000002;
 
     [StructLayout(LayoutKind.Sequential)]

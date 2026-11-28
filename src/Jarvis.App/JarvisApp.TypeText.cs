@@ -88,7 +88,7 @@ internal sealed partial class JarvisApp
     private volatile string? _currentRequest;
 
     /// <summary>
-    /// "Send" only when Salem said so in this request ("…and send it", "submit", "hit enter"). The model once sent
+    /// "Send" only when the owner said so in this request ("…and send it", "submit", "hit enter"). The model once sent
     /// a message for "add a caption"; this makes that impossible, whatever it puts in the arguments.
     /// </summary>
     private bool SaidSend(ToolArgs a) =>
@@ -97,7 +97,7 @@ internal sealed partial class JarvisApp
 
     /// <summary>Sites that live in Brave even when an app has a similar name ("ChatGPT", "YouTube").</summary>
     private static bool IsSiteName(string name) =>
-        AppNames.Normalize(name) is "chatgpt" or "youtube" or "gmail" or "github" or "google" or "kuwaitgates" or "reddit" or "twitter" or "x" or "whatsapp";
+        AppNames.Normalize(name) is "chatgpt" or "youtube" or "gmail" or "github" or "google" or "reddit" or "twitter" or "x" or "whatsapp";
 
     /// <summary>How a site is spoken back: "ChatGPT", not "Chatgpt".</summary>
     internal static string SpokenSite(string? site)
@@ -110,7 +110,6 @@ internal sealed partial class JarvisApp
             "youtube" => "YouTube",
             "github" => "GitHub",
             "gmail" => "Gmail",
-            "kuwaitgates" => "KuwaitGates",
             _ => char.ToUpperInvariant(trimmed[0]) + trimmed[1..],
         };
     }

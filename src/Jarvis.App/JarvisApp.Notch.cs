@@ -16,7 +16,7 @@ namespace Jarvis.App;
 /// <summary>
 /// The island as a notch, like Nusa: Now playing (from Windows' media session) with the album art, progress,
 /// controls and a volume slider; synced lyrics in the album's colours (opt-in: looked up on lrclib.net);
-/// Today and Timers pages; and a shelf for files Salem drops on it, which JARVIS can then act on by voice.
+/// Today and Timers pages; and a shelf for files the owner drops on it, which JARVIS can then act on by voice.
 /// </summary>
 internal sealed partial class JarvisApp
 {

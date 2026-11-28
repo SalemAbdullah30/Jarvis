@@ -22,7 +22,7 @@ internal sealed partial class JarvisApp
     private string? _lastFolderMemory;
     private FolderAsk? _folderAsk;
 
-    /// <summary>"Which folder should I take the games out of?": Salem's next words are the answer, for a short while.</summary>
+    /// <summary>"Which folder should I take the games out of?": the owner's next words are the answer, for a short while.</summary>
     private sealed record FolderAsk(string? Names, string? To, DateTime UntilUtc);
 
     /// <summary>
@@ -127,7 +127,7 @@ internal sealed partial class JarvisApp
         catch (UnauthorizedAccessException) { return "items I can't count"; }
     }
 
-    /// <summary>The first yes for a folder: Salem is asked again, because everything inside goes with it.</summary>
+    /// <summary>The first yes for a folder: the owner is asked again, because everything inside goes with it.</summary>
     private static PendingAction FolderSecondYes(PendingAction first)
     {
         var path = first.Arguments["path"]!.GetValue<string>();
@@ -384,7 +384,7 @@ internal sealed partial class JarvisApp
         return ToolResult.Done(say, say);
     }
 
-    /// <summary>Runs a tidy that Salem said yes to: moves the files, then lines every icon up in a clean grid. Never overwrites anything.</summary>
+    /// <summary>Runs a tidy that the owner said yes to: moves the files, then lines every icon up in a clean grid. Never overwrites anything.</summary>
     private string ExecuteTidy(PendingAction pending)
     {
         var monitor = pending.Arguments["monitor"]?.GetValue<int>();
@@ -625,7 +625,7 @@ internal sealed partial class JarvisApp
         return new(result.Say ?? result.Message);
     }
 
-    /// <summary>The folder Salem means by "this file": the one in front in File Explorer (or the Desktop), else the last one JARVIS worked on.</summary>
+    /// <summary>The folder the owner means by "this file": the one in front in File Explorer (or the Desktop), else the last one JARVIS worked on.</summary>
     private string? FolderInView()
     {
         var title = ExplorerTitleInFront();
@@ -677,7 +677,7 @@ internal sealed partial class JarvisApp
         return null;
     }
 
-    /// <summary>The item is the name Salem said: the full name, the name without its extension, or the same title.</summary>
+    /// <summary>The item is the name the owner said: the full name, the name without its extension, or the same title.</summary>
     internal static bool NamedAs(string path, string name)
     {
         var full = Path.GetFileName(path);

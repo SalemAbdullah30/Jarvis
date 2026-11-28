@@ -11,7 +11,7 @@ namespace Jarvis.App;
 
 /// <summary>
 /// "Take a screenshot and paste it in ChatGPT": capture the screen, a monitor, a window or an area
-/// Salem selects, keep a copy in Pictures\Screenshots\JARVIS, put it on the clipboard, then deliver it:
+/// the owner selects, keep a copy in Pictures\Screenshots\JARVIS, put it on the clipboard, then deliver it:
 /// into any site open in Brave (pasted into its message box through the extension, optionally with a
 /// message and Send), into a folder, or next to the app he named (which is brought forward so a
 /// Ctrl+V from him finishes it; JARVIS never presses keys).
@@ -95,7 +95,7 @@ internal sealed partial class JarvisApp
         (byte[] Pixels, int Width, int Height)? raw = null;
         if (w is "area" or "part" or "region" or "a part of the screen" or "snip" or "selection")
         {
-            // Windows' own snipping overlay: Salem drags the box himself; the result lands on the clipboard.
+            // Windows' own snipping overlay: the owner drags the box himself; the result lands on the clipboard.
             var before = GetClipboardSequenceNumber();
             ShellExecuteW(IntPtr.Zero, "open", "ms-screenclip:", null, null, 1);
             png = null;
@@ -165,7 +165,7 @@ internal sealed partial class JarvisApp
         return (rect, null);
     }
 
-    /// <summary>Puts the image where Salem said.</summary>
+    /// <summary>Puts the image where the owner said.</summary>
     private async Task<ToolResult> DeliverAsync(byte[] png, string? target, string? message, bool send, CancellationToken ct)
     {
         var t = (target ?? "").Trim();

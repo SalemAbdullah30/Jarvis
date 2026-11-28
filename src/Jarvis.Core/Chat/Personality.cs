@@ -9,7 +9,7 @@ public enum Moment { Wake, Thanks, StandBy, Done, HereItIs, Undo, Cleared, Scrol
 /// <summary>
 /// JARVIS's personality for the lines he says without the model: dry British wit, loyal, a little cheeky.
 /// Level 0 is plain (the old fixed lines), 1 is a little wit now and then, 2 is sassy. He reads the room:
-/// no jokes while Salem is frustrated ("still not working", "come on"), and a failure is never a punchline.
+/// no jokes while the owner is frustrated ("still not working", "come on"), and a failure is never a punchline.
 /// He notices the moment too: the small hours, a third "thank you", a thanks for something that didn't work,
 /// the same command again and again. Never the same line twice in a row.
 /// </summary>
@@ -31,10 +31,10 @@ public sealed partial class Personality
     /// <summary>0 plain, 1 light, 2 sassy.</summary>
     public int Level { get; set; } = 2;
 
-    /// <summary>True while he's keeping it straight because Salem sounded fed up.</summary>
+    /// <summary>True while he's keeping it straight because the owner sounded fed up.</summary>
     public bool Serious(DateTime now) => now < _frustratedUntil;
 
-    /// <summary>The level to use right now: plain while Salem is frustrated.</summary>
+    /// <summary>The level to use right now: plain while the owner is frustrated.</summary>
     public int LevelNow(DateTime now) => Serious(now) ? 0 : Level;
 
     /// <summary>Every request, before it's handled: notices frustration and repeats.</summary>

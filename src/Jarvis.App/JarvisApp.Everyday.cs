@@ -15,14 +15,14 @@ namespace Jarvis.App;
 /// <summary>
 /// Everyday tools, the Fenn list's first tier: clipboard history (memory only), copying text off the
 /// screen, notes, keeping the PC awake, a stopwatch, and quick settings that really change things.
-/// Shortcut keys (Ctrl+Alt+…) are keys Salem presses; JARVIS only listens for them.
+/// Shortcut keys (Ctrl+Alt+…) are keys the owner presses; JARVIS only listens for them.
 /// </summary>
 internal sealed partial class JarvisApp
 {
     private const uint WM_HOTKEY = 0x0312, WM_CLIPBOARDUPDATE = 0x031D;
     private const int HotkeyText = 41, HotkeyAwake = 42, HotkeyMemo = 43, HotkeyClips = 44, HotkeyNotes = 45;
     // HotkeyColor (46) lives in JarvisApp.Tier2.cs; HotkeyMarkup (47) in JarvisApp.Markup.cs.
-    // Which letter or key each of these uses is Salem's choice in Settings (Notes → shortcut keys).
+    // Which letter or key each of these uses is the owner's choice in Settings (Notes → shortcut keys).
     private static readonly (int Id, string Action)[] ShortcutSlots =
     [
         (HotkeyText, "text"), (HotkeyAwake, "awake"), (HotkeyMemo, "memo"), (HotkeyClips, "clips"),
@@ -48,7 +48,7 @@ internal sealed partial class JarvisApp
         if (_config.Notes.Shortcuts) RegisterShortcuts();
     }
 
-    /// <summary>Registers each shortcut with the key and modifiers Salem chose; a clash with another app is logged, not fatal.</summary>
+    /// <summary>Registers each shortcut with the key and modifiers the owner chose; a clash with another app is logged, not fatal.</summary>
     private void RegisterShortcuts()
     {
         var modifiers = _config.Notes.ShortcutModifiers;
@@ -232,7 +232,7 @@ internal sealed partial class JarvisApp
 
     private async Task<ToolResult> CopyScreenTextAsync(CancellationToken ct)
     {
-        // Windows' own snip overlay freezes the screen while Salem drags the box; the picture lands on the clipboard.
+        // Windows' own snip overlay freezes the screen while the owner drags the box; the picture lands on the clipboard.
         var before = GetClipboardSequenceNumber();
         ShellExecuteW(IntPtr.Zero, "open", "ms-screenclip:", null, null, 1);
         (byte[] Pixels, int Width, int Height)? image = null;

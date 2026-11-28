@@ -6,7 +6,7 @@ using static Jarvis.App.Native;
 namespace Jarvis.App.Tools;
 
 /// <summary>
-/// The settings Salem changes every day, changed for real (not by opening the Settings app):
+/// The settings the owner changes every day, changed for real (not by opening the Settings app):
 /// dark mode (the same registry values Settings writes, then the same broadcast), monitor brightness
 /// over DDC/CI (the monitor's own control channel), the default speaker or mic (Windows' audio policy,
 /// the call the Sound panel makes), and Wi-Fi / Bluetooth radios (Windows.Devices.Radios). No window

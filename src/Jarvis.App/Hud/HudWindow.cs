@@ -5,7 +5,7 @@ namespace Jarvis.App.Hud;
 
 /// <summary>
 /// Opens the HUD as a frameless Edge app window with its own private profile (data/hud-profile),
-/// so it never mixes with Salem's Brave tabs and JARVIS can close it cleanly (e.g. when a game starts).
+/// so it never mixes with the owner's Brave tabs and JARVIS can close it cleanly (e.g. when a game starts).
 /// </summary>
 internal sealed class HudWindow(string profileFolder, Action<string> log)
 {

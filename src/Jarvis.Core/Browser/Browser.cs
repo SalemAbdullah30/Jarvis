@@ -73,7 +73,7 @@ public static class BrowserProtocol
 }
 
 /// <summary>
-/// Which tab Salem means: "this"/"current", "next", "previous", "first", "last", a position
+/// Which tab the owner means: "this"/"current", "next", "previous", "first", "last", a position
 /// ("2", "second", "tab three") in the window he's using, or words from the site or title.
 /// </summary>
 public static class TabFinder

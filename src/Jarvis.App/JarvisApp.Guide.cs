@@ -271,7 +271,7 @@ internal sealed partial class JarvisApp
         var window = _guideWindow;
         _ = Task.Run(async () =>
         {
-            // Follow the target as it moves; when it's gone (Salem clicked it, the dialog closed, the page
+            // Follow the target as it moves; when it's gone (the owner clicked it, the dialog closed, the page
             // changed) for two checks in a row, move on to the next step. Never within the first second.
             var misses = 0;
             var last = target.Element.Rect;
@@ -495,7 +495,7 @@ internal sealed partial class JarvisApp
     {
         var choice = (Caption: caption, Detail: detail);
 
-        // The same control as the step just shown, in the same place: Salem hasn't clicked it yet. Keep pointing, quietly.
+        // The same control as the step just shown, in the same place: the owner hasn't clicked it yet. Keep pointing, quietly.
         var again = _lastGuidePoint is { } lp && lp.Name == target.Element.Name
                     && Math.Abs(lp.Rect.Left - target.Element.Rect.Left) + Math.Abs(lp.Rect.Top - target.Element.Rect.Top) < 12;
         if (!again) _guideShown.Add($"{choice.Caption} ({target.Element.Name})");

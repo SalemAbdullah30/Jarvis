@@ -17,7 +17,7 @@ public interface IModelServer
     Task<ModelResult> LoadAsync(string model, JsonNode keepAlive, CancellationToken ct = default);
 }
 
-/// <summary>Talks to the Ollama server already on Salem's PC. Never downloads a model.</summary>
+/// <summary>Talks to the Ollama server already on the owner's PC. Never downloads a model.</summary>
 /// <param name="contextTokens">The context size chat requests use. A load must ask for the same size: Ollama
 /// reloads the whole model when a request's num_ctx differs from the loaded one (5-7 s each time).</param>
 public sealed class OllamaServer(HttpClient http, int contextTokens = 0) : IModelServer
@@ -131,7 +131,7 @@ public sealed class ModelCoordinator(IModelServer server, string model, int keep
     private DateTime _warmedAt = DateTime.MinValue;
 
     /// <summary>
-    /// Starts loading the model while Salem is still talking, so a cold model (unused for a while) is ready
+    /// Starts loading the model while the owner is still talking, so a cold model (unused for a while) is ready
     /// by the time his words are. Not while gaming: plain commands there never need the model.
     /// </summary>
     public void Warm(ModePolicy policy, DateTime now)

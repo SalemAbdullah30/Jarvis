@@ -7,7 +7,7 @@ using Jarvis.Core.Tools;
 namespace Jarvis.App;
 
 /// <summary>
-/// Tier 3 of the everyday list: offline unit conversions, and a random wallpaper from Salem's pictures.
+/// Tier 3 of the everyday list: offline unit conversions, and a random wallpaper from the owner's pictures.
 /// Draw on the screen is in JarvisApp.Markup.cs (it shares the markup window).
 /// </summary>
 internal sealed partial class JarvisApp

@@ -75,7 +75,7 @@ public static partial class ProtectedPaths
     private static partial Regex Secret();
 }
 
-/// <summary>An action that waits for Salem's yes, for at most a minute.</summary>
+/// <summary>An action that waits for the owner's yes, for at most a minute.</summary>
 public sealed record PendingAction(string Tool, JsonObject Arguments, string Question, DateTime ExpiresUtc);
 
 /// <summary>Reads a short answer to "shall I?": yes, no, or not an answer at all.</summary>
@@ -114,7 +114,7 @@ public static class Readable
     }
 }
 
-/// <summary>How a project runs its own tests, from its files (never from Salem's words).</summary>
+/// <summary>How a project runs its own tests, from its files (never from the owner's words).</summary>
 public static class ProjectTests
 {
     public static (string Exe, IReadOnlyList<string> Args)? Command(IReadOnlyCollection<string> topLevelFiles, bool hasVenv, string root)

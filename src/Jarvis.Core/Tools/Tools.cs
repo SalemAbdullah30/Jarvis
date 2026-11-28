@@ -13,8 +13,8 @@ public enum Risk { Read, Change, Admin }
 /// </summary>
 public sealed record ToolResult(bool Ok, string Message, string? Say = null)
 {
-    public static ToolResult Done(string message, string? say = null) => new(true, message, say);
-    public static ToolResult Fail(string message) => new(false, message);
+    public static ToolResult Done(string message, string? say = null) => new(true, Config.Owner.Fill(message), say is null ? null : Config.Owner.Fill(say));
+    public static ToolResult Fail(string message) => new(false, Config.Owner.Fill(message));
 }
 
 public sealed record ToolParam(string Name, string Type, string Description, bool Required = true, IReadOnlyList<string>? Choices = null);
@@ -34,12 +34,12 @@ public sealed record ToolSpec(
             return new JsonObject
             {
                 ["type"] = "function",
-                ["function"] = new JsonObject { ["name"] = Name, ["description"] = Description, ["parameters"] = Schema.DeepClone() },
+                ["function"] = new JsonObject { ["name"] = Name, ["description"] = Jarvis.Core.Config.Owner.Fill(Description), ["parameters"] = Schema.DeepClone() },
             };
         var properties = new JsonObject();
         foreach (var p in Params)
         {
-            var prop = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
+            var prop = new JsonObject { ["type"] = p.Type, ["description"] = Jarvis.Core.Config.Owner.Fill(p.Description) };
             if (p.Choices is { Count: > 0 }) prop["enum"] = new JsonArray(p.Choices.Select(c => (JsonNode)c).ToArray());
             properties[p.Name] = prop;
         }
@@ -49,7 +49,7 @@ public sealed record ToolSpec(
             ["function"] = new JsonObject
             {
                 ["name"] = Name,
-                ["description"] = Description,
+                ["description"] = Jarvis.Core.Config.Owner.Fill(Description),
                 ["parameters"] = new JsonObject
                 {
                     ["type"] = "object",

@@ -61,7 +61,7 @@ internal sealed class Uia
             .OfType<Found>().ToList();
     }
 
-    /// <summary>Where the element is now, or null if it's gone or hidden (Salem clicked it, the dialog closed).</summary>
+    /// <summary>Where the element is now, or null if it's gone or hidden (the owner clicked it, the dialog closed).</summary>
     public static ScreenRect? CurrentRect(IUIAutomationElement e)
     {
         try
@@ -77,7 +77,7 @@ internal sealed class Uia
         }
     }
 
-    /// <summary>Still on screen where it was? (false once Salem clicked it and it went away)</summary>
+    /// <summary>Still on screen where it was? (false once the owner clicked it and it went away)</summary>
     public static bool StillThere(IUIAutomationElement e, ScreenRect where)
     {
         try

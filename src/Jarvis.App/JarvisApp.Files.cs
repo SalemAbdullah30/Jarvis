@@ -11,7 +11,7 @@ using static Jarvis.App.Native;
 namespace Jarvis.App;
 
 /// <summary>
-/// Batch B: file actions that wait for Salem's yes (checked in code, not by the model), reading text
+/// Batch B: file actions that wait for the owner's yes (checked in code, not by the model), reading text
 /// files, File Explorer tabs, and read-only project tools.
 /// </summary>
 internal sealed partial class JarvisApp
@@ -83,7 +83,7 @@ internal sealed partial class JarvisApp
         r.Add(new ToolSpec("explorer_new_tab", "Open a new tab in File Explorer.", [], Risk.Change,
             async (_, ct) => await WithExplorer(() => ExplorerTabs("new", null), ct), QuickAction: true));
 
-        var project = new ToolParam("project", "string", "The project folder's name, e.g. \"Jarvis\", \"KuwaitGates\".");
+        var project = new ToolParam("project", "string", "The project folder's name, e.g. \"Jarvis\", \"Work Files\".");
         r.Add(new ToolSpec("list_projects", "List Salem's code projects (git folders on the Desktop, Documents and source\\repos).", [], Risk.Read,
             (_, _) => Task.FromResult(ToolResult.Done("Projects:\n" + string.Join("\n", Projects().Select((p, i) => $"{i + 1}. {Path.GetFileName(p)} ({p})"))))));
         r.Add(new ToolSpec("project_changes", "A project's uncommitted changes and last commits (read-only git).", [project], Risk.Read,

@@ -5,7 +5,7 @@ using Jarvis.Core.Tools;
 namespace Jarvis.App;
 
 /// <summary>
-/// Phrases Salem teaches ("when I say let's begin, open Brave and Claude"), and keeping the brain awake:
+/// Phrases the owner teaches ("when I say let's begin, open Brave and Claude"), and keeping the brain awake:
 /// if Ollama isn't running when JARVIS needs to think, he starts it himself (the Ollama app already installed;
 /// nothing is downloaded) and waits for it.
 /// </summary>
@@ -39,7 +39,7 @@ internal sealed partial class JarvisApp
             }, QuickAction: true));
     }
 
-    /// <summary>The steps of a phrase Salem taught, ready to run on the quick path; null when the phrase isn't one.</summary>
+    /// <summary>The steps of a phrase the owner taught, ready to run on the quick path; null when the phrase isn't one.</summary>
     private List<QuickCommand>? MacroSteps(string text, bool explorer)
     {
         if (_learned?.Macro(text) is not { Count: > 0 } commands) return null;

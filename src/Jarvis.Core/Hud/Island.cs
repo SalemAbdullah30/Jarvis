@@ -76,7 +76,7 @@ public static class IslandWords
 
     private static readonly Dictionary<string, string> Brands = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["youtube"] = "YouTube", ["chatgpt"] = "ChatGPT", ["github"] = "GitHub", ["gmail"] = "Gmail", ["kuwaitgates"] = "KuwaitGates",
+        ["youtube"] = "YouTube", ["chatgpt"] = "ChatGPT", ["github"] = "GitHub", ["gmail"] = "Gmail",
         ["obs"] = "OBS", ["vs code"] = "VS Code", ["vscode"] = "VS Code", ["whatsapp"] = "WhatsApp", ["steamvr"] = "SteamVR",
     };
 

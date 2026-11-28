@@ -108,7 +108,7 @@ public static partial class ToolSelector
         return chosen.Take(max).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>A trigger for plugged-in tools: the server's name, the words in its tool names, and Salem's own words for it.</summary>
+    /// <summary>A trigger for plugged-in tools: the server's name, the words in its tool names, and the owner's own words for it.</summary>
     public static Regex Trigger(IEnumerable<string> words, string? extraPattern)
     {
         var parts = words.Where(w => w.Length >= 3).Distinct().Select(Regex.Escape).ToList();

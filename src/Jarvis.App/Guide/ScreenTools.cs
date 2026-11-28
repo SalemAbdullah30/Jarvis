@@ -194,7 +194,7 @@ internal static class ScreenTools
         return false;
     }
 
-    /// <summary>Puts text on the clipboard (Salem pastes it himself with Ctrl+V).</summary>
+    /// <summary>Puts text on the clipboard (the owner pastes it himself with Ctrl+V).</summary>
     public static bool SetClipboardText(IntPtr owner, string text)
     {
         var bytes = (text.Length + 1) * 2;

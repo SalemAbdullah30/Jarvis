@@ -243,7 +243,7 @@ internal sealed class Microphone : IDisposable
     /// <summary>The buffer that just arrived (valid until the next one), for the voice detector.</summary>
     public ReadOnlySpan<byte> LastBuffer => _scratch.AsSpan(0, _lastCount);
 
-    /// <summary>The turn's audio so far (for live words on screen while Salem is still talking).</summary>
+    /// <summary>The turn's audio so far (for live words on screen while the owner is still talking).</summary>
     public byte[] Snapshot() => _recording ? _pcm.ToArray() : [];
 
     private void Queue(int index)

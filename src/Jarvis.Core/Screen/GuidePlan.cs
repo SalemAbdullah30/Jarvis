@@ -28,7 +28,7 @@ public static partial class GuidePlan
 {
     public static string Prompt(string goal, IReadOnlyList<string> shown, string controls) =>
         $"""
-        Salem wants to: {goal}
+        {Config.Owner.Name} wants to: {goal}
         Steps already shown to him: {(shown.Count == 0 ? "none yet" : string.Join("; ", shown))}
         {controls}
 

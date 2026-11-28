@@ -154,7 +154,7 @@ public static class AlbumColor
         ((byte)(c.R * 0.42), (byte)(c.G * 0.42), (byte)(c.B * 0.42));
 }
 
-/// <summary>Files Salem dropped on the island, to act on by voice ("send these to ChatGPT", "move these to Project files").</summary>
+/// <summary>Files the owner dropped on the island, to act on by voice ("send these to ChatGPT", "move these to Project files").</summary>
 public sealed class Shelf
 {
     private readonly List<string> _items = [];

@@ -29,7 +29,7 @@ public static partial class WakeWords
         enabled && pushToTalkOn && !gaming && idle && !busy && now >= quietUntil;
 
     /// <summary>
-    /// Talking over JARVIS: his voice stops once Salem's voice is clearly louder than the speech
+    /// Talking over JARVIS: his voice stops once the owner's voice is clearly louder than the speech
     /// threshold for about 0.3 s (three 100 ms buffers), so a cough or a click doesn't cut him off.
     /// </summary>
     public sealed class Interruption(double threshold, int buffersNeeded = 3)

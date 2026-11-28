@@ -8,7 +8,7 @@ using Jarvis.Core.Tools;
 namespace Jarvis.App;
 
 /// <summary>
-/// Plugged-in tools: any MCP server Salem lists in config\mcp.json (GitHub, a notes app, a database…)
+/// Plugged-in tools: any MCP server the owner lists in config\mcp.json (GitHub, a notes app, a database…)
 /// shows up as tools JARVIS can use, picked by the words of each request like his own tools. The
 /// house rules hold: no mouse, keyboard or click tools; a protected or secret path is refused; and a
 /// tool that changes something waits for his yes unless he marked that server trusted.

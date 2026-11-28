@@ -7,7 +7,7 @@ namespace Jarvis.App.Tools;
 
 /// <summary>
 /// Reads the open windows and monitors, and places windows. Moves use SWP_NOACTIVATE so nothing
-/// takes focus; only "focus" brings a window forward, and only the one Salem named.
+/// takes focus; only "focus" brings a window forward, and only the one the owner named.
 /// </summary>
 internal sealed class DesktopControl(string monitorOrder)
 {

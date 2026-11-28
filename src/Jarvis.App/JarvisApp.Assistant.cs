@@ -33,9 +33,9 @@ internal sealed partial class JarvisApp
     private IReadOnlyList<HealthCheck> _lastHealth = [];
 
     private static readonly string[] SiteNames =
-        ["ChatGPT", "YouTube", "GitHub", "Gmail", "Google", "Claude", "Netflix", "Reddit", "Amazon", "WhatsApp", "KuwaitGates", "Outlook", "Twitch", "Instagram", "Facebook", "Canvas", "Discord", "Spotify", "Steam"];
+        ["ChatGPT", "YouTube", "GitHub", "Gmail", "Google", "Claude", "Netflix", "Reddit", "Amazon", "WhatsApp", "Outlook", "Twitch", "Instagram", "Facebook", "Canvas", "Discord", "Spotify", "Steam"];
 
-    /// <summary>Speech corrections: the config's plus the ones Salem said yes to.</summary>
+    /// <summary>Speech corrections: the config's plus the ones the owner said yes to.</summary>
     private IReadOnlyDictionary<string, string> Fixes => _fixes ??= _learned?.MergedWith(_config.Speech.Corrections) ?? _config.Speech.Corrections;
 
     private void InitAssistant()

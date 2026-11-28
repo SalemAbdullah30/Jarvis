@@ -1,0 +1,15 @@
+# Changelog
+
+## Unreleased
+
+First public version of JARVIS V3 (Native Edition).
+
+- Push-to-talk on any key or mouse button (default: Mouse 5), with an optional "Jarvis" wake word.
+- Speech-to-text with whisper.cpp, and spoken replies with Kokoro (or Piper) voices.
+- Replies from a local model through Ollama. Ollama must be on a loopback address.
+- Windows control: windows and monitors, desktop icons (tidy, arrange, undo), apps, games (Steam library),
+  Brave tabs, files (moves, renames and recycles wait for a yes; nothing is deleted permanently), screenshots.
+- Lessons from correction: JARVIS saves what you taught him after he does the right thing.
+- A HUD with settings and modes, and gaming detection that keeps JARVIS quiet while a game runs.
+- Optional release notices from GitHub (`updates.check`, off by default).
+- Optional read-only Gmail and Calendar after you say "connect Google".

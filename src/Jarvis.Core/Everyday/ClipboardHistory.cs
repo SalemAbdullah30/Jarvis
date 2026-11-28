@@ -17,7 +17,7 @@ public sealed record ClipItem(DateTime At, string? Text, byte[]? Png = null, int
 }
 
 /// <summary>
-/// What Salem copied, newest first, in memory only: nothing is written to disk, and it's gone when
+/// What the owner copied, newest first, in memory only: nothing is written to disk, and it's gone when
 /// JARVIS closes. Content that apps mark private (password managers do) never arrives here, and text
 /// that looks like a password, key or card number is dropped too.
 /// </summary>

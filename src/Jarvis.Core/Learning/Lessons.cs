@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace Jarvis.Core.Learning;
 
 /// <summary>
-/// A correction Salem made, kept for good: what he said, what he meant, the one line to remember next time, and the
+/// A correction the owner made, kept for good: what he said, what he meant, the one line to remember next time, and the
 /// tool that did the right thing (taken from the real call, not guessed). Lessons never expire, because he may say
 /// the same thing again long after.
 /// </summary>
@@ -63,7 +63,7 @@ public sealed class Lessons(string file)
         }
     }
 
-    /// <summary>Forgets the lessons whose heard words match what Salem names (only when he asks). Returns how many.</summary>
+    /// <summary>Forgets the lessons whose heard words match what the owner names (only when he asks). Returns how many.</summary>
     public int Forget(string heard)
     {
         lock (_lock)
@@ -119,7 +119,7 @@ public sealed class Lessons(string file)
     }
 }
 
-/// <summary>The lines JARVIS reads before he answers: what Salem taught him that fits this request.</summary>
+/// <summary>The lines JARVIS reads before he answers: what the owner taught him that fits this request.</summary>
 public static class LessonPrompt
 {
     /// <summary>Empty when no lesson fits. His words and the lesson beat his own guess.</summary>

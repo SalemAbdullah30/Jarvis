@@ -48,7 +48,7 @@ public static partial class GameLibrary
         }
     }
 
-    /// <summary>The game Salem means ("call of duty", "black ops", "forza"), or null.</summary>
+    /// <summary>The game the owner means ("call of duty", "black ops", "forza"), or null.</summary>
     public static InstalledGame? Find(IReadOnlyList<InstalledGame> games, string spoken, string? store = null)
     {
         var key = AppNames.Key(Strip(spoken));

@@ -6,7 +6,7 @@ using Jarvis.Core.Desktop;
 namespace Jarvis.Core.Speech;
 
 /// <summary>
-/// Something JARVIS noticed in his own logs and could learn, once Salem says yes.
+/// Something JARVIS noticed in his own logs and could learn, once the owner says yes.
 /// Kind "correction": Whisper keeps writing Heard when he means Meant (a name).
 /// Kind "shortcut": the phrase Heard needed the slow model, which then did one tool call (Meant, as JSON);
 /// next time the phrase runs that call straight away.

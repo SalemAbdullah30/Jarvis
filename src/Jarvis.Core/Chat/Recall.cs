@@ -89,7 +89,7 @@ public static class Vectors
 public sealed record PastTurn(DateTime At, string Said, string Reply, string? Vector = null);
 
 /// <summary>
-/// What Salem and JARVIS said to each other, kept on this PC (data\history.jsonl) so he can ask
+/// What the owner and JARVIS said to each other, kept on this PC (data\history.jsonl) so he can ask
 /// "what did you tell me about that game yesterday?". Turns with passwords, keys or card numbers are
 /// never kept. Old turns fall off after 90 days or 3,000 turns. "Forget our conversations" wipes it.
 /// </summary>

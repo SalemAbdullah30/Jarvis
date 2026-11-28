@@ -174,7 +174,7 @@ internal sealed partial class Island : IDisposable
     /// <summary>The current guide step (or null).</summary>
     public void Note(string? note) => _note = note;
 
-    /// <summary>Shows or hides it: hidden if Salem hid it, while gaming, or when something is full screen.</summary>
+    /// <summary>Shows or hides it: hidden if the owner hid it, while gaming, or when something is full screen.</summary>
     public void Refresh(bool gaming, IReadOnlyList<MonitorInfo> monitors)
     {
         _monitors = monitors;

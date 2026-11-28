@@ -4,9 +4,13 @@ using Jarvis.Core.Modes;
 
 namespace Jarvis.Core.Config;
 
-/// <summary>Everything Salem can change without touching code. Lives in config/jarvis.json.</summary>
+/// <summary>Everything the owner can change without touching code. Lives in config/jarvis.json.</summary>
 public sealed class JarvisConfig
 {
+    /// <summary>The name JARVIS uses for you ("Sir" until you set it).</summary>
+    public string OwnerName { get; set; } = Owner.DefaultName;
+    /// <summary>Checking GitHub for a newer release. Off until you turn it on: JARVIS never phones home by default.</summary>
+    public UpdateSettings Updates { get; set; } = new();
     public string StartMode { get; set; } = "normal";
     public PushToTalkSettings PushToTalk { get; set; } = new();
     public AudioSettings Audio { get; set; } = new();
@@ -62,6 +66,10 @@ public sealed class JarvisConfig
     public IReadOnlyList<string> Validate()
     {
         var problems = new List<string>();
+        if (!Jarvis.Core.Update.Releases.ValidRepo(Updates.Repo))
+            problems.Add("updates.repo must be owner/name, e.g. \"SalemAbdullah30/Jarvis\".");
+        if (!Owner.Valid(OwnerName))
+            problems.Add("owner_name must be a name of letters (up to 40), e.g. \"Sir\" or \"Alex\".");
         if (!PerformanceModes.TryParse(StartMode, out _))
             problems.Add($"start_mode \"{StartMode}\" is not standby, normal, maximum_ai or gaming.");
         if (!InputKey.TryParse(PushToTalk.Key, out _, out var keyError))
@@ -200,12 +208,10 @@ public sealed class SpeechSettings
     public int Threads { get; set; } = 8;
     public string Language { get; set; } = "en";
     /// <summary>Words Whisper should expect, so names come out spelled right.</summary>
-    public string Vocabulary { get; set; } = "Jarvis, Salem, Halqa, KuwaitGates, kuwaitgates.com, ChatGPT, Claude, Steam, Brave, File Explorer.";
+    public string Vocabulary { get; set; } = "Jarvis, ChatGPT, Claude, Steam, Brave, File Explorer.";
     /// <summary>Fixes for words speech-to-text keeps getting wrong: heard → meant (whole words, any case).</summary>
     public Dictionary<string, string> Corrections { get; set; } = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["kuwaitgate.com"] = "kuwaitgates.com", ["kuwait gate.com"] = "kuwaitgates.com", ["kuwait gates.com"] = "kuwaitgates.com",
-        ["kuwait gate"] = "KuwaitGates", ["kuwait gates"] = "KuwaitGates", ["kuwaitgate"] = "KuwaitGates",
         ["screw shot"] = "screenshot", ["screen shot"] = "screenshot", ["chatgbt"] = "ChatGPT", ["chirgbt"] = "ChatGPT", ["button field"] = "Battlefield",
         ["venomize"] = "minimize", ["minimise"] = "minimize", ["base it"] = "paste it", ["based it"] = "paste it",
         ["your gpt"] = "ChatGPT", ["jarvisgbt"] = "ChatGPT", ["jarvis gbt"] = "ChatGPT", ["jarvis gpt"] = "ChatGPT", ["chair gbt"] = "ChatGPT", ["chirgpt"] = "ChatGPT", ["chat gbt"] = "ChatGPT", ["chat gpt"] = "ChatGPT",
@@ -292,7 +298,7 @@ public sealed class MiniHudSettings
     public bool Docked { get; set; } = true;
 }
 
-/// <summary>The morning briefing: said once a day when Salem is at the PC, or when he asks ("brief me").</summary>
+/// <summary>The morning briefing: said once a day when the owner is at the PC, or when he asks ("brief me").</summary>
 public sealed class BriefingSettings
 {
     public bool Auto { get; set; } = true;
@@ -304,7 +310,7 @@ public sealed class BriefingSettings
     public string TemperatureUnit { get; set; } = "fahrenheit";
 }
 
-/// <summary>Read-only Gmail and Calendar. Nothing is used until Salem says "connect Google".</summary>
+/// <summary>Read-only Gmail and Calendar. Nothing is used until the owner says "connect Google".</summary>
 public sealed class GoogleSettings
 {
     public string ClientFile { get; set; } = @"config\google-client.json";
@@ -406,3 +412,10 @@ public sealed class CommandSettings
 /// <summary>One phrase of your own. <see cref="Say"/> is what you say; <see cref="Does"/> is a command JARVIS already knows.</summary>
 public sealed record PhraseAlias(string Say, string Does);
 
+/// <summary>Release checks: whether to look for a newer JARVIS on GitHub, and which repository to look at.</summary>
+public sealed class UpdateSettings
+{
+    /// <summary>Off by default. Turn on to be told when a new release is out (one request to GitHub every six hours).</summary>
+    public bool Check { get; set; } = false;
+    public string Repo { get; set; } = "SalemAbdullah30/Jarvis";
+}

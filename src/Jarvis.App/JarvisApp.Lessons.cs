@@ -5,7 +5,7 @@ using Jarvis.Core.Tools;
 namespace Jarvis.App;
 
 /// <summary>
-/// Lessons from correction. When Salem says JARVIS got it wrong, JARVIS does what he meant first (with a real tool),
+/// Lessons from correction. When the owner says JARVIS got it wrong, JARVIS does what he meant first (with a real tool),
 /// and only then saves the lesson: what he said, what he meant, one line for next time, and the tool that worked.
 /// The lessons are read back before each answer, so the same mistake is not made twice.
 /// </summary>

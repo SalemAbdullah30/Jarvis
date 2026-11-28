@@ -7,7 +7,7 @@ namespace Jarvis.App.Guide;
 /// <summary>
 /// Windows' built-in OCR (Windows.Media.Ocr), reached through the Windows Runtime by hand like the
 /// media controls: pixels → CryptographicBuffer → SoftwareBitmap → OcrEngine.RecognizeAsync → lines
-/// and words with their boxes. Uses the languages in Salem's Windows settings. Runs on its own
+/// and words with their boxes. Uses the languages in the owner's Windows settings. Runs on its own
 /// thread; nothing leaves the PC.
 /// </summary>
 internal static unsafe class WindowOcr

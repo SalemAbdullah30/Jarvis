@@ -9,6 +9,7 @@ using Jarvis.Core.Config;
 using Jarvis.Core.Desktop;
 using Jarvis.Core.Files;
 using Jarvis.Core.Learning;
+using Jarvis.Core.Update;
 using Jarvis.Core.Gaming;
 using Jarvis.Core.Hud;
 using Jarvis.Core.Infrastructure;
@@ -23,6 +24,24 @@ using Jarvis.Core.Tools;
 using Jarvis.Tests;
 
 var t = new TestRunner();
+Owner.Name = "Salem"; // the tests were written with the author's name; the owner name is filled in everywhere else
+
+t.Test("owner: the name is filled into speech and replies, and a bad name falls back to Sir", () =>
+{
+    var saved = Owner.Name;
+    try
+    {
+        Owner.Name = "Alex";
+        t.Equal("Alex wants to close Notepad.", Owner.Fill("Salem wants to close Notepad."));
+        t.Equal("Alex", ToolResult.Done("Salem", "Salem").Say);
+        t.Equal("Alex", ToolResult.Fail("Salem").Message);
+        Owner.Name = "Bad<name>";
+        t.Equal("Sir", Owner.Name);
+        t.False(Owner.Valid("Bad<name>"));
+        t.True(Owner.Valid("Mary-Jane O'Neil"));
+    }
+    finally { Owner.Name = saved; }
+});
 var t0 = new DateTime(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc);
 TimeSpan S(double s) => TimeSpan.FromSeconds(s);
 
@@ -761,7 +780,8 @@ t.Test("durations are spoken naturally", () =>
 t.Test("websites: names, addresses and searches", () =>
 {
     t.Equal("https://www.youtube.com", Websites.Address("YouTube", null));
-    t.Equal("https://kuwaitgates.com", Websites.Address("Kuwait Gates", null));
+    t.Equal("https://examplestore.com/", Websites.Address("examplestore.com", null));
+t.Equal("https://www.google.com/search?q=Example%20Store", Websites.Address("Example Store", null)); // no built-in shop list: unknown names are searched
     t.Equal("https://example.org/", Websites.Address("example dot org", null));
     t.Equal("https://www.youtube.com/results?search_query=lofi%20beats", Websites.Address("youtube", "lofi beats"));
     t.Equal("https://www.google.com/search?q=weather%20corvallis", Websites.Address(null, "weather corvallis"));
@@ -995,7 +1015,7 @@ var braveJson = JsonNode.Parse("""
    "tabs": [
      {"id": 11, "windowId": 1, "index": 0, "title": "ChatGPT", "url": "https://chatgpt.com/", "active": false, "pinned": true},
      {"id": 12, "windowId": 1, "index": 1, "title": "lofi hip hop radio - YouTube", "url": "https://www.youtube.com/watch?v=x", "active": true, "pinned": false},
-     {"id": 13, "windowId": 1, "index": 2, "title": "KuwaitGates Admin", "url": "https://kuwaitgates.com/admin", "active": false, "pinned": false},
+     {"id": 13, "windowId": 1, "index": 2, "title": "ExampleStore Admin", "url": "https://examplestore.com/admin", "active": false, "pinned": false},
      {"id": 14, "windowId": 1, "index": 3, "title": "New Tab", "url": "", "active": false, "pinned": false}
    ]}
 ]
@@ -1025,7 +1045,7 @@ t.Test("brave: which tab Salem means", () =>
     [
         ("current", 12), ("this tab", 12), ("it", 12), ("next", 13), ("previous", 11), ("last", 14), ("first", 11),
         ("2", 12), ("third", 13), ("tab three", 13), ("the second tab", 12), ("YouTube", 12), ("chat GBT", 11),
-        ("chatgpt", 11), ("kuwait gates", 13), ("gmail", 70), ("lofi", 12),
+        ("chatgpt", 11), ("example stores", 13), ("gmail", 70), ("lofi", 12),
     ];
     foreach (var (spoken, id) in cases)
         t.Equal(id, TabFinder.Find(brave, spoken).Tab?.Id ?? -1, spoken);
@@ -1415,18 +1435,18 @@ t.Test("guide answers: a control, done, or nonsense", () =>
 // ---------- Batch B: files, projects ----------
 t.Test("protected paths: Windows, drives, JARVIS itself and secrets are refused even with a yes", () =>
 {
-    const string root = @"C:\Users\skyli\OneDrive\Desktop\Jarvis";
+    const string root = @"C:\Users\me\OneDrive\Desktop\Jarvis";
     string?[] refused =
     [
         ProtectedPaths.ChangeRefusal(@"C:\", root), ProtectedPaths.ChangeRefusal(@"D:\", root),
         ProtectedPaths.ChangeRefusal(@"C:\Windows\System32\drivers", root), ProtectedPaths.ChangeRefusal(@"c:\program files\Steam", root),
         ProtectedPaths.ChangeRefusal(@"C:\pagefile.sys", root), ProtectedPaths.ChangeRefusal(root + @"\config\jarvis.json", root),
-        ProtectedPaths.ChangeRefusal(root, root), ProtectedPaths.ChangeRefusal(@"C:\Users\skyli\.ssh\id_ed25519", root),
-        ProtectedPaths.ChangeRefusal(@"C:\Users\skyli\Desktop\.env", root), ProtectedPaths.ChangeRefusal(@"E:\keys\server.pem", root),
+        ProtectedPaths.ChangeRefusal(root, root), ProtectedPaths.ChangeRefusal(@"C:\Users\me\.ssh\id_ed25519", root),
+        ProtectedPaths.ChangeRefusal(@"C:\Users\me\Desktop\.env", root), ProtectedPaths.ChangeRefusal(@"E:\keys\server.pem", root),
     ];
     foreach (var r in refused) t.NotNull(r);
-    t.Null(ProtectedPaths.ChangeRefusal(@"C:\Users\skyli\Downloads\resume.pdf", root));
-    t.Null(ProtectedPaths.ChangeRefusal(@"C:\Users\skyli\OneDrive\Desktop\Jarvis2\notes.txt", root)); // a sibling, not inside
+    t.Null(ProtectedPaths.ChangeRefusal(@"C:\Users\me\Downloads\resume.pdf", root));
+    t.Null(ProtectedPaths.ChangeRefusal(@"C:\Users\me\OneDrive\Desktop\Jarvis2\notes.txt", root)); // a sibling, not inside
     t.Null(ProtectedPaths.ChangeRefusal(@"C:\Windows2\x.txt", root));
     t.Null(ProtectedPaths.SecretReason(@"C:\proj\.env.example"));
     t.Contains("Windows system folder", ProtectedPaths.ChangeRefusal(@"C:/Windows/notepad.exe", root)!);
@@ -2067,14 +2087,14 @@ t.Test("fast lane: opening apps, sites, searches and games without the model", (
     t.Equal("steam", M("Jarvis, open Steam please").Args["name"]!.GetValue<string>());
     t.Equal("File Explorer", M("open file explorer").Args["name"]!.GetValue<string>());
     t.Equal("brave_new_tab", M("Open YouTube").Tool);
-    t.Equal("kuwaitgates.com", M("Open kuwaitgates.com.").Args["site"]!.GetValue<string>());
-    t.Equal("kuwaitgates.com", M("go to kuwaitgates dot com").Args["site"]!.GetValue<string>());
-    t.Equal("kuwaitgates.com", M("Search for kuwaitgates.com.").Args["site"]!.GetValue<string>());
+    t.Equal("examplestore.com", M("Open examplestore.com.").Args["site"]!.GetValue<string>());
+    t.Equal("examplestore.com", M("go to examplestore dot com").Args["site"]!.GetValue<string>());
+    t.Equal("examplestore.com", M("Search for examplestore.com.").Args["site"]!.GetValue<string>());
     var yt = M("Search for lo-fi beats on YouTube");
     t.Equal("lo-fi beats", yt.Args["search"]!.GetValue<string>());
     t.Equal("youtube", yt.Args["site"]!.GetValue<string>());
     t.Equal("best gaming mouse", M("search youtube for best gaming mouse").Args["search"]!.GetValue<string>());
-    t.Null(M("google the weather in Kuwait").Args["site"]);
+    t.Null(M("google the weather in Example").Args["site"]);
     t.Equal("brave_new_tab", M("open a new tab").Tool);
     t.Equal(0, M("open a new tab").Args.Count);
     t.Equal("launch_game", M("Play Call of Duty.").Tool);
@@ -2086,9 +2106,9 @@ t.Test("fast lane: opening apps, sites, searches and games without the model", (
     t.Null(QuickCommands.Match("play some music"));
     t.Equal(2.0, M("Scroll down two times.").Args["screens"]!.GetValue<double>());
     // Several steps: a new tab and a search is one tab; commas in odd places still work.
-    var steps = (QuickCommands.Steps("Open a new tab and search for kuwaitgates.com.") ?? throw new Exception("no steps: " + "Open a new tab and search for kuwaitgates.com."));
+    var steps = (QuickCommands.Steps("Open a new tab and search for examplestore.com.") ?? throw new Exception("no steps: " + "Open a new tab and search for examplestore.com."));
     t.Equal(1, steps.Count);
-    t.Equal("kuwaitgates.com", steps[0].Args["site"]!.GetValue<string>());
+    t.Equal("examplestore.com", steps[0].Args["site"]!.GetValue<string>());
     var ytSteps = (QuickCommands.Steps("open youtube and search for lo-fi") ?? throw new Exception("no steps: " + "open youtube and search for lo-fi"));
     t.Equal(1, ytSteps.Count);
     t.Equal("youtube", ytSteps[0].Args["site"]!.GetValue<string>());
@@ -2123,7 +2143,7 @@ t.Test("resize: smaller, bigger, normal and halves, never minimize", () =>
 t.Test("effort: plain actions are quick, questions and plans think first", () =>
 {
     t.Equal(Effort.Quick, EffortGuess.For("Minimize Claude and then maximize Brave."));
-    t.Equal(Effort.Quick, EffortGuess.For("Open a new tab and search for kuwaitgates.com."));
+    t.Equal(Effort.Quick, EffortGuess.For("Open a new tab and search for examplestore.com."));
     t.Equal(Effort.Normal, EffortGuess.For("What's the weather like?"));
     t.Equal(Effort.Deep, EffortGuess.For("Why is my PC so slow today?"));
     t.Equal(Effort.Deep, EffortGuess.For("My internet is not working, can you check it"));
@@ -2200,15 +2220,17 @@ t.Test("speech corrections: screw shot and ChatGBT", () =>
 
 t.Test("speech fixes: a dropped s in a known site, and transcript corrections", () =>
 {
-    t.Equal("https://kuwaitgates.com", Websites.Address("KuwaitGate.com", null));
-    t.Equal("https://kuwaitgates.com", Websites.Address("kuwait gate dot com", null));
-    t.Equal("https://kuwaitgates.com", Websites.KnownAddress("kuwait gate"));
+    t.Equal("https://examplestore.com/", Websites.Address("ExampleStore.com", null));
+    t.Equal("https://examplestore.com/", Websites.Address("example store dot com", null));
+    t.Null(Websites.KnownAddress("example store")); // only the sites the user has in config are known
     t.Equal("https://example.com/", Websites.Address("example.com", null));
-    var fixes = new JarvisConfig().Speech.Corrections;
-    t.Equal("Open a new tab and search for kuwaitgates.com.", Corrections.Apply("Open a new tab and search for KuwaitGate.com.", fixes));
-    t.Equal("open KuwaitGates", Corrections.Apply("open Kuwait Gate", fixes));
-    t.Equal("open kuwaitgates.com", Corrections.Apply("open kuwaitgates.com", fixes));
-    t.Equal("open Kuwait Airways", Corrections.Apply("open Kuwait Airways", fixes));
+    // Corrections come from config (speech.corrections); none are built in for any one person.
+    var fixes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["example store"] = "ExampleStore" };
+    t.Equal("Open a new tab and search for ExampleStore.com.", Corrections.Apply("Open a new tab and search for ExampleStore.com.", fixes));
+    t.Equal("open ExampleStore", Corrections.Apply("open example store", fixes));
+    t.Equal("open examplestore.com", Corrections.Apply("open examplestore.com", fixes));
+    t.Equal("open ChatGPT", Corrections.Apply("open ChatGPT", new JarvisConfig().Speech.Corrections));
+    t.Equal("open Example Airways", Corrections.Apply("open Example Airways", fixes));
 });
 
 t.Test("guide plan: a control, done, or open an app or Settings page first", () =>
@@ -2540,6 +2562,34 @@ t.Test("learning: nothing is used until accepted; accepted ones persist", () =>
     t.Equal(0, again.Pending.Count); // turned down before: never asked again
     t.True(again.Forget("chirgbt"));
     t.False(again.Corrections.ContainsKey("chirgbt"));
+});
+
+t.Test("releases: newest published release, version order, safe repo names, short notes", () =>
+{
+    const string json = """{"tag_name":"v3.1.0","name":"JARVIS 3.1","body":"## What's new\n- Faster replies\n- See [the guide](https://example.com/g) for `setup`\n- Fixed the tidy","html_url":"https://github.com/example/jarvis/releases/tag/v3.1.0","published_at":"2026-12-01T10:00:00Z","draft":false,"prerelease":false}""";
+    var release = Releases.Parse(json);
+    t.NotNull(release);
+    t.Equal("3.1.0", release!.Version);
+    t.Equal("https://github.com/example/jarvis/releases/tag/v3.1.0", release.Url);
+    t.Contains("Faster replies", Releases.Summary(release.Notes));
+    t.False(Releases.Summary(release.Notes).Contains("](") || Releases.Summary(release.Notes).Contains('`'));
+
+    t.Null(Releases.Parse("""{"tag_name":"v3.2.0","draft":true}"""));
+    t.Null(Releases.Parse("""{"tag_name":"v3.2.0","prerelease":true}"""));
+    t.Null(Releases.Parse("""{"message":"Not Found"}"""));
+    t.Null(Releases.Parse("not json"));
+
+    t.True(Releases.IsNewer("3.1.0", "3.0.0"));
+    t.True(Releases.IsNewer("3.0.1", "3.0.0"));
+    t.False(Releases.IsNewer("3.0.0", "3.0.0"));
+    t.False(Releases.IsNewer("2.9.9", "3.0.0"));
+    t.True(Releases.IsNewer("v10.0", "9.9.9"));
+    t.False(Releases.IsNewer("unknown", "3.0.0"));
+
+    t.Equal("https://api.github.com/repos/SalemAbdullah30/Jarvis/releases/latest", Releases.LatestUrl("SalemAbdullah30/Jarvis"));
+    t.Null(Releases.LatestUrl("../etc/passwd"));
+    t.Null(Releases.LatestUrl("https://evil.example/x"));
+    t.False(Releases.ValidRepo("a/b/c"));
 });
 
 t.Test("lessons: saved on correction, kept for good, read back, and checked against the tool list", () =>
@@ -3116,9 +3166,9 @@ t.Test("apps: VS Code, Steam and Windows Settings from Salem's own words", () =>
     t.Null(AppIntegrations.SteamAppId(new InstalledGame("Fortnite", "Epic", "com.epicgames.launcher://apps/x")));
 
     // VS Code's open folder, picked by the window title
-    var storage = """{"windowsState":{"lastActiveWindow":{"folder":"file:///c%3A/Users/skyli/OneDrive/Desktop/KuwaitGates"},"openedWindows":[{"folder":"file:///c%3A/Users/skyli/OneDrive/Desktop/Jarvis"}]}}""";
-    t.Equal(@"c:\Users\skyli\OneDrive\Desktop\Jarvis", AppIntegrations.VsCodeFolder(storage, "main.py - Jarvis - Visual Studio Code"));
-    t.Equal(@"c:\Users\skyli\OneDrive\Desktop\KuwaitGates", AppIntegrations.VsCodeFolder(storage, "Visual Studio Code"));
+    var storage = """{"windowsState":{"lastActiveWindow":{"folder":"file:///c%3A/Users/me/OneDrive/Desktop/ExampleStore"},"openedWindows":[{"folder":"file:///c%3A/Users/me/OneDrive/Desktop/Jarvis"}]}}""";
+    t.Equal(@"c:\Users\me\OneDrive\Desktop\Jarvis", AppIntegrations.VsCodeFolder(storage, "main.py - Jarvis - Visual Studio Code"));
+    t.Equal(@"c:\Users\me\OneDrive\Desktop\ExampleStore", AppIntegrations.VsCodeFolder(storage, "Visual Studio Code"));
     t.Null(AppIntegrations.FileUriToPath("vscode-remote://ssh/home/x"));
 
     // the model is offered the right tools
@@ -3414,7 +3464,7 @@ t.Test("MCP safety: no mouse, keyboard or click tools; changes are known; protec
     t.Equal(Risk.Read, McpSafety.RiskOf(T("run_query", ro: true)));   // the server's hint wins
     t.Equal(Risk.Change, McpSafety.RiskOf(T("get_thing", ro: false)));
 
-    t.NotNull(McpSafety.ArgumentProblem(new JsonObject { ["path"] = @"C:\Users\skyli\.ssh\id_rsa" }, @"C:\Jarvis", changes: false));
+    t.NotNull(McpSafety.ArgumentProblem(new JsonObject { ["path"] = @"C:\Users\me\.ssh\id_rsa" }, @"C:\Jarvis", changes: false));
     t.NotNull(McpSafety.ArgumentProblem(new JsonObject { ["files"] = new JsonArray(@"C:\work\.env") }, @"C:\Jarvis", changes: false));
     t.NotNull(McpSafety.ArgumentProblem(new JsonObject { ["path"] = @"C:\Windows\System32\x.dll" }, @"C:\Jarvis", changes: true));
     t.Null(McpSafety.ArgumentProblem(new JsonObject { ["path"] = @"C:\Windows\System32\x.dll" }, @"C:\Jarvis", changes: false));
@@ -3598,7 +3648,7 @@ t.Test("clipboard history: newest first, private and secret copies skipped, pick
 {
     var h = new Jarvis.Core.Everyday.ClipboardHistory();
     var at = new DateTime(2026, 11, 26, 17, 0, 0);
-    t.True(h.Add(new(at, "https://kuwaitgates.com/products/42")));
+    t.True(h.Add(new(at, "https://examplestore.com/products/42")));
     t.True(h.Add(new(at, "123 Main St, Corvallis OR")));
     t.True(h.Add(new(at, "Lab 5 due Friday")));
     t.False(h.Add(new(at, "Lab 5 due Friday")));                                   // the same again
@@ -3610,7 +3660,7 @@ t.Test("clipboard history: newest first, private and secret copies skipped, pick
     t.Equal("123 Main St, Corvallis OR", h.Pick("before")!.Text);
     t.Equal("123 Main St, Corvallis OR", h.Pick("2")!.Text);
     t.Equal("123 Main St, Corvallis OR", h.Pick("second")!.Text);
-    t.Contains("kuwaitgates", h.Pick("the link")!.Text!);
+    t.Contains("examplestore", h.Pick("the link")!.Text!);
     t.Contains("Corvallis", h.Pick("the corvallis address")!.Text!);
     t.Null(h.Pick("9"));
     t.Null(h.Pick("pizza recipe"));

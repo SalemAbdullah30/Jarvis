@@ -6,7 +6,7 @@ namespace Jarvis.Core.Chat;
 public sealed record MemoryFact(string Id, string Text, DateTime Created);
 
 /// <summary>
-/// Things Salem asks JARVIS to remember ("my Steam games are on D:", "my main game is Call of Duty").
+/// Things the owner asks JARVIS to remember ("my Steam games are on D:", "my main game is Call of Duty").
 /// Kept in data/memory.json on this PC only. The facts that matter for a request are given to the
 /// model with it, so they shape what he does. Passwords, keys and card numbers are refused.
 /// </summary>
@@ -147,7 +147,7 @@ public sealed partial class LongTermMemory
         }
     }
 
-    /// <summary>The model's note: what Salem asked JARVIS to remember that bears on this request.</summary>
+    /// <summary>The model's note: what the owner asked JARVIS to remember that bears on this request.</summary>
     public string? Note(string request, float[]? query = null)
     {
         var facts = Relevant(request, query: query);

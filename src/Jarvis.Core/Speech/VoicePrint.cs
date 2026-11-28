@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Jarvis.Core.Speech;
 
 /// <summary>
-/// "Your voice only": a voiceprint made from a few seconds of Salem speaking (an average of
+/// "Your voice only": a voiceprint made from a few seconds of the owner speaking (an average of
 /// speaker embeddings), kept in data/voiceprint.json on this PC. A wake word or a conversation turn
 /// counts only if its voice is close enough to it. Push-to-talk always counts: pressing the key is
 /// proof enough.
@@ -72,7 +72,7 @@ public sealed class VoicePrint
     }
 }
 
-/// <summary>The voice check's suggestion: a speech threshold between the room's noise and Salem's voice.</summary>
+/// <summary>The voice check's suggestion: a speech threshold between the room's noise and the owner's voice.</summary>
 public static class ThresholdAdvice
 {
     /// <summary>noise and speech are RMS levels (0..1). Returns the suggested threshold and a plain verdict.</summary>

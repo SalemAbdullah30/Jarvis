@@ -4,7 +4,7 @@ using Jarvis.Core.Desktop;
 namespace Jarvis.Core.Screen;
 
 /// <summary>
-/// Tabs in any app, not just Brave: VS Code, Windows Terminal, File Explorer, Notepad. Picks the tab Salem means
+/// Tabs in any app, not just Brave: VS Code, Windows Terminal, File Explorer, Notepad. Picks the tab the owner means
 /// from what Windows accessibility reports (the tabs, which one is selected, and the close buttons), so JARVIS
 /// can switch or close it through the app's own buttons: no keys, no mouse.
 /// </summary>

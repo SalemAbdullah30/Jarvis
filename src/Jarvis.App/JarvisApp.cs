@@ -75,7 +75,7 @@ internal sealed partial class JarvisApp : IDisposable
 
     /// <summary>
     /// Whisper's well-known habit: on near-silence, or on JARVIS's own voice in the headset, it writes "Thank you."
-    /// A bare thank-you heard while he's still talking (or a moment after) is that echo, not Salem.
+    /// A bare thank-you heard while he's still talking (or a moment after) is that echo, not the owner.
     /// </summary>
     private bool EchoThanks(string words) =>
         QuickCommands.IsThanks(words) && !QuickCommands.IsThanksAndDone(words)
@@ -394,7 +394,7 @@ internal sealed partial class JarvisApp : IDisposable
         {
             case ListeningStarted:
                 // Tapping the key or saying "Jarvis" cuts him off at once. In a conversation he starts
-                // listening while still talking, and stops only when Salem actually talks over him.
+                // listening while still talking, and stops only when the owner actually talks over him.
                 if (_quietStart && _voice.IsSpeaking) _interruption = new WakeWords.Interruption(_config.Audio.SpeechThreshold);
                 else { _voice.Stop(); _interruption = null; }
                 var problem = _mic!.Start(_window);
@@ -442,7 +442,7 @@ internal sealed partial class JarvisApp : IDisposable
 
     /// <summary>
     /// One finished push-to-talk turn. Milestone 1 saves and logs it honestly; speech-to-text and the
-    /// model reply are milestone 2 (they need Salem's approval to download the Whisper model).
+    /// model reply are milestone 2 (they need the owner's approval to download the Whisper model).
     /// </summary>
     private void OnUtterance(ListeningStopped stopped, byte[] pcm, Task<string?>? live = null)
     {
@@ -476,7 +476,7 @@ internal sealed partial class JarvisApp : IDisposable
     }
 
     /// <summary>
-    /// The live words already cover everything Salem said when their audio was taken after his last word
+    /// The live words already cover everything the owner said when their audio was taken after his last word
     /// (plus a quarter second for its tail). Then the turn uses them, or waits for that pass to finish,
     /// instead of running Whisper over the whole clip a second time: about a second saved on every request.
     /// </summary>
@@ -749,7 +749,7 @@ internal sealed partial class JarvisApp : IDisposable
         var policy = PerformanceModes.Policy(_mode);
         _voice.Maintain(policy.Model == ModelResidency.OnDemand, TimeSpan.FromMinutes(_config.Model.KeepWarmMinutes));
         if (policy.Model == ModelResidency.OnDemand) _speaker?.Unload();
-        // Never stop speech-to-text while Salem is talking (live words use it) or a turn is under way.
+        // Never stop speech-to-text while the owner is talking (live words use it) or a turn is under way.
         var inUse = _busy || _ptt.State == PttState.Listening || _livePending || _capture is not null;
         if (SidecarPolicy.ShouldStop(policy.Model, _speechLastUsed, DateTime.UtcNow,
                 TimeSpan.FromMinutes(_config.Model.KeepWarmMinutes), inUse))
@@ -808,7 +808,7 @@ internal sealed partial class JarvisApp : IDisposable
     }
 
     /// <summary>
-    /// Live words: while Salem talks, the audio so far is run through Whisper about once a second
+    /// Live words: while the owner talks, the audio so far is run through Whisper about once a second
     /// and the island shows the words. One pass at a time; the final pass after he stops is what counts.
     /// </summary>
     private void UpdateLiveWords()
@@ -820,7 +820,7 @@ internal sealed partial class JarvisApp : IDisposable
         var justWentQuiet = _micLevel < _config.Audio.SpeechThreshold && now - _lastLoud > TimeSpan.FromMilliseconds(200) && _liveSnapshotAt <= _lastLoud;
         if (now < _liveNextAt && !justWentQuiet) return;
         if (_whisper.MissingFiles() is not null) return;
-        // Skip a pass when Salem has gone quiet: he's probably about to stop, and the final pass
+        // Skip a pass when the owner has gone quiet: he's probably about to stop, and the final pass
         // shouldn't have to wait behind a live one.
         // (One more pass is still worth it if the last one didn't hear the end: it can finish early.)
         if (_micLevel < _config.Audio.SpeechThreshold && now - _lastLoud > TimeSpan.FromMilliseconds(400) && _liveSnapshotAt > _lastLoud) return;
@@ -866,7 +866,7 @@ internal sealed partial class JarvisApp : IDisposable
     }
 
     /// <summary>
-    /// Finish early: the live words already make a plain command, they were heard after Salem's last
+    /// Finish early: the live words already make a plain command, they were heard after the owner's last
     /// word, and he's been quiet for half a second. Act now instead of waiting out the full silence and
     /// a second speech-to-text pass (saves about a second and a half on "minimize Steam").
     /// </summary>
@@ -946,14 +946,14 @@ internal sealed partial class JarvisApp : IDisposable
     {
         try
         {
-            if (File.Exists(_paths.PersonaFile)) return File.ReadAllText(_paths.PersonaFile);
+            if (File.Exists(_paths.PersonaFile)) return Jarvis.Core.Config.Owner.Fill(File.ReadAllText(_paths.PersonaFile));
         }
         catch (IOException ex)
         {
             _log.Write($"Couldn't read persona.md: {ex.Message}");
         }
         _log.Write("config/persona.md not found; using a short built-in persona.");
-        return "You are JARVIS, Salem's calm, warm, slightly dry voice assistant. Answer in one to three short spoken sentences. Never make things up.";
+        return Jarvis.Core.Config.Owner.Fill("You are JARVIS, Salem's calm, warm, slightly dry voice assistant. Answer in one to three short spoken sentences. Never make things up.");
     }
 
     /// <summary>Keeps the last turn as data/recordings/last.wav (overwritten each time) so the mic can be checked by ear.</summary>

@@ -5,7 +5,7 @@ namespace Jarvis.App.Speech;
 /// <summary>
 /// Silero voice activity detection (sherpa-onnx, about 2 MB, CPU, a millisecond per buffer). It tells
 /// speech from fan noise, game sound and keyboard clicks far better than loudness does, so a turn ends
-/// when Salem stops talking, not when the room gets quiet, and quiet speech still counts. Audio is
+/// when the owner stops talking, not when the room gets quiet, and quiet speech still counts. Audio is
 /// judged and dropped; nothing is kept.
 /// </summary>
 internal sealed class SileroVad : IDisposable

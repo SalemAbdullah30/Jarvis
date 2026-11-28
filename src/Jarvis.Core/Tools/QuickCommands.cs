@@ -7,7 +7,7 @@ namespace Jarvis.Core.Tools;
 
 /// <summary>A short command JARVIS can do straight away, without asking the model.</summary>
 /// <param name="ModelIfFails">If the tool fails, let the model try instead of reporting the failure
-/// ("open Kuwait Gates" may be a site, an app or a folder; the model can look around).</param>
+/// ("open Example Store" may be a site, an app or a folder; the model can look around).</param>
 public sealed record QuickCommand(string Tool, JsonObject Args, bool ModelIfFails = false)
 {
     /// <summary>"Open the second one": resolved against the last list (ResultMemory) by the app.</summary>
@@ -44,7 +44,7 @@ public static partial class QuickCommands
     /// <summary>"Stand by", "that's all", "go to sleep": ends a "Jarvis" conversation.</summary>
     public static bool IsStandBy(string text) => StandBy().IsMatch(Tidy(text));
 
-    /// <summary>"Thank you", "thanks Jarvis", "perfect, thank you": Salem's "that's it". Closes a guide and sends the island home.</summary>
+    /// <summary>"Thank you", "thanks Jarvis", "perfect, thank you": the owner's "that's it". Closes a guide and sends the island home.</summary>
     public static bool IsThanks(string text) => Thanks().IsMatch(Tidy(text));
 
     /// <summary>"Undo", "undo that", "put it back", "actually no": put back what the last change did.</summary>
@@ -108,7 +108,7 @@ public static partial class QuickCommands
     /// <summary>The command, or null. explorerInFront: "the second tab" then means File Explorer's tabs.</summary>
     public static QuickCommand? Match(string text, bool explorerInFront = false)
     {
-        // A phrase Salem taught ("coffee" → "keep my pc awake") is read as the command it points to.
+        // A phrase the owner taught ("coffee" → "keep my pc awake") is read as the command it points to.
         text = PhraseAliases.Resolve(text);
         // Routines keep their own words and numbers ("at 8:30", "3.5 GB"), so they're read before tidying.
         if (Jarvis.Core.Schedule.RoutineWords.Daily(text) is { } daily)
@@ -251,7 +251,7 @@ public static partial class QuickCommands
         if (PasteShot().Match(t) is { Success: true } paste)
             return new QuickCommand("paste_screenshot", new JsonObject { ["target"] = paste.Groups["target"].Value });
 
-        if (OpenSite().Match(loose) is { Success: true } siteFirst) // "go to kuwaitgates.com" is a site, not a window
+        if (OpenSite().Match(loose) is { Success: true } siteFirst) // "go to example.com" is a site, not a window
             return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = siteFirst.Groups["host"].Value }, ModelIfFails: true);
         if (MoveApp().Match(t) is { Success: true } move && AppOk(move.Groups["app"].Value))
         {
@@ -283,7 +283,7 @@ public static partial class QuickCommands
             if (arrange.Groups["mon"].Success) arrangeArgs["monitor"] = arrange.Groups["mon"].Value;
             return new QuickCommand("arrange_desktop", arrangeArgs);
         }
-        // "Tidy up" on its own means the desktop (Salem: "if I say tidy up, then tidy it up"), and so does "tidy up monitor two":
+        // "Tidy up" on its own means the desktop (the owner: "if I say tidy up, then tidy it up"), and so does "tidy up monitor two":
         // every monitor shows the same Desktop folder. "Tadi"/"tidi" are how speech hears "tidy".
         if (Regex.Match(t, @"^(?:(?:tidy|tidi|tadi|tidey|tidie|organi[sz]e)(?:\s+it)?(?:\s+up)?(?:\s+it)?(?:\s+(?:my\s+|the\s+|this\s+)?(?:desktop|desk|disk|screen|monitor\s+(?<mon>one|two|too|three|1|2|3)|(?<mon>first|second|third|main|other)\s+(?:monitor|screen)))?(?:\s+up)?|(?:clean|sort)(?:\s+up|\s+out)?\s+(?:my\s+|the\s+|this\s+)?desktop)(?:\s+by\s+(?<by>type|date|size))?$") is { Success: true } tidy)
         {
@@ -379,7 +379,7 @@ public static partial class QuickCommands
     }
 
     /// <summary>
-    /// "Open Steam", "open kuwaitgates.com", "search for X on YouTube", "new tab", "play Call of Duty": done
+    /// "Open Steam", "open example.com", "search for X on YouTube", "new tab", "play Call of Duty": done
     /// straight away. If it fails (not installed, not a site), the model gets a go instead.
     /// </summary>
     private static QuickCommand? Opening(string t, string loose, bool explorerInFront)
@@ -390,7 +390,7 @@ public static partial class QuickCommands
         {
             var q = search.Groups["q"].Value.Trim().TrimEnd('.', '!', '?');
             if (q.Length is < 2 or > 60 || q is "it" or "that" or "this") return null;
-            if (Domain().IsMatch(q)) // "search for kuwaitgates.com" means go there
+            if (Domain().IsMatch(q)) // "search for example.com" means go there
                 return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = q }, ModelIfFails: true);
             var args = new JsonObject { ["search"] = q };
             if (search.Groups["site"].Success && search.Groups["site"].Value != "google") args["site"] = search.Groups["site"].Value;
@@ -509,7 +509,7 @@ public static partial class QuickCommands
     }
 
     /// <summary>
-    /// "When I say let's begin, open Brave and Claude": a phrase Salem teaches that runs several commands.
+    /// "When I say let's begin, open Brave and Claude": a phrase the owner teaches that runs several commands.
     /// Each command must be one JARVIS can run instantly ("open brave"), and none may lean on the conversation
     /// ("open these two"): those go to the model, which knows what "these" were.
     /// </summary>

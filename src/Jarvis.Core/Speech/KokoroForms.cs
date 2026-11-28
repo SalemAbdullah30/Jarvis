@@ -2,7 +2,7 @@ namespace Jarvis.Core.Speech;
 
 /// <summary>
 /// Works out how to say a word's -s form from the base word's sounds: "apps" = "app" + s, "mentions" =
-/// "mention" + z, "boxes" = "box" + ɪz, "cities" = "city" + z, "Salem's" = "Salem" + z. English rule: after
+/// "mention" + z, "boxes" = "box" + ɪz, "cities" = "city" + z, "the owner's" = "the owner" + z. English rule: after
 /// p, t, k, f, θ it's s; after s, z, sh, zh, ch, j it's ɪz; otherwise z.
 /// </summary>
 public static class KokoroForms

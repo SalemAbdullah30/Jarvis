@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Jarvis.Core.Everyday;
 
 /// <summary>
-/// Plain Markdown notes in a folder Salem can open himself (Documents\JARVIS Notes by default).
+/// Plain Markdown notes in a folder the owner can open himself (Documents\JARVIS Notes by default).
 /// "Note that…" goes to Notes.md; "add eggs to my shopping list" goes to Shopping list.md. Every line
 /// is saved the moment it's said. JARVIS only adds lines; he never deletes a note.
 /// </summary>

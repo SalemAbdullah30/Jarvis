@@ -3,13 +3,13 @@
 //   wrote into config.js when it created this folder.
 // - "scripting" and site permissions are optional and user-granted from the popup (one site at a
 //   time, or every site if the user chooses). With that grant JARVIS can read which links, results
-//   and videos are visible, click the one Salem names, and scroll — inside the page only. It never
+//   and videos are visible, click the one the owner names, and scroll — inside the page only. It never
 //   moves the mouse or types, and it never reads form fields or passwords.
 // - It only answers JARVIS's authenticated requests and reads back actual browser/player state.
 if (typeof importScripts === "function") importScripts("config.js");
 const api = globalThis.browser || globalThis.chrome;
 // Protocol 12: "guide" (the page's clickable things with their positions, for "show me how").
-// Protocol 11: "paste_image" (a screenshot pasted into a page Salem named). Protocol 10: "page" (visible items, click, scroll). Protocol 9: youtube_media reply fields. Bump it whenever a reply's fields change, so JARVIS
+// Protocol 11: "paste_image" (a screenshot pasted into a page the owner named). Protocol 10: "page" (visible items, click, scroll). Protocol 9: youtube_media reply fields. Bump it whenever a reply's fields change, so JARVIS
 // can tell an old connected copy from the current one.
 const PROTOCOL_VERSION = 15;
 const EXTENSION_VERSION = (api.runtime.getManifest?.() || {}).version || "";
@@ -180,7 +180,7 @@ async function youtubeMediaOperation(action, seconds, percent) {
         error: "The YouTube player state did not match the requested action.", before, state: after };
 }
 
-// Serialized into the page by scripting.executeScript, only on sites Salem allowed. Finds what is
+// Serialized into the page by scripting.executeScript, only on sites the owner allowed. Finds what is
 // visible on screen right now (top to bottom, then left to right), clicks the one asked for, or
 // scrolls. Reads only titles and link addresses; never form fields.
 async function pageOperation(op, kind, number, text, direction, amount) {
@@ -364,7 +364,7 @@ async function pageOperation(op, kind, number, text, direction, amount) {
   return { ok: false, error_code: "PAGE_BAD_REQUEST", error: "unknown page operation" };
 }
 
-// Serialized into the page by scripting.executeScript, only on sites Salem allowed. Pastes an image
+// Serialized into the page by scripting.executeScript, only on sites the owner allowed. Pastes an image
 // into the page's message box the way a paste would (a paste event carrying the file), with a drop
 // or the page's own file picker as fallbacks. Optionally types a message and presses the page's Send.
 async function pasteImageInPage(base64, text, send) {
@@ -422,7 +422,7 @@ async function pasteImageInPage(base64, text, send) {
 }
 
 // Types text into the message box of a page (DOM text insertion, never OS keystrokes). Sends only when asked.
-// Runs in the page (only when Salem asks "what's this page about"): the readable text, newest layout first.
+// Runs in the page (only when the owner asks "what's this page about"): the readable text, newest layout first.
 function readPage(max) {
   const pick = document.querySelector("article") || document.querySelector("main") || document.body;
   const text = (pick?.innerText || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();

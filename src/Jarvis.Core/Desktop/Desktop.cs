@@ -32,7 +32,7 @@ public sealed record MonitorInfo(int Number, ScreenRect Bounds, ScreenRect Work,
 }
 
 /// <summary>
-/// Turns what Salem says ("chat GBT", "explore", "the steam") into the app he means. Names come from
+/// Turns what the owner says ("chat GBT", "explore", "the steam") into the app he means. Names come from
 /// speech recognition, so near misses count.
 /// </summary>
 public static class AppNames
@@ -130,7 +130,7 @@ public static class WindowFinder
     private static readonly HashSet<string> Pronouns = ["it", "that", "this", "thatwindow", "thiswindow", "thatone", "thisone", "same"];
 
     /// <summary>
-    /// The window Salem means. App names beat title words; ties go to the window used most recently
+    /// The window the owner means. App names beat title words; ties go to the window used most recently
     /// (the list is in Windows' front-to-back order). "it"/"that" means the last app JARVIS acted on.
     /// </summary>
     /// <summary>Apps that run inside another program's window: "PowerShell" is a Windows Terminal window.</summary>
@@ -188,7 +188,7 @@ public static class WindowFinder
 public static class Monitors
 {
     /// <summary>
-    /// Numbers monitors the way Salem counts them. "main_first" (default, as the old JARVIS did): the
+    /// Numbers monitors the way the owner counts them. "main_first" (default, as the old JARVIS did): the
     /// main display is 1, then Windows' display order. "windows": Windows' display numbers.
     /// "left_to_right": by position on the desk.
     /// </summary>

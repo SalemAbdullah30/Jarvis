@@ -11,13 +11,13 @@ public static class Websites
         ["github"] = "https://github.com", ["chatgpt"] = "https://chatgpt.com", ["claude"] = "https://claude.ai",
         ["netflix"] = "https://www.netflix.com", ["reddit"] = "https://www.reddit.com", ["x"] = "https://x.com",
         ["twitter"] = "https://x.com", ["amazon"] = "https://www.amazon.com", ["whatsapp"] = "https://web.whatsapp.com",
-        ["kuwaitgates"] = "https://kuwaitgates.com", ["outlook"] = "https://outlook.live.com", ["maps"] = "https://maps.google.com",
+        ["outlook"] = "https://outlook.live.com", ["maps"] = "https://maps.google.com",
         ["googlemaps"] = "https://maps.google.com", ["twitch"] = "https://www.twitch.tv", ["instagram"] = "https://www.instagram.com",
         ["facebook"] = "https://www.facebook.com", ["canvas"] = "https://canvas.oregonstate.edu", ["drive"] = "https://drive.google.com",
     };
 
     /// <summary>
-    /// A known site whose name is one or two letters off what was heard ("kuwaitgate", "kuwait gate.com"):
+    /// A known site whose name is one or two letters off what was heard ("gmai", "you tube"):
     /// speech-to-text often drops a final s or splits a name in two.
     /// </summary>
     private static string? CloseKnown(string host)
@@ -60,7 +60,7 @@ public static class Websites
             return Uri.TryCreate(s, UriKind.Absolute, out _) ? s : null;
         if (Known.TryGetValue(siteKey, out var known)) return known;
         var host = s.Replace(" dot ", ".", StringComparison.OrdinalIgnoreCase).Replace(" ", "");
-        if (CloseKnown(host) is { } near) return near; // "kuwaitgate.com" (a dropped s) → kuwaitgates.com
+        if (CloseKnown(host) is { } near) return near; // "gmail.co" (a dropped letter) → gmail.com
         if (host.Contains('.') && Uri.TryCreate("https://" + host, UriKind.Absolute, out var uri)) return uri.ToString();
         return $"https://www.google.com/search?q={Uri.EscapeDataString(s)}";
     }

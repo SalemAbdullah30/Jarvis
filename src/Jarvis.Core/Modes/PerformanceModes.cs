@@ -31,7 +31,7 @@ public static class PerformanceModes
         _ => throw new ArgumentOutOfRangeException(nameof(mode)),
     };
 
-    /// <summary>A running game always wins over the mode Salem picked, and gives it back when the game closes.</summary>
+    /// <summary>A running game always wins over the mode the owner picked, and gives it back when the game closes.</summary>
     public static PerformanceMode Effective(PerformanceMode chosen, bool gameRunning) =>
         gameRunning ? PerformanceMode.Gaming : chosen;
 

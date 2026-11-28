@@ -152,7 +152,7 @@ public static partial class AppIntegrations
         return last ?? folders[0];
     }
 
-    /// <summary>"file:///c%3A/Users/skyli/Desktop/Jarvis" → @"c:\Users\skyli\Desktop\Jarvis". Null for anything that isn't a local file.</summary>
+    /// <summary>"file:///c%3A/Users/me/Desktop/Jarvis" → @"c:\Users\me\Desktop\Jarvis". Null for anything that isn't a local file.</summary>
     public static string? FileUriToPath(string uri)
     {
         if (!uri.StartsWith("file:///", StringComparison.OrdinalIgnoreCase)) return null;

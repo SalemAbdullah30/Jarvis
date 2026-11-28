@@ -47,7 +47,7 @@ internal sealed class PcTools
     public SystemTools System => _system;
     public SoundControl Sound => _sound;
 
-    /// <summary>What Salem actually said this turn (so "close everything" never takes Ollama unless he named it).</summary>
+    /// <summary>What the owner actually said this turn (so "close everything" never takes Ollama unless he named it).</summary>
     public Func<string?>? CurrentRequest { get; set; }
 
     /// <summary>The installed app with exactly this name ("Claude"), or null: "open Claude" prefers the app over the website.</summary>
@@ -483,7 +483,7 @@ internal sealed class PcTools
             }, QuickAction: true));
     }
 
-    /// <summary>Runs a page operation in the tab Salem is looking at (the active tab of Brave's front window).</summary>
+    /// <summary>Runs a page operation in the tab the owner is looking at (the active tab of Brave's front window).</summary>
     private async Task<(JsonNode? Result, ToolResult? Problem)> PageAsync(JsonObject args, CancellationToken ct)
     {
         if (_browser is null) return (null, ToolResult.Fail("Brave control is turned off in jarvis.json."));

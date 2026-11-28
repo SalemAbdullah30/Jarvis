@@ -44,6 +44,7 @@ try
 
     var config = ConfigLayers.Load(paths.ConfigFile, paths.UserSettingsFile, out var problems);
     problems.AddRange(config.Validate());
+    Jarvis.Core.Config.Owner.Name = config.OwnerName;
 
     log.Write($"JARVIS V3 starting from {paths.Root}{(File.Exists(paths.UserSettingsFile) ? " (with HUD settings from config/user-settings.json)" : "")}");
     using var app = new JarvisApp(config, paths, log, problems);

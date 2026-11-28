@@ -8,7 +8,7 @@ namespace Jarvis.App.Speech;
 
 /// <summary>
 /// "Your voice only": turns a stretch of audio into a voice embedding (wespeaker ResNet34, CPU,
-/// about 26 MB) and compares it with Salem's voiceprint. The model loads on first use and is freed
+/// about 26 MB) and compares it with the owner's voiceprint. The model loads on first use and is freed
 /// while gaming. Nothing leaves the PC; the voiceprint is numbers, not a recording.
 /// </summary>
 internal sealed class SpeakerCheck : IDisposable
@@ -33,7 +33,7 @@ internal sealed class SpeakerCheck : IDisposable
 
     public VoicePrint Print { get; private set; }
 
-    /// <summary>On, set up, and Salem has recorded his voice.</summary>
+    /// <summary>On, set up, and the owner has recorded his voice.</summary>
     public bool Active => _settings.Enabled && Print.Ready && MissingFiles() is null;
 
     public string? MissingFiles() =>
@@ -91,7 +91,7 @@ internal sealed class SpeakerCheck : IDisposable
         }
     }
 
-    /// <summary>Is this Salem? (true when "your voice only" isn't set up, so nothing is blocked by accident). Also the score, for the log.</summary>
+    /// <summary>Is this the owner? (true when "your voice only" isn't set up, so nothing is blocked by accident). Also the score, for the log.</summary>
     public async Task<(bool Salem, double Score)> CheckAsync(byte[] pcm16, int sampleRate)
     {
         if (!Active) return (true, 1);
@@ -101,7 +101,7 @@ internal sealed class SpeakerCheck : IDisposable
         return (score >= _settings.Threshold, score);
     }
 
-    /// <summary>Adds a recording of Salem to the voiceprint. Returns how many samples it has.</summary>
+    /// <summary>Adds a recording of the owner to the voiceprint. Returns how many samples it has.</summary>
     public async Task<(int Samples, string? Problem)> EnrollAsync(byte[] pcm16, int sampleRate)
     {
         var embedding = await EmbedAsync(pcm16, sampleRate).ConfigureAwait(false);

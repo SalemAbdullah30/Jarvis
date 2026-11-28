@@ -11,7 +11,7 @@ namespace Jarvis.App;
 /// <summary>
 /// Into each app through its own front door, never keys or mouse: VS Code's command line (open a file, a new
 /// file, a project), Steam's steam:// links (a game's library page, downloads, friends, the store), and Windows
-/// Settings' ms-settings: pages. The app comes forward because Salem asked for something in it.
+/// Settings' ms-settings: pages. The app comes forward because the owner asked for something in it.
 /// </summary>
 internal sealed partial class JarvisApp
 {
@@ -69,7 +69,7 @@ internal sealed partial class JarvisApp
             var path = Path.Combine(folder, fileName);
             if (ProtectedPaths.SecretReason(path) is { } secret) return ToolResult.Fail($"I'd rather not: {secret}");
             var existed = File.Exists(path);
-            // VS Code opens an editor for a file that doesn't exist yet and creates it when Salem saves.
+            // VS Code opens an editor for a file that doesn't exist yet and creates it when the owner saves.
             // JARVIS itself writes nothing.
             if (!RunVsCode(exe, ["-r", path])) return ToolResult.Fail("VS Code didn't take the request.");
             _pc!.NoteApp("VS Code");
@@ -101,7 +101,7 @@ internal sealed partial class JarvisApp
     }
 
     /// <summary>
-    /// The file in VS Code's editor: named by Salem, else the one in the window's title
+    /// The file in VS Code's editor: named by the owner, else the one in the window's title
     /// ("● build.ps1 - Jarvis - Visual Studio Code"), found in the open folder and read from disk.
     /// </summary>
     private async Task<(string Path, string Text, bool Unsaved)?> VsCodeActiveFileAsync(WindowInfo window, string? name, CancellationToken ct)

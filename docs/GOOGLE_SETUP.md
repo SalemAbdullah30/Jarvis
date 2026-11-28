@@ -30,7 +30,7 @@ In the search bar, find and **Enable** each of these:
 2. Application type: **Desktop app**. Name: `JARVIS`. Click **Create**.
 3. Click **Download JSON**.
 4. Rename the downloaded file to `google-client.json` and put it in the Jarvis `config` folder:
-   `C:\Users\skyli\OneDrive\Desktop\Jarvis\config\google-client.json`
+   `<your Jarvis folder>\config\google-client.json`
 
 Git ignores this file. Don't share it.
 

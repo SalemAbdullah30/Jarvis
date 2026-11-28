@@ -11,7 +11,7 @@ using Jarvis.Core.Tools;
 namespace Jarvis.App;
 
 /// <summary>
-/// "Type what I say": everything Salem says next is typed into the box he's in (a Brave page's message box
+/// "Type what I say": everything the owner says next is typed into the box he's in (a Brave page's message box
 /// through the extension, or a desktop app's text box through its accessibility value: no keystrokes),
 /// until "stop typing", "thank you" or "stand by". Nothing is ever sent. It ends by itself after two quiet minutes.
 /// And "what's this page about" / "summarize this video": the page's text (or a video's captions) is read on

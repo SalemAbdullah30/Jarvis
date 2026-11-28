@@ -1,74 +1,96 @@
 # JARVIS V3 (Native Edition)
 
-Salem's local voice assistant for Windows, rebuilt in C# (.NET 10). It runs as a small orb in the
-notification area and stays out of the way of games.
+A local voice assistant for Windows, written in C# on .NET 10. It runs in the notification area. You press a
+key to talk, and it can open apps and games, move and tidy windows and desktop icons, control Brave tabs,
+read your mail and calendar if you connect Google, and more. Speech recognition and the chat model run on
+your PC. Nothing leaves your PC unless you turn on a feature that needs the network (see [Privacy](#privacy)).
 
-## What works now (milestones 1 and 2)
+> **Placeholder name.** The code and `config\persona.md` say "Salem" where JARVIS should say your name.
+> JARVIS replaces it with `owner_name` from your settings. Set it once (see [Settings](#settings)).
 
-- **Push-to-talk** on any key or mouse button (default: mouse forward side button, "Mouse 5").
-  - `toggle`: tap to start, tap again or just stop talking to finish.
-  - `hold`: talk while the key is held.
-  - Works while a game has focus. JARVIS only listens to the key; the key still reaches the game.
-- Start and stop chimes, and the orb changes colour: cyan = ready, orange = listening,
-  purple = gaming, grey = paused.
-- The microphone opens only while you talk. The last turn is saved as `data\recordings\last.wav`.
-- **Modes**: Standby, Normal, Maximum AI (tray menu). A running game switches to **Gaming** by
-  itself and unloads the model from video memory, then switches back when the game closes.
+## Requirements
 
-- **Understands you and answers**: speech-to-text with whisper.cpp (small.en, on the CPU so games
-  keep the GPU), then a reply from qwen3:8b through Ollama. The reply shows as a quiet notification
-  (no sound; Windows holds it back in fullscreen games) and in the log. The orb turns gold while
-  thinking. It remembers the last few turns for follow-ups and forgets after 5 quiet minutes.
-- Personality and speaking style: `config\persona.md`.
+- Windows 10 or 11, 64-bit.
+- [Ollama](https://ollama.com) running on this PC with the chat model JARVIS is set up for: `ollama pull qwen3:8b`.
+  Ollama is installed and run by you. JARVIS only talks to the Ollama server; it never downloads a model.
+- The .NET 10 SDK, to build from source.
 
-- **Speaks the answer** with Piper (your old JARVIS voices; JARVIS High first, then Alan).
-  Tap Mouse 5 while he talks to cut him off.
+## Install (from source)
 
-- **Controls the PC**: open, focus, move between monitors, minimize, maximize, restore and close
-  windows; open apps, websites, folders and files; Everything file search; RAM/CPU/GPU; close a
-  program (protected list); volume and media; timers and reminders; admin PowerShell. Every action
-  is logged in `logs\actions-<date>.jsonl`.
+Run these from the folder you cloned into, in PowerShell:
 
-- **Games**: "launch Call of Duty from Steam" starts the game itself (Steam and Epic libraries are
-  read from the launchers' own files).
-- **The HUD**: one screen, the orb in the middle, no tabs and no chat log. Left: CPU, GPU, temperature,
-  RAM, video memory, top apps, mode, push-to-talk on/off, timers. Right: both monitors with every
-  window (focus, move to the other monitor, minimize, maximize, restore, close), Brave tabs (switch,
-  close, new tab), media and volume. Bottom: launch any app or game, with pinned favourites. Centre:
-  click the orb to talk, or type to JARVIS; the last thing you said and his answer. The gear opens every
-  setting over the same screen, including "press the key you want" for push-to-talk; saving restarts
-  JARVIS. Open it by clicking the tray orb, from the tray menu, or by saying "open the HUD".
-  It's a frameless Edge app window served by JARVIS on 127.0.0.1 with a per-session key, and it
-  closes by itself when a game starts.
+1. `powershell -ExecutionPolicy Bypass -File scripts\setup-speech.ps1`
+   Downloads the Whisper speech model (about 466 MB) and whisper.cpp. Each download's SHA-256 is checked.
+2. `powershell -ExecutionPolicy Bypass -File scripts\setup-kokoro-wake.ps1`
+   Downloads the Kokoro voice and the "Jarvis" wake word. Checksums are checked where published.
+3. `powershell -ExecutionPolicy Bypass -File scripts\build.ps1`
+   Builds in Release and runs the test suite.
+4. `powershell -ExecutionPolicy Bypass -File scripts\run.ps1`
+   Starts JARVIS in the notification area.
 
-Not yet: Explorer tabs, project tools, file moves, screen reading. See `docs/NEXT_STEPS.md`. See `docs/NEXT_STEPS.md`.
+Push-to-talk is the mouse forward side button ("Mouse 5") by default. Change it with `push_to_talk.key`.
 
-## First run
-
-1. Install the .NET 10 SDK once, if `dotnet --list-sdks` shows no 10.x:
-   `winget install Microsoft.DotNet.SDK.10`
-2. Download the speech model once (about 466 MB, checksum-verified):
-   `powershell -ExecutionPolicy Bypass -File scripts\setup-speech.ps1`
-   and the voice once: `powershell -ExecutionPolicy Bypass -File scripts\setup-voice.ps1`
-3. Build and test:
-   `powershell -ExecutionPolicy Bypass -File scripts\build.ps1`
-4. Start it:
-   `powershell -ExecutionPolicy Bypass -File scripts\run.ps1`
-5. Tap your forward side button, ask something, then stop talking. The answer pops up by the clock.
+Optional: `scripts\setup-browser.ps1` sets up the JARVIS Tab Control extension for Brave.
 
 ## Settings
 
-Everything is in `config\jarvis.json` (tray orb > Open settings). Restart JARVIS after a change.
-Wrong values are explained in the log, and the default is used instead.
+Everything is in `config\jarvis.json`, with comments. Changes made in the HUD's settings are saved to
+`config\user-settings.json`, which is layered over `jarvis.json`; delete that file to go back. Restart
+JARVIS after a change. A bad value is logged and the default is used.
+
+| Setting | What it does |
+| --- | --- |
+| `owner_name` | The name JARVIS uses for you. Letters, spaces, apostrophes and hyphens, up to 40. Defaults to "Sir". |
+| `push_to_talk.key` | The key or mouse button that starts listening. |
+| `wake_word` | The "Jarvis" wake word and its sensitivity. |
+| `updates.check` | `true` to be told when a new release is published. Off by default. |
+| `updates.repo` | The GitHub repository to check, as `owner/name`. |
+| `model.ollama_url` | Must be a loopback address (`127.0.0.1`). Anything else is refused at startup. |
+
+## Privacy
+
+- **Speech and the chat model run locally.** Recognition uses whisper.cpp and the model is served by your
+  Ollama. Audio of your last turn is kept in `data\recordings\last.wav` and overwritten each time.
+- **Your data stays on the PC.** Logs go to `logs\`, and history, lessons and reminders go to `data\`. Both
+  are git-ignored, so they are never committed or published with the code.
+- **Network access is opt-in.** The outbound connections are: the release check (only if `updates.check` is
+  on), and Gmail and Calendar, read-only, only after you say "connect Google". The Brave extension talks to
+  JARVIS on `127.0.0.1` only.
+- **Secrets stay out of the repository.** The Google client file (`config\google-client.json`) and your
+  sign-in token (`data\google-token.bin`, encrypted with Windows DPAPI for your account) are git-ignored.
+
+See [SECURITY.md](SECURITY.md) for what JARVIS does and does not do to your PC.
+
+## Updates
+
+When `updates.check` is on, JARVIS checks the latest GitHub release every six hours. If there is a newer
+one, it shows a tray notification and a card on the HUD, and says so once (not while a game is running).
+Ask "what's new" to hear the release notes. JARVIS never downloads or installs a release by itself. To update,
+close JARVIS, get the new version, and run `scripts\build.ps1` again.
+
+If you cloned the repository (it has a `.git` folder), "update yourself" pulls the latest code with a
+fast-forward only, builds, and restarts JARVIS (`scripts\update.ps1`).
 
 ## Layout
 
 ```
-src/Jarvis.Core    logic with no Windows calls: config, push-to-talk, modes, games, Ollama, audio
-src/Jarvis.App     the Windows exe (JARVIS.exe): tray, Raw Input, microphone, sounds
-tests/Jarvis.Tests dependency-free tests: dotnet run --project tests\Jarvis.Tests
-config/            jarvis.json
-hud/               the HUD (HTML, CSS, JS; no external files)
-browser-extension/ the JARVIS Tab Control extension for Brave
-docs/              PLAN.md, NEXT_STEPS.md
+src/Jarvis.Core     logic with no Windows calls: config, speech rules, tools, desktop planning, updates
+src/Jarvis.App      the Windows app (JARVIS.exe): tray, microphone, HUD, Windows APIs
+tests/Jarvis.Tests  the test suite, run with: dotnet run --project tests\Jarvis.Tests -nologo
+config\             jarvis.json, persona.md (the personality), presets, wake words, protected processes
+hud\                the HUD (HTML, CSS, JavaScript; no external files)
+browser-extension\  JARVIS Tab Control for Brave (optional)
+scripts\            setup, build, run and update scripts (PowerShell)
+docs\               GOOGLE_SETUP.md and PLAN.md (design notes)
 ```
+
+## Development
+
+- `AGENTS.md` holds the rules for contributors and AI coding agents: local first, no synthetic keyboard or
+  mouse input, no focus stealing, protected paths, and no model changes without approval.
+- The tests cover the logic in `Jarvis.Core`. Anything that touches Windows (speech on a real microphone,
+  windows, games, the HUD) needs a manual check on Windows; the tests don't cover it.
+
+## License
+
+Not yet chosen. Until the author adds a `LICENSE` file, all rights are reserved.

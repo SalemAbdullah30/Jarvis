@@ -12,7 +12,7 @@ public sealed record GuideStep(int Number, string Caption, string Detail, Screen
 /// <summary>
 /// The on-screen guide. The island (mini HUD) moves next to the thing to click and shows the step;
 /// this layer draws a live, flowing arrow from the island to it and a soft ripple on the spot — no
-/// boxes. The layer is click-through and never takes focus, so Salem clicks the real control
+/// boxes. The layer is click-through and never takes focus, so the owner clicks the real control
 /// himself (or taps the island: "Do it for me"). It follows the target if the window moves, and it's
 /// kept out of screenshots. UI thread only.
 /// </summary>

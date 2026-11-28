@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace Jarvis.Core.Speech;
 
 /// <summary>
-/// What JARVIS has learned with Salem's yes, in data/learned.json: extra speech corrections, phrases that
+/// What JARVIS has learned with the owner's yes, in data/learned.json: extra speech corrections, phrases that
 /// run one tool straight away, suggestions waiting for an answer, and the ones he turned down (never asked again).
 /// </summary>
 public sealed class Learned(string file)
@@ -17,7 +17,7 @@ public sealed class Learned(string file)
         public Dictionary<string, string> Corrections { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> Shortcuts { get; set; } = [];
 
-        /// <summary>Phrases Salem taught that run several commands ("let's begin" → "open brave", "open claude").</summary>
+        /// <summary>Phrases the owner taught that run several commands ("let's begin" → "open brave", "open claude").</summary>
         public Dictionary<string, List<string>> Macros { get; set; } = [];
         public List<Suggestion> Pending { get; set; } = [];
         public List<string> Rejected { get; set; } = [];
@@ -115,7 +115,7 @@ public sealed class Learned(string file)
 
     public IReadOnlyList<Suggestion> Reject(string which) => Decide(which, accept: false);
 
-    /// <summary>A speech fix Salem taught by voice ("whenever I say JarvisGBT, that's ChatGPT"): used straight away.</summary>
+    /// <summary>A speech fix the owner taught by voice ("whenever I say JarvisGBT, that's ChatGPT"): used straight away.</summary>
     public void Teach(string heard, string meant)
     {
         lock (_lock)

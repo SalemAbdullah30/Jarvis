@@ -170,7 +170,7 @@ public sealed class Conversation(string persona, int maxTurns, TimeSpan forgetAf
 
     public int Turns => _turns.Count;
 
-    /// <summary>Every finished turn (what Salem said, what JARVIS said, when): kept in the history he can ask about later.</summary>
+    /// <summary>Every finished turn (what the owner said, what JARVIS said, when): kept in the history he can ask about later.</summary>
     public event Action<string, string, DateTime>? Recorded;
 
     public IReadOnlyList<ChatMessage> Build(string userText, DateTime nowLocal, string situation)
@@ -180,7 +180,7 @@ public sealed class Conversation(string persona, int maxTurns, TimeSpan forgetAf
         if (nowLocal - _lastTurn > (_lastWasChat ? forgetAfter * 3 : forgetAfter)) _turns.Clear();
         var clock = nowLocal.ToString("dddd d MMMM yyyy, h:mm tt", CultureInfo.InvariantCulture);
         var system = $"{persona.Trim()}\n\nCurrent local time (read from the PC clock): {clock}.\n{situation}";
-        return [new ChatMessage("system", system), .. _turns.SelectMany(t => t), new ChatMessage("user", userText)];
+        return [new ChatMessage("system", Jarvis.Core.Config.Owner.Fill(system)), .. _turns.SelectMany(t => t), new ChatMessage("user", userText)];
     }
 
     /// <summary>

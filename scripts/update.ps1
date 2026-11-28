@@ -1,6 +1,6 @@
 # Updates JARVIS: waits for JARVIS to close, pulls the latest code from GitHub (only as a fast-forward),
 # builds it in Release and starts JARVIS again. JARVIS starts this itself from Settings > Updates, or when
-# Salem says "update yourself". The log is logs\update-<date>.log.
+# the owner says "update yourself". The log is logs\update-<date>.log.
 param([int]$WaitPid = 0, [switch]$Pull)
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot

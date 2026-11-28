@@ -10,7 +10,7 @@ using static Jarvis.App.Native;
 namespace Jarvis.App;
 
 /// <summary>
-/// Read-only Gmail and Google Calendar. Sign-in happens in Salem's own browser (Google's page, PKCE, a
+/// Read-only Gmail and Google Calendar. Sign-in happens in the owner's own browser (Google's page, PKCE, a
 /// one-time local redirect); JARVIS keeps only the refresh token, encrypted to his Windows account
 /// (DPAPI) in data\google-token.bin. The scopes are read-only: nothing can be sent, deleted or changed.
 /// </summary>
@@ -284,7 +284,7 @@ internal sealed partial class JarvisApp
     }
 }
 
-/// <summary>Windows' own encryption for one user account (DPAPI): only Salem's Windows login can read it back.</summary>
+/// <summary>Windows' own encryption for one user account (DPAPI): only the owner's Windows login can read it back.</summary>
 internal static partial class Dpapi
 {
     [StructLayout(LayoutKind.Sequential)]

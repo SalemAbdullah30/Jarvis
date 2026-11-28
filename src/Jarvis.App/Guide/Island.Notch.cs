@@ -18,7 +18,7 @@ internal sealed record ShelfItem(string Name, string Size, string Kind);
 /// The island as a notch, like Nusa: hover it while JARVIS is idle and it opens into pages (Now playing with
 /// the album art, progress and controls, Lyrics, Today, Timers, Shelf). Hover the dots to pick a page. Hover the
 /// speaker for the volume slider. Drop files on it for the shelf. While music plays it stays a small pill with
-/// the art and moving bars, or the current lyric line. Everything here is Salem's own mouse; JARVIS never moves it.
+/// the art and moving bars, or the current lyric line. Everything here is the owner's own mouse; JARVIS never moves it.
 /// </summary>
 internal sealed partial class Island
 {
@@ -37,7 +37,7 @@ internal sealed partial class Island
     /// <summary>A notch button or slider: "media:playpause", "media:next", "media:previous", "seek" (permille), "volume" (0-100), "shelf:clear", "lyrics:on".</summary>
     public Action<string, int>? NotchAction { get; set; }
 
-    /// <summary>Files Salem dropped on the island.</summary>
+    /// <summary>Files the owner dropped on the island.</summary>
     public Action<IReadOnlyList<string>>? FilesDropped { get; set; }
 
     public void SetNotchSource(Func<NotchData> source)
