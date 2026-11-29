@@ -29,8 +29,9 @@ public static partial class WakeWords
         enabled && pushToTalkOn && !gaming && idle && !busy && now >= quietUntil;
 
     /// <summary>
-    /// Talking over JARVIS: his voice stops once the owner's voice is clearly louder than the speech
-    /// threshold for about 0.3 s (three 100 ms buffers), so a cough or a click doesn't cut him off.
+    /// Talking over JARVIS: his voice stops once the owner's voice is above the speech threshold, times 1.5,
+    /// for about 0.3 s (three 100 ms buffers), so a cough or a click doesn't cut him off. The bar used to be
+    /// twice the threshold, and ordinary speech through a headset rarely reached it, so he kept talking.
     /// </summary>
     public sealed class Interruption(double threshold, int buffersNeeded = 3)
     {
@@ -39,7 +40,7 @@ public static partial class WakeWords
         /// <summary>Feed each mic buffer's level while he's speaking. True once: stop him now.</summary>
         public bool Hear(double level)
         {
-            _loud = level >= threshold * 2 ? _loud + 1 : 0;
+            _loud = level >= threshold * 1.5 ? _loud + 1 : 0;
             if (_loud < buffersNeeded) return false;
             _loud = int.MinValue / 2; // fire once per reply
             return true;

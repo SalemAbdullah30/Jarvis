@@ -1839,6 +1839,61 @@ t.Test("talking over JARVIS stops him only after a clear 0.3 s of voice", () =>
     t.False(QuickCommands.IsStop("stop the timer"));
 });
 
+t.Test("talking over him at 1.5 times the speech threshold stops him, not at a click", () =>
+{
+    var talk = new WakeWords.Interruption(0.01);
+    t.False(talk.Hear(0.016)); t.False(talk.Hear(0.016));
+    t.True(talk.Hear(0.016), "three loud buffers in a row");
+    t.False(new WakeWords.Interruption(0.01).Hear(0.012), "a level under 1.5 times the threshold never counts");
+});
+
+t.Test("he sticks to one screen edge: which edge a spot is on, and where he is tucked out of sight", () =>
+{
+    var work = new ScreenRect(0, 0, 1920, 1040);
+    t.True(IslandLayout.EdgeOf(work, (960, 6), 400, 60) == IslandEdge.Top);
+    t.True(IslandLayout.EdgeOf(work, (960, 974), 400, 60) == IslandEdge.Bottom);
+    t.True(IslandLayout.EdgeOf(work, (206, 490), 400, 60) == IslandEdge.Left);
+    t.True(IslandLayout.EdgeOf(work, (1714, 490), 400, 60) == IslandEdge.Right);
+    t.Equal((960.0, -64.0), IslandLayout.Tucked(work, IslandEdge.Top, 960, 6, 400, 60));
+    t.Equal((960.0, 1044.0), IslandLayout.Tucked(work, IslandEdge.Bottom, 960, 974, 400, 60));
+    t.Equal((-204.0, 490.0), IslandLayout.Tucked(work, IslandEdge.Left, 206, 490, 400, 60));
+    t.Equal((2124.0, 490.0), IslandLayout.Tucked(work, IslandEdge.Right, 1714, 490, 400, 60));
+});
+
+t.Test("HandBrake as Whisper hears it, and filler words never launch an app", () =>
+{
+    t.Equal("handbrake", AppNames.Key("Hand Break"));
+    t.Equal("handbrake", AppNames.Key("handbraking"));
+    t.Equal("handbrake", AppNames.Key("and break"));
+});
+
+t.Test("connections page: Wi-Fi name, Bluetooth on or off, and the devices connected", () =>
+{
+    const string connected = "    Software State         : On\n    State                  : connected\n    SSID                   : Home-5G\n    BSSID                  : aa:bb:cc\n";
+    var (on, name) = LinkStatus.ParseWifi(connected);
+    t.True(on == true); t.Equal("Home-5G", name);
+    var (radioOff, noName) = LinkStatus.ParseWifi("    Software State         : Off\n    State                  : disconnected\n");
+    t.True(radioOff == false); t.True(noName is null);
+    t.True(LinkStatus.ParseWifi("There is no wireless interface on the system.").On is null);
+    t.True(LinkStatus.ParseRadio("Bluetooth is on.") == true);
+    t.True(LinkStatus.ParseRadio("Bluetooth is off.") == false);
+    t.True(LinkStatus.ParseRadio("Bluetooth is disabled in Windows.") == false);
+    t.True(LinkStatus.ParseRadio("I couldn't list the radios.") is null);
+    var status = new LinkStatus(true, "Home-5G", true, ["Arctis Nova 7"]);
+    t.Equal("Wi-Fi: Home-5G", status.WifiLine);
+    t.Equal("Bluetooth: on", status.BluetoothLine);
+    t.Equal("Connected: Arctis Nova 7", status.DevicesLine);
+    t.Equal("Wi-Fi: on, not connected", new LinkStatus(true, null, null, []).WifiLine);
+    t.Equal("Connected: nothing over Bluetooth", new LinkStatus(true, null, false, []).DevicesLine);
+    t.Equal("Connected: no Bluetooth device", new LinkStatus(true, null, true, []).DevicesLine);
+    t.True(NotchPages.Available(false, false).Contains(NotchPage.Connections));
+    t.True(NotchPages.Named("wifi") == NotchPage.Connections);
+    t.True(NotchPages.Named("bluetooth") == NotchPage.Connections);
+    t.Equal("Arctis Nova 7  ·  Home-5G", new LinkStatus(true, "Home-5G", true, ["Arctis Nova 7"]).PillText);
+    t.Equal("Bluetooth off  ·  Wi-Fi off", new LinkStatus(false, null, false, []).PillText);
+    t.True(new LinkStatus(null, null, null, []).PillText is null, "nothing shown until Windows answers");
+});
+
 // ---------- Daily helper upgrades ----------
 t.Test("follow-ups: 'open the second one' uses whatever the last list was", () =>
 {
@@ -3278,8 +3333,8 @@ t.Test("notch: now playing times, lyrics, album colour, shelf, pages, layout", (
 
     var pages = NotchPages.Available(media: true, lyrics: true);
     t.Equal(NotchPage.NowPlaying, pages[0]);
-    t.Equal(7, pages.Count);
-    t.Equal(5, NotchPages.Available(false, true).Count, "no music: no music pages");
+    t.Equal(8, pages.Count, "the connections page is always there");
+    t.Equal(6, NotchPages.Available(false, true).Count, "no music: no music pages");
     t.Equal(NotchPage.Notes, NotchPages.Step(pages, NotchPage.NowPlaying, -1), "wraps around");
     t.Equal(NotchPage.Timers, NotchPages.Named("my timers"));
 

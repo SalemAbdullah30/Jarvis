@@ -87,8 +87,8 @@ internal sealed partial class JarvisApp
 
         r.Add(new ToolSpec("look_at_screen",
             "Look at the screen (or one app's window) with the local vision model and answer a question about it: read an error, explain what's shown, summarize.",
-            [new ToolParam("question", "string", "What Salem wants to know, e.g. \"What does this error say?\""), appParam], Risk.Read,
-            async (a, ct) => await LookAsync(a.Text("question")!, a.Text("app"), ct)));
+            [new ToolParam("question", "string", "What Salem wants to know, e.g. \"What does this error say?\" Leave out to get a general description.", Required: false), appParam], Risk.Read,
+            async (a, ct) => await LookAsync(a.Text("question") ?? "What is on the screen right now, and which app is in front?", a.Text("app"), ct)));
 
         r.Add(new ToolSpec("read_screen",
             "Read the words on screen (or in one app's window) with Windows' built-in text recognition. Works where nothing else can: games, launchers, videos, pictures, remote desktops.",

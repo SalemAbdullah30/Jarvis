@@ -10,7 +10,7 @@ internal sealed record NotchData(
     NowPlaying? Media, byte[]? Art, (byte R, byte G, byte B)? AlbumColor, Lyrics? Lyrics, bool LyricsOn,
     int Volume, IReadOnlyList<string> Today, IReadOnlyList<string> Timers, IReadOnlyList<ShelfItem> Shelf, string? Weather = null,
     IReadOnlyList<string>? Clips = null, IReadOnlyList<string>? NoteLines = null, string? Live = null, bool LiveUrgent = false, double? Ring = null,
-    IReadOnlyList<string>? Devices = null);
+    IReadOnlyList<string>? Devices = null, LinkStatus? Links = null);
 
 /// <summary>A file on the shelf as shown: its name, "2.4 MB" or "Folder", and a kind for its tile colour.</summary>
 internal sealed record ShelfItem(string Name, string Size, string Kind);
@@ -28,6 +28,7 @@ internal sealed partial class Island
     private DateTime _notchReadAt;
     private int _notchMode; // 0 normal, 1 pill (music), 2 open notch
     private string? _pillLine;
+    private bool _pillIsLink; // the pill shows Bluetooth and Wi-Fi, not a song or a timer
     private (byte R, byte G, byte B)? _tint;
     private bool _hover, _tracking, _volumeOpen, _volumeDrag;
     private DateTime _hoverUntil, _pinnedUntil, _volumeSentAt;
@@ -85,7 +86,8 @@ internal sealed partial class Island
 
     /// <summary>Open after a click on him (or while a voice command pinned it), never just from hovering; only when JARVIS is idle with nothing else to show.</summary>
     private bool NotchOpen(DateTime now, string state) =>
-        state == "ready" && _guide is null && _done is null && _note is null && _view.Text is null && _view.Lines is null && !_dragging
+        state is "ready" or "listening" or "speaking" or "thinking" && (state != "ready" || (_view.Text is null && _view.Lines is null))
+        && _guide is null && _done is null && _note is null && !_dragging
         && (now < _pinnedUntil || _volumeDrag);
 
     /// <summary>
@@ -94,7 +96,8 @@ internal sealed partial class Island
     /// </summary>
     private bool NotchTap()
     {
-        if (_notchSource is null || _guide is not null) return false;
+        // Speaking: a click stops him (the island's own click), so the notch doesn't swallow it.
+        if (_notchSource is null || _guide is not null || _view.State == "speaking") return false;
         if (_notchMode == 2) ClosePage();
         else _pinnedUntil = DateTime.UtcNow.AddSeconds(8);
         return true;
@@ -327,6 +330,13 @@ internal sealed partial class Island
                 for (var i = 0; i < Math.Min(4, d.Timers.Count); i++)
                     Text(d.Timers[i], _font, Rgb(236, 244, 250), 40, 30 + i * 22, w - 40, 52 + i * 22, 0);
                 break;
+            case NotchPage.Connections:
+                var links = d.Links ?? LinkStatus.Unknown;
+                Text("CONNECTIONS", _labelFont, Rgb(accent.R, accent.G, accent.B), 30, 8, 220, 24, 0);
+                Text(links.WifiLine, _font, Rgb(236, 244, 250), 40, 32, w - 40, 54, 0);
+                Text(links.BluetoothLine, _font, Rgb(236, 244, 250), 40, 56, w - 40, 78, 0);
+                Text(links.DevicesLine, _font, Rgb(176, 188, 204), 40, 80, w - 40, 102, 0);
+                break;
             case NotchPage.Clipboard:
                 Text("CLIPBOARD", _labelFont, Rgb(accent.R, accent.G, accent.B), 30, 8, 200, 24, 0);
                 var clips = d.Clips ?? [];
@@ -399,7 +409,7 @@ internal sealed partial class Island
         if (_pillLine is { } line)
         {
             GdiFlush();
-            var lyric = line != d.Live;
+            var lyric = line != d.Live && !_pillIsLink;
             if (lyric) Text("♪", _font, Rgb(color.R / 2 + 120, color.G / 2 + 120, color.B / 2 + 120), 12, 8, 34, 28, DT_CENTER);
             Text(line, _font, d.LiveUrgent && !lyric ? Rgb(255, 120, 110) : Rgb(244, 248, 252), lyric ? 38 : 16, 8, w - 16, 28, lyric ? 0 : DT_CENTER);
             GdiFlush();

@@ -72,6 +72,11 @@ internal sealed partial class Island : IDisposable
     private double _drawX = double.NaN, _drawTop = double.NaN;
     private DateTime _lookAt;
     private readonly IslandGlide _glide = new();
+    // He is stuck to one screen edge. A move tucks him into the edge he's on (out of sight), then he pops out of the new spot's edge.
+    private IslandEdge _edge = IslandEdge.Top, _stuckEdge = IslandEdge.Top, _popEdge = IslandEdge.Top;
+    private bool _popRequest;
+    private int _popStage; // 0 settled or flying, 1 tucking away, 2 popping out
+    private (double X, double Top) _popGoal;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private double _aimX = double.NaN, _aimTop = double.NaN;
     private uint _frameMs = 33;
@@ -214,11 +219,17 @@ internal sealed partial class Island : IDisposable
         var here = new ScreenRect((int)(_centerX - _w / 2), _top, (int)(_centerX + _w / 2), _top + (int)_h);
         if (IslandLayout.MonitorOf(here, monitors) is not { } on) return;
         if (IslandLayout.ClearSpot(on.Work, WindowRects(), (int)_w, (int)_h, (_centerX, _top)) is not { } to) return;
-        // Out of sight first, then up from the edge it's heading to: a pop, not a slide across the window.
-        if (to.Top <= on.Work.Top + 12) (_drawX, _drawTop) = (to.CenterX, on.Work.Top - _h - 4); // top edge
-        else if (to.Top + _h >= on.Work.Bottom - 12) (_drawX, _drawTop) = (to.CenterX, on.Work.Bottom + 4); // bottom edge
+        // Tuck into the edge he's on, then pop out of the new spot's edge (see Present).
         (_centerX, _top) = to;
+        _edge = IslandLayout.EdgeOf(on.Work, to, (int)_w, (int)_h);
+        _popRequest = true;
     }
+
+    /// <summary>The work area of the monitor an island of this size at this spot is on, if any.</summary>
+    private ScreenRect? WorkAround(double x, double top, int w, int h) =>
+        IslandLayout.MonitorOf(new ScreenRect((int)Math.Round(x - w / 2.0), (int)Math.Round(top), (int)Math.Round(x + w / 2.0), (int)Math.Round(top) + h), _monitors) is { } on
+            ? on.Work
+            : null;
 
     /// <summary>
     /// Moves home to the monitor with the window in front, once it has been there for a moment (so a quick
@@ -240,6 +251,7 @@ internal sealed partial class Island : IDisposable
         if (_pendingDevice != on.Device) { _pendingDevice = on.Device; _pendingSince = now; return; }
         if (now - _pendingSince < TimeSpan.FromSeconds(1.5)) return;
         (_centerX, _top) = Jarvis.Core.Hud.IslandLayout.Home(on, Saved(), monitors, Docked);
+        (_edge, _popRequest) = (IslandEdge.Top, true);
         _homeDevice = on.Device;
         _pendingDevice = null;
     }
@@ -325,8 +337,18 @@ internal sealed partial class Island : IDisposable
                 if (!_dragging && Math.Abs(now.X - _pressAt.X) + Math.Abs(now.Y - _pressAt.Y) > 5) _dragging = true;
                 if (_dragging && _guide is null)
                 {
-                    _centerX = _pressCenterX + now.X - _pressAt.X;
-                    if (!Docked) _top = _pressTop + now.Y - _pressAt.Y; // docked: it slides along the top edge, never off it
+                    if (_edge is IslandEdge.Left or IslandEdge.Right)
+                    {
+                        // Slides along its side, and stays on that monitor.
+                        _top = _pressTop + now.Y - _pressAt.Y;
+                        if (WorkAround(_centerX, _top, (int)_w, (int)_h) is { } side)
+                            _top = Math.Clamp(_top, side.Top + 6, side.Bottom - (int)_h - 6);
+                    }
+                    else
+                    {
+                        _centerX = _pressCenterX + now.X - _pressAt.X;
+                        if (!Docked) _top = _pressTop + now.Y - _pressAt.Y; // docked: it slides along the top edge, never off it
+                    }
                     _drawX = _centerX;
                     _drawTop = _top;
                     Render();
@@ -405,9 +427,13 @@ internal sealed partial class Island : IDisposable
         var tw = wide ? WideWidth() : CompactW;
         var th = wide ? WideHeight() : CompactH;
         var notch = Notch(now);
-        _notchMode = notch is null || wide ? 0 : NotchOpen(now, state) ? 2 : state == "ready" && (notch.Media is { Playing: true } || notch.Live is not null) ? 1 : 0;
-        // A memo being recorded comes first, then the song's line, then a timer, stopwatch or "awake".
-        _pillLine = _notchMode == 1 ? (notch!.LiveUrgent ? notch.Live : null) ?? LyricLine(notch!, now) ?? notch.Live : null;
+        // Idle, with nothing playing: the pill shows Bluetooth and Wi-Fi (unless Minimal, which keeps it just the eyes).
+        var linkLine = state == "ready" && !Minimal && notch is not null && notch.Media is not { Playing: true } && notch.Live is null
+            ? notch.Links?.PillText : null;
+        _notchMode = notch is null ? 0 : NotchOpen(now, state) ? 2 : wide ? 0 : state == "ready" && (notch.Media is { Playing: true } || notch.Live is not null) || linkLine is not null ? 1 : 0;
+        // A memo being recorded comes first, then the song's line, then a timer, stopwatch or "awake", then the connections.
+        _pillLine = _notchMode == 1 ? (notch!.LiveUrgent ? notch.Live : null) ?? LyricLine(notch!, now) ?? notch.Live ?? linkLine : null;
+        _pillIsLink = _pillLine is not null && _pillLine == linkLine;
         if (_notchMode == 2) (tw, th) = (NotchLayout.Width, NotchLayout.Height);
         else if (_notchMode == 1) (tw, th) = (PillWidth(), CompactH);
         else if (!wide && Minimal && state == "ready") (tw, th) = (68, 24);
@@ -719,20 +745,48 @@ internal sealed partial class Island : IDisposable
         var (goalX, goalTop) = _guide is not null ? (_guideCenterX, _guideTop) : (_centerX, _top);
         var now = _clock.Elapsed.TotalMilliseconds;
         if (double.IsNaN(_drawX)) (_drawX, _drawTop) = (goalX, goalTop);
-        else if (Math.Abs(goalX - _aimX) > 0.5 || Math.Abs(goalTop - _aimTop) > 0.5)
+        else if (_popStage == 0 && _popRequest && _guide is null)
         {
-            if (MonitorTops(_drawX, _drawTop, goalX, goalTop) is { } tops)
-                _glide.AimAcross(_drawX, _drawTop, goalX, goalTop, now, tops.Leave, tops.Arrive, _h);
-            else
-                _glide.Aim(_drawX, _drawTop, goalX, goalTop, now, crossesMonitor: false);
+            // A new spot: tuck away into the edge he's stuck to, out of sight. Then he pops out of the new edge.
+            _popRequest = false;
+            if (WorkAround(_drawX, _drawTop, w, h) is { } here)
+            {
+                var (tx, ty) = IslandLayout.Tucked(here, _stuckEdge, _drawX, _drawTop, w, h);
+                _glide.Aim(_drawX, _drawTop, tx, ty, now, crossesMonitor: false);
+                (_popGoal, _popEdge, _popStage) = ((goalX, goalTop), _edge, 1);
+            }
         }
-        (_aimX, _aimTop) = (goalX, goalTop);
+        if (_popStage == 1 && !_glide.Moving)
+        {
+            // Tucked away: jump to just past the new spot's edge, then pop out to the spot.
+            if (WorkAround(_popGoal.X, _popGoal.Top, w, h) is { } there)
+            {
+                var (tx, ty) = IslandLayout.Tucked(there, _popEdge, _popGoal.X, _popGoal.Top, w, h);
+                (_drawX, _drawTop) = (tx, ty);
+                _glide.Aim(tx, ty, _popGoal.X, _popGoal.Top, now, crossesMonitor: false);
+                _stuckEdge = _popEdge;
+                _popStage = 2;
+            }
+            else _popStage = 0; // no screen under the spot any more: just go there
+        }
+        if (_popStage == 2 && !_glide.Moving) _popStage = 0;
+        if (_popStage == 0)
+        {
+            if (Math.Abs(goalX - _aimX) > 0.5 || Math.Abs(goalTop - _aimTop) > 0.5)
+            {
+                if (MonitorTops(_drawX, _drawTop, goalX, goalTop) is { } tops)
+                    _glide.AimAcross(_drawX, _drawTop, goalX, goalTop, now, tops.Leave, tops.Arrive, _h);
+                else
+                    _glide.Aim(_drawX, _drawTop, goalX, goalTop, now, crossesMonitor: false);
+            }
+            (_aimX, _aimTop) = (goalX, goalTop);
+        }
         if (_glide.Moving)
         {
             (_drawX, _drawTop) = _glide.Step(now);
             SetFrameMs(16); // smoother while it moves; back to the calmer rate when it's home
         }
-        else
+        else if (_popStage == 0)
         {
             (_drawX, _drawTop) = (goalX, goalTop);
             SetFrameMs(33);

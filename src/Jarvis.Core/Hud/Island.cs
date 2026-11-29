@@ -91,6 +91,9 @@ public static class IslandWords
     private static string Short(string s, int max) => s.Length <= max ? s : s[..max] + "…";
 }
 
+/// <summary>The screen edge the island is stuck to. He never floats: he sits flush against one edge of his monitor.</summary>
+public enum IslandEdge { Top, Bottom, Left, Right }
+
 /// <summary>Where the island sits: at home on the screen he's using, and beside (never on) what it points at.</summary>
 public static class IslandLayout
 {
@@ -160,6 +163,27 @@ public static class IslandLayout
         }
         return best == current ? null : best;
     }
+
+    /// <summary>Which edge a spot is flush against. ClearSpot's spots each sit against exactly one edge.</summary>
+    public static IslandEdge EdgeOf(ScreenRect work, (int CenterX, int Top) spot, int width, int height, int margin = 6)
+    {
+        if (spot.Top <= work.Top + margin) return IslandEdge.Top;
+        if (spot.Top + height >= work.Bottom - margin) return IslandEdge.Bottom;
+        return spot.CenterX <= work.Left + width / 2 + margin ? IslandEdge.Left : IslandEdge.Right;
+    }
+
+    /// <summary>
+    /// Where he is tucked into an edge: just past it, out of sight. He pops out from there: up from the top,
+    /// down from the bottom, in from the left or in from the right. Keeps the spot along the edge.
+    /// </summary>
+    public static (double CenterX, double Top) Tucked(ScreenRect work, IslandEdge edge, double centerX, double top, int width, int height, int gap = 4) =>
+        edge switch
+        {
+            IslandEdge.Top => (centerX, work.Top - height - gap),
+            IslandEdge.Bottom => (centerX, work.Bottom + gap),
+            IslandEdge.Left => (work.Left - gap - width / 2.0, top),
+            _ => (work.Right + gap + width / 2.0, top),
+        };
 
     private static long Overlap(ScreenRect a, ScreenRect b)
     {

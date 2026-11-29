@@ -388,6 +388,19 @@ internal sealed partial class JarvisApp
         return string.Join("\n", lines);
     }
 
+    /// <summary>
+    /// What he says out loud. An order gets its first sentence, at most eight words, even when the model rambles
+    /// (the island still shows the whole reply). Questions, detailed answers and undecided requests are spoken whole.
+    /// </summary>
+    private string SpokenReply(string reply, string? request)
+    {
+        if (request is null || _modes.Detailed || ReplyModes.WantsDetail(request) || IsQuestion(request)) return reply;
+        var first = System.Text.RegularExpressions.Regex.Match(reply.Trim(), @"^.*?[.!?](?=\s|$)");
+        var sentence = first.Success ? first.Value : reply.Trim();
+        var words = sentence.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.Length <= 8 ? sentence : string.Join(' ', words.Take(8));
+    }
+
     /// <summary>"What is…", "how do I…", "tell me…", or anything ending in a question mark. Other requests are orders.</summary>
     private static bool IsQuestion(string request) =>
         request.TrimEnd().EndsWith('?')

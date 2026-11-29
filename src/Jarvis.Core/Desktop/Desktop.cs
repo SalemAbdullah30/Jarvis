@@ -51,6 +51,8 @@ public static class AppNames
         ["steamclient"] = "steam", ["discordapp"] = "discord", ["taskmanager"] = "taskmanager",
         ["settings"] = "settings", ["windowssettings"] = "settings", ["calc"] = "calculator",
         // OBS as Whisper hears it
+        // HandBrake as Whisper hears it: "Open Hand Break" came out "handbraking", "and break"
+        ["handbraking"] = "handbrake", ["handbreak"] = "handbrake", ["handbrakes"] = "handbrake", ["andbreak"] = "handbrake", ["andbrake"] = "handbrake",
         ["obsstudio"] = "obs", ["opsstudio"] = "obs", ["ops"] = "obs", ["obvious"] = "obs", ["ups"] = "obs", ["obvs"] = "obs", ["obs64"] = "obs",
     };
 

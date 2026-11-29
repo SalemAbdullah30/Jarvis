@@ -17,6 +17,8 @@ internal sealed class AppLauncher(Action<string> log)
         ["snippingtool"] = "ms-screenclip:", ["controlpanel"] = "control.exe",
     };
 
+    private static readonly HashSet<string> Fillers = ["and", "the", "to", "for", "it", "one", "open", "app", "application", "please", "break", "that"];
+
     private static readonly string[] Junk = ["uninstall", "readme", "help", "website", "documentation", "release notes", "license", "manual"];
 
     private List<(string Name, string Target)>? _apps;
@@ -26,6 +28,8 @@ internal sealed class AppLauncher(Action<string> log)
     {
         var key = AppNames.Key(spoken);
         if (BuiltIns.TryGetValue(key, out var builtIn)) return Launch(builtIn, null, Pretty(spoken));
+        // "and", "the", "to": filler from a split sentence, never an app. Launching the wrong app is worse than asking.
+        if (key.Length < 3 || Fillers.Contains(key)) return (false, $"I didn't catch which app you meant in \"{spoken}\". Say its name again?", null);
 
         var best = Apps()
             .Select(a => (a.Name, a.Target, Score: AppNames.Score(key, a.Name)))

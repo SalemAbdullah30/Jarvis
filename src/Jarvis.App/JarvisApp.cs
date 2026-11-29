@@ -65,7 +65,7 @@ internal sealed partial class JarvisApp : IDisposable
     private volatile bool _deepThinking;
     private bool _lastFailed;
     private volatile bool _talkMode;      // after "Jarvis": keep listening after each answer until "stand by"
-    private DateTime _rearmAfter;
+    private DateTime _rearmAfter, _heldLogAt;
     private bool _quietStart;
     private bool _noChime;
     private DateTime _ackUntil;
@@ -739,7 +739,7 @@ internal sealed partial class JarvisApp : IDisposable
             // Muted: no voice. Quiet (or in a call): a done-action gets a chime; answers to questions are still spoken.
             var chimeOnly = !_modes.Muted && _modes.EffectivelyQuiet && outcome.Quick;
             var spoke = !_modes.Muted && !chimeOnly && _voice.VoiceName is not null && _ptt.State == PttState.Idle;
-            if (spoke) _voice.Speak(outcome.Failed ? Friendly.Problem(outcome.Reply) : outcome.Reply);
+            if (spoke) _voice.Speak(outcome.Failed ? Friendly.Problem(outcome.Reply) : SpokenReply(outcome.Reply, outcome.Heard));
             if (chimeOnly) _sounds!.Stop();
             if (!spoke) _holdUntil = DateTime.UtcNow.AddSeconds(10); // keep it readable in the island
             if ((_config.Voice.ShowNotification || !spoke) && _tray?.ShowMessage($"You: {outcome.Heard}", outcome.Reply) == false)
@@ -1219,6 +1219,12 @@ internal sealed partial class JarvisApp : IDisposable
         var waitForVoice = _voice.IsSpeaking && !_config.WakeWord.Interrupt;
         if (_ptt.State != PttState.Idle || _busy || waitForVoice || !_outcomes.IsEmpty || _capture is not null)
         {
+            // Diagnosis: while he talks, say why the mic isn't open yet (so "I talked and he didn't stop" can be traced).
+            if (_voice.IsSpeaking && now - _heldLogAt > TimeSpan.FromSeconds(3))
+            {
+                _heldLogAt = now;
+                _log.Write($"Talk mode: not listening yet while he speaks (ptt {_ptt.State}, busy {_busy}, reply queued {!_outcomes.IsEmpty}, capture {_capture is not null}, wait for voice {waitForVoice}).");
+            }
             _rearmAfter = now.AddMilliseconds(400); // a short breath after he stops talking
             return;
         }

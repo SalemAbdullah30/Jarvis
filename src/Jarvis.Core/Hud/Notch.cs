@@ -191,7 +191,77 @@ public sealed class Shelf
 }
 
 /// <summary>The notch's pages, flipped by hovering the dots or by voice ("show my timers").</summary>
-public enum NotchPage { NowPlaying, Lyrics, Today, Timers, Shelf, Clipboard, Notes }
+public enum NotchPage { NowPlaying, Lyrics, Today, Timers, Shelf, Clipboard, Notes, Connections }
+
+/// <summary>Wi-Fi and Bluetooth as Windows reports them, for the notch's Connections page.</summary>
+public sealed record LinkStatus(bool? WifiOn, string? WifiName, bool? BluetoothOn, IReadOnlyList<string> BluetoothDevices)
+{
+    public static readonly LinkStatus Unknown = new(null, null, null, []);
+
+    /// <summary>
+    /// Reads `netsh wlan show interfaces`: whether the Wi-Fi radio is on, and the network's name when connected.
+    /// Null when the PC has no wireless adapter at all.
+    /// </summary>
+    public static (bool? On, string? Name) ParseWifi(string netsh)
+    {
+        if (string.IsNullOrWhiteSpace(netsh) || Regex.IsMatch(netsh, @"no wireless interface", RegexOptions.IgnoreCase)) return (null, null);
+        var software = Regex.Match(netsh, @"^\s*Software State\s*:\s*(.+?)\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        var state = Regex.Match(netsh, @"^\s*State\s*:\s*(.+?)\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        if (!state.Success && !software.Success) return (null, null);
+        var on = software.Success ? software.Groups[1].Value.Equals("On", StringComparison.OrdinalIgnoreCase) : state.Groups[1].Value.Length > 0;
+        string? name = null;
+        if (state.Success && state.Groups[1].Value.Equals("connected", StringComparison.OrdinalIgnoreCase))
+        {
+            var ssid = Regex.Match(netsh, @"^\s*SSID\s*:\s*(.+?)\s*$", RegexOptions.Multiline);
+            if (ssid.Success && ssid.Groups[1].Value.Length > 0) name = ssid.Groups[1].Value;
+        }
+        return (on, name);
+    }
+
+    /// <summary>The Bluetooth radio from QuickSettings' message ("Bluetooth is on." / "Bluetooth is off."); null when it's unclear.</summary>
+    public static bool? ParseRadio(string message)
+    {
+        if (message.Contains(" is on", StringComparison.OrdinalIgnoreCase)) return true;
+        if (message.Contains(" is off", StringComparison.OrdinalIgnoreCase) || message.Contains("disabled", StringComparison.OrdinalIgnoreCase)) return false;
+        return null;
+    }
+
+    /// <summary>
+    /// The line the idle pill shows: the first Bluetooth device (or Bluetooth on/off), then the Wi-Fi network (or off).
+    /// Null while Windows hasn't answered for either, so the pill stays away.
+    /// </summary>
+    public string? PillText
+    {
+        get
+        {
+            var bluetooth = BluetoothDevices.Count > 0 ? BluetoothDevices[0] : BluetoothOn == true ? "Bluetooth on" : BluetoothOn == false ? "Bluetooth off" : null;
+            var wifi = WifiName is { Length: > 0 } name ? name : WifiOn == false ? "Wi-Fi off" : null;
+            var parts = new[] { bluetooth, wifi }.Where(part => part is not null).ToList();
+            return parts.Count == 0 ? null : string.Join("  ·  ", parts);
+        }
+    }
+
+    /// <summary>"Wi-Fi: Home-5G", "Wi-Fi: on, not connected", "Wi-Fi: off".</summary>
+    public string WifiLine => WifiOn switch
+    {
+        null => "Wi-Fi: checking…",
+        false => "Wi-Fi: off",
+        true => WifiName is { Length: > 0 } n ? "Wi-Fi: " + n : "Wi-Fi: on, not connected",
+    };
+
+    /// <summary>"Bluetooth: on" or "Bluetooth: off".</summary>
+    public string BluetoothLine => BluetoothOn switch
+    {
+        null => "Bluetooth: checking…",
+        false => "Bluetooth: off",
+        true => "Bluetooth: on",
+    };
+
+    /// <summary>"Connected: Arctis Nova 7, Keyboard", or what's missing: no devices, or Bluetooth off.</summary>
+    public string DevicesLine => BluetoothDevices.Count > 0
+        ? "Connected: " + string.Join(", ", BluetoothDevices)
+        : BluetoothOn == true ? "Connected: no Bluetooth device" : "Connected: nothing over Bluetooth";
+}
 
 public static class NotchPages
 {
@@ -201,7 +271,7 @@ public static class NotchPages
         var pages = new List<NotchPage>();
         if (media) pages.Add(NotchPage.NowPlaying);
         if (media && lyrics) pages.Add(NotchPage.Lyrics);
-        pages.AddRange([NotchPage.Today, NotchPage.Timers, NotchPage.Shelf, NotchPage.Clipboard, NotchPage.Notes]);
+        pages.AddRange([NotchPage.Today, NotchPage.Timers, NotchPage.Connections, NotchPage.Shelf, NotchPage.Clipboard, NotchPage.Notes]);
         return pages;
     }
 
@@ -223,6 +293,7 @@ public static class NotchPages
         "shelf" or "the shelf" or "files" or "my files" => NotchPage.Shelf,
         "clipboard" or "the clipboard" or "clipboard history" or "copies" or "what i copied" => NotchPage.Clipboard,
         "notes" or "my notes" or "note" => NotchPage.Notes,
+        "connections" or "connection" or "wi-fi" or "wifi" or "the wifi" or "bluetooth" or "network" or "my connections" => NotchPage.Connections,
         _ => null,
     };
 }
