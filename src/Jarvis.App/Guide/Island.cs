@@ -214,16 +214,32 @@ internal sealed partial class Island : IDisposable
     {
         if (WindowRects is null || _guide is not null || _pressed || _dragging || _centerX == int.MinValue) return;
         var now = DateTime.UtcNow;
+        // Never move while you're using him: opened, held open, or under the pointer. Then a few seconds' calm,
+        // so closing him doesn't send him straight off somewhere else.
+        if (_notchMode == 2 || now < _pinnedUntil || _mouseX >= 0 || _volumeDrag) _usedAt = now;
+        if (now - _usedAt < TimeSpan.FromSeconds(4)) return;
         if (now < _lookAt) return;
         _lookAt = now.AddMilliseconds(1200);
-        var here = new ScreenRect((int)(_centerX - _w / 2), _top, (int)(_centerX + _w / 2), _top + (int)_h);
+        // Judged at his resting size (the pill), so growing to show something never makes him move.
+        var (rw, rh) = RestingSize();
+        var here = new ScreenRect(_centerX - rw / 2, _top, _centerX + rw / 2, _top + rh);
         if (IslandLayout.MonitorOf(here, monitors) is not { } on) return;
-        if (IslandLayout.ClearSpot(on.Work, WindowRects(), (int)_w, (int)_h, (_centerX, _top)) is not { } to) return;
+        if (IslandLayout.ClearSpot(on.Work, WindowRects(), rw, rh, (_centerX, _top)) is not { } to) { _homeVotes = 0; return; }
+        // Back to the top only once it has stayed clear for a few looks: a window passing by doesn't bounce him.
+        var toTop = to.Top <= on.Work.Top + 12 && _top > on.Work.Top + 12;
+        if (toTop && ++_homeVotes < 3) return;
+        _homeVotes = 0;
         // Tuck into the edge he's on, then pop out of the new spot's edge (see Present).
         (_centerX, _top) = to;
-        _edge = IslandLayout.EdgeOf(on.Work, to, (int)_w, (int)_h);
+        _edge = IslandLayout.EdgeOf(on.Work, to, rw, rh);
         _popRequest = true;
     }
+
+    private DateTime _usedAt = DateTime.MinValue;
+    private int _homeVotes;
+
+    /// <summary>His size when nothing is open: the pill when it shows something, else the small core.</summary>
+    private (int W, int H) RestingSize() => _notchMode == 1 ? (PillWidth(), CompactH) : (CompactW, CompactH);
 
     /// <summary>The work area of the monitor an island of this size at this spot is on, if any.</summary>
     private ScreenRect? WorkAround(double x, double top, int w, int h) =>

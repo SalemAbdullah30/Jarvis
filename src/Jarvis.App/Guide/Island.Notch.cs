@@ -88,7 +88,7 @@ internal sealed partial class Island
     private bool NotchOpen(DateTime now, string state) =>
         state is "ready" or "listening" or "speaking" or "thinking" && (state != "ready" || (_view.Text is null && _view.Lines is null))
         && _guide is null && _done is null && _note is null && !_dragging
-        && (now < _pinnedUntil || _volumeDrag);
+        && (now < _pinnedUntil || _volumeDrag || (_notchMode == 2 && _mouseX >= 0)); // open stays open while the pointer is on him
 
     /// <summary>
     /// A click on him opens the notch for a while, and a click with it open closes it. Hovering no longer makes him bigger.
@@ -154,6 +154,7 @@ internal sealed partial class Island
                 _tracking = false;
                 _volumeOpen = false;
                 _hoverUntil = now.AddMilliseconds(350); // a moment to come back before it closes
+                if (_notchMode == 2 && _pinnedUntil < now.AddSeconds(3)) _pinnedUntil = now.AddSeconds(3); // reading time after the pointer leaves
                 (_mouseX, _mouseY) = (-1, -1);
                 return true;
             case WM_LBUTTONDOWN when _notchMode == 2 && _notchData is { } d2:
@@ -230,7 +231,8 @@ internal sealed partial class Island
                 NotchAction?.Invoke(hit, 0);
                 break;
         }
-        _pinnedUntil = DateTime.UtcNow.AddSeconds(3); // stay open a moment after a click
+        var stay = DateTime.UtcNow.AddSeconds(8); // a click inside keeps him open longer, never shorter
+        if (_pinnedUntil < stay) _pinnedUntil = stay;
     }
 
     private void SendVolume(int x, bool force)
