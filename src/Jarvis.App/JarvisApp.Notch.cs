@@ -70,9 +70,10 @@ internal sealed partial class JarvisApp
         }
         var key = media is null ? "" : media.Title + "|" + media.Artist;
         var live = LiveLine();
+        RefreshBluetoothDevices(now);
         return new NotchData(media, art?.Pixels, art?.Color, key == _lyricsKey ? _lyrics : null, _lyricsOn, Math.Max(0, _volumeLevel),
             TodayLines(), TimerLines(now), _shelf.Items.Select(ShelfShown).ToList(), TodayWeather(),
-            _clips.Items.Take(NotchLayout.ClipRows).Select(c => c.Preview(60)).ToList(), NoteLinesForNotch(), live.Line, live.Urgent, live.Ring);
+            _clips.Items.Take(NotchLayout.ClipRows).Select(c => c.Preview(60)).ToList(), NoteLinesForNotch(), live.Line, live.Urgent, live.Ring, _bluetoothDevices);
     }
 
     private IReadOnlyList<CalendarEvent>? _todayEvents;
@@ -390,4 +391,22 @@ internal sealed partial class JarvisApp
     private string? ShelfSituation() =>
         _shelf.Items.Count == 0 ? null
             : "Files Salem dropped on the island's shelf (\"these\", \"the shelf files\"): " + string.Join("; ", _shelf.Items.Select((p, i) => $"{i + 1}. {p}"));
+
+    private IReadOnlyList<string> _bluetoothDevices = [];
+    private DateTime _bluetoothAt = DateTime.MinValue;
+    private bool _bluetoothBusy;
+
+    /// <summary>Asks Windows which Bluetooth devices are connected, in the background, at most every 20 seconds.</summary>
+    private void RefreshBluetoothDevices(DateTime now)
+    {
+        if (_bluetoothBusy || now - _bluetoothAt < TimeSpan.FromSeconds(20)) return;
+        _bluetoothBusy = true;
+        _bluetoothAt = now;
+        _ = Task.Run(async () =>
+        {
+            try { _bluetoothDevices = await Jarvis.App.Tools.BluetoothDevices.ConnectedAsync(CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { _log.Write($"Bluetooth devices: {ex.Message}"); }
+            finally { _bluetoothBusy = false; }
+        });
+    }
 }

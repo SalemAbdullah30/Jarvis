@@ -4186,6 +4186,20 @@ t.Test("this round: remarks, 'make it even smaller', 'open it', and typed words"
     t.False(QuickCommands.IsGuideOpen("open brave"));
 });
 
+t.Test("island keeps clear of windows: top when clear, bottom or a side when covered, nothing when nothing is clear", () =>
+{
+    var work = new ScreenRect(0, 0, 1920, 1040);
+    var topStrip = new ScreenRect(0, 0, 1920, 200);
+    var bottomStrip = new ScreenRect(0, 900, 1920, 1040);
+    var home = (CenterX: 960, Top: 6);
+    t.Equal((960, 974), IslandLayout.ClearSpot(work, [topStrip], 300, 60, home)!.Value);
+    t.Equal((156, 490), IslandLayout.ClearSpot(work, [topStrip, bottomStrip], 300, 60, home)!.Value);
+    t.Null(IslandLayout.ClearSpot(work, [], 300, 60, home));
+    t.Equal((960, 6), IslandLayout.ClearSpot(work, [], 300, 60, (960, 974))!.Value);
+    t.Null(IslandLayout.ClearSpot(work, [topStrip], 300, 60, (960, 974)));
+    t.Null(IslandLayout.ClearSpot(work, [new ScreenRect(0, 0, 1920, 1040)], 300, 60, (960, 974)));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

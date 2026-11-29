@@ -52,7 +52,8 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
         var result = await AskOnceAsync(messages, keepAlive, maxTokens, ct, tools, think, temperature).ConfigureAwait(false);
         // An empty reply is often the model repeating itself at low temperature: one retry, a little warmer.
         if (!result.Ok && result.Error == EmptyReply && !ct.IsCancellationRequested)
-            result = await AskOnceAsync(messages, keepAlive, maxTokens, ct, tools, think, 0.7).ConfigureAwait(false);
+            // Thinking can use up the whole reply budget and leave nothing to say, so the retry turns it off.
+            result = await AskOnceAsync(messages, keepAlive, maxTokens, ct, tools, think: false, 0.7).ConfigureAwait(false);
         return result;
     }
 

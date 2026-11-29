@@ -371,6 +371,8 @@ internal sealed partial class JarvisApp
         var lines = new List<string>();
         if (_modes.Detailed || ReplyModes.WantsDetail(request))
             lines.Add("Salem wants a detailed answer: up to eight clear spoken sentences, no lists or markdown.");
+        else if (!IsQuestion(request))
+            lines.Add("This is an order, not a question: after the tool runs, reply with two to five words, like \"Yes, sir.\" or \"Done, sir.\"");
         var sass = _mode == PerformanceMode.Gaming || _personality.Serious(DateTime.Now) ? 0 : _modes.Sass;
         lines.Add(sass switch
         {
@@ -378,13 +380,20 @@ internal sealed partial class JarvisApp
                 ? "Salem sounds frustrated right now: no jokes at all. Be brief, plain and useful."
                 : "Personality: strictly business today. No jokes.",
             1 => "Personality: a little dry wit is welcome, at most once in a while.",
-            _ => "Personality: sassy. A dry, cheeky remark is welcome when it fits, one short one at most, after the answer.",
+            _ => "Personality: sassy. A dry, cheeky remark of four words at most is welcome when it fits, after the answer.",
         });
         if (_memory?.Note(request, _turnVector) is { } note) lines.Add(note);
         if (ShelfSituation() is { } shelf) lines.Add(shelf);
         if (_results.Describe(DateTime.UtcNow) is { } last) lines.Add(last);
         return string.Join("\n", lines);
     }
+
+    /// <summary>"What is…", "how do I…", "tell me…", or anything ending in a question mark. Other requests are orders.</summary>
+    private static bool IsQuestion(string request) =>
+        request.TrimEnd().EndsWith('?')
+        || System.Text.RegularExpressions.Regex.IsMatch(request,
+            @"^\s*(?:jarvis[,\s]+)?(?:what|who|when|where|why|how|is|are|was|do|does|did|can you tell|could you tell|tell me|explain|summari[sz]e|read me|read it to me)\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     private int ReplyTokens(string request) =>
         _modes.Detailed || ReplyModes.WantsDetail(request) ? _config.Model.MaxReplyTokens * 3 : _config.Model.MaxReplyTokens;

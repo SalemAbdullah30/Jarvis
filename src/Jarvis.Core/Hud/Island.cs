@@ -125,6 +125,50 @@ public static class IslandLayout
     }
 
     /// <summary>
+    /// Where he can sit on a monitor without covering a window. The top centre (his home) wins whenever it's clear.
+    /// Otherwise he stays where he is if that's clear, then tries the bottom centre, then the left or right side.
+    /// Returns null when he is already in the right place, or when nothing on the screen is clear enough to be better.
+    /// </summary>
+    public static (int CenterX, int Top)? ClearSpot(ScreenRect work, IReadOnlyList<ScreenRect> windows, int width, int height, (int CenterX, int Top) current, int margin = 6)
+    {
+        var centerX = work.Left + work.Width / 2;
+        var midTop = work.Top + (work.Height - height) / 2;
+        var top = (CenterX: centerX, Top: work.Top + margin);
+        var bottom = (CenterX: centerX, Top: work.Bottom - height - margin);
+        var left = (CenterX: work.Left + width / 2 + margin, Top: midTop);
+        var right = (CenterX: work.Right - width / 2 - margin, Top: midTop);
+
+        long Covered((int CenterX, int Top) spot)
+        {
+            var box = new ScreenRect(spot.CenterX - width / 2, spot.Top, spot.CenterX - width / 2 + width, spot.Top + height);
+            long total = 0;
+            foreach (var w in windows) total += Overlap(box, w);
+            return total;
+        }
+
+        if (Covered(top) == 0) return top == current ? null : top;
+        var here = Covered(current);
+        if (here == 0) return null;
+        foreach (var spot in new[] { bottom, left, right })
+            if (Covered(spot) == 0) return spot;
+        var best = current;
+        var bestCovered = here;
+        foreach (var spot in new[] { top, bottom, left, right })
+        {
+            var c = Covered(spot);
+            if (c < bestCovered) (best, bestCovered) = (spot, c);
+        }
+        return best == current ? null : best;
+    }
+
+    private static long Overlap(ScreenRect a, ScreenRect b)
+    {
+        var w = Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left);
+        var h = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top);
+        return w <= 0 || h <= 0 ? 0 : (long)w * h;
+    }
+
+    /// <summary>
     /// Where the island goes while it points at a target: outside the window he's working in when there's room
     /// on that screen (nearest side to the target), otherwise just above or below the target, never over it.
     /// </summary>

@@ -70,6 +70,7 @@ internal sealed partial class Island : IDisposable
     private int _guideCenterX, _guideTop;
     private Action? _guideTap, _guideClose;
     private double _drawX = double.NaN, _drawTop = double.NaN;
+    private DateTime _lookAt;
     private readonly IslandGlide _glide = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private double _aimX = double.NaN, _aimTop = double.NaN;
@@ -117,6 +118,9 @@ internal sealed partial class Island : IDisposable
 
     /// <summary>Move to the monitor he's working on (keeping the spot he dragged it to on each screen).</summary>
     public bool FollowActiveMonitor { get => _follow; set => _follow = value; }
+
+    /// <summary>The windows he must not cover (set by the app). Null means he doesn't look at what's behind him.</summary>
+    public Func<IReadOnlyList<ScreenRect>>? WindowRects { get; set; }
 
     /// <summary>A short "done" moment (a check mark, green) as the island glides back home.</summary>
     public void Finished(string text) => _done = (text, DateTime.UtcNow.AddSeconds(1.6));
@@ -195,6 +199,25 @@ internal sealed partial class Island : IDisposable
             KillTimer(_hwnd, FrameTimer);
             ShowWindow(_hwnd, SW_HIDE);
         }
+    }
+
+    /// <summary>
+    /// Looks at the windows on his screen a few times a second. When he's covering one, he moves to clear space
+    /// (top when it's clear, else where he is, else the bottom or a side) and pops in from that screen edge.
+    /// </summary>
+    private void KeepClear(IReadOnlyList<MonitorInfo> monitors)
+    {
+        if (WindowRects is null || _guide is not null || _pressed || _dragging || _centerX == int.MinValue) return;
+        var now = DateTime.UtcNow;
+        if (now < _lookAt) return;
+        _lookAt = now.AddMilliseconds(1200);
+        var here = new ScreenRect((int)(_centerX - _w / 2), _top, (int)(_centerX + _w / 2), _top + (int)_h);
+        if (IslandLayout.MonitorOf(here, monitors) is not { } on) return;
+        if (IslandLayout.ClearSpot(on.Work, WindowRects(), (int)_w, (int)_h, (_centerX, _top)) is not { } to) return;
+        // Out of sight first, then up from the edge it's heading to: a pop, not a slide across the window.
+        if (to.Top <= on.Work.Top + 12) (_drawX, _drawTop) = (to.CenterX, on.Work.Top - _h - 4); // top edge
+        else if (to.Top + _h >= on.Work.Bottom - 12) (_drawX, _drawTop) = (to.CenterX, on.Work.Bottom + 4); // bottom edge
+        (_centerX, _top) = to;
     }
 
     /// <summary>
@@ -314,7 +337,7 @@ internal sealed partial class Island : IDisposable
                 _pressed = _dragging = false;
                 ReleaseCapture();
                 if (wasDrag && _guide is null) SavePosition();
-                else if (!wasDrag && !NotchClick((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF))) (_guideTap ?? _talk)();
+                else if (!wasDrag && !NotchClick((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF)) && !NotchTap()) (_guideTap ?? _talk)();
                 return IntPtr.Zero;
             case WM_CAPTURECHANGED:
                 _pressed = _dragging = false;
@@ -690,6 +713,7 @@ internal sealed partial class Island : IDisposable
     /// <summary>Moves the island toward where it should be and puts this frame on screen.</summary>
     private void Present(int w, int h)
     {
+        if (_shown && _monitors is { } monitors) KeepClear(monitors);
         // Glide to where it should be: home, or beside the guide's target. Each new goal starts a smooth
         // flight from wherever the island is drawn right now (so re-aiming mid-flight never jumps).
         var (goalX, goalTop) = _guide is not null ? (_guideCenterX, _guideTop) : (_centerX, _top);

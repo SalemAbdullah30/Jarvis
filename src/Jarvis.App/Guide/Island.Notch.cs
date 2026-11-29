@@ -9,7 +9,8 @@ namespace Jarvis.App.Guide;
 internal sealed record NotchData(
     NowPlaying? Media, byte[]? Art, (byte R, byte G, byte B)? AlbumColor, Lyrics? Lyrics, bool LyricsOn,
     int Volume, IReadOnlyList<string> Today, IReadOnlyList<string> Timers, IReadOnlyList<ShelfItem> Shelf, string? Weather = null,
-    IReadOnlyList<string>? Clips = null, IReadOnlyList<string>? NoteLines = null, string? Live = null, bool LiveUrgent = false, double? Ring = null);
+    IReadOnlyList<string>? Clips = null, IReadOnlyList<string>? NoteLines = null, string? Live = null, bool LiveUrgent = false, double? Ring = null,
+    IReadOnlyList<string>? Devices = null);
 
 /// <summary>A file on the shelf as shown: its name, "2.4 MB" or "Folder", and a kind for its tile colour.</summary>
 internal sealed record ShelfItem(string Name, string Size, string Kind);
@@ -82,10 +83,22 @@ internal sealed partial class Island
 
     private IReadOnlyList<NotchPage> Pages(NotchData d) => NotchPages.Available(d.Media is not null, d.LyricsOn);
 
-    /// <summary>Open while hovered (and a moment after), or while a voice command pinned it; only when JARVIS is idle with nothing else to show.</summary>
+    /// <summary>Open after a click on him (or while a voice command pinned it), never just from hovering; only when JARVIS is idle with nothing else to show.</summary>
     private bool NotchOpen(DateTime now, string state) =>
         state == "ready" && _guide is null && _done is null && _note is null && _view.Text is null && _view.Lines is null && !_dragging
-        && (_hover || now < _hoverUntil || now < _pinnedUntil || _volumeDrag);
+        && (now < _pinnedUntil || _volumeDrag);
+
+    /// <summary>
+    /// A click on him opens the notch for a while, and a click with it open closes it. Hovering no longer makes him bigger.
+    /// False when there is no notch to open, so the click falls through to its usual action.
+    /// </summary>
+    private bool NotchTap()
+    {
+        if (_notchSource is null || _guide is not null) return false;
+        if (_notchMode == 2) ClosePage();
+        else _pinnedUntil = DateTime.UtcNow.AddSeconds(8);
+        return true;
+    }
 
     /// <summary>The lyric line being sung, for the closed pill (lyrics on and synced).</summary>
     private static string? LyricLine(NotchData d, DateTime now)
@@ -274,7 +287,8 @@ internal sealed partial class Island
         {
             case NotchPage.NowPlaying when d.Media is { } m:
                 var local = DateTime.Now;
-                Text(local.ToString("ddd d MMM  h:mm", CultureInfo.InvariantCulture), _labelFont, Rgb(170, 182, 196), 98, 6, 470, 22, DT_CENTER);
+                var devices = d.Devices is { Count: > 0 } ds ? "  ·  " + string.Join(", ", ds) : "";
+                Text(local.ToString("ddd d MMM  h:mm", CultureInfo.InvariantCulture) + devices, _labelFont, Rgb(170, 182, 196), 98, 6, 520, 22, DT_CENTER);
                 Text(m.Title, _titleFont, Rgb(244, 248, 252), 98, 26, 520, 48, 0);
                 var by = string.Join(" - ", new[] { m.Artist, m.Album }.Where(s => s.Length > 0));
                 Text(by.Length > 0 ? by : m.App, _labelFont, Rgb(160, 172, 186), 98, 50, 520, 68, 0);

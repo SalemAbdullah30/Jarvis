@@ -174,6 +174,10 @@ internal sealed partial class JarvisApp : IDisposable
                 voiceLevel: () => _voice.Level,
                 talk: IslandClick,
                 hud: OpenHud) { FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor, Docked = _config.MiniHud.Docked };
+        // He looks at the windows on his screen and keeps off them (he's not drawn over what Salem is reading).
+        _companion!.WindowRects = () => _pc is null ? [] : _pc.Desktop.Windows()
+            .Where(w => w.Title != "JARVIS" && w.State != WindowState.Minimized)
+            .Select(w => Jarvis.App.Tools.DesktopControl.RectOf(w.Handle)).ToList();
         _browser = StartBrowserBridge();
         _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write)
         {
@@ -409,7 +413,8 @@ internal sealed partial class JarvisApp : IDisposable
                 _turnSource = _nextSource;
                 _nextSource = ListenSource.Key;
                 _stepLine = null;
-                if (!_quietStart && !_noChime) _sounds!.Start();
+                // Calling his name needs no beep: the island shows he's listening. Keys and conversations still chime.
+                if (!_quietStart && !_noChime && _turnSource != ListenSource.Wake) _sounds!.Start();
                 _quietStart = false;
                 _liveGeneration++;
                 _liveText = null;
@@ -433,7 +438,8 @@ internal sealed partial class JarvisApp : IDisposable
                 _liveText = null;
                 _micLevel = 0;
                 var pcm = _mic!.Stop();
-                _sounds!.Stop();
+                // Silence after his name is not a turn, so it gets no beep at all.
+                if (stopped.HeardSpeech) _sounds!.Stop();
                 RefreshTray();
                 OnUtterance(stopped, pcm, live);
                 break;
