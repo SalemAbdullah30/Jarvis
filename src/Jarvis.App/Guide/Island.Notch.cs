@@ -30,7 +30,7 @@ internal sealed partial class Island
     private string? _pillLine;
     private bool _pillIsLink; // the pill shows Bluetooth and Wi-Fi, not a song or a timer
     private (byte R, byte G, byte B)? _tint;
-    private bool _hover, _tracking, _volumeOpen, _volumeDrag;
+    private bool _tracking, _volumeOpen, _volumeDrag;
     private DateTime _hoverUntil, _pinnedUntil, _volumeSentAt;
     private NotchPage _page = NotchPage.NowPlaying;
     private int _mouseX = -1, _mouseY = -1;
@@ -111,7 +111,9 @@ internal sealed partial class Island
         return i >= 0 && lyrics.Lines[i].Text.Length > 0 ? lyrics.Lines[i].Text : null;
     }
 
-    private int PillWidth() => _pillLine is { } line ? Math.Clamp(Measure(line, _font) + 74, 200, 560) : 150;
+    private int PillWidth() =>
+        _pillIsLink && _notchData?.Links is { } links ? LinkPillWidth(links)
+        : _pillLine is { } line ? Math.Clamp(Measure(line, _font) + 74, 200, 560) : 150;
 
     private void EnsureNotchFonts()
     {
@@ -141,18 +143,15 @@ internal sealed partial class Island
                     var track = new TRACKMOUSEEVENT { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<TRACKMOUSEEVENT>(), dwFlags = TME_LEAVE, hwndTrack = hwnd };
                     _tracking = TrackMouseEvent(ref track);
                 }
-                _hover = true;
                 (_mouseX, _mouseY) = (x, y);
                 if (_notchMode == 2 && _notchData is { } d)
                 {
                     var hit = NotchLayout.HitTest(x, y, _page, Pages(d).Count, _volumeOpen);
-                    if (hit is not null && hit.StartsWith("dot:", StringComparison.Ordinal)) _page = Pages(d)[int.Parse(hit[4..], CultureInfo.InvariantCulture)];
                     if (hit == "volume:icon") _volumeOpen = true; // hover the speaker, then slide
                 }
                 return false; // the normal handler still runs (it does nothing unless pressed)
             case WM_MOUSELEAVE:
                 _tracking = false;
-                _hover = false;
                 _volumeOpen = false;
                 _hoverUntil = now.AddMilliseconds(350); // a moment to come back before it closes
                 (_mouseX, _mouseY) = (-1, -1);
@@ -265,6 +264,9 @@ internal sealed partial class Island
             case NotchPage.Lyrics when d.Media is not null:
                 ControlsBackground(px, w, h);
                 break;
+            case NotchPage.Connections:
+                ConnectionsPixels(px, d.Links ?? LinkStatus.Unknown, w, h);
+                break;
             case NotchPage.Shelf:
                 if (d.Shelf.Count > 0) FillRound(px, NotchLayout.ClearAll.Left, NotchLayout.ClearAll.Top, NotchLayout.ClearAll.Width, NotchLayout.ClearAll.Height, 10, (70, 22, 26), w, h);
                 else DashedBox(px, 60, 22, w - 120, 78, w, h);
@@ -277,12 +279,7 @@ internal sealed partial class Island
         }
         if (_page is NotchPage.NowPlaying or NotchPage.Lyrics && _volumeOpen && d.Media is not null)
             Bar(px, NotchLayout.VolumeSlider, d.Volume / 100.0, w, h);
-        Dots(px, pages.Count, pages.ToList().IndexOf(_page), w, h);
-        if (_hover)
-        {
-            Arrow(px, NotchLayout.PageLeft, w, h);
-            Arrow(px, NotchLayout.PageRight, w, h);
-        }
+        Tabs(px, pages.Count, pages.ToList().IndexOf(_page), w, h);
         GdiFlush();
 
         // then words and icons
@@ -290,8 +287,7 @@ internal sealed partial class Island
         {
             case NotchPage.NowPlaying when d.Media is { } m:
                 var local = DateTime.Now;
-                var devices = d.Devices is { Count: > 0 } ds ? "  ·  " + string.Join(", ", ds) : "";
-                Text(local.ToString("ddd d MMM  h:mm", CultureInfo.InvariantCulture) + devices, _labelFont, Rgb(170, 182, 196), 98, 6, 520, 22, DT_CENTER);
+                Text(local.ToString("ddd d MMM  h:mm", CultureInfo.InvariantCulture), _labelFont, Col(Ice.Dim), 98, 6, 520, 22, DT_CENTER);
                 Text(m.Title, _titleFont, Rgb(244, 248, 252), 98, 26, 520, 48, 0);
                 var by = string.Join(" - ", new[] { m.Artist, m.Album }.Where(s => s.Length > 0));
                 Text(by.Length > 0 ? by : m.App, _labelFont, Rgb(160, 172, 186), 98, 50, 520, 68, 0);
@@ -331,11 +327,7 @@ internal sealed partial class Island
                     Text(d.Timers[i], _font, Rgb(236, 244, 250), 40, 30 + i * 22, w - 40, 52 + i * 22, 0);
                 break;
             case NotchPage.Connections:
-                var links = d.Links ?? LinkStatus.Unknown;
-                Text("CONNECTIONS", _labelFont, Rgb(accent.R, accent.G, accent.B), 30, 8, 220, 24, 0);
-                Text(links.WifiLine, _font, Rgb(236, 244, 250), 40, 32, w - 40, 54, 0);
-                Text(links.BluetoothLine, _font, Rgb(236, 244, 250), 40, 56, w - 40, 78, 0);
-                Text(links.DevicesLine, _font, Rgb(176, 188, 204), 40, 80, w - 40, 102, 0);
+                ConnectionsText(d.Links ?? LinkStatus.Unknown, w);
                 break;
             case NotchPage.Clipboard:
                 Text("CLIPBOARD", _labelFont, Rgb(accent.R, accent.G, accent.B), 30, 8, 200, 24, 0);
@@ -390,11 +382,7 @@ internal sealed partial class Island
                 }
                 break;
         }
-        if (_hover)
-        {
-            Text("‹", _font, Rgb(200, 210, 222), NotchLayout.PageLeft.Left, 54, NotchLayout.PageLeft.Right, 74, DT_CENTER);
-            Text("›", _font, Rgb(200, 210, 222), NotchLayout.PageRight.Left, 54, NotchLayout.PageRight.Right, 74, DT_CENTER);
-        }
+        TabIcons(pages, _page);
         GdiFlush();
         OpaqueText(px, w, h);
     }
@@ -406,6 +394,11 @@ internal sealed partial class Island
         var color = d.AlbumColor ?? accent;
         if (d.Ring is { } progress && progress > 0)
             FillRound(px, 12, h - 3, Math.Max(2, (int)((w - 24) * progress)), 2, 1, accent, w, h); // the timer's progress along the bottom edge
+        if (_pillIsLink && d.Links is { } links)
+        {
+            LinkPill(px, links, w, h, accent);
+            return;
+        }
         if (_pillLine is { } line)
         {
             GdiFlush();
@@ -417,11 +410,52 @@ internal sealed partial class Island
             return;
         }
         DrawArt(px, d.Art, new ScreenRect(7, 6, 29, 28), w, h, color);
-        var cx = w / 2.0 + _lookX * 3;
-        var cy = h / 2.0 + _lookY * 2;
-        DrawEye(px, w, h, cx - 9, cy, 7, 11 * _blinkNow, accent);
-        DrawEye(px, w, h, cx + 9, cy, 7, 11 * _blinkNow, accent);
+        DrawCore(px, w, h, w / 2.0, h / 2.0, 10, "ready", accent);
         EqualizerBars(px, w - 34, 10, color, w, h);
+    }
+
+    // The idle pill: [core]  [ᛒ] Arctis Nova 7  ·  [network] Ethernet
+    private const int PillCore = 22, PillFirst = 42, PillIcon = 20, PillGap = 10, PillDot = 14;
+
+    private (string? Bt, string? Net) LinkParts(LinkStatus links) => (links.BluetoothShort, links.NetworkShort);
+
+    private int LinkPillWidth(LinkStatus links)
+    {
+        var (bt, net) = LinkParts(links);
+        var width = PillFirst + 16;
+        if (bt is not null) width += PillIcon + Measure(bt, _font);
+        if (net is not null) width += (bt is not null ? PillDot * 2 : 0) + PillIcon + Measure(net, _font);
+        return Math.Clamp(width, 150, 560);
+    }
+
+    private unsafe void LinkPill(uint* px, LinkStatus links, int w, int h, (byte R, byte G, byte B) accent)
+    {
+        DrawCore(px, w, h, PillCore, h / 2.0, Math.Min(10, h / 2.0 - 6), "ready", accent);
+        var (bt, net) = LinkParts(links);
+        var x = PillFirst;
+        if (bt is not null && net is not null)
+        {
+            var dotX = x + PillIcon + Measure(bt, _font) + PillDot;
+            FillRound(px, dotX - 1, h / 2 - 1, 3, 3, 1.5, (58, 71, 86), w, h);
+        }
+        GdiFlush();
+        EnsureNotchFonts();
+        if (bt is not null)
+        {
+            Text(Glyph.Bluetooth, _iconFont, links.BluetoothOn == false ? Col(Ice.Faint) : Col(Ice.Cyan), x, 0, x + 16, h, DT_VCENTER);
+            x += PillIcon;
+            Text(bt, _font, links.BluetoothDevices.Count > 0 ? Col(Ice.Text) : Col(Ice.Dim), x, 0, x + Measure(bt, _font) + 4, h, DT_VCENTER);
+            x += Measure(bt, _font) + PillDot * 2;
+        }
+        if (net is not null)
+        {
+            var glyph = links.WifiName is { Length: > 0 } ? Glyph.Wifi : links.Wired is not null ? Glyph.Ethernet : links.WifiOn == false ? Glyph.WifiOff : Glyph.Offline;
+            Text(glyph, _iconFont, Col(Ice.Dim), x, 0, x + 16, h, DT_VCENTER);
+            x += PillIcon;
+            Text(net, _font, Col((185, 196, 207)), x, 0, w - 12, h, DT_VCENTER);
+        }
+        GdiFlush();
+        OpaqueText(px, w, h);
     }
 
     private void Controls(bool playing, bool lyricsButton)
@@ -508,20 +542,90 @@ internal sealed partial class Island
         }
     }
 
-    private unsafe void Dots(uint* px, int count, int active, int w, int h)
+    /// <summary>The tab row: a hairline above it, the current page's tab lit, a soft shade under the pointer.</summary>
+    private unsafe void Tabs(uint* px, int count, int active, int w, int h)
     {
-        var dots = NotchLayout.Dots(count);
-        for (var i = 0; i < dots.Count; i++)
+        FillRound(px, 18, NotchLayout.TabTop - 6, w - 36, 1, 0, (Ice.Line.R, Ice.Line.G, Ice.Line.B), w, h);
+        var tabs = NotchLayout.Dots(count);
+        for (var i = 0; i < tabs.Count; i++)
         {
-            var cx = (dots[i].Left + dots[i].Right) / 2;
-            var cy = (dots[i].Top + dots[i].Bottom) / 2;
-            if (i == active) FillRound(px, cx - 8, cy - 2, 16, 5, 2.5, (236, 242, 248), w, h);
-            else FillRound(px, cx - 2, cy - 2, 5, 5, 2.5, (110, 118, 130), w, h);
+            var r = tabs[i];
+            var under = _mouseX >= r.Left && _mouseX < r.Right && _mouseY >= r.Top && _mouseY < r.Bottom;
+            if (i == active) FillRound(px, r.Left, r.Top, r.Width, r.Height, 12, (Ice.IconTile.R, Ice.IconTile.G, Ice.IconTile.B), w, h);
+            else if (under) FillRound(px, r.Left, r.Top, r.Width, r.Height, 12, (Ice.Tile.R, Ice.Tile.G, Ice.Tile.B), w, h);
         }
     }
 
-    private unsafe void Arrow(uint* px, ScreenRect r, int w, int h) =>
-        FillRound(px, r.Left, r.Top + 2, r.Width, r.Width, r.Width / 2.0, (40, 46, 54), w, h);
+    private void TabIcons(IReadOnlyList<NotchPage> pages, NotchPage current)
+    {
+        var tabs = NotchLayout.Dots(pages.Count);
+        for (var i = 0; i < tabs.Count; i++)
+            Text(PageGlyph(pages[i]), _iconFont, pages[i] == current ? Col(Ice.Cyan) : Col(Ice.Faint), tabs[i].Left, tabs[i].Top, tabs[i].Right, tabs[i].Bottom, DT_CENTER | DT_VCENTER);
+    }
+
+    private static string PageGlyph(NotchPage page) => page switch
+    {
+        NotchPage.NowPlaying => Glyph.Music,
+        NotchPage.Lyrics => Glyph.Lyrics,
+        NotchPage.Today => Glyph.Calendar,
+        NotchPage.Timers => Glyph.Timer,
+        NotchPage.Connections => Glyph.Connections,
+        NotchPage.Shelf => Glyph.Shelf,
+        NotchPage.Clipboard => Glyph.Clipboard,
+        _ => Glyph.Notes,
+    };
+
+    /// <summary>Connections, pixels: the two tiles, their icon squares, and the Bluetooth switch.</summary>
+    private unsafe void ConnectionsPixels(uint* px, LinkStatus links, int w, int h)
+    {
+        foreach (var tile in new[] { NotchLayout.NetworkTile, NotchLayout.BluetoothTileRect })
+        {
+            FillRound(px, tile.Left, tile.Top, tile.Width, tile.Height, 14, (Ice.Line.R, Ice.Line.G, Ice.Line.B), w, h);
+            FillRound(px, tile.Left + 1, tile.Top + 1, tile.Width - 2, tile.Height - 2, 13, (Ice.Tile.R, Ice.Tile.G, Ice.Tile.B), w, h);
+            FillRound(px, tile.Left + 12, tile.Top + 12, 32, 32, 9, (Ice.IconTile.R, Ice.IconTile.G, Ice.IconTile.B), w, h);
+        }
+        if (links.Loaded && links.BluetoothOn is { } on)
+        {
+            var s = NotchLayout.BluetoothSwitch;
+            var track = on ? Ice.Cyan : Ice.Chip;
+            FillRound(px, s.Left, s.Top + 2, s.Width, s.Height - 4, (s.Height - 4) / 2.0, (track.R, track.G, track.B), w, h);
+            var knob = s.Height - 10;
+            var kx = on ? s.Right - 3 - knob : s.Left + 3;
+            FillRound(px, kx, s.Top + 5, knob, knob, knob / 2.0, on ? (7, 19, 26) : (Ice.Dim.R, Ice.Dim.G, Ice.Dim.B), w, h);
+        }
+        if (links.BluetoothDevices.Count > 0) CoreDot(px, 32, 117, w, h);
+    }
+
+    private unsafe void CoreDot(uint* px, int x, int y, int w, int h) =>
+        FillRound(px, x - 3, y - 3, 6, 6, 3, (Ice.Mint.R, Ice.Mint.G, Ice.Mint.B), w, h);
+
+    /// <summary>Connections, words: the header, each tile's title and detail, and one row per connected device.</summary>
+    private void ConnectionsText(LinkStatus links, int w)
+    {
+        Text(Spaced("CONNECTIONS"), _labelFont, Col(Ice.Cyan), 24, 9, 240, 25, 0);
+        Text(links.Loaded ? "Live from Windows" : "Looking…", _labelFont, Col(Ice.Faint), w - 220, 9, w - 24, 25, DT_RIGHT);
+        var net = NotchLayout.NetworkTile;
+        var netGlyph = links.WifiName is { Length: > 0 } ? Glyph.Wifi : links.Wired is not null ? Glyph.Ethernet : links.WifiOn == false ? Glyph.WifiOff : Glyph.Offline;
+        Text(netGlyph, _iconFont, Col(Ice.Cyan), net.Left + 12, net.Top + 12, net.Left + 44, net.Top + 44, DT_CENTER | DT_VCENTER);
+        var (netTitle, netDetail) = links.NetworkTile;
+        Text(netTitle, _titleFont, Col(Ice.Text), net.Left + 54, net.Top + 10, net.Right - 12, net.Top + 30, 0);
+        Text(netDetail, _labelFont, Col(Ice.Dim), net.Left + 54, net.Top + 32, net.Right - 12, net.Top + 48, 0);
+        var bt = NotchLayout.BluetoothTileRect;
+        Text(Glyph.Bluetooth, _iconFont, links.BluetoothOn == false ? Col(Ice.Faint) : Col(Ice.Cyan), bt.Left + 12, bt.Top + 12, bt.Left + 44, bt.Top + 44, DT_CENTER | DT_VCENTER);
+        var (btTitle, btDetail) = links.BluetoothTile;
+        Text(btTitle, _titleFont, Col(Ice.Text), bt.Left + 54, bt.Top + 10, NotchLayout.BluetoothSwitch.Left - 8, bt.Top + 30, 0);
+        Text(btDetail, _labelFont, Col(Ice.Dim), bt.Left + 54, bt.Top + 32, bt.Right - 12, bt.Top + 48, 0);
+        if (links.BluetoothDevices.Count == 0)
+        {
+            Text(links.BluetoothOn == false ? "Turn Bluetooth on with the switch, or say \"turn on Bluetooth\"." : "No Bluetooth device connected.", _labelFont, Col(Ice.Faint), 24, 108, w - 24, 126, 0);
+            return;
+        }
+        var first = links.BluetoothDevices[0];
+        Text(Glyph.Headphone, _iconFont, Col(Ice.Dim), 40, 106, 62, 128, DT_CENTER | DT_VCENTER);
+        Text(first, _font, Col(Ice.Text), 68, 107, w - 150, 127, 0);
+        var more = links.BluetoothDevices.Count > 1 ? $"+{links.BluetoothDevices.Count - 1} more · Connected" : "Connected";
+        Text(more, _labelFont, Col(Ice.Mint), w - 200, 110, w - 24, 126, DT_RIGHT);
+    }
 
     /// <summary>A dashed rounded outline: the shelf's drop area.</summary>
     private unsafe void DashedBox(uint* px, int x0, int y0, int bw, int bh, int w, int h)

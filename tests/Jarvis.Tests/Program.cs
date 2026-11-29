@@ -1867,6 +1867,29 @@ t.Test("HandBrake as Whisper hears it, and filler words never launch an app", ()
     t.Equal("handbrake", AppNames.Key("and break"));
 });
 
+t.Test("opened HUD: icon tabs in their own row, the Bluetooth switch on its page only, no hidden arrows", () =>
+{
+    var pages = NotchPages.Available(media: true, lyrics: true);
+    var tabs = NotchLayout.Dots(pages.Count);
+    t.Equal(8, tabs.Count);
+    foreach (var tab in tabs)
+    {
+        t.True(tab.Top >= NotchLayout.ContentHeight && tab.Bottom <= NotchLayout.Height, "tabs sit under the page");
+        t.True(tab.Width >= 44 && tab.Height >= 36, "big enough to click");
+        t.True(tab.Left >= 20 && tab.Right <= NotchLayout.Width - 20, "inside the notch");
+    }
+    for (var i = 1; i < tabs.Count; i++) t.True(tabs[i].Left >= tabs[i - 1].Right, "tabs don't overlap");
+    var connections = pages.ToList().IndexOf(NotchPage.Connections);
+    var c = tabs[connections];
+    t.Equal($"dot:{connections}", NotchLayout.HitTest((c.Left + c.Right) / 2, (c.Top + c.Bottom) / 2, NotchPage.Today, pages.Count, false));
+    var sw = NotchLayout.BluetoothSwitch;
+    t.Equal("bt:toggle", NotchLayout.HitTest(sw.Left + 5, sw.Top + 5, NotchPage.Connections, pages.Count, false));
+    t.True(NotchLayout.HitTest(sw.Left + 5, sw.Top + 5, NotchPage.Today, pages.Count, false) is null, "the switch only exists on its page");
+    t.True(NotchLayout.HitTest(NotchLayout.PageLeft.Left + 2, NotchLayout.PageLeft.Top + 2, NotchPage.Today, pages.Count, false) is null, "no invisible page arrows");
+    var bt = NotchLayout.BluetoothTileRect;
+    t.True(sw.Left >= bt.Left && sw.Right <= bt.Right && sw.Top >= bt.Top && sw.Bottom <= bt.Bottom, "the switch sits on the Bluetooth tile");
+});
+
 t.Test("connections page: Wi-Fi name, Bluetooth on or off, and the devices connected", () =>
 {
     const string connected = "    Software State         : On\n    State                  : connected\n    SSID                   : Home-5G\n    BSSID                  : aa:bb:cc\n";
@@ -1880,18 +1903,23 @@ t.Test("connections page: Wi-Fi name, Bluetooth on or off, and the devices conne
     t.True(LinkStatus.ParseRadio("Bluetooth is disabled in Windows.") == false);
     t.True(LinkStatus.ParseRadio("I couldn't list the radios.") is null);
     var status = new LinkStatus(true, "Home-5G", true, ["Arctis Nova 7"]);
-    t.Equal("Wi-Fi: Home-5G", status.WifiLine);
-    t.Equal("Bluetooth: on", status.BluetoothLine);
+    t.Equal(("Home-5G", "Wi-Fi · connected"), status.NetworkTile);
+    t.Equal(("Bluetooth", "On · 1 connected"), status.BluetoothTile);
     t.Equal("Connected: Arctis Nova 7", status.DevicesLine);
-    t.Equal("Wi-Fi: on, not connected", new LinkStatus(true, null, null, []).WifiLine);
-    t.Equal("Connected: nothing over Bluetooth", new LinkStatus(true, null, false, []).DevicesLine);
-    t.Equal("Connected: no Bluetooth device", new LinkStatus(true, null, true, []).DevicesLine);
+    var wired = new LinkStatus(null, null, true, [], "Ethernet");
+    t.Equal(("Ethernet", "Online"), wired.NetworkTile, "a wired PC with no Wi-Fi adapter: Ethernet, never 'checking'");
+    t.Equal("Bluetooth on  ·  Ethernet", wired.PillText);
+    t.Equal("Arctis Nova 7  ·  Ethernet", (wired with { BluetoothDevices = ["Arctis Nova 7"] }).PillText);
+    t.Equal(("Ethernet", "Online · Wi-Fi off"), (wired with { WifiOn = false }).NetworkTile);
+    t.Equal(("Offline", "No network"), new LinkStatus(null, null, null, []).NetworkTile, "answered, nothing found");
+    t.Equal(("Bluetooth", "No adapter found"), new LinkStatus(null, null, null, []).BluetoothTile);
+    t.Equal(("Network", "Looking…"), LinkStatus.Unknown.NetworkTile);
     t.True(NotchPages.Available(false, false).Contains(NotchPage.Connections));
     t.True(NotchPages.Named("wifi") == NotchPage.Connections);
     t.True(NotchPages.Named("bluetooth") == NotchPage.Connections);
     t.Equal("Arctis Nova 7  ·  Home-5G", new LinkStatus(true, "Home-5G", true, ["Arctis Nova 7"]).PillText);
     t.Equal("Bluetooth off  ·  Wi-Fi off", new LinkStatus(false, null, false, []).PillText);
-    t.True(new LinkStatus(null, null, null, []).PillText is null, "nothing shown until Windows answers");
+    t.True(LinkStatus.Unknown.PillText is null, "nothing shown until Windows answers");
 });
 
 // ---------- Daily helper upgrades ----------

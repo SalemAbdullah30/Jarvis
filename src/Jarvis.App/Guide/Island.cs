@@ -443,13 +443,14 @@ internal sealed partial class Island : IDisposable
         if (Math.Abs(tw - _w) < 0.6) _w = tw;
         if (Math.Abs(th - _h) < 0.6) _h = th;
 
-        accent = _view.Alert && _guide is null && _done is null ? ((byte)255, (byte)120, (byte)90)
+        accent = _view.Alert && _guide is null && _done is null ? Ice.Coral
             : Tone(_cTone) ?? state switch
             {
-                "listening" => ((byte)90, (byte)225, (byte)255),
-                "thinking" => ((byte)165, (byte)150, (byte)255),
-                "paused" => ((byte)120, (byte)140, (byte)155),
-                _ => ((byte)90, (byte)215, (byte)255),
+                "listening" => Ice.Cyan,
+                "thinking" => Ice.Violet,
+                "speaking" => Ice.White,
+                "paused" => Ice.Muted,
+                _ => Ice.Cyan,
             };
 
         // A sleep card breathes slowly; a wake card pulses brighter, so an update reads as going down and coming back.
@@ -517,11 +518,11 @@ internal sealed partial class Island : IDisposable
     /// <summary>The edge color for a tone; null = the state's own color.</summary>
     private static (byte R, byte G, byte B)? Tone(string? tone) => tone switch
     {
-        "guide" => ((byte)80, (byte)160, (byte)255),
-        "instant" => ((byte)70, (byte)215, (byte)150),
-        "thinking" => ((byte)165, (byte)150, (byte)255),
-        "warn" => ((byte)255, (byte)180, (byte)70),
-        "done" => ((byte)90, (byte)225, (byte)140),
+        "guide" => ((byte)127, (byte)190, (byte)255),
+        "instant" => Ice.Mint,
+        "thinking" => Ice.Violet,
+        "warn" => Ice.Amber,
+        "done" => Ice.Mint,
         "sleep" => ((byte)110, (byte)130, (byte)255),
         "wake" => ((byte)120, (byte)255, (byte)230),
         _ => null,
@@ -533,7 +534,12 @@ internal sealed partial class Island : IDisposable
     private bool Toned => _cTone is "guide" or "instant" or "thinking" or "warn" or "done" or "sleep" or "wake" || _view.Alert;
 
     // Rows: label at 34, text from 52 (two lines, 40 px), then the small line, the list rows, and the chips.
-    private const int TextTop = 52, TextH = 40, RowH = 20, SmallH = 18, ChipsH = 26;
+    private const int TextTop = 40, TextH = 40, RowH = 20, SmallH = 18, ChipsH = 26;
+    // A card: the core on the left, the label and the words beside it.
+    private const int CoreLeft = 38, TextLeft = 70, LabelTop = 20;
+
+    /// <summary>A label with a little air between its letters ("LISTENING" → "L I S T E N I N G" at hair spacing).</summary>
+    private static string Spaced(string label) => string.Join("\u200A", label.ToCharArray());
 
     private int BodyHeight => _cLines is { } lines ? lines.Count * RowH + 4 : TextH;
 
@@ -543,9 +549,9 @@ internal sealed partial class Island : IDisposable
     private int WideWidth()
     {
         var w = WidthFor(_cText);
-        if (_cLines is { } lines) w = Math.Max(w, lines.Max(l => Measure(l, _font)) + 110);
-        if (_cSmall is { } small) w = Math.Max(w, Measure(small, _labelFont) + 90);
-        if (_cChips is { } chips) w = Math.Max(w, chips.Sum(c => Measure(c, _labelFont) + 22) + (chips.Count - 1) * 6 + 60);
+        if (_cLines is { } lines) w = Math.Max(w, lines.Max(l => Measure(l, _font)) + TextLeft + 50);
+        if (_cSmall is { } small) w = Math.Max(w, Measure(small, _labelFont) + TextLeft + 30);
+        if (_cChips is { } chips) w = Math.Max(w, chips.Sum(c => Measure(c, _labelFont) + 22) + (chips.Count - 1) * 6 + TextLeft + 30);
         return Math.Clamp(w, MinWideW, MaxWideW);
     }
 
@@ -573,7 +579,7 @@ internal sealed partial class Island : IDisposable
             _measured = text;
             _measuredWidth = r.Right - r.Left;
         }
-        return Math.Clamp(_measuredWidth + 120, MinWideW, MaxWideW);
+        return Math.Clamp(_measuredWidth + TextLeft + 40, MinWideW, MaxWideW);
     }
 
     // ------------------------------------------------------------ drawing
@@ -587,25 +593,30 @@ internal sealed partial class Island : IDisposable
         var px = (uint*)_bits;
         var radius = Math.Min(h / 2.0, 22);
         // Docked (and not off beside the guide's target): a notch hanging from the screen's top edge.
-        var docked = Docked && _guide is null;
+        var docked = Docked && _guide is null && _stuckEdge is IslandEdge.Top or IslandEdge.Bottom;
+        var flip = _stuckEdge == IslandEdge.Bottom; // on the bottom edge the notch rises from it
         var bottomRadius = h <= CompactH + 2 ? Math.Min(h / 2.0, 14) : 22;
 
         // background pill: opaque dark inside, a thin accent rim (bolder when it carries a meaning), smooth edges
         var toned = Toned;
-        var rimWidth = toned ? 2.2 : 1.6;
-        var rimStrength = toned ? 0.95 : 0.55;
+        var quiet = !toned && _view.State is "ready" or "paused";
+        // A quiet graphite edge while he waits; the state's colour, softened, while he's busy.
+        var rimColor = quiet ? Ice.Border : accent;
+        var rimWidth = toned ? 2.0 : 1.4;
+        var rimStrength = quiet ? 1.0 : toned ? 0.8 : _view.State == "speaking" ? 0.35 : 0.55;
         for (var y = 0; y < h; y++)
         {
             for (var x = 0; x < w; x++)
             {
-                var d = docked ? NotchShape.Distance(x + 0.5, y + 0.5, w, h, bottomRadius) : RoundRectDistance(x + 0.5, y + 0.5, w, h, radius);
+                var sy = flip ? h - y - 1 : y;
+                var d = docked ? NotchShape.Distance(x + 0.5, sy + 0.5, w, h, bottomRadius) : RoundRectDistance(x + 0.5, y + 0.5, w, h, radius);
                 var cover = Math.Clamp(0.5 - d, 0, 1);
                 var i = y * MaxW + x;
                 _shape[i] = (byte)(cover * 255);
                 if (cover <= 0) { px[i] = 0; continue; }
                 var rim = Math.Clamp(rimWidth - Math.Abs(d + 1.2), 0, 1) * rimStrength;
-                if (docked) rim *= Math.Clamp((y - 2) / 8.0, 0, 1); // no glowing line where it meets the screen's edge
-                double baseR = 10, baseG = 14, baseB = 20;
+                if (docked) rim *= Math.Clamp((sy - 2) / 8.0, 0, 1); // no glowing line where it meets the screen's edge
+                double baseR = Ice.Ground.R, baseG = Ice.Ground.G, baseB = Ice.Ground.B;
                 if (_tint is { } tint)
                 {
                     // the album's colour rising from the bottom, like Nusa's lyrics view
@@ -614,9 +625,9 @@ internal sealed partial class Island : IDisposable
                     f *= f;
                     baseR += (deep.R - baseR) * f; baseG += (deep.G - baseG) * f; baseB += (deep.B - baseB) * f;
                 }
-                var r = baseR + (accent.R - baseR) * rim;
-                var g = baseG + (accent.G - baseG) * rim;
-                var b = baseB + (accent.B - baseB) * rim;
+                var r = baseR + (rimColor.R - baseR) * rim;
+                var g = baseG + (rimColor.G - baseG) * rim;
+                var b = baseB + (rimColor.B - baseB) * rim;
                 px[i] = Pack(r * cover, g * cover, b * cover, 255 * cover);
             }
         }
@@ -629,18 +640,20 @@ internal sealed partial class Island : IDisposable
             return;
         }
 
-        // the eyes
+        // the core: centred when compact, on the left of a card
         var wide = h > CompactH + 8;
-        var eyeY = wide ? 20.0 : h / 2.0;
-        var gap = wide ? 13.0 : 11.0;
-        var eyeW = (wide ? 9.0 : 8.0) * _scale;
-        var eyeH = (wide ? 15.0 : 13.0) * _scale * _blinkNow;
-        var cx = w / 2.0 + _lookX * 5;
-        var cy = eyeY + _lookY * 4 - (_view.State == "listening" ? _level * 3 : 0);
-        DrawEye(px, w, h, cx - gap, cy, eyeW, eyeH, accent);
-        DrawEye(px, w, h, cx + gap, cy, eyeW, eyeH, accent);
+        var mode = CoreState(_view.State);
+        var (coreX, coreY, coreR) = wide ? (CoreLeft, Math.Min(h / 2.0, 46.0), 17.0) : (w / 2.0, h / 2.0, Math.Min(11.0, h / 2.0 - 5));
+        DrawCore(px, w, h, coreX, coreY, coreR, mode, accent);
+        if (mode is "done" or "alert")
+        {
+            GdiFlush();
+            CoreGlyph(mode, coreX, coreY, coreR, accent);
+            GdiFlush();
+            OpaqueText(px, w, h);
+        }
 
-        if (wide && (text is not null || _cLines is not null) && h > WideH - 10)
+        if (wide && (text is not null || _cLines is not null) && h >= Math.Min(WideHeight(), MaxH) - 6)
         {
             // chip backgrounds first (pixels), their words later with the rest of the text
             var chipRects = new List<(int L, int R, string Text)>();
@@ -648,24 +661,15 @@ internal sealed partial class Island : IDisposable
             {
                 var widths = chips.Select(c => Measure(c, _labelFont) + 18).ToList();
                 var total = widths.Sum() + (widths.Count - 1) * 6;
-                var x0 = Math.Max(20, (w - total) / 2);
+                var x0 = TextLeft;
                 var cy0 = h - ChipsH - 2;
                 for (var k = 0; k < chips.Count; k++)
                 {
                     var cr = Math.Min(w - 20, x0 + widths[k]);
                     if (cr - x0 < 24) break;
-                    FillRound(px, x0, cy0 + 3, cr - x0, 18, 9, (42, 46, 52), w, h);
+                    FillRound(px, x0, cy0 + 3, cr - x0, 18, 9, (Ice.Chip.R, Ice.Chip.G, Ice.Chip.B), w, h);
                     chipRects.Add((x0, cr, chips[k]));
                     x0 = cr + 6;
-                }
-            }
-            // little level bars on the left while listening or speaking
-            if (_view.State is "listening" or "speaking" && _cLines is null)
-            {
-                for (var k = 0; k < _bars.Length; k++)
-                {
-                    var bh = 3 + _bars[k] * 14;
-                    FillRect(px, 20 + k * 5, 66 - bh / 2, 3, bh, accent, w, h);
                 }
             }
             GdiFlush();
@@ -673,13 +677,13 @@ internal sealed partial class Island : IDisposable
             if (label is not null)
             {
                 SelectObject(_memDc, _labelFont);
-                SetTextColor(_memDc, _view.Alert && _guide is null && _done is null ? Rgb(255, 140, 110) : Rgb(accent.R, accent.G, accent.B));
-                var lr = new RECT { Left = 20, Top = 34, Right = w - 20, Bottom = 50 };
-                DrawTextW(_memDc, label.ToUpperInvariant(), -1, ref lr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                SetTextColor(_memDc, Rgb(accent.R, accent.G, accent.B));
+                var lr = new RECT { Left = TextLeft, Top = LabelTop, Right = w - 24, Bottom = LabelTop + 16 };
+                DrawTextW(_memDc, Spaced(label.ToUpperInvariant()), -1, ref lr, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                 SelectObject(_memDc, _font);
             }
             var alertText = _view.Alert && _guide is null && _done is null;
-            var color = alertText ? Rgb(255, 205, 195) : dim ? Rgb(150, 170, 185) : Rgb(236, 246, 252);
+            var color = alertText ? Rgb(255, 214, 204) : dim ? Col(Ice.Dim) : Col(Ice.Text);
             var bodyBottom = TextTop + BodyHeight;
             if (_cLines is { } rows)
             {
@@ -688,10 +692,10 @@ internal sealed partial class Island : IDisposable
                 {
                     var top = TextTop + k * RowH;
                     SetTextColor(_memDc, Rgb(accent.R, accent.G, accent.B));
-                    var nr = new RECT { Left = 40, Top = top, Right = 62, Bottom = top + RowH };
+                    var nr = new RECT { Left = TextLeft, Top = top, Right = TextLeft + 20, Bottom = top + RowH };
                     DrawTextW(_memDc, (k + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), -1, ref nr, DT_SINGLELINE | DT_NOPREFIX);
-                    SetTextColor(_memDc, Rgb(236, 246, 252));
-                    var ir = new RECT { Left = 62, Top = top, Right = w - 24, Bottom = top + RowH };
+                    SetTextColor(_memDc, Col(Ice.Text));
+                    var ir = new RECT { Left = TextLeft + 22, Top = top, Right = w - 24, Bottom = top + RowH };
                     DrawTextW(_memDc, rows[k], -1, ref ir, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                 }
             }
@@ -699,21 +703,21 @@ internal sealed partial class Island : IDisposable
             {
                 SetTextColor(_memDc, color);
                 var shown = _view.State == "listening" ? Tail(text, 110) : text;
-                var rect = new RECT { Left = 44, Top = TextTop, Right = w - 30, Bottom = bodyBottom };
-                DrawTextW(_memDc, shown, -1, ref rect, DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+                var rect = new RECT { Left = TextLeft, Top = TextTop, Right = w - 24, Bottom = bodyBottom };
+                DrawTextW(_memDc, shown, -1, ref rect, DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
             }
             if (_cSmall is { } small)
             {
                 SelectObject(_memDc, _labelFont);
-                SetTextColor(_memDc, small.StartsWith('→') ? Rgb(accent.R, accent.G, accent.B) : Rgb(150, 170, 185));
-                var sr = new RECT { Left = 30, Top = bodyBottom, Right = w - 30, Bottom = bodyBottom + SmallH };
-                DrawTextW(_memDc, small, -1, ref sr, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                SetTextColor(_memDc, small.StartsWith('→') ? Rgb(accent.R, accent.G, accent.B) : Col(Ice.Dim));
+                var sr = new RECT { Left = TextLeft, Top = bodyBottom, Right = w - 24, Bottom = bodyBottom + SmallH };
+                DrawTextW(_memDc, small, -1, ref sr, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                 SelectObject(_memDc, _font);
             }
             if (chipRects.Count > 0)
             {
                 SelectObject(_memDc, _labelFont);
-                SetTextColor(_memDc, Rgb(215, 222, 230));
+                SetTextColor(_memDc, Col(Ice.Text));
                 foreach (var (l, r, t) in chipRects)
                 {
                     var cr = new RECT { Left = l, Top = h - ChipsH + 1, Right = r, Bottom = h - ChipsH + 19 };
@@ -723,9 +727,9 @@ internal sealed partial class Island : IDisposable
             }
             GdiFlush();
             // GDI leaves alpha at 0 where it drew text: make those pixels opaque again
-            for (var y = 34; y < h - 4; y++)
+            for (var y = 4; y < h - 4; y++)
             {
-                for (var x = 20; x < w - 20; x++)
+                for (var x = 20; x < w - 8; x++)
                 {
                     var i = y * MaxW + x;
                     if (_shape[i] == 255 && (px[i] >> 24) == 0) px[i] |= 0xFF000000;

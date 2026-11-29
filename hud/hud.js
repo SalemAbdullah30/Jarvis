@@ -88,7 +88,7 @@ function renderState() {
   $("gameChip").textContent = state.game ? "Game: " + state.game : "";
   const ptt = state.ptt || {};
   $("pttHint").textContent = ptt.enabled
-    ? `${ptt.mode === "hold" ? "Hold" : "Tap"} ${ptt.key}, or click the orb, to talk`
+    ? `${ptt.mode === "hold" ? "Hold" : "Tap"} ${ptt.key}, or click the ring, to talk`
     : "Push-to-talk is paused";
   $("pttToggle").checked = !!ptt.enabled;
   for (const b of document.querySelectorAll("#modeSeg button"))
@@ -108,7 +108,41 @@ function renderState() {
   setPill("pillVoice", state.voice ? "on" : "off", state.voice ? "Voice: " + state.voice : "Voice: not set up");
   setPill("pillBrave", state.browser ? "on" : "off", state.browser ? "Brave: connected" : "Brave: not connected");
   renderTimers(state.timers || []);
+  renderLinks(state.links);
   if (drawerOpen) renderMicMeter();
+}
+
+// ---------------------------------------------------------------- connections (the same reading the island shows)
+let btBusy = false;
+function renderLinks(l) {
+  if (!l) return;
+  $("netTitle").textContent = l.network_title || "Network";
+  $("netDetail").textContent = l.network_detail || "";
+  $("netIcon").querySelector("use").setAttribute("href", "#i-" + ({ wifi: "wifi", ethernet: "eth" }[l.network_kind] || "off"));
+  $("btDetail").textContent = l.bluetooth_detail || "";
+  const t = $("btToggle");
+  if (!btBusy) t.checked = l.bluetooth_on === true;
+  t.disabled = !l.loaded || l.bluetooth_on == null;
+  const devices = l.devices || [];
+  const sig = devices.join("|") + "/" + l.bluetooth_on;
+  const list = $("btDevices");
+  if (list.dataset.sig === sig) return;
+  list.dataset.sig = sig;
+  list.replaceChildren(...(devices.length ? devices.map((d) => el("li", {},
+    svgUse("i-head"), el("span", { text: d }), el("span", { text: "Connected" })))
+    : [el("li", { class: "empty", text: l.bluetooth_on === false ? "Bluetooth is off." : "No Bluetooth device connected." })]));
+}
+// An icon from the page's own set: a copy of the hidden template, pointed at the symbol.
+function svgUse(id) {
+  const s = $("iconTemplate").cloneNode(true);
+  s.removeAttribute("id");
+  s.classList.remove("hidden");
+  s.querySelector("use").setAttribute("href", "#" + id);
+  return s;
+}
+function greet() {
+  const h = new Date().getHours();
+  $("greeting").textContent = (h < 5 ? "Working late, Salem." : h < 12 ? "Good morning, Salem." : h < 18 ? "Good afternoon, Salem." : "Good evening, Salem.");
 }
 
 function modeKey(chosen) {
@@ -287,99 +321,64 @@ async function loadLaunchList() {
   } catch { /* ignore */ }
 }
 
-// ---------------------------------------------------------------- the orb
-const COLORS = { ready: [58, 215, 255], listening: [255, 122, 61], thinking: [255, 200, 69], speaking: [58, 215, 255], paused: [125, 151, 168], gaming: [138, 125, 255] };
-let shown = [58, 215, 255], level = 0, t0 = performance.now(), raf = 0;
+// ---------------------------------------------------------------- the core (the same ring the island wears)
+const COLORS = { ready: [127, 219, 255], listening: [127, 219, 255], thinking: [169, 155, 255], speaking: [234, 247, 255], paused: [110, 120, 134], gaming: [169, 155, 255] };
+let shown = [127, 219, 255], level = 0, voiceLevel = 0, t0 = performance.now(), raf = 0;
 
 function drawOrb(now) {
   raf = requestAnimationFrame(drawOrb);
   const c = $("orb"), ctx = c.getContext("2d");
-  const W = c.width, H = c.height, cx = W / 2, cy = H / 2, R = W * 0.36;
+  const W = c.width, cx = W / 2, cy = W / 2, R = W * 0.44;
   const key = state.gaming && state.state === "ready" ? "gaming" : state.state;
   const target = COLORS[key] || COLORS.ready;
-  shown = shown.map((v, i) => v + (target[i] - v) * 0.08);
+  shown = shown.map((v, i) => v + (target[i] - v) * 0.1);
   const [r, g, b] = shown.map(Math.round);
   const col = (a) => `rgba(${r},${g},${b},${a})`;
   const t = (now - t0) / 1000;
-  level += ((state.state === "listening" ? Math.min(1, (state.mic_level || 0) * 8) : 0) - level) * 0.25;
-  const still = key === "paused" || key === "gaming";
+  level += ((key === "listening" ? Math.min(1, (state.mic_level || 0) * 10) : 0) - level) * 0.3;
+  voiceLevel += ((key === "speaking" ? 0.5 + 0.5 * Math.abs(Math.sin(t * 7)) : 0) - voiceLevel) * 0.2;
+  const breathe = key === "ready" ? 0.72 + 0.28 * Math.sin(t * 1.8) : 1;
+  ctx.clearRect(0, 0, W, W);
+  ctx.lineCap = "round";
+  const top = -Math.PI / 2;
 
-  ctx.clearRect(0, 0, W, H);
-  // glow
-  const glow = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 1.35);
-  glow.addColorStop(0, col(0.35 + level * 0.3));
-  glow.addColorStop(0.45, col(0.08));
-  glow.addColorStop(1, col(0));
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
-
-  // outer tick ring
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(still ? 0 : t * 0.05);
-  for (let i = 0; i < 120; i++) {
-    const a = (i / 120) * Math.PI * 2;
-    const long = i % 10 === 0;
-    ctx.strokeStyle = col(long ? 0.7 : 0.25);
-    ctx.lineWidth = long ? 2 : 1;
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * R * 1.18, Math.sin(a) * R * 1.18);
-    ctx.lineTo(Math.cos(a) * R * (long ? 1.26 : 1.22), Math.sin(a) * R * (long ? 1.26 : 1.22));
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // arcs
-  const arcs = [
-    [1.06, 0.9, 1.4, 4], [0.96, -0.6, 2.2, 2], [0.86, 1.4, 0.9, 6], [0.76, -1.1, 1.6, 2],
-  ];
-  const speed = key === "thinking" ? 3.2 : key === "listening" ? 1.6 : 1;
-  arcs.forEach(([rr, sp, len, w], i) => {
-    const start = still ? i : t * sp * speed + i * 1.7;
-    ctx.strokeStyle = col(0.85 - i * 0.12);
-    ctx.lineWidth = w;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.arc(cx, cy, R * rr, start, start + len);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, R * rr, start + Math.PI, start + Math.PI + len * 0.5);
-    ctx.stroke();
-  });
-
-  // voice ring: wobbles with the mic while listening, ripples while speaking
-  ctx.beginPath();
-  for (let i = 0; i <= 180; i++) {
-    const a = (i / 180) * Math.PI * 2;
-    let d = R * 0.62;
-    if (key === "listening") d += Math.sin(a * 6 + t * 9) * R * 0.05 * (0.3 + level * 2) + Math.sin(a * 13 - t * 5) * R * 0.025 * level * 2;
-    if (key === "speaking") d += Math.sin(a * 4 + t * 6) * R * 0.035;
-    const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  }
-  ctx.strokeStyle = col(0.9);
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-
-  if (key === "speaking") for (let k = 0; k < 3; k++) {
-    const p = ((t * 0.6 + k / 3) % 1);
-    ctx.strokeStyle = col(0.5 * (1 - p));
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R * (0.62 + p * 0.6), 0, Math.PI * 2);
-    ctx.stroke();
+  // outer ring
+  ctx.lineWidth = W * 0.03;
+  if (key === "ready" || key === "gaming") {
+    ctx.strokeStyle = col(0.8 * breathe);
+    ctx.setLineDash([W * 0.05, W * 0.04]);
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  } else {
+    ctx.strokeStyle = col(key === "speaking" ? 0.95 : 0.22);
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+    if (key === "listening") {
+      ctx.strokeStyle = col(1);
+      ctx.beginPath(); ctx.arc(cx, cy, R, top, top + Math.max(0.12, Math.min(1, 0.12 + level)) * Math.PI * 2); ctx.stroke();
+    } else if (key === "thinking") {
+      const a = t * 2.6;
+      ctx.strokeStyle = col(1);
+      ctx.beginPath(); ctx.arc(cx, cy, R, a, a + 1.7); ctx.stroke();
+    }
   }
 
-  // core
-  const pulse = still ? 0 : Math.sin(t * 2) * 0.03;
-  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * (0.42 + pulse + level * 0.1));
-  core.addColorStop(0, "rgba(255,255,255,0.95)");
-  core.addColorStop(0.25, col(0.95));
-  core.addColorStop(1, col(0));
-  ctx.fillStyle = core;
-  ctx.beginPath();
-  ctx.arc(cx, cy, R * (0.42 + pulse + level * 0.1), 0, Math.PI * 2);
-  ctx.fill();
+  if (key === "speaking") {
+    // his voice as five bars inside the ring
+    ctx.fillStyle = col(1);
+    for (let k = 0; k < 5; k++) {
+      const wave = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 9 + k * 1.3));
+      const bh = R * 0.95 * (0.25 + voiceLevel * 0.75) * wave + W * 0.02;
+      const x = cx - R * 0.5 + k * R * 0.25;
+      ctx.beginPath(); ctx.roundRect(x - W * 0.012, cy - bh / 2, W * 0.024, bh, W * 0.012); ctx.fill();
+    }
+    return;
+  }
+  // inner ring and the centre
+  ctx.lineWidth = W * 0.022;
+  ctx.strokeStyle = col((key === "thinking" ? 0.7 : 1) * breathe);
+  ctx.beginPath(); ctx.arc(cx, cy, R * 0.58, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = col(breathe);
+  ctx.beginPath(); ctx.arc(cx, cy, R * (0.22 + level * 0.08), 0, Math.PI * 2); ctx.fill();
 }
 
 // ---------------------------------------------------------------- settings
@@ -405,7 +404,11 @@ const MOUSE = { 1: "Middle", 3: "Mouse 4", 4: "Mouse 5" };
 
 function bindRange(id, out, fmtFn) {
   const r = $(id), o = $(out);
-  const update = () => { o.textContent = fmtFn(Number(r.value)); };
+  const update = () => {
+    o.textContent = fmtFn(Number(r.value));
+    const min = Number(r.min || 0), max = Number(r.max || 100);
+    r.style.setProperty("--fill", (100 * (Number(r.value) - min) / Math.max(1e-9, max - min)) + "%");
+  };
   r.addEventListener("input", update);
   return update;
 }
@@ -431,7 +434,7 @@ async function loadHelper() {
   const list = $("memList");
   list.replaceChildren(...(h.memory.length ? h.memory.map((f) => el("li", {},
     el("span", { text: f.text }),
-    el("button", { type: "button", text: "Forget", onclick: async () => { await api("memory/forget", { id: f.id }); loadHelper(); } }))) : [el("li", { text: "Nothing yet." })]));
+    el("button", { type: "button", text: "Forget", onclick: async () => { await api("memory/forget", { id: f.id }); loadHelper(); } }))) : [el("li", { class: "empty", text: "Nothing yet. Say \"remember that…\" or add one here." })]));
   $("vcPrint").textContent = !h.voice_only_ready ? "Voice recognition files are missing: run scripts\\setup-kokoro-wake.ps1."
     : h.voiceprint >= 3 ? `Your voice only: on (${h.voiceprint} recordings). Other voices can't wake JARVIS or talk in a conversation.`
     : `Your voice only: ${h.voiceprint} of 3 recordings. Do step 2 ${3 - h.voiceprint} more time(s) to turn it on.`;
@@ -556,18 +559,42 @@ async function openSettings() {
 
   rangeUpdaters.forEach((u) => u());
   renderMicMeter();
-  $("saveMsg").textContent = "";
-  $("saveMsg").className = "";
-  $("drawer").classList.add("open");
-  $("drawer").setAttribute("aria-hidden", "false");
   drawerOpen = true;
+  markClean();
 }
 
 function closeSettings() {
-  $("drawer").classList.remove("open");
-  $("drawer").setAttribute("aria-hidden", "true");
-  drawerOpen = false;
   stopCapture();
+}
+
+// ---------------------------------------------------------------- pages and the save bar
+const SETTINGS_PAGES = new Set(["voice", "brain", "shortcuts", "desktop"]);
+const INSTANT = new Set(["m_detailed", "m_quiet", "m_muted", "s_startup", "memAdd", "phraseSay", "phraseDoes", "askInput", "pttToggle", "btToggle", "volume", "timerMin", "timerLabel", "newTabInput", "launchInput"]);
+let dirty = false, page = "home";
+
+function showPage(name) {
+  if (!document.querySelector(`.page[data-page="${name}"]`)) name = "home";
+  page = name;
+  document.body.dataset.page = name;
+  for (const p of document.querySelectorAll(".page")) p.hidden = p.dataset.page !== name;
+  for (const a of document.querySelectorAll("[data-nav]")) {
+    a.classList.toggle("active", a.dataset.nav === name);
+    if (a.dataset.nav === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  if (SETTINGS_PAGES.has(name) && !settings) openSettings();
+  if (name === "answers" || name === "memory") loadHelper();
+  if (name !== "voice") stopCapture();
+  document.querySelector(".content").scrollTop = 0;
+  renderSaveBar();
+}
+
+function markDirty() { if (!settings) return; dirty = true; renderSaveBar(); }
+function markClean() { dirty = false; renderSaveBar(); }
+function renderSaveBar() {
+  const show = dirty || $("saveMsg").classList.contains("bad");
+  $("saveBar").hidden = !show;
+  if (dirty && !$("saveMsg").classList.contains("bad"))
+    $("saveMsg").replaceChildren(el("b", { text: "Unsaved changes" }), " · saving restarts JARVIS (about ten seconds)");
 }
 
 function renderMicMeter() {
@@ -604,6 +631,7 @@ function onCaptureKey(e) {
   if (!name) { toast("That key can't be used; try another (F13–F24 or a mouse side button work well)."); return; }
   capturedKey = name;
   stopCapture();
+  markDirty();
 }
 function onCaptureMouse(e) {
   if (e.button === 0 && e.target === $("keyCapture")) return; // the click that started capture
@@ -613,6 +641,7 @@ function onCaptureMouse(e) {
   capturedKey = MOUSE[e.button] || null;
   if (!capturedKey) { toast("That mouse button isn't supported."); return; }
   stopCapture();
+  markDirty();
 }
 
 // ---------------------------------------------------------------- shortcuts and taught phrases
@@ -657,7 +686,7 @@ function updateShortcuts() {
     if (clash) clashes.push(`${word}+${key} is used for both ${rows.map((r) => r.label.toLowerCase()).join(" and ")}.`);
   }
   const note = $("shortcutNote");
-  note.className = clashes.length ? "bad" : "";
+  note.classList.toggle("bad", clashes.length > 0);
   note.textContent = clashes.length ? clashes.join(" ")
     : "Shortcuts use keyboard keys, so mouse buttons can't be used. Changes apply after Save and restart.";
 }
@@ -675,7 +704,7 @@ function loadPhrases() {
 function drawPhrases() {
   $("phraseList").replaceChildren(...(phrases.length ? phrases.map((p, i) => el("li", {},
     el("span", {}, el("b", { text: p.say }), " → " + p.does),
-    el("button", { type: "button", text: "Remove", onclick: () => { phrases.splice(i, 1); drawPhrases(); } }))) : [el("li", { text: "No phrases yet." })]));
+    el("button", { type: "button", text: "Remove", onclick: () => { phrases.splice(i, 1); drawPhrases(); markDirty(); } }))) : [el("li", { class: "empty", text: "No phrases yet." })]));
 }
 
 function addPhrase() {
@@ -688,6 +717,7 @@ function addPhrase() {
   $("phraseSay").value = "";
   $("phraseDoes").value = "";
   drawPhrases();
+  markDirty();
 }
 
 const KOKORO_LABELS = {
@@ -744,6 +774,7 @@ async function saveSettings() {
   const msg = $("saveMsg");
   msg.className = "";
   msg.textContent = "Saving…";
+  $("saveBar").hidden = false;
   try {
     await api("settings", collectSettings());
     msg.textContent = "Saved. JARVIS is restarting…";
@@ -751,6 +782,7 @@ async function saveSettings() {
   } catch (e) {
     msg.className = "bad";
     msg.textContent = e.message;
+    renderSaveBar();
   }
 }
 
@@ -816,13 +848,24 @@ function wire() {
     if (name) launch(name);
   });
 
-  $("openSettings").addEventListener("click", openSettings);
-  $("closeSettings").addEventListener("click", closeSettings);
+  for (const a of document.querySelectorAll("[data-nav]"))
+    a.addEventListener("click", (e) => { e.preventDefault(); history.replaceState(null, "", "#" + a.dataset.nav); showPage(a.dataset.nav); });
+  const changed = (e) => { if (e.target.closest(".page") && !INSTANT.has(e.target.id) && !e.target.closest('[data-page="home"]')) markDirty(); };
+  document.addEventListener("input", changed);
+  document.addEventListener("change", changed);
+  $("undoSettings").addEventListener("click", async () => { settings = null; $("saveMsg").className = ""; await openSettings(); toast("Changes undone."); });
+  $("btToggle").addEventListener("change", async (e) => {
+    btBusy = true;
+    try { await api("bluetooth", {}); toast(e.target.checked ? "Turning Bluetooth on…" : "Turning Bluetooth off…"); }
+    catch (err) { toast(err.message, true); }
+    setTimeout(() => { btBusy = false; }, 4000);
+  });
   $("keyCapture").addEventListener("click", startCapture);
   for (const b of document.querySelectorAll("#pttModeSeg button"))
     b.addEventListener("click", () => {
       pttMode = b.dataset.v;
       for (const x of document.querySelectorAll("#pttModeSeg button")) x.classList.toggle("active", x === b);
+      markDirty();
     });
   rangeUpdaters.push(
     bindRange("s_silence", "o_silence", (v) => v.toFixed(1) + " s"),
@@ -850,7 +893,7 @@ function wire() {
   $("phraseDoes").addEventListener("keydown", (e) => { if (e.key === "Enter") addPhrase(); });
   $("saveSettings").addEventListener("click", saveSettings);
   bindHelper();
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && drawerOpen && !$("keyCapture").classList.contains("waiting")) closeSettings(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("keyCapture").classList.contains("waiting")) stopCapture(); });
   // Mouse side buttons would navigate this window back/forward; it has nowhere to go.
   window.addEventListener("mouseup", (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
 }
@@ -864,6 +907,10 @@ document.addEventListener("visibilitychange", () => {
 });
 
 wire();
+showPage((location.hash || "#home").slice(1));
+window.addEventListener("hashchange", () => showPage((location.hash || "#home").slice(1)));
+greet();
+every(60000, greet);
 renderFavs();
 renderWinSel();
 tickClock();

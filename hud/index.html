@@ -6,95 +6,117 @@
 <title>JARVIS</title>
 <link rel="stylesheet" href="hud.css">
 </head>
-<body>
-<div class="frame">
-  <header class="top">
+<body data-page="home">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="i-brain" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.7V18h8v-3.3A7 7 0 0 0 12 2zM9 22h6"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.5 7.2L4 21l1.8-5.5A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="i-memory" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h5"/></symbol>
+  <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+  <symbol id="i-desktop" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-update" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></symbol>
+  <symbol id="i-about" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></symbol>
+  <symbol id="i-bt" viewBox="0 0 24 24"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></symbol>
+  <symbol id="i-eth" viewBox="0 0 24 24"><rect x="3" y="12" width="18" height="8" rx="1.5"/><path d="M7 12V8h10v4M12 8V4"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="i-off" viewBox="0 0 24 24"><path d="M3 3l18 18M8.5 15.5a5 5 0 0 1 7 0M5 12a10 10 0 0 1 5-2.7M2 8.5a15 15 0 0 1 4.3-2.6"/></symbol>
+  <symbol id="i-head" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></symbol>
+</svg>
+
+<svg id="iconTemplate" class="hidden" aria-hidden="true"><use href="#i-head"/></svg>
+
+<div class="app">
+  <nav class="side" aria-label="Sections">
     <div class="brand">
-      <span class="wordmark">J.A.R.V.I.S</span>
-      <span class="chip" id="modeChip">Normal</span>
-      <span class="chip game hidden" id="gameChip"></span>
+      <svg class="brand-core" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" class="dash"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2" class="dot"/></svg>
+      <span class="wordmark">JARVIS</span>
     </div>
-    <div class="clock"><span id="clockTime">--:--</span><span id="clockDate"></span></div>
-    <div class="status">
-      <span class="pill" id="pillModel" title="Local AI model (Ollama)">Model</span>
-      <span class="pill" id="pillSpeech" title="Speech-to-text server">Hearing</span>
-      <span class="pill" id="pillVoice" title="JARVIS's voice">Voice</span>
-      <span class="pill" id="pillBrave" title="Brave tab control">Brave</span>
-      <button class="icon-btn" id="openSettings" title="Settings" aria-label="Settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm8.1-2.6.1-.9-.1-.9 2-1.6-2-3.4-2.4.9a7 7 0 0 0-1.6-.9L15.8 3h-4l-.4 2.5c-.6.2-1.1.5-1.6.9L7.4 5.5l-2 3.4 2 1.6-.1.9.1.9-2 1.6 2 3.4 2.4-.9c.5.4 1 .7 1.6.9l.4 2.5h4l.4-2.5c.6-.2 1.1-.5 1.6-.9l2.4.9 2-3.4-2-1.6Z"/></svg>
-      </button>
+    <a href="#home" data-nav="home"><svg><use href="#i-home"/></svg>Home</a>
+    <a href="#voice" data-nav="voice"><svg><use href="#i-mic"/></svg>Voice &amp; mic</a>
+    <a href="#brain" data-nav="brain"><svg><use href="#i-brain"/></svg>Brain</a>
+    <a href="#answers" data-nav="answers"><svg><use href="#i-chat"/></svg>Answers</a>
+    <a href="#memory" data-nav="memory"><svg><use href="#i-memory"/></svg>Memory</a>
+    <a href="#shortcuts" data-nav="shortcuts"><svg><use href="#i-keys"/></svg>Shortcuts &amp; phrases</a>
+    <a href="#desktop" data-nav="desktop"><svg><use href="#i-desktop"/></svg>Desktop &amp; games</a>
+    <a href="#updates" data-nav="updates"><svg><use href="#i-update"/></svg>Updates</a>
+    <div class="grow"></div>
+    <a href="#about" data-nav="about"><svg><use href="#i-about"/></svg>About &amp; logs</a>
+    <div class="side-foot">
+      <div class="clock"><span id="clockTime">--:--</span><span id="clockDate"></span></div>
+      <div class="chips"><span class="chip" id="modeChip">Normal</span><span class="chip game hidden" id="gameChip"></span></div>
     </div>
-  </header>
+  </nav>
 
-  <main class="grid">
-    <!-- Left: system, mode, timers -->
-    <section class="col">
-      <div class="panel">
-        <h2>System</h2>
-        <div class="gauges">
-          <div class="gauge" id="gCpu"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="value" cx="50" cy="50" r="42"/></svg><div class="gv"><b>--</b><small>CPU</small></div></div>
-          <div class="gauge" id="gGpu"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="value" cx="50" cy="50" r="42"/></svg><div class="gv"><b>--</b><small>GPU</small></div></div>
-          <div class="gauge" id="gTemp"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="value" cx="50" cy="50" r="42"/></svg><div class="gv"><b>--</b><small>GPU °C</small></div></div>
+  <main class="content">
+    <!-- ============================================================ HOME -->
+    <section class="page" data-page="home">
+      <header class="hero">
+        <button class="orb-wrap" id="orbButton" title="Click to talk" aria-label="Talk to JARVIS">
+          <canvas id="orb" width="176" height="176"></canvas>
+        </button>
+        <div class="hero-text">
+          <h1 id="greeting">Good evening, Salem.</h1>
+          <p><span class="state" id="stateText">Connecting…</span> · <span id="pttHint"></span></p>
+          <div class="status">
+            <span class="pill" id="pillModel" title="Local AI model (Ollama)">Model</span>
+            <span class="pill" id="pillSpeech" title="Speech-to-text server">Hearing</span>
+            <span class="pill" id="pillVoice" title="JARVIS's voice">Voice</span>
+            <span class="pill" id="pillBrave" title="Brave tab control">Brave tabs</span>
+          </div>
         </div>
-        <div class="bar-row"><span>RAM</span><div class="bar"><i id="ramBar"></i></div><span class="num" id="ramText">--</span></div>
-        <div class="bar-row"><span>VRAM</span><div class="bar"><i id="vramBar"></i></div><span class="num" id="vramText">--</span></div>
-        <ul class="toplist" id="topList"></ul>
-      </div>
+      </header>
 
-      <div class="panel">
-        <h2>Mode</h2>
-        <div class="seg" id="modeSeg">
-          <button data-mode="standby">Standby</button>
-          <button data-mode="normal">Normal</button>
-          <button data-mode="maximum_ai">Max AI</button>
-        </div>
-        <p class="hint" id="modeHint"></p>
-        <label class="switch-row"><span>Push-to-talk</span><input type="checkbox" id="pttToggle"><i></i></label>
-      </div>
-
-      <div class="panel grow">
-        <h2>Timers</h2>
-        <ul class="timers" id="timerList"></ul>
-        <div class="timer-add">
-          <button data-min="5">5 min</button><button data-min="10">10 min</button><button data-min="25">25 min</button>
-        </div>
-        <form class="inline-form" id="timerForm">
-          <input id="timerMin" type="number" min="1" max="10080" placeholder="min" aria-label="Minutes">
-          <input id="timerLabel" type="text" maxlength="40" placeholder="label (optional)" aria-label="Label">
-          <button type="submit">Add</button>
-        </form>
-      </div>
-    </section>
-
-    <!-- Centre: the orb -->
-    <section class="centre">
-      <button class="orb-wrap" id="orbButton" title="Click to talk" aria-label="Talk to JARVIS">
-        <canvas id="orb" width="560" height="560"></canvas>
-      </button>
-      <div class="state" id="stateText">Connecting…</div>
-      <div class="hint centre-hint" id="pttHint"></div>
-      <div class="caption">
-        <p class="you" id="capYou"></p>
-        <p class="jarvis" id="capJarvis"></p>
-      </div>
-      <div class="centre-actions">
-        <button id="stopSpeaking" class="ghost">Stop speaking</button>
-      </div>
       <form class="ask" id="askForm">
-        <input id="askInput" type="text" maxlength="500" placeholder="Type to JARVIS…" autocomplete="off" aria-label="Type a command">
-        <button type="submit">Send</button>
+        <label class="sr" for="askInput">Type to JARVIS</label>
+        <input id="askInput" type="text" maxlength="500" placeholder="Type to JARVIS…  e.g. move Claude to monitor 2" autocomplete="off">
+        <button type="submit" class="primary">Send</button>
       </form>
-    </section>
 
-    <!-- Right: desktop, Brave, sound -->
-    <section class="col">
-      <div class="panel">
-        <h2>Desktop</h2>
-        <div class="monitors" id="monitorMap"></div>
-        <ul class="windows" id="windowList"></ul>
-        <div class="win-actions" id="winActions">
-          <span class="sel" id="winSel">Select a window</span>
-          <div class="btns">
+      <div class="cards">
+        <article class="card">
+          <h2>This PC</h2>
+          <div class="gauges">
+            <div class="gauge" id="gCpu"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="value" cx="50" cy="50" r="42"/></svg><div class="gv"><b>--</b><small>CPU</small></div></div>
+            <div class="gauge" id="gGpu"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="value" cx="50" cy="50" r="42"/></svg><div class="gv"><b>--</b><small>GPU</small></div></div>
+            <div class="gauge" id="gTemp"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="value" cx="50" cy="50" r="42"/></svg><div class="gv"><b>--</b><small>GPU °C</small></div></div>
+          </div>
+          <div class="bar-row"><span>RAM</span><div class="bar"><i id="ramBar"></i></div><span class="num" id="ramText">--</span></div>
+          <div class="bar-row"><span>VRAM</span><div class="bar vram"><i id="vramBar"></i></div><span class="num" id="vramText">--</span></div>
+          <ul class="toplist" id="topList"></ul>
+        </article>
+
+        <article class="card">
+          <h2>Connections</h2>
+          <div class="link-row">
+            <div class="icon-tile"><svg id="netIcon"><use href="#i-eth"/></svg></div>
+            <div class="grow"><b id="netTitle">Network</b><small id="netDetail">Looking…</small></div>
+          </div>
+          <div class="link-row">
+            <div class="icon-tile"><svg><use href="#i-bt"/></svg></div>
+            <div class="grow"><b>Bluetooth</b><small id="btDetail">Looking…</small></div>
+            <label class="switch"><input type="checkbox" id="btToggle" aria-label="Bluetooth"><i></i></label>
+          </div>
+          <ul class="devices" id="btDevices"></ul>
+        </article>
+
+        <article class="card">
+          <h2>Mode</h2>
+          <div class="seg" id="modeSeg" role="group" aria-label="Mode">
+            <button data-mode="standby">Standby</button>
+            <button data-mode="normal">Normal</button>
+            <button data-mode="maximum_ai">Max AI</button>
+          </div>
+          <p class="hint" id="modeHint"></p>
+          <label class="row-switch"><span>Push-to-talk</span><span class="switch"><input type="checkbox" id="pttToggle"><i></i></span></label>
+        </article>
+
+        <article class="card wide">
+          <div class="card-head"><h2>Open windows</h2><span class="hint" id="winSel">Select a window</span></div>
+          <div class="monitors" id="monitorMap"></div>
+          <ul class="windows" id="windowList"></ul>
+          <div class="win-actions" id="winActions">
             <button data-act="focus">Focus</button>
             <button data-act="move">Other monitor</button>
             <button data-act="minimize">Minimize</button>
@@ -102,189 +124,229 @@
             <button data-act="restore">Restore</button>
             <button data-act="close" class="danger">Close</button>
           </div>
-        </div>
-      </div>
+        </article>
 
-      <div class="panel grow">
-        <h2>Brave tabs</h2>
-        <ul class="tabs" id="tabList"></ul>
-        <form class="inline-form" id="newTabForm">
-          <input id="newTabInput" type="text" maxlength="200" placeholder="New tab: site or search" aria-label="New tab">
-          <button type="submit">Open</button>
-        </form>
-      </div>
+        <article class="card">
+          <h2>Last turn</h2>
+          <div class="turn">
+            <small>You</small><p class="you" id="capYou"></p>
+            <small>JARVIS</small><p class="jarvis" id="capJarvis"></p>
+          </div>
+          <button id="stopSpeaking" class="ghost hidden">Stop speaking</button>
+        </article>
 
-      <div class="panel">
-        <h2>Sound</h2>
-        <div class="media">
-          <button data-media="previous" aria-label="Previous">⏮</button>
-          <button data-media="play_pause" aria-label="Play or pause">⏯</button>
-          <button data-media="next" aria-label="Next">⏭</button>
-          <button id="muteBtn" aria-label="Mute">Mute</button>
-        </div>
-        <div class="bar-row"><span>Volume</span><input type="range" id="volume" min="0" max="100" step="1" aria-label="Volume"><span class="num" id="volText">--</span></div>
+        <article class="card">
+          <h2>Timers</h2>
+          <ul class="timers" id="timerList"></ul>
+          <div class="timer-add"><button data-min="5">5 min</button><button data-min="10">10 min</button><button data-min="25">25 min</button></div>
+          <form class="inline-form" id="timerForm">
+            <input id="timerMin" type="number" min="1" max="10080" placeholder="min" aria-label="Minutes">
+            <input id="timerLabel" type="text" maxlength="40" placeholder="label (optional)" aria-label="Label">
+            <button type="submit">Add</button>
+          </form>
+        </article>
+
+        <article class="card">
+          <h2>Brave tabs</h2>
+          <ul class="tabs" id="tabList"></ul>
+          <form class="inline-form" id="newTabForm">
+            <input id="newTabInput" type="text" maxlength="200" placeholder="New tab: site or search" aria-label="New tab">
+            <button type="submit">Open</button>
+          </form>
+        </article>
+
+        <article class="card">
+          <h2>Sound</h2>
+          <div class="media">
+            <button data-media="previous" aria-label="Previous">⏮</button>
+            <button data-media="play_pause" aria-label="Play or pause">⏯</button>
+            <button data-media="next" aria-label="Next">⏭</button>
+            <button id="muteBtn" aria-label="Mute">Mute</button>
+          </div>
+          <div class="bar-row"><span>Volume</span><input type="range" id="volume" min="0" max="100" step="1" aria-label="Volume"><span class="num" id="volText">--</span></div>
+        </article>
+
+        <article class="card wide launch-card">
+          <h2>Launch</h2>
+          <div class="favs" id="favs"></div>
+          <form class="launch" id="launchForm">
+            <input id="launchInput" type="text" list="launchList" maxlength="120" placeholder="Launch an app or game…" autocomplete="off" aria-label="Launch">
+            <datalist id="launchList"></datalist>
+            <button type="submit">Launch</button>
+          </form>
+        </article>
       </div>
     </section>
+
+    <!-- ============================================================ VOICE & MIC -->
+    <section class="page" data-page="voice" hidden>
+      <header class="page-head"><h1>Voice &amp; mic</h1><p>How you talk to him, and how he talks back.</p></header>
+      <div class="group">
+        <h2>Talking to him</h2>
+        <div class="setting"><div><b>Talk button</b><small>Click, then press any key or mouse button (Mouse 4, Mouse 5, middle).</small></div><button class="capture" id="keyCapture">—</button></div>
+        <div class="setting"><div><b>How the button works</b></div><div class="seg small" id="pttModeSeg"><button data-v="toggle">Tap to talk</button><button data-v="hold">Hold to talk</button></div></div>
+        <label class="setting"><div><b>Wake word</b><small>Say his name to start a conversation. Off while gaming.</small></div><span class="switch"><input type="checkbox" id="s_wake"><i></i></span></label>
+        <div class="setting"><div><b>Wake sensitivity <output id="o_wakethr"></output></b><small>Lower hears his name more easily, and wakes by mistake more often.</small></div><input type="range" id="s_wakethr" min="0.05" max="0.6" step="0.01"></div>
+        <div class="setting"><div><b>Stop listening after silence <output id="o_silence"></output></b></div><input type="range" id="s_silence" min="0.5" max="4" step="0.1"></div>
+        <div class="setting"><div><b>Give up if nothing is said <output id="o_nospeech"></output></b></div><input type="range" id="s_nospeech" min="3" max="20" step="1"></div>
+        <div class="setting"><div><b>Longest turn <output id="o_max"></output></b></div><input type="range" id="s_max" min="10" max="120" step="5"></div>
+      </div>
+
+      <div class="group">
+        <h2>Microphone</h2>
+        <div class="setting"><div><b>Microphone</b></div><select id="s_mic" aria-label="Microphone"></select></div>
+        <div class="setting stack">
+          <div><b>Speech level <output id="o_threshold"></output></b><small>Speak now: keep the marker above the room noise and below your voice.</small></div>
+          <div class="meter"><i id="micMeter"></i><b id="micMark"></b></div>
+          <input type="range" id="s_threshold" min="0.002" max="0.08" step="0.001" aria-label="Speech threshold">
+        </div>
+        <label class="setting"><div><b>Start and stop chimes</b></div><span class="switch"><input type="checkbox" id="s_tones"><i></i></span></label>
+        <div class="setting"><div><b>Chime volume <output id="o_tonevol"></output></b></div><input type="range" id="s_tonevol" min="0" max="1" step="0.05"></div>
+        <label class="setting"><div><b>Keep the last recording</b><small>Saved as last.wav, for checking what he heard.</small></div><span class="switch"><input type="checkbox" id="s_saveclip"><i></i></span></label>
+      </div>
+
+      <div class="group">
+        <h2>His voice</h2>
+        <label class="setting"><div><b>Speak replies</b></div><span class="switch"><input type="checkbox" id="s_voiceon"><i></i></span></label>
+        <div class="setting"><div><b>Voice</b></div><div class="row"><select id="s_voice" aria-label="Voice"></select><button id="previewVoice" type="button" class="icon" aria-label="Preview voice"><svg><use href="#i-play"/></svg></button></div></div>
+        <div class="setting"><div><b>Speed <output id="o_speed"></output></b></div><input type="range" id="s_speed" min="0.7" max="1.5" step="0.05"></div>
+        <label class="setting"><div><b>Also show replies by the clock</b><small>A Windows notification with each reply.</small></div><span class="switch"><input type="checkbox" id="s_notify"><i></i></span></label>
+      </div>
+
+      <div class="group">
+        <h2>Voice check</h2>
+        <p class="group-note">Checks your mic, sets the speech level for your room, tests his voice and his name, and learns your voice so other people can't wake him.</p>
+        <div class="steps">
+          <button type="button" id="vcNoise">1 · Stay quiet</button>
+          <button type="button" id="vcSpeech">2 · Read a sentence</button>
+          <button type="button" id="vcVoice">3 · Hear him</button>
+          <button type="button" id="vcWake">4 · Say his name</button>
+        </div>
+        <p class="vc-out" id="vcOut">Start with step 1.</p>
+        <div class="row wrap"><button type="button" id="vcApply" disabled>Use the suggested level</button><button type="button" id="vcReset" class="danger">Forget my voice</button></div>
+        <small class="group-note" id="vcPrint"></small>
+      </div>
+    </section>
+
+    <!-- ============================================================ BRAIN -->
+    <section class="page" data-page="brain" hidden>
+      <header class="page-head"><h1>Brain</h1><p>The local model, and how much of the conversation he keeps.</p></header>
+      <div class="group">
+        <h2>Model</h2>
+        <div class="setting"><div><b>Local model</b><small>Only models installed in Ollama are listed. He never downloads one.</small></div><select id="s_model" aria-label="Local model"></select></div>
+        <div class="setting"><div><b>Keep it loaded after use <output id="o_warm"></output></b><small>In Normal mode.</small></div><input type="range" id="s_warm" min="1" max="60" step="1"></div>
+      </div>
+      <div class="group">
+        <h2>Conversation</h2>
+        <div class="setting"><div><b>Remember the last turns <output id="o_memory"></output></b></div><input type="range" id="s_memory" min="0" max="12" step="1"></div>
+        <div class="setting"><div><b>Forget the conversation after <output id="o_forget"></output></b></div><input type="range" id="s_forget" min="1" max="30" step="1"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================ ANSWERS -->
+    <section class="page" data-page="answers" hidden>
+      <header class="page-head"><h1>Answers</h1><p>These change at once. No restart.</p></header>
+      <div class="group">
+        <h2>How he answers</h2>
+        <label class="setting"><div><b>Detailed answers</b><small>Up to eight spoken sentences instead of one to three.</small></div><span class="switch"><input type="checkbox" id="m_detailed"><i></i></span></label>
+        <label class="setting"><div><b>Quiet mode</b><small>A chime when something's done; answers to questions are still spoken.</small></div><span class="switch"><input type="checkbox" id="m_quiet"><i></i></span></label>
+        <label class="setting"><div><b>Mute his voice</b></div><span class="switch"><input type="checkbox" id="m_muted"><i></i></span></label>
+        <small class="group-note" id="m_call"></small>
+      </div>
+    </section>
+
+    <!-- ============================================================ MEMORY -->
+    <section class="page" data-page="memory" hidden>
+      <header class="page-head"><h1>Memory</h1><p>What you asked him to remember. Kept on this PC only.</p></header>
+      <div class="group">
+        <h2>Remembered</h2>
+        <div class="row add"><input type="text" id="memAdd" maxlength="300" placeholder="e.g. my Steam games are on D:" aria-label="Something to remember"><button type="button" id="memAddBtn" class="primary">Add</button></div>
+        <ul class="memory-list" id="memList"></ul>
+      </div>
+    </section>
+
+    <!-- ============================================================ SHORTCUTS -->
+    <section class="page" data-page="shortcuts" hidden>
+      <header class="page-head"><h1>Shortcuts &amp; phrases</h1><p>Keys that act at once, and words you taught him.</p></header>
+      <div class="group">
+        <h2>Keyboard shortcuts</h2>
+        <label class="setting"><div><b>Keyboard shortcuts</b></div><span class="switch"><input type="checkbox" id="s_shortcuts"><i></i></span></label>
+        <div class="setting"><div><b>Modifier keys</b><small>Every shortcut starts with these. Pick a combination no other app uses.</small></div><select id="s_shortcutmods" aria-label="Modifier keys"></select></div>
+        <div class="shortcut-list" id="shortcutList"></div>
+        <div class="row wrap"><button type="button" id="resetShortcuts">Reset to defaults</button></div>
+        <small class="group-note" id="shortcutNote"></small>
+      </div>
+      <div class="group">
+        <h2>Phrases you taught him</h2>
+        <p class="group-note">When you say the first words, he does what the second words say. Capitals and full stops don't matter.</p>
+        <ul class="phrase-list" id="phraseList"></ul>
+        <div class="phrase-add">
+          <input type="text" id="phraseSay" maxlength="60" placeholder="You say, e.g. coffee" aria-label="What you say">
+          <input type="text" id="phraseDoes" maxlength="200" placeholder="He does, e.g. keep my pc awake" aria-label="What he does">
+          <button type="button" id="addPhrase" class="primary">Add</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ DESKTOP -->
+    <section class="page" data-page="desktop" hidden>
+      <header class="page-head"><h1>Desktop &amp; games</h1><p>Monitors, games, start-up and Brave.</p></header>
+      <div class="group">
+        <h2>Monitors</h2>
+        <div class="setting"><div><b>Which monitor is number 1</b><small id="monitorNow"></small></div>
+          <select id="s_monorder" aria-label="Monitor numbering">
+            <option value="main_first">My main display is monitor 1</option>
+            <option value="windows">Windows' display numbers</option>
+            <option value="left_to_right">Count from the left</option>
+            <option value="right_to_left">Count from the right</option>
+          </select></div>
+      </div>
+      <div class="group">
+        <h2>Games</h2>
+        <label class="setting"><div><b>Quiet gaming mode when a game runs</b><small>He stays silent and frees the GPU.</small></div><span class="switch"><input type="checkbox" id="s_gamedetect"><i></i></span></label>
+        <div class="setting stack"><div><b>Extra game folders</b><small>One per line. Steam libraries are found by themselves.</small></div><textarea id="s_gamefolders" rows="4" aria-label="Extra game folders"></textarea></div>
+      </div>
+      <div class="group">
+        <h2>Start-up and browser</h2>
+        <label class="setting"><div><b>Start JARVIS when I sign in</b><small>Changes at once.</small></div><span class="switch"><input type="checkbox" id="s_startup"><i></i></span></label>
+        <div class="setting"><div><b>Mode at start</b></div><select id="s_startmode" aria-label="Mode at start"><option value="standby">Standby</option><option value="normal">Normal</option><option value="maximum_ai">Maximum AI</option></select></div>
+        <label class="setting"><div><b>Brave tab control</b></div><span class="switch"><input type="checkbox" id="s_brave"><i></i></span></label>
+      </div>
+    </section>
+
+    <!-- ============================================================ UPDATES -->
+    <section class="page" data-page="updates" hidden>
+      <header class="page-head"><h1>Updates</h1><p>He checks GitHub every few hours and tells you when there's a new version.</p></header>
+      <div class="group">
+        <h2>This copy</h2>
+        <p class="group-note">Update pulls the new version, rebuilds, and restarts him (about a minute). With nothing new on GitHub it rebuilds this PC's copy.</p>
+        <div class="row wrap"><button type="button" id="updCheck">Check for updates</button><button type="button" id="updApply" class="primary">Update JARVIS</button></div>
+        <small class="group-note" id="updStatus"></small>
+      </div>
+    </section>
+
+    <!-- ============================================================ ABOUT -->
+    <section class="page" data-page="about" hidden>
+      <header class="page-head"><h1>About &amp; logs</h1><p>Files, restart and quit.</p></header>
+      <div class="group">
+        <h2>JARVIS</h2>
+        <div class="row wrap">
+          <button type="button" data-folder="logs">Open logs</button>
+          <button type="button" data-folder="config">Open config folder</button>
+          <button type="button" id="restartBtn">Restart</button>
+          <button type="button" id="quitBtn" class="danger">Quit</button>
+        </div>
+        <small class="group-note" id="settingsFile"></small>
+      </div>
+    </section>
+
+    <!-- the save bar: settings pages only, lit when something changed -->
+    <div class="savebar" id="saveBar" hidden>
+      <span id="saveMsg"></span>
+      <div class="row"><button type="button" id="undoSettings">Undo</button><button id="saveSettings" class="primary">Save and restart</button></div>
+    </div>
   </main>
-
-  <footer class="dock">
-    <div class="favs" id="favs"></div>
-    <form class="launch" id="launchForm">
-      <input id="launchInput" type="text" list="launchList" maxlength="120" placeholder="Launch an app or game…" autocomplete="off" aria-label="Launch">
-      <datalist id="launchList"></datalist>
-      <button type="submit">Launch</button>
-    </form>
-  </footer>
 </div>
-
-<!-- Settings: slides over the same screen, no tabs -->
-<aside class="drawer" id="drawer" aria-hidden="true">
-  <div class="drawer-head">
-    <h2>Settings</h2>
-    <button class="icon-btn" id="closeSettings" aria-label="Close settings">✕</button>
-  </div>
-  <div class="drawer-body" id="settingsBody">
-    <section>
-      <h3>Push-to-talk</h3>
-      <div class="field"><label>Key or button</label>
-        <button class="capture" id="keyCapture">—</button>
-        <small>Click, then press a key or a mouse button (Mouse 4, Mouse 5, middle).</small></div>
-      <div class="field"><label>How it works</label>
-        <div class="seg small" id="pttModeSeg"><button data-v="toggle">Tap to talk</button><button data-v="hold">Hold to talk</button></div></div>
-      <div class="field"><label>Stop after silence <output id="o_silence"></output></label><input type="range" id="s_silence" min="0.5" max="4" step="0.1"></div>
-      <div class="field"><label>Give up if nothing is said <output id="o_nospeech"></output></label><input type="range" id="s_nospeech" min="3" max="20" step="1"></div>
-      <div class="field"><label>Longest turn <output id="o_max"></output></label><input type="range" id="s_max" min="10" max="120" step="5"></div>
-      <label class="switch-row"><span>Wake word: say "Jarvis"</span><input type="checkbox" id="s_wake"><i></i></label>
-      <div class="field"><label>Wake sensitivity <output id="o_wakethr"></output></label><input type="range" id="s_wakethr" min="0.05" max="0.6" step="0.01">
-        <small>Lower hears "Jarvis" more easily, and wakes by mistake more often. Off while gaming.</small></div>
-    </section>
-
-    <section>
-      <h3>Microphone</h3>
-      <div class="field"><label>Microphone</label><select id="s_mic"></select></div>
-      <div class="field"><label>Speech threshold <output id="o_threshold"></output></label>
-        <input type="range" id="s_threshold" min="0.002" max="0.08" step="0.001">
-        <div class="meter"><i id="micMeter"></i><b id="micMark"></b></div>
-        <small>Tap Talk and speak: the bar shows your level. Keep the mark below your voice and above the room noise.</small></div>
-      <label class="switch-row"><span>Start and stop chimes</span><input type="checkbox" id="s_tones"><i></i></label>
-      <div class="field"><label>Chime volume <output id="o_tonevol"></output></label><input type="range" id="s_tonevol" min="0" max="1" step="0.05"></div>
-      <label class="switch-row"><span>Keep the last recording (last.wav)</span><input type="checkbox" id="s_saveclip"><i></i></label>
-    </section>
-
-    <section>
-      <h3>Voice</h3>
-      <label class="switch-row"><span>Speak replies</span><input type="checkbox" id="s_voiceon"><i></i></label>
-      <div class="field"><label>Voice</label><div class="row"><select id="s_voice"></select><button id="previewVoice" type="button">Preview</button></div></div>
-      <div class="field"><label>Speed <output id="o_speed"></output></label><input type="range" id="s_speed" min="0.7" max="1.5" step="0.05"></div>
-      <label class="switch-row"><span>Also show replies by the clock</span><input type="checkbox" id="s_notify"><i></i></label>
-    </section>
-
-    <section>
-      <h3>Brain</h3>
-      <div class="field"><label>Local model (installed in Ollama)</label><select id="s_model"></select><small>JARVIS never downloads models; only installed ones are listed.</small></div>
-      <div class="field"><label>Keep it loaded after use (Normal mode) <output id="o_warm"></output></label><input type="range" id="s_warm" min="1" max="60" step="1"></div>
-      <div class="field"><label>Remember the last turns <output id="o_memory"></output></label><input type="range" id="s_memory" min="0" max="12" step="1"></div>
-      <div class="field"><label>Forget the conversation after <output id="o_forget"></output></label><input type="range" id="s_forget" min="1" max="30" step="1"></div>
-    </section>
-
-    <section>
-      <h3>Monitors and games</h3>
-      <div class="field"><label>Which monitor is number 1</label>
-        <select id="s_monorder">
-          <option value="main_first">My main display is monitor 1</option>
-          <option value="windows">Windows' display numbers</option>
-          <option value="left_to_right">Count from the left</option>
-          <option value="right_to_left">Count from the right</option>
-        </select>
-        <small id="monitorNow"></small></div>
-      <label class="switch-row"><span>Quiet gaming mode when a game runs</span><input type="checkbox" id="s_gamedetect"><i></i></label>
-      <div class="field"><label>Extra game folders (one per line; Steam libraries are found by themselves)</label><textarea id="s_gamefolders" rows="4"></textarea></div>
-    </section>
-
-    <section>
-      <h3>Answers <small>(change at once, no restart)</small></h3>
-      <label class="switch-row"><span>Detailed answers</span><input type="checkbox" id="m_detailed"><i></i></label>
-      <label class="switch-row"><span>Quiet mode: chime when something's done</span><input type="checkbox" id="m_quiet"><i></i></label>
-      <label class="switch-row"><span>Mute JARVIS's voice</span><input type="checkbox" id="m_muted"><i></i></label>
-      <small id="m_call"></small>
-    </section>
-
-    <section>
-      <h3>Memory</h3>
-      <small>What you asked JARVIS to remember. Kept on this PC only. Say "remember that…" or add one here.</small>
-      <div class="row" style="margin-top:8px"><input type="text" id="memAdd" maxlength="300" placeholder="e.g. my Steam games are on D:"><button type="button" id="memAddBtn">Add</button></div>
-      <ul class="memory-list" id="memList"></ul>
-    </section>
-
-    <section>
-      <h3>Updates</h3>
-      <small>JARVIS checks GitHub every few hours and tells you when there's a new version. Update pulls it, rebuilds, and restarts JARVIS for you (about a minute).</small>
-      <div class="row wrap" style="margin-top:8px">
-        <button type="button" id="updCheck">Check for updates</button>
-        <button type="button" id="updApply">Update JARVIS</button>
-      </div>
-      <small id="updStatus"></small>
-    </section>
-
-    <section>
-      <h3>Voice check</h3>
-      <small>Checks your mic, sets the speech threshold for your room, tests the voice and "Jarvis", and teaches JARVIS your voice so other people can't wake him.</small>
-      <div class="row wrap" style="margin-top:8px">
-        <button type="button" id="vcNoise">1 · Stay quiet</button>
-        <button type="button" id="vcSpeech">2 · Read a sentence</button>
-        <button type="button" id="vcVoice">3 · Hear JARVIS</button>
-        <button type="button" id="vcWake">4 · Say "Jarvis"</button>
-      </div>
-      <p class="vc-out" id="vcOut">Start with step 1.</p>
-      <div class="row wrap">
-        <button type="button" id="vcApply" disabled>Use the suggested threshold</button>
-        <button type="button" id="vcReset" class="danger">Forget my voice</button>
-      </div>
-      <small id="vcPrint"></small>
-    </section>
-
-    <section>
-      <h3>Shortcuts and phrases</h3>
-      <label class="switch-row"><span>Keyboard shortcuts</span><input type="checkbox" id="s_shortcuts"><i></i></label>
-      <div class="field"><label>Modifier keys</label><select id="s_shortcutmods"></select>
-        <small>Every shortcut starts with these. Pick a combination no other app uses.</small></div>
-      <div class="shortcut-list" id="shortcutList"></div>
-      <div class="row wrap" style="margin-top:8px"><button type="button" id="resetShortcuts">Reset to defaults</button></div>
-      <small id="shortcutNote"></small>
-      <h4 class="sub-title">Phrases you taught JARVIS</h4>
-      <small>When you say the first words, JARVIS does what the second words say. Capitals and full stops don't matter.</small>
-      <ul class="phrase-list" id="phraseList"></ul>
-      <div class="phrase-add">
-        <input type="text" id="phraseSay" maxlength="60" placeholder="You say, e.g. coffee" aria-label="What you say">
-        <input type="text" id="phraseDoes" maxlength="200" placeholder="JARVIS does, e.g. keep my pc awake" aria-label="What JARVIS does">
-        <button type="button" id="addPhrase">Add</button>
-      </div>
-    </section>
-
-    <section>
-      <h3>Start-up and browser</h3>
-      <label class="switch-row"><span>Start JARVIS when I sign in</span><input type="checkbox" id="s_startup"><i></i></label>
-      <div class="field"><label>Mode at start</label>
-        <select id="s_startmode"><option value="standby">Standby</option><option value="normal">Normal</option><option value="maximum_ai">Maximum AI</option></select></div>
-      <label class="switch-row"><span>Brave tab control</span><input type="checkbox" id="s_brave"><i></i></label>
-    </section>
-
-    <section>
-      <h3>JARVIS</h3>
-      <div class="row wrap">
-        <button type="button" data-folder="logs">Open logs</button>
-        <button type="button" data-folder="config">Open config folder</button>
-        <button type="button" id="restartBtn">Restart</button>
-        <button type="button" id="quitBtn" class="danger">Quit</button>
-      </div>
-      <small id="settingsFile"></small>
-    </section>
-  </div>
-  <div class="drawer-foot">
-    <span id="saveMsg"></span>
-    <button id="saveSettings" class="primary">Save and restart</button>
-  </div>
-</aside>
 
 <div class="toast" id="toast" role="status"></div>
 <div class="overlay hidden" id="overlay"><div><b id="overlayText">Restarting JARVIS…</b></div></div>

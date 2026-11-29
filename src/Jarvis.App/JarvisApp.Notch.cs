@@ -222,7 +222,28 @@ internal sealed partial class JarvisApp
             case "notes:open":
                 if (_notes is not null && File.Exists(_notes.PathOf(null))) Native.ShellExecuteW(IntPtr.Zero, "open", _notes.PathOf(null), null, null, 1);
                 break;
+            case "bt:toggle":
+                ToggleBluetooth();
+                break;
         }
+    }
+
+    /// <summary>The Connections page's switch: Bluetooth on or off through Windows' radio list, then a fresh read.</summary>
+    private void ToggleBluetooth()
+    {
+        var turnOn = _links.BluetoothOn != true;
+        _links = _links with { BluetoothOn = turnOn }; // the switch moves at once; the read below confirms it
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var (ok, message) = QuickSettings.Radio(3, turnOn);
+                _log.Write($"Bluetooth switch: {message}");
+                if (!ok) _ = OnUi(() => { ShowCard(new IslandCard("Bluetooth", message, []), 5); return true; });
+            }
+            catch (Exception ex) { _log.Write($"Bluetooth switch: {ex.Message}"); }
+            finally { _linksAt = DateTime.MinValue; }
+        });
     }
 
     private void OnFilesDropped(IReadOnlyList<string> files)
@@ -396,21 +417,31 @@ internal sealed partial class JarvisApp
     private LinkStatus _links = LinkStatus.Unknown;
     private DateTime _linksAt = DateTime.MinValue;
     private bool _linksBusy;
+    private string? _linksLogged;
 
     /// <summary>Asks Windows for Wi-Fi, Bluetooth on or off, and the connected Bluetooth devices: in the background, at most every 20 seconds.</summary>
     private void RefreshBluetoothDevices(DateTime now)
     {
-        if (_linksBusy || now - _linksAt < TimeSpan.FromSeconds(20)) return;
+        if (_linksBusy || now - _linksAt < TimeSpan.FromSeconds(_links.Loaded ? 15 : 3)) return;
         _linksBusy = true;
         _linksAt = now;
         _ = Task.Run(async () =>
         {
             try
             {
-                _links = await ConnectionsReader.ReadAsync(CancellationToken.None).ConfigureAwait(false);
-                _bluetoothDevices = _links.BluetoothDevices;
+                var links = await ConnectionsReader.ReadAsync(CancellationToken.None, _log.Write).ConfigureAwait(false);
+                var line = $"{links.NetworkTile.Title} ({links.NetworkTile.Detail}); {links.BluetoothTile.Detail}"
+                    + (links.BluetoothDevices.Count > 0 ? ": " + string.Join(", ", links.BluetoothDevices) : "");
+                if (line != _linksLogged) _log.Write($"Connections: {line}.");
+                _linksLogged = line;
+                _links = links;
+                _bluetoothDevices = links.BluetoothDevices;
             }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { _log.Write($"Connections: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                // Never silent: anything that goes wrong here is logged, and the next try comes in a few seconds.
+                _log.Write($"Connections: couldn't read ({ex.GetType().Name}: {ex.Message}).");
+            }
             finally { _linksBusy = false; }
         });
     }

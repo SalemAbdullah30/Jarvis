@@ -163,6 +163,9 @@ internal sealed partial class JarvisApp
             case ("POST", "/api/stop-speaking"):
                 _voice.Stop();
                 return Ok();
+            case ("POST", "/api/bluetooth"):
+                await OnUi(() => { ToggleBluetooth(); return true; });
+                return Ok();
             case ("POST", "/api/mode"):
                 if (!PerformanceModes.TryParse(S("mode"), out var mode) || mode == PerformanceMode.Gaming)
                     return Result(false, "Mode must be standby, normal or maximum_ai.");
@@ -260,10 +263,27 @@ internal sealed partial class JarvisApp
             ["voice"] = _voice.VoiceName,
             ["speech_running"] = _whisper.IsRunning,
             ["browser"] = _browser is { Connected: true },
+            ["links"] = LinksJson(),
             ["timers"] = new JsonArray(_timers.List().Select(t => (JsonNode)new JsonObject
             {
                 ["label"] = t.Label, ["left"] = Math.Max(0, (int)(t.DueUtc - now).TotalSeconds), ["total"] = t.Seconds,
             }).ToArray()),
+        };
+    }
+
+    /// <summary>Network and Bluetooth for the HUD's Connections card (the same reading the island shows).</summary>
+    private JsonObject LinksJson()
+    {
+        var links = _links;
+        return new JsonObject
+        {
+            ["loaded"] = links.Loaded,
+            ["network_title"] = links.NetworkTile.Title,
+            ["network_detail"] = links.NetworkTile.Detail,
+            ["network_kind"] = links.WifiName is { Length: > 0 } ? "wifi" : links.Wired is not null ? "ethernet" : links.WifiOn == true ? "wifi" : "offline",
+            ["bluetooth_on"] = links.BluetoothOn,
+            ["bluetooth_detail"] = links.BluetoothTile.Detail,
+            ["devices"] = new JsonArray(links.BluetoothDevices.Select(d => (JsonNode)d).ToArray()),
         };
     }
 

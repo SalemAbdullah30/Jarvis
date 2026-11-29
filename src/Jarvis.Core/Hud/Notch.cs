@@ -193,10 +193,13 @@ public sealed class Shelf
 /// <summary>The notch's pages, flipped by hovering the dots or by voice ("show my timers").</summary>
 public enum NotchPage { NowPlaying, Lyrics, Today, Timers, Shelf, Clipboard, Notes, Connections }
 
-/// <summary>Wi-Fi and Bluetooth as Windows reports them, for the notch's Connections page.</summary>
-public sealed record LinkStatus(bool? WifiOn, string? WifiName, bool? BluetoothOn, IReadOnlyList<string> BluetoothDevices)
+/// <summary>
+/// Network and Bluetooth as Windows reports them, for the pill and the Connections page. Wired is the wired
+/// adapter's label ("Ethernet") when a cable is in and online. Loaded is false until Windows has answered once.
+/// </summary>
+public sealed record LinkStatus(bool? WifiOn, string? WifiName, bool? BluetoothOn, IReadOnlyList<string> BluetoothDevices, string? Wired = null, bool Loaded = true)
 {
-    public static readonly LinkStatus Unknown = new(null, null, null, []);
+    public static readonly LinkStatus Unknown = new(null, null, null, [], null, Loaded: false);
 
     /// <summary>
     /// Reads `netsh wlan show interfaces`: whether the Wi-Fi radio is on, and the network's name when connected.
@@ -218,7 +221,7 @@ public sealed record LinkStatus(bool? WifiOn, string? WifiName, bool? BluetoothO
         return (on, name);
     }
 
-    /// <summary>The Bluetooth radio from QuickSettings' message ("Bluetooth is on." / "Bluetooth is off."); null when it's unclear.</summary>
+    /// <summary>The radio from QuickSettings' message ("Bluetooth is on." / "Bluetooth is off."); null when it's unclear.</summary>
     public static bool? ParseRadio(string message)
     {
         if (message.Contains(" is on", StringComparison.OrdinalIgnoreCase)) return true;
@@ -226,41 +229,52 @@ public sealed record LinkStatus(bool? WifiOn, string? WifiName, bool? BluetoothO
         return null;
     }
 
-    /// <summary>
-    /// The line the idle pill shows: the first Bluetooth device (or Bluetooth on/off), then the Wi-Fi network (or off).
-    /// Null while Windows hasn't answered for either, so the pill stays away.
-    /// </summary>
+    /// <summary>What the network part of the pill says: the Wi-Fi name, else "Ethernet", else "Wi-Fi off" or "Offline".</summary>
+    public string? NetworkShort =>
+        WifiName is { Length: > 0 } ssid ? ssid
+        : Wired is { Length: > 0 } wired ? wired
+        : !Loaded ? null
+        : WifiOn == false ? "Wi-Fi off" : "Offline";
+
+    /// <summary>What the Bluetooth part of the pill says: the first device, else "Bluetooth on" or "Bluetooth off".</summary>
+    public string? BluetoothShort =>
+        BluetoothDevices.Count > 0 ? BluetoothDevices[0]
+        : BluetoothOn == true ? "Bluetooth on"
+        : BluetoothOn == false ? "Bluetooth off"
+        : null;
+
+    /// <summary>The idle pill's line: Bluetooth first, then the network. Null until Windows has answered.</summary>
     public string? PillText
     {
         get
         {
-            var bluetooth = BluetoothDevices.Count > 0 ? BluetoothDevices[0] : BluetoothOn == true ? "Bluetooth on" : BluetoothOn == false ? "Bluetooth off" : null;
-            var wifi = WifiName is { Length: > 0 } name ? name : WifiOn == false ? "Wi-Fi off" : null;
-            var parts = new[] { bluetooth, wifi }.Where(part => part is not null).ToList();
+            if (!Loaded) return null;
+            var parts = new[] { BluetoothShort, NetworkShort }.Where(part => part is not null).ToList();
             return parts.Count == 0 ? null : string.Join("  ·  ", parts);
         }
     }
 
-    /// <summary>"Wi-Fi: Home-5G", "Wi-Fi: on, not connected", "Wi-Fi: off".</summary>
-    public string WifiLine => WifiOn switch
-    {
-        null => "Wi-Fi: checking…",
-        false => "Wi-Fi: off",
-        true => WifiName is { Length: > 0 } n ? "Wi-Fi: " + n : "Wi-Fi: on, not connected",
-    };
+    /// <summary>The network tile: its title and the line under it ("Ethernet" / "Online · Wi-Fi off").</summary>
+    public (string Title, string Detail) NetworkTile =>
+        !Loaded ? ("Network", "Looking…")
+        : WifiName is { Length: > 0 } ssid ? (ssid, "Wi-Fi · connected")
+        : Wired is { Length: > 0 } wired ? (wired, WifiOn == true ? "Online · Wi-Fi on" : WifiOn == false ? "Online · Wi-Fi off" : "Online")
+        : WifiOn == true ? ("Wi-Fi", "On · not connected")
+        : WifiOn == false ? ("Wi-Fi", "Off · no cable")
+        : ("Offline", "No network");
 
-    /// <summary>"Bluetooth: on" or "Bluetooth: off".</summary>
-    public string BluetoothLine => BluetoothOn switch
-    {
-        null => "Bluetooth: checking…",
-        false => "Bluetooth: off",
-        true => "Bluetooth: on",
-    };
+    /// <summary>The Bluetooth tile: its title and the line under it ("On · 1 connected").</summary>
+    public (string Title, string Detail) BluetoothTile =>
+        !Loaded ? ("Bluetooth", "Looking…")
+        : BluetoothOn == false ? ("Bluetooth", "Off")
+        : BluetoothDevices.Count > 0 ? ("Bluetooth", $"On · {BluetoothDevices.Count} connected")
+        : BluetoothOn == true ? ("Bluetooth", "On · nothing connected")
+        : ("Bluetooth", "No adapter found");
 
-    /// <summary>"Connected: Arctis Nova 7, Keyboard", or what's missing: no devices, or Bluetooth off.</summary>
-    public string DevicesLine => BluetoothDevices.Count > 0
-        ? "Connected: " + string.Join(", ", BluetoothDevices)
-        : BluetoothOn == true ? "Connected: no Bluetooth device" : "Connected: nothing over Bluetooth";
+    // The old one-line forms, still used by tests and the voice answer.
+    public string WifiLine => "Network: " + NetworkTile.Title + " (" + NetworkTile.Detail + ")";
+    public string BluetoothLine => "Bluetooth: " + BluetoothTile.Detail;
+    public string DevicesLine => BluetoothDevices.Count > 0 ? "Connected: " + string.Join(", ", BluetoothDevices) : "Connected: nothing over Bluetooth";
 }
 
 public static class NotchPages
@@ -304,7 +318,13 @@ public static class NotchPages
 /// </summary>
 public static class NotchLayout
 {
-    public const int Width = 560, Height = 142;
+    // The page area on top, then a row of icon tabs under a hairline.
+    public const int Width = 560, ContentHeight = 142, Height = 190, TabTop = 148, TabW = 52, TabH = 36, TabGap = 4;
+
+    // Connections: two tiles, the Bluetooth switch on the second, device rows under them
+    public static ScreenRect NetworkTile => new(22, 34, 274, 98);
+    public static ScreenRect BluetoothTileRect => new(286, 34, 538, 98);
+    public static ScreenRect BluetoothSwitch => new(484, 44, 528, 70);
 
     // Now playing
     public static ScreenRect Art => new(26, 18, 84, 76);
@@ -326,12 +346,12 @@ public static class NotchLayout
     public const int ClipRows = 4;
     public static ScreenRect ClipRow(int i) => new(34, 30 + i * 22, Width - 34, 50 + i * 22);
 
-    /// <summary>The dots under the page: one small hit box per page, centred.</summary>
+    /// <summary>The tabs under the page: one icon button per page, centred in their own row.</summary>
     public static IReadOnlyList<ScreenRect> Dots(int count)
     {
-        const int spacing = 14, y = Height - 9; // their own row, under the controls (which end at 122)
-        var x0 = Width / 2 - (count - 1) * spacing / 2;
-        return Enumerable.Range(0, count).Select(i => new ScreenRect(x0 + i * spacing - 6, y - 6, x0 + i * spacing + 6, y + 6)).ToList();
+        var total = count * TabW + (count - 1) * TabGap;
+        var x0 = Width / 2 - total / 2;
+        return Enumerable.Range(0, count).Select(i => new ScreenRect(x0 + i * (TabW + TabGap), TabTop, x0 + i * (TabW + TabGap) + TabW, TabTop + TabH)).ToList();
     }
 
     /// <summary>Volume 0..100 for a point along the slider.</summary>
@@ -345,10 +365,11 @@ public static class NotchLayout
         var dots = Dots(dotCount);
         for (var i = 0; i < dots.Count; i++)
             if (In(dots[i], x, y)) return $"dot:{i}";
-        if (In(PageLeft, x, y)) return "page:prev";
-        if (In(PageRight, x, y)) return "page:next";
         switch (page)
         {
+            case NotchPage.Connections:
+                if (In(BluetoothSwitch, x, y)) return "bt:toggle";
+                break;
             case NotchPage.NowPlaying or NotchPage.Lyrics:
                 if (In(Previous, x, y)) return "media:previous";
                 if (In(PlayPause, x, y)) return "media:playpause";
