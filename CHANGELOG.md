@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-First public version of JARVIS V3 (Native Edition).
+## 3.1.0 (2026-11-30)
 
 - "Play the video X" plays a video or song on the PC; "pause" and "play" reach whatever is playing (Windows Media
   Player, VLC, Spotify), not only YouTube in Brave. Names are never turned into websites he didn't ask for.
@@ -11,6 +9,11 @@ First public version of JARVIS V3 (Native Edition).
 - "Show me the first profile", "click the last account", "open Dr. Man profile": profiles and other tiles by
   place (left to right, the + tile not counted) or by name, in the app in front. Names said while an app is open
   are never opened as websites.
+- A request that's stopped always ends: JARVIS is never left "thinking".
+
+## 3.0.0
+
+First public version of JARVIS V3 (Native Edition).
 
 - Push-to-talk on any key or mouse button (default: Mouse 5), with an optional "Jarvis" wake word.
 - Speech-to-text with whisper.cpp, and spoken replies with Kokoro (or Piper) voices.
