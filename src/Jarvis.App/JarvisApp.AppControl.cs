@@ -30,11 +30,15 @@ internal sealed partial class JarvisApp
         RegisterTeachTools(r);
         var app = new ToolParam("app", "string", "The app, e.g. Steam. Leave out for the window in front.", Required: false);
 
+        var position = new ToolParam("position", "string",
+            "Only when Salem says which one by place: \"first\", \"second\", \"last\", \"second to last\" or a number, counted left to right. " +
+            "\"The first profile on Steam\" is thing \"profile\" with position \"first\". Always pass it when he said a place.", Required: false);
         r.Add(new ToolSpec("point_at",
-            "Point at a named thing in an app window with the on-screen arrow: a game in Steam's list, a tab, a button, a menu item. " +
-            "Use for \"show me where X is\", \"highlight X\", \"can you show me\" (give the thing's own name, e.g. \"Battlefield 6\", not a description).",
-            [new ToolParam("thing", "string", "The name as it appears on screen, e.g. \"Battlefield 6\", \"Library\"."), app],
-            Risk.Change, async (a, ct) => await PointAtNamedAsync(a.Text("thing") ?? "", a.Text("app"), ct).ConfigureAwait(false), QuickAction: true));
+            "Point at a named thing in an app window with the on-screen arrow: a game in Steam's list, a tab, a button, a menu item, a profile. " +
+            "Use for \"show me where X is\", \"highlight X\", \"can you show me\" (give the thing's own name, e.g. \"Battlefield 6\", not a description). " +
+            "For \"show me the first/last profile\", give the kind (\"profile\") and the position.",
+            [new ToolParam("thing", "string", "The name as it appears on screen, e.g. \"Battlefield 6\", \"Library\", or the kind (\"profile\") with position."), app, position],
+            Risk.Change, async (a, ct) => await PointAtNamedAsync(a.Text("thing") ?? "", a.Text("app"), a.Text("position"), ct).ConfigureAwait(false), QuickAction: true));
 
         r.Add(new ToolSpec("search_in_app",
             "Search inside the app in front (Steam's library, Discord) by filling its own search box (\"search for Black Ops in my library\"). Not for web searches.",
@@ -48,6 +52,7 @@ internal sealed partial class JarvisApp
         _pc!.DesktopScroll = ScrollDesktopAsync;
         _pc.AppTab = AppTabAsync;
         _pc.AppSearchOrNewTab = AppSearchOrNewTabAsync;
+        _pc.SiteGuard = SiteGuardAsync;
 
         r.Add(new ToolSpec("focus_monitor", "Bring forward the window on a monitor (\"focus my second monitor\"). An empty monitor is selected instead, so \"the screen\" means that one.",
             [new ToolParam("monitor", "string", "first, second, left, right, main, or a number.")], Risk.Change,
@@ -73,10 +78,34 @@ internal sealed partial class JarvisApp
             }, QuickAction: true));
 
         r.Add(new ToolSpec("click_control",
-            "Press a named button, tab, link or list item in an app window through its accessibility action (no mouse is used), e.g. Library in Steam. " +
-            "Works on windows in the background too.",
-            [new ToolParam("control", "string", "The name as it appears on screen, e.g. \"Library\"."), app],
-            Risk.Change, async (a, ct) => await ClickNamedAsync(a.Text("control") ?? "", a.Text("app"), ct).ConfigureAwait(false), QuickAction: true));
+            "Press a named button, tab, link, list item or profile in an app window through its accessibility action (no mouse is used), e.g. Library in Steam, " +
+            "or a Steam profile by its name (\"open Dr. Man profile\" is control \"Dr. Man\"). Works on windows in the background too. " +
+            "A name Salem says while an app is open is something in that app, never a website.",
+            [new ToolParam("control", "string", "The name as it appears on screen, e.g. \"Library\", or the kind (\"profile\") with position."), app, position],
+            Risk.Change, async (a, ct) => await ClickNamedAsync(a.Text("control") ?? "", a.Text("app"), a.Text("position"), ct).ConfigureAwait(false), QuickAction: true));
+    }
+
+    /// <summary>
+    /// The model was about to open "Dr. Man" as a website while Steam's profiles were up. A site opens only when he
+    /// asked for the web, it's a site JARVIS knows, or it's a real address; otherwise the name is looked for in the
+    /// app in front (and pressed there when it's found), and nothing opens in the browser.
+    /// </summary>
+    private async Task<ToolResult?> SiteGuardAsync(string site, CancellationToken ct)
+    {
+        var request = _currentRequest ?? "";
+        if (request.Length == 0 || WantsBrowser(request)
+            || System.Text.RegularExpressions.Regex.IsMatch(request, @"\b(?:site|web|url|link|search|look up|dot com)\b|\.[a-z]{2,6}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            || Websites.KnownAddress(site) is not null || Websites.LooksLikeAddress(site))
+            return null;
+        var front = PickWindow(null);
+        if (front is null || front.App is "Brave" or "Chrome" or "Google Chrome" or "Microsoft Edge" or "Firefox" or "File Explorer" or "Desktop") return null;
+        _log.Write($"Site guard: \"{site}\" isn't a site and the web wasn't asked for; looking in {front.App} instead.");
+        // "Open Salem_Dilawan profile": the model passed the name alone; the word profile says what kind of thing it is.
+        var control = Positions.IsAccountWord(request) && !Positions.IsAccountWord(site) ? $"{site} profile" : site;
+        var inApp = await ClickNamedAsync(control, front.App, null, ct).ConfigureAwait(false);
+        if (inApp.Ok) return inApp;
+        return ToolResult.Fail($"Not opened in the browser: Salem didn't ask for the web and \"{site}\" isn't a site I know. {inApp.Message} " +
+            "Don't open a website or any other app for this; tell him what you can see.");
     }
 
     /// <summary>
@@ -107,9 +136,12 @@ internal sealed partial class JarvisApp
     /// The words to try for a thing: as said, then without "my"/"the"/a site's name ("my YouTube account" →
     /// "account"), then what that kind of thing is usually called on screen (account → "Account menu", "Avatar").
     /// </summary>
-    private static IReadOnlyList<string> Variants(string thing)
+    private static IReadOnlyList<(string Name, int Min)> Variants(string thing)
     {
         var list = new List<string> { thing };
+        // "Dr. Man profile" → "Dr. Man": the kind of thing said after a name isn't part of the name on screen.
+        if (Positions.StripKindWord(thing) is var named && !named.Equals(thing, StringComparison.OrdinalIgnoreCase) && !Positions.IsKindWord(thing))
+            list.Add(named);
         var bare = System.Text.RegularExpressions.Regex.Replace(thing,
             @"\b(my|the|a|an|on|in|youtube|chatgpt|gmail|github|google|steam|brave|button|link|icon|tab)\b", " ",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -125,10 +157,13 @@ internal sealed partial class JarvisApp
             "home" => ["Home"],
             "menu" => ["Menu", "Main menu", "Guide"],
             "sign in" or "login" or "log in" => ["Sign in", "Log in"],
+            "plus" or "plus sign" or "the plus" or "add account" or "add profile" or "new account" => ["Add Account", "Add Profile", "Add", "+"],
             _ => [],
         };
-        list.AddRange(extra);
-        return list;
+        // The stand-ins need the whole name (or its start): "Account" must not land on "Add Account".
+        return list.Distinct(StringComparer.OrdinalIgnoreCase).Select(n => (n, 70))
+            .Concat(extra.Where(e => !list.Contains(e, StringComparer.OrdinalIgnoreCase)).Select(e => (e, 90)))
+            .ToList();
     }
 
     /// <summary>
@@ -141,9 +176,9 @@ internal sealed partial class JarvisApp
         WindowInfo? first = app is not null ? PickWindow(app) : PickWindow(null);
         if (app is null && SiteIn(thing) is { } site && await BringSiteTabAsync(site, ct).ConfigureAwait(false) is { } brave) first = brave;
         var windows = app is not null && first is not null ? [first] : SearchOrder(first);
-        foreach (var variant in Variants(thing))
+        foreach (var (variant, min) in Variants(thing))
             foreach (var w in windows)
-                if (await LocateAsync(w, variant, ct).ConfigureAwait(false) is { } found)
+                if (await LocateAsync(w, variant, ct, min).ConfigureAwait(false) is { } found)
                     return (found, w);
         return null;
     }
@@ -252,21 +287,94 @@ internal sealed partial class JarvisApp
     /// Finds a thing by its name in a window: every control and label Windows reports (not just the first
     /// 80), plus the page's own buttons and links when it's Brave. "Battlefield™ 6" matches "battlefield 6".
     /// </summary>
-    private async Task<Uia.Found?> LocateAsync(WindowInfo window, string thing, CancellationToken ct)
+    private async Task<Uia.Found?> LocateAsync(WindowInfo window, string thing, CancellationToken ct, int minScore = 70)
+    {
+        var all = await ElementsInAsync(window, ct).ConfigureAwait(false);
+        var element = UiElements.Find(all.Select(f => f.Element).ToList(), thing, minScore);
+        return element is null ? null : all.FirstOrDefault(f => f.Element == element);
+    }
+
+    /// <summary>Every control and label Windows reports in a window, plus the page's own when it's Brave.</summary>
+    private async Task<List<Uia.Found>> ElementsInAsync(WindowInfo window, CancellationToken ct)
     {
         _uia ??= new Uia();
         var hwnd = (IntPtr)window.Handle;
         var rect = Jarvis.App.Tools.DesktopControl.RectOf(window.Handle);
         var native = await Task.Run(() => _uia.Elements(hwnd, rect, max: 600, withText: true), ct).ConfigureAwait(false);
         var web = await WebElementsAsync(hwnd, ct).ConfigureAwait(false);
-        var all = native.Concat(web.Items).ToList();
-        var element = UiElements.Find(all.Select(f => f.Element).ToList(), thing);
-        return element is null ? null : all.FirstOrDefault(f => f.Element == element);
+        return native.Concat(web.Items).ToList();
     }
 
-    private async Task<ToolResult> PointAtNamedAsync(string thing, string? app, CancellationToken ct)
+    /// <summary>
+    /// Where he said a place ("the first profile", or the model passed position "last"), the position and the kind
+    /// of thing; null when it's a plain name. The model has dropped "first" before ("Profile" alone), so his own
+    /// words are read for it too.
+    /// </summary>
+    private (int Position, string Kind)? PositionOf(string thing, string? position)
+    {
+        if (Positions.Parse(position) is { } p)
+            return (p, Positions.Split(thing)?.Thing is { Length: > 0 } rest ? rest : thing);
+        // "first profile", "the last account": a place and a kind. "First Light" and "The Last of Us" are names.
+        if (Positions.Split(thing) is { } split && Positions.EndsWithKindWord(split.Thing))
+            return (split.Position, split.Thing);
+        if (Positions.IsKindWord(thing) && Positions.InRequest(_currentRequest, thing) is { } said)
+            return (said, thing);
+        return null;
+    }
+
+    /// <summary>The thing at that place among things of that kind (profiles left to right, the + tile not counted).</summary>
+    private async Task<(Uia.Found? Found, WindowInfo? Window, NthPick? Pick, string? Problem)> LocateNthAsync(string kind, int position, string? app, CancellationToken ct)
+    {
+        if (NamedAppMissing(app) is { } missing) return (null, null, null, missing);
+        if (app is not null && PickWindow(app) is null) app = null;
+        var first = PickWindow(app);
+        var windows = app is not null && first is not null ? [first] : SearchOrder(first);
+        NthPick? best = null;
+        WindowInfo? bestWindow = null;
+        List<Uia.Found>? bestAll = null;
+        foreach (var w in windows)
+        {
+            var all = await ElementsInAsync(w, ct).ConfigureAwait(false);
+            var pick = Positions.Nth(all.Select(f => f.Element).ToList(), kind, position);
+            _log.Write($"Position pick in {w.App}: {Positions.Say(position)} {kind} → {(pick.Pick is { } e ? $"\"{e.Name}\"" : "none")}; {pick.Note}.");
+            if (pick.Pick is not null) return (all.First(f => f.Element == pick.Pick), w, pick, null);
+            if (best is null || pick.Group.Count > best.Group.Count) (best, bestWindow, bestAll) = (pick, w, all);
+            if (app is not null) break;
+        }
+        var where = bestWindow?.App ?? app ?? "the window in front";
+        if (best is null || best.Group.Count == 0)
+            return (null, null, null, $"I can't tell which things are {kind}s in {where}. Say the name as it's written instead.");
+        return (null, bestWindow, best, $"There are only {best.Group.Count} {kind}s in {where} ({string.Join(", ", best.Group.Select(e => e.Name))}), so there's no {Positions.Say(position)} one past that.");
+    }
+
+    /// <summary>The names in the profile row of the window, for "I can't see X; I can see A, B, C".</summary>
+    private async Task<(NthPick? Row, List<Uia.Found> All, WindowInfo? Window)> AccountRowAsync(string? app, CancellationToken ct)
+    {
+        var window = PickWindow(app);
+        if (window is null) return (null, [], null);
+        var all = await ElementsInAsync(window, ct).ConfigureAwait(false);
+        var row = Positions.Nth(all.Select(f => f.Element).ToList(), "profile", 1);
+        return (row.Group.Count > 0 ? row : null, all, window);
+    }
+
+    private async Task<ToolResult> PointAtNamedAsync(string thing, string? app, string? position, CancellationToken ct)
     {
         thing = thing.Trim().TrimEnd('.', '?', '!');
+        if (PositionOf(thing, position) is { } place)
+        {
+            var (nth, nthWindow, pick, problem) = await LocateNthAsync(place.Kind, place.Position, app, ct).ConfigureAwait(false);
+            if (nth is null || nthWindow is null) return ToolResult.Fail(problem ?? $"I can't find the {Positions.Say(place.Position)} {place.Kind}.");
+            if (_pc!.Desktop.Foreground()?.Handle != nthWindow.Handle)
+            {
+                _pc.Desktop.Focus(nthWindow);
+                await Task.Delay(300, ct).ConfigureAwait(false);
+            }
+            _pc.NoteApp(nthWindow.App);
+            await PointOnlyAsync(nth, nthWindow, canDo: nth.Element.CanDo && !Risky(nth.Element.Name)).ConfigureAwait(false);
+            _actions.Write("point_at", new JsonObject { ["thing"] = place.Kind, ["position"] = Positions.Say(place.Position), ["app"] = nthWindow.App }, true, nth.Element.Name);
+            return ToolResult.Done($"Pointing at the {Positions.Say(place.Position)} {place.Kind} in {nthWindow.App}: \"{nth.Element.Name}\" ({pick!.Group.Count} in the row).",
+                $"That's {nth.Element.Name}.");
+        }
         thing = System.Text.RegularExpressions.Regex.Replace(thing, @"^(?:the\s+)?(?:game|app|one|item|thing)\s+", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
         // "Show me file called games", "show me this folder", "show me." (the folder JARVIS worked on last).
         thing = SpokenNames.PointName(thing);
@@ -347,16 +455,25 @@ internal sealed partial class JarvisApp
         return guided.Ok ? guided : ToolResult.Fail($"I can't see {thing} in {window.App}. If it's further down, scroll to it or search for it, then ask me again.");
     }
 
-    private async Task<ToolResult> ClickNamedAsync(string control, string? app, CancellationToken ct)
+    private async Task<ToolResult> ClickNamedAsync(string control, string? app, string? position, CancellationToken ct)
     {
         control = control.Trim().TrimEnd('.', '?', '!');
         if (control.Length == 0) return ToolResult.Fail("Tell me what to click.");
         if (NamedAppMissing(app) is { } missing) return ToolResult.Fail(missing);
         if (app is not null && PickWindow(app) is null) return ToolResult.Fail($"No open window matches \"{app}\".");
-        var hit = await LocateAnywhereAsync(control, app, ct).ConfigureAwait(false);
-        if (hit is not { } h)
-            return ToolResult.Fail(app is null ? $"I can't see \"{control}\" in any open window." : $"I can't see \"{control}\" in {PickWindow(app)?.App ?? app}.");
-        var (found, window) = h;
+        Uia.Found found;
+        WindowInfo window;
+        var place = PositionOf(control, position);
+        if (place is { } pl)
+        {
+            var (nth, nthWindow, _, problem) = await LocateNthAsync(pl.Kind, pl.Position, app, ct).ConfigureAwait(false);
+            if (nth is null || nthWindow is null) return ToolResult.Fail(problem ?? $"I can't find the {Positions.Say(pl.Position)} {pl.Kind}.");
+            (found, window) = (nth, nthWindow);
+        }
+        else if (await LocateAnywhereAsync(control, app, ct).ConfigureAwait(false) is { } h)
+            (found, window) = h;
+        else
+            return await ClickMissAsync(control, app, ct).ConfigureAwait(false);
 
         if (Risky(found.Element.Name))
         {
@@ -366,7 +483,7 @@ internal sealed partial class JarvisApp
         var (ok, message) = Press(found);
         _actions.Write("click_control", new JsonObject { ["control"] = found.Element.Name, ["app"] = window.App }, ok, message);
         _pc!.NoteApp(window.App);
-        if (ok) return ToolResult.Done($"Clicked \"{found.Element.Name}\" in {window.App}.", "Done.");
+        if (ok) return ToolResult.Done($"Clicked \"{found.Element.Name}\" in {window.App}.", place is null ? "Done." : $"Opening {found.Element.Name}.");
         if (found.Native is not null)
         {
             // A label with no action of its own: show him where it is instead of failing.
@@ -374,6 +491,34 @@ internal sealed partial class JarvisApp
             return ToolResult.Done($"{message} Pointed at it instead.", "I can't press that one for you, so I've highlighted it.");
         }
         return ToolResult.Fail(message);
+    }
+
+    /// <summary>
+    /// Nothing has that name. For a profile, speech may have got the name a little wrong ("Salem_Dilawan" for
+    /// "Salim_Abdullah1"): the clearly closest profile is pointed at (not pressed, it signs in) and he says "do it".
+    /// Otherwise the names that are there are said, so he can say one of them.
+    /// </summary>
+    private async Task<ToolResult> ClickMissAsync(string control, string? app, CancellationToken ct)
+    {
+        var where = PickWindow(app)?.App ?? app;
+        if (Positions.IsAccountWord(control))
+        {
+            var (row, all, window) = await AccountRowAsync(app, ct).ConfigureAwait(false);
+            if (row is not null && window is not null)
+            {
+                var spoken = Positions.StripKindWord(control);
+                var names = string.Join(", ", row.Group.Select(e => e.Name));
+                _log.Write($"Click: nothing named \"{control}\" in {window.App}; profiles there: {names}.");
+                if (Positions.Closest(row.Group, spoken) is { } near && all.FirstOrDefault(f => f.Element == near) is { } nearFound)
+                {
+                    await PointOnlyAsync(nearFound, window, canDo: nearFound.Element.CanDo && !Risky(nearFound.Element.Name)).ConfigureAwait(false);
+                    return ToolResult.Done($"Nothing in {window.App} is called \"{spoken}\". The closest profile is \"{near.Name}\"; pointed at it, not pressed. Profiles: {names}.",
+                        $"I heard {spoken}. Did you mean {near.Name}? Say do it and I'll open it.");
+                }
+                return ToolResult.Fail($"I can't see a profile called \"{spoken}\" in {window.App}. The profiles there are: {names}. Say one of those, or \"the first profile\".");
+            }
+        }
+        return ToolResult.Fail(where is null ? $"I can't see \"{control}\" in any open window." : $"I can't see \"{control}\" in {where}.");
     }
 
     private static bool Covers(WindowInfo front, ScreenRect target)

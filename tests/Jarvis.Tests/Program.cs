@@ -4283,6 +4283,186 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
     t.Null(IslandLayout.ClearSpot(work, [new ScreenRect(0, 0, 1920, 1040)], 300, 60, (960, 974)));
 });
 
+
+// ---------- Positions: "the first profile", Steam's "Who's playing?" row ----------
+{
+    // Steam's account picker: profiles left to right, the "Add Account" (+) tile after the last one,
+    // each tile with its name under the picture, plus the window's own buttons and a heading.
+    UiElement E(int n, string name, string kind, int l, int top, int r, int b, bool can = true) => new(n, name, kind, new ScreenRect(l, top, r, b), can);
+    var steam = new List<UiElement>
+    {
+        E(1, "Minimize", "button", 1700, 0, 1746, 30), E(2, "Close", "button", 1800, 0, 1846, 30),
+        E(3, "Who's playing?", "text", 700, 120, 1100, 170, false),
+        E(4, "Dr. Man", "link", 300, 300, 460, 500), E(5, "Dr. Man", "text", 320, 470, 440, 495, false),
+        E(6, "Salim_Abdullah1", "link", 500, 300, 660, 500), E(7, "Salim_Abdullah1", "text", 510, 470, 650, 495, false),
+        E(8, "Yellow Guy", "link", 700, 300, 860, 500),
+        E(9, "Kid Account", "link", 900, 300, 1060, 500),
+        E(10, "Add Account", "link", 1100, 300, 1260, 500),
+    };
+
+    t.Test("positions: first, second, last, second to last, numbers", () =>
+    {
+        t.Equal(1, Positions.Parse("first"));
+        t.Equal(1, Positions.Parse("the first one"));
+        t.Equal(3, Positions.Parse("3rd"));
+        t.Equal(4, Positions.Parse("number 4"));
+        t.Equal(-1, Positions.Parse("last"));
+        t.Equal(-2, Positions.Parse("second to last"));
+        t.Equal(-2, Positions.Parse("second last"));
+        t.Equal(1, Positions.Parse("leftmost"));
+        t.Null(Positions.Parse("Battlefield"));
+        t.Null(Positions.Parse(null));
+    });
+
+    t.Test("positions: Steam's first profile is the leftmost, the + tile is never a profile", () =>
+    {
+        t.Equal("Dr. Man", Positions.Nth(steam, "profile", 1).Pick?.Name);
+        t.Equal("Salim_Abdullah1", Positions.Nth(steam, "profile", 2).Pick?.Name);
+        t.Equal("Kid Account", Positions.Nth(steam, "profile", -1).Pick?.Name); // the last profile, not "Add Account"
+        t.Equal("Yellow Guy", Positions.Nth(steam, "account", -2).Pick?.Name);
+        t.Equal(4, Positions.Nth(steam, "profile", 1).Group.Count); // the name labels under the pictures don't count twice
+        t.Null(Positions.Nth(steam, "profile", 9).Pick);
+        t.True(Positions.Nth(steam, "profile", 1).Note.Contains("\"Dr. Man\", \"Salim_Abdullah1\""));
+    });
+
+    t.Test("positions: profiles that wrap onto a second row are counted row by row", () =>
+    {
+        var grid = new List<UiElement>
+        {
+            E(1, "A", "button", 100, 100, 200, 220), E(2, "B", "button", 220, 100, 320, 220), E(3, "C", "button", 340, 100, 440, 220),
+            E(4, "D", "button", 100, 240, 200, 360), E(5, "Add Account", "button", 220, 240, 320, 360),
+        };
+        t.Equal("A", Positions.Nth(grid, "profile", 1).Pick?.Name);
+        t.Equal("D", Positions.Nth(grid, "profile", -1).Pick?.Name);
+        t.Equal("C", Positions.Nth(grid, "profile", 3).Pick?.Name);
+    });
+
+    t.Test("positions: a + tile drawn smaller, and pictures with only a name under them", () =>
+    {
+        var small = new List<UiElement>
+        {
+            E(1, "Dr. Man", "button", 300, 300, 460, 460), E(2, "Salim", "button", 500, 300, 660, 460),
+            E(3, "Add Account", "button", 720, 350, 780, 410),
+        };
+        t.Equal("Salim", Positions.Nth(small, "profile", -1).Pick?.Name);
+        var labels = new List<UiElement>
+        {
+            E(1, "Dr. Man", "text", 320, 470, 440, 495, false), E(2, "Salim", "text", 520, 470, 640, 495, false),
+            E(3, "Add Account", "link", 700, 300, 860, 460),
+        };
+        t.Equal("Dr. Man", Positions.Nth(labels, "profile", 1).Pick?.Name);
+    });
+
+    t.Test("positions: tabs and buttons by kind, other things by same-size tiles", () =>
+    {
+        var tabs = new List<UiElement>
+        {
+            E(1, "Store", "tab", 100, 40, 180, 70), E(2, "Library", "tab", 190, 40, 280, 70), E(3, "Community", "tab", 290, 40, 400, 70),
+            E(4, "Play", "button", 600, 400, 700, 440),
+        };
+        t.Equal("Library", Positions.Nth(tabs, "tab", 2).Pick?.Name);
+        t.Equal("Community", Positions.Nth(tabs, "tab", -1).Pick?.Name);
+        var cards = new List<UiElement>
+        {
+            E(1, "Search", "text box", 50, 20, 400, 50), E(2, "Game A", "list item", 100, 100, 300, 400),
+            E(3, "Game B", "list item", 320, 100, 520, 400), E(4, "Game C", "list item", 540, 100, 740, 400),
+        };
+        t.Equal("Game B", Positions.Nth(cards, "game", 2).Pick?.Name);
+    });
+
+    t.Test("positions: read from his words when the model drops them", () =>
+    {
+        t.Equal(1, Positions.InRequest("Click the first profile.", "Profile"));
+        t.Equal(-1, Positions.InRequest("Show me the last profile on Steam.", "profile"));
+        t.Equal(1, Positions.InRequest("On Steam profile, show me the first yellow profile.", "Profile"));
+        t.Equal(2, Positions.InRequest("open profile number 2", "profile"));
+        t.Null(Positions.InRequest("Open Steam and show me my profile.", "profile"));
+        var split = Positions.Split("first profile");
+        t.Equal(1, split?.Position);
+        t.Equal("profile", split?.Thing);
+        t.Equal(-1, Positions.Split("the last account on Steam")?.Position);
+        t.Null(Positions.Split("Black Ops 2"));
+        t.Equal(2, Positions.Split("profile 2")?.Position);
+        t.True(Positions.IsKindWord("Profile"));
+        t.False(Positions.IsKindWord("Dr. Man"));
+    });
+
+    t.Test("positions: names with the kind said after them, and a misheard name", () =>
+    {
+        t.Equal("Dr. Man", Positions.StripKindWord("Dr. Man profile"));
+        t.Equal("Salim_Abdullah1", Positions.StripKindWord("Salim_Abdullah1's Steam account"));
+        t.Equal("profile", Positions.StripKindWord("profile"));
+        t.True(Positions.IsAddTile("Add Account"));
+        t.True(Positions.IsAddTile("+"));
+        t.False(Positions.IsAddTile("Kid Account"));
+        var profiles = Positions.Nth(steam, "profile", 1).Group;
+        t.Equal("Salim_Abdullah1", Positions.Closest(profiles, "Salem_Dilawan")?.Name); // speech got the end wrong
+        t.Null(Positions.Closest(profiles, "Zebra"));
+    });
+
+    t.Test("ui names: \"Account\" (a stand-in for profile) needs the whole name, so it never lands on Add Account", () =>
+    {
+        t.NotNull(UiElements.Find(steam, "Account")); // the old, loose match: any name with "account" in it
+        t.Null(UiElements.Find(steam, "Account", 90));
+        t.Equal("Dr. Man", UiElements.Find(steam, "dr man")?.Name);
+    });
+
+    t.Test("quick: profiles by place or by name go to the app, never the model or a website", () =>
+    {
+        var first = QuickCommands.Match("Show me the first profile on Steam.");
+        t.Equal("point_at", first?.Tool);
+        t.Equal("profile", first?.Args["thing"]?.GetValue<string>());
+        t.Equal("first", first?.Args["position"]?.GetValue<string>());
+        t.Equal("steam", first?.Args["app"]?.GetValue<string>());
+        var click = QuickCommands.Match("Click the first profile.");
+        t.Equal("click_control", click?.Tool);
+        t.Equal("first", click?.Args["position"]?.GetValue<string>());
+        t.Equal("last", QuickCommands.Match("show me the last profile on steam")?.Args["position"]?.GetValue<string>());
+        t.Equal("second to last", QuickCommands.Match("open the second to last account")?.Args["position"]?.GetValue<string>());
+        t.Equal("first", QuickCommands.Match("show me the first yellow profile")?.Args["position"]?.GetValue<string>());
+        var onSteam = QuickCommands.Match("On Steam profile, show me the first yellow profile.");
+        t.Equal("point_at", onSteam?.Tool);
+        t.Equal("steam", onSteam?.Args["app"]?.GetValue<string>());
+        t.True(Positions.EndsWithKindWord("yellow profile"));
+        t.False(Positions.EndsWithKindWord("Light"));
+        t.False(Positions.EndsWithKindWord("of Us"));
+        var named = QuickCommands.Match("Open Dr. Man profile.");
+        t.Equal("click_control", named?.Tool);
+        t.Equal("dr man profile", named?.Args["control"]?.GetValue<string>());
+        t.False(named?.ModelIfFails ?? true);
+        t.Equal("click_control", QuickCommands.Match("open Salim_Abdullah1 profile")?.Tool);
+        t.Equal("salim_abdullah1 account", QuickCommands.Match("log into Salim_Abdullah1's account")?.Args["control"]?.GetValue<string>());
+        t.False(QuickCommands.Match("open my YouTube account")?.Tool == "click_control");
+        t.Equal("open_app", QuickCommands.Match("open Steam")?.Tool);
+        t.Equal("brave_switch_tab", QuickCommands.Match("open the first tab")?.Tool);
+    });
+
+    t.Test("websites: a name with a full stop isn't an address", () =>
+    {
+        t.False(Websites.LooksLikeAddress("Dr. Man"));
+        t.False(Websites.LooksLikeAddress("Salem_Dilawan"));
+        t.True(Websites.LooksLikeAddress("example.com"));
+        t.True(Websites.LooksLikeAddress("news.bbc.co.uk"));
+        t.True(Websites.LooksLikeAddress("https://dr.man/"));
+        t.Equal("https://www.google.com/search?q=Dr.%20Man", Websites.Address("Dr. Man", null));
+        t.Equal("https://example.com/", Websites.Address("example.com", null));
+    });
+
+    t.Test("owner: the name inside his own data is left alone", () =>
+    {
+        var saved = Owner.Name;
+        try
+        {
+            Owner.Name = "Sir";
+            t.Equal("Opened https://www.google.com/search?q=Salem_Dilawan.", Owner.Fill("Opened https://www.google.com/search?q=Salem_Dilawan."));
+            t.Equal("Clicked \"Salem_Abdullah1\" in Steam.", Owner.Fill("Clicked \"Salem_Abdullah1\" in Steam."));
+            t.Equal("Saved salem.txt and Salem.docx.", Owner.Fill("Saved salem.txt and Salem.docx."));
+            t.Equal("Waiting for Sir's yes. Sir, it's time. Thanks, Sir.", Owner.Fill("Waiting for Salem's yes. Salem, it's time. Thanks, Salem."));
+        }
+        finally { Owner.Name = saved; }
+    });
+}
+
 return await t.Finish();
 
 namespace Jarvis.Tests

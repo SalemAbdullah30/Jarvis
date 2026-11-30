@@ -4,6 +4,10 @@
 
 First public version of JARVIS V3 (Native Edition).
 
+- "Show me the first profile", "click the last account", "open Dr. Man profile": profiles and other tiles by
+  place (left to right, the + tile not counted) or by name, in the app in front. Names said while an app is open
+  are never opened as websites.
+
 - Push-to-talk on any key or mouse button (default: Mouse 5), with an optional "Jarvis" wake word.
 - Speech-to-text with whisper.cpp, and spoken replies with Kokoro (or Piper) voices.
 - Replies from a local model through Ollama. Ollama must be on a loopback address.

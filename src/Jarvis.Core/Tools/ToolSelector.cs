@@ -73,6 +73,9 @@ public static partial class ToolSelector
             ["vscode", "list_projects", "open_file", "brave_close_tab", "brave_switch_tab"]),
         (G(@"\b(steam|library|store page|downloads|friends)\b"),
             ["steam", "point_at", "search_in_app", "launch_game"]),
+        // "open Dr. Man profile", "the first account": a profile tile in the app in front (Steam's "Who's playing?"), not a website
+        (G(@"\b(profiles?|accounts?|users?|log ?in(to)?|sign in)\b"),
+            ["click_control", "point_at"]),
         (G(@"\b(settings?|bluetooth|wi-?fi|display|resolution|night light|dark mode|light mode|wallpaper|background|notifications|default apps?|startup apps?|windows update|sound settings|microphone settings)\b"),
             ["windows_settings", "open_hud"]),
         // "in VS Code, …", "in Steam, …", "the search bar", "that button": the app's own controls, whatever the app

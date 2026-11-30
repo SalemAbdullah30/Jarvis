@@ -154,15 +154,18 @@ public static class UiElements
         return 0;
     }
 
-    /// <summary>An element by its number or its name as said ("don't save", "the save button").</summary>
-    public static UiElement? Find(IReadOnlyList<UiElement> elements, string spoken)
+    /// <summary>
+    /// An element by its number or its name as said ("don't save", "the save button"). minScore 90 asks for the
+    /// whole name (or its start): a stand-in word like "Account" must not match "Add Account".
+    /// </summary>
+    public static UiElement? Find(IReadOnlyList<UiElement> elements, string spoken, int minScore = 70)
     {
         var s = spoken.Trim().TrimEnd('.');
         if (int.TryParse(s, out var n)) return elements.FirstOrDefault(e => e.Number == n);
         var key = NameKey(Regex.Replace(s, @"\b(the|button|link|tab|menu|item|option)\b", "", RegexOptions.IgnoreCase));
         return elements
             .Select(e => (e, Score: NameScore(key, e.Name)))
-            .Where(x => x.Score >= 70).OrderByDescending(x => x.Score).ThenByDescending(x => x.e.CanDo).ThenByDescending(x => x.e.Kind == "button")
+            .Where(x => x.Score >= minScore).OrderByDescending(x => x.Score).ThenByDescending(x => x.e.CanDo).ThenByDescending(x => x.e.Kind == "button")
             .ThenBy(x => x.e.Kind == "text")
             .Select(x => x.e).FirstOrDefault();
     }

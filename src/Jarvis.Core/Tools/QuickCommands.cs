@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Jarvis.Core.Screen;
 using Jarvis.Core.Files;
 using Jarvis.Core.Gaming;
 
@@ -212,6 +213,7 @@ public static partial class QuickCommands
         if (DrawCommand(text) is { } draw) return draw;
         if (Everyday(t) is { } everyday) return everyday;
         if (Assistant(t) is { } assistant) return assistant;
+        if (ProfilePick(t) is { } profile) return profile;
         if (AppControl(t) is { } inApp) return inApp;
 
         if (ShowMeHow().Match(t) is { Success: true } showHow)
@@ -483,6 +485,50 @@ public static partial class QuickCommands
         args["thing"] = thing;
         return new QuickCommand("point_at", args);
     }
+
+    /// <summary>
+    /// Profiles and accounts on a "who's playing?" screen (Steam's): "show me the first profile on Steam",
+    /// "click the last account", "open Dr. Man profile", "log into Salim_Abdullah1's account". Counted left to
+    /// right in the app, the "Add Account" (+) tile never counted. Done without the model, and a miss is said
+    /// plainly with the names that are there (the model once took "Dr. Man" for a website).
+    /// </summary>
+    private static QuickCommand? ProfilePick(string t)
+    {
+        if (ProfileNth().Match(t) is { Success: true } nth && Positions.Parse(nth.Groups["which"].Value) is not null)
+        {
+            var point = nth.Groups["verb"].Value is var v && (v.StartsWith("show", StringComparison.Ordinal) || v.StartsWith("point", StringComparison.Ordinal)
+                || v.StartsWith("where", StringComparison.Ordinal) || v == "highlight" || v == "find");
+            var args = new JsonObject { [point ? "thing" : "control"] = nth.Groups["noun"].Value, ["position"] = nth.Groups["which"].Value };
+            var app = nth.Groups["app1"].Success ? nth.Groups["app1"].Value : nth.Groups["app2"].Success ? nth.Groups["app2"].Value : null;
+            // "On Steam profile, show me the first one": the app is Steam, "profile" says which screen.
+            if (app is not null) app = Regex.Replace(app, @"\s+(?:profiles?|accounts?|users?|login|screen|page)$", "").Trim();
+            if (app is not null && AppWordOk(app)) args["app"] = app;
+            return new QuickCommand(point ? "point_at" : "click_control", args);
+        }
+        if (ProfileNamed().Match(t) is { Success: true } named)
+        {
+            var name = named.Groups["name"].Value.Trim();
+            // "open my YouTube account" is the site; "open the first profile" was handled above.
+            if (name.Length < 2 || Positions.Parse(name) is not null || Positions.Split(name) is not null
+                || Jarvis.Core.Desktop.Websites.KnownAddress(name) is not null
+                || name is "it" or "that" or "this" or "my" or "the" or "a" or "your" or "his" or "her" or "new" or "another" or "steam")
+                return null;
+            var point = named.Groups["verb"].Value is var v && (v.StartsWith("show", StringComparison.Ordinal) || v.StartsWith("point", StringComparison.Ordinal)
+                || v.StartsWith("where", StringComparison.Ordinal) || v == "highlight" || v == "find");
+            var args = new JsonObject { [point ? "thing" : "control"] = $"{name} {named.Groups["noun"].Value}" };
+            if (named.Groups["app"].Success && AppWordOk(named.Groups["app"].Value)) args["app"] = named.Groups["app"].Value;
+            return new QuickCommand(point ? "point_at" : "click_control", args);
+        }
+        return null;
+    }
+
+    private const string ProfileVerb = @"show me|show|point at|point to|point me to|highlight|find|where's|where is|click on|click|press|tap|select|pick|choose|open|log into|log in to|login to|login into|log onto|sign into|sign in to|switch to|go into|go to|use|enter";
+
+    [GeneratedRegex(@"^(?:(?:in|on)\s+(?<app1>[a-z0-9][a-z0-9' .-]{1,23}?)\s+)?(?<verb>" + ProfileVerb + @")\s+(?:the\s+|my\s+)?(?<which>" + Positions.Words + @")\s+(?:one\s+)?(?:(?!on\b|in\b)[a-z']+\s+){0,2}?(?<noun>profile|account|user|player|steam profile|steam account)s?(?:\s+(?:on|in)\s+(?<app2>[a-z0-9][a-z0-9' .-]{1,23}))?$")]
+    private static partial Regex ProfileNth();
+
+    [GeneratedRegex(@"^(?<verb>" + ProfileVerb + @")\s+(?:the\s+)?(?<name>[\w' .-]{2,40}?)(?:'s)?\s+(?:steam\s+)?(?<noun>profile|account)(?:\s+(?:on|in)\s+(?<app>[a-z0-9][a-z0-9' .-]{1,23}))?$")]
+    private static partial Regex ProfileNamed();
 
     /// <summary>Briefing, health check, learning, Google, and routines: fixed phrases, no model.</summary>
     private static QuickCommand? Assistant(string t)

@@ -41,8 +41,10 @@ public static class IslandWords
             },
             "page_scroll" => $"Scroll {A("direction")}",
             "page_click" => $"Open {Ordinal(A("number"))} {Singular(A("kind") ?? "link")}",
-            "click_control" => $"Click {Title(A("control") ?? "")}",
-            "point_at" => $"Show {Title(A("thing") ?? "")}",
+            "click_control" => A("position") is { } cp && Jarvis.Core.Screen.Positions.Parse(cp) is { } cn
+                ? $"Open the {Jarvis.Core.Screen.Positions.Say(cn)} {A("control")}" : $"Click {Title(A("control") ?? "")}",
+            "point_at" => A("position") is { } pp && Jarvis.Core.Screen.Positions.Parse(pp) is { } pn
+                ? $"Show the {Jarvis.Core.Screen.Positions.Say(pn)} {A("thing")}" : $"Show {Title(A("thing") ?? "")}",
             "guide" => $"Show me how: {A("goal")}",
             "screenshot" => A("target") is { } t ? $"Screenshot to {Title(t)}" : "Screenshot",
             "paste_screenshot" => $"Paste screenshot in {Title(A("target") ?? "")}",

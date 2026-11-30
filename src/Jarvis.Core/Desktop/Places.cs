@@ -37,6 +37,21 @@ public static class Websites
     public static string? KnownAddress(string? site) =>
         site is null ? null : Known.TryGetValue(AppNames.Normalize(site), out var url) ? url : CloseKnown(site.Replace(" ", ""));
 
+    /// <summary>
+    /// A web address as said or typed: "example.com", "news.bbc.co.uk", "example dot com", a full http(s) link.
+    /// Not a name with a full stop in it ("Dr. Man", "St. Louis") and not a file name ("notes.txt").
+    /// </summary>
+    public static bool LooksLikeAddress(string? site)
+    {
+        var s = (site ?? "").Trim();
+        if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || s.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return true;
+        if (System.Text.RegularExpressions.Regex.IsMatch(s, @"\.\s")) return false; // "Dr. Man": a full stop then a space
+        var host = s.Replace(" dot ", ".", StringComparison.OrdinalIgnoreCase).Replace(" ", ""); // "example store dot com"
+        return System.Text.RegularExpressions.Regex.IsMatch(host,
+            @"^(?:www\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:com|net|org|io|ai|co|gov|edu|tv|me|app|dev|uk|kw|us|gg|info|biz|xyz|so|ly|to|fm|de|fr|ca|au|in|jp|it|es|nl|ru|br|ch|se|no|eu|be|at|pl|tech|site|store|online|blog|news|live|game|games)(?:/\S*)?$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
     /// <summary>Returns the address, or null if it can't make one.</summary>
     public static string? Address(string? site, string? search)
     {
@@ -61,7 +76,8 @@ public static class Websites
         if (Known.TryGetValue(siteKey, out var known)) return known;
         var host = s.Replace(" dot ", ".", StringComparison.OrdinalIgnoreCase).Replace(" ", "");
         if (CloseKnown(host) is { } near) return near; // "gmail.co" (a dropped letter) → gmail.com
-        if (host.Contains('.') && Uri.TryCreate("https://" + host, UriKind.Absolute, out var uri)) return uri.ToString();
+        // "Dr. Man" (a name with a full stop) is not the address dr.man: only a real-looking host is opened as one.
+        if (LooksLikeAddress(s) && Uri.TryCreate("https://" + host, UriKind.Absolute, out var uri)) return uri.ToString();
         return $"https://www.google.com/search?q={Uri.EscapeDataString(s)}";
     }
 }

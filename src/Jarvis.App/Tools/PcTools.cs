@@ -89,6 +89,12 @@ internal sealed class PcTools
     /// <summary>"Search for X" / "new tab" in the app in front (Steam, VS Code, Terminal, any app with a search box). Null: Brave does it.</summary>
     public Func<string?, string?, CancellationToken, Task<ToolResult?>>? AppSearchOrNewTab { get; set; }
 
+    /// <summary>
+    /// Before a site opens in the browser: a name he said while a desktop app is in front, with no word about the web
+    /// ("open Dr. Man profile" with Steam's profiles up), is something in that app. Non-null: don't open the browser.
+    /// </summary>
+    public Func<string, CancellationToken, Task<ToolResult?>>? SiteGuard { get; set; }
+
     /// <summary>"It" now means this app.</summary>
     public void NoteApp(string app) => LastApp = app;
 
@@ -229,14 +235,17 @@ internal sealed class PcTools
                 new ToolParam("site", "string", "A site name (\"YouTube\", \"Gmail\") or address. For a plain web search, \"google\".", Required: false),
                 new ToolParam("search", "string", "What to search for, if this is a search.", Required: false),
             ], Risk.Change,
-            (a, _) =>
+            async (a, ct) =>
             {
+                if (a.Text("search") is null && a.Text("site") is { } named && SiteGuard is { } guard
+                    && await guard(named, ct).ConfigureAwait(false) is { } instead)
+                    return instead;
                 var address = Websites.Address(a.Text("site"), a.Text("search"));
-                if (address is null) return Task.FromResult(ToolResult.Fail("Give a site or something to search for."));
+                if (address is null) return ToolResult.Fail("Give a site or something to search for.");
                 var code = (long)Native.ShellExecuteW(IntPtr.Zero, "open", address, null, null, Native.SW_SHOWNORMAL);
                 var say = a.Text("search") is { } q ? $"Searching for {q}." : $"Opening {a.Text("site")}.";
-                return Task.FromResult(code > 32 ? ToolResult.Done($"Opened {address} in the default browser.", say)
-                    : ToolResult.Fail($"Windows wouldn't open {address} (error {code})."));
+                return code > 32 ? ToolResult.Done($"Opened {address} in the default browser.", say)
+                    : ToolResult.Fail($"Windows wouldn't open {address} (error {code}).");
             }, QuickAction: true));
 
         r.Add(new ToolSpec("open_folder", "Open a folder in File Explorer: Desktop, Downloads, Documents, Pictures, Music, Videos, a drive (\"C drive\"), Recycle Bin, This PC, or a path.",
@@ -362,6 +371,9 @@ internal sealed class PcTools
                 if (a.Text("site") is null && AppSearchOrNewTab is { } inApp
                     && await inApp(a.Text("search"), a.Text("site"), ct).ConfigureAwait(false) is { } done)
                     return done;
+                if (a.Text("search") is null && a.Text("site") is { } named && SiteGuard is { } guard
+                    && await guard(named, ct).ConfigureAwait(false) is { } instead)
+                    return instead;
                 if (_browser is null) return ToolResult.Fail("Brave tab control is turned off.");
                 var address = Websites.Address(a.Text("site"), a.Text("search"));
                 var args = new JsonObject();
