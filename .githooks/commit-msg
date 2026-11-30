@@ -1,0 +1,10 @@
+#!/bin/sh
+# Removes AI attribution from commit messages, whichever tool wrote them: Co-Authored-By trailers for
+# Claude, Anthropic or Codex/OpenAI, "Claude-Session:" lines, claude.ai/chatgpt.com session links and
+# "Generated with Claude Code" lines. Everything else in the message is kept exactly as written.
+msg="$1"
+tmp="$msg.clean"
+grep -v -i -E '^[[:space:]]*co-authored-by:.*(claude|anthropic|codex|openai|chatgpt)|^[[:space:]]*claude-session:|claude\.ai/(code|chat)|chatgpt\.com/(c|codex)/|generated with \[?claude code' "$msg" > "$tmp"
+# Drop blank lines left at the end.
+awk 'NF { for (i = 0; i < blank; i++) print ""; blank = 0; print; next } { blank++ }' "$tmp" > "$msg"
+rm -f "$tmp"

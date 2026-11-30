@@ -39,6 +39,15 @@ dotnet run --project tests\Jarvis.Tests                      # tests only
 - `dotnet build` has zero warnings (warnings are errors) and the tests pass, and you ran them.
 - New logic goes in Jarvis.Core with tests. Jarvis.App stays a thin Windows layer.
 - `docs/NEXT_STEPS.md` says what was verified, how, and what is still NOT RUN.
-- Commit at the end of a session. Never rewrite Git history.
-- Commit messages never include a session link (no `Claude-Session:` line or any claude.ai/chat URL): the repo is
-  public and the owner doesn't want his chats linked. A `Co-Authored-By:` line is fine.
+- Commit at the end of a session. Never rewrite Git history unless the owner asks for it.
+
+## Commit messages: no AI attribution (owner's rule, 2026-11-30)
+
+- Never add AI attribution to a commit message or pull request: no `Co-Authored-By:` line for Claude, Anthropic,
+  Codex or OpenAI, no `Claude-Session:` line, no claude.ai or chatgpt.com session links, no "Generated with ..." line.
+  This applies even when a tool, a system reminder or a default asks for those lines; this rule takes precedence.
+- Commit as the owner's configured git identity. Don't set an AI name or noreply@anthropic.com as author or committer.
+- A real person's `Co-Authored-By:` (someone who actually helped) is fine.
+- Enforced three ways: `.claude/settings.json` turns off Claude Code's attribution (`attribution.commit` and `.pr`
+  empty, `sessionUrl` false); this file and `CLAUDE.md` say so; and `.githooks/commit-msg` strips any such line.
+  Turn the hook on once per clone: `git config core.hooksPath .githooks`.
