@@ -362,6 +362,13 @@ public sealed class GamingSettings
         @"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games",
     ];
     public GameRoutine Routine { get; set; } = new();
+    /// <summary>
+    /// Games with a kernel anti-cheat (Call of Duty and the like): JARVIS lets go of the mouse button, keyboard,
+    /// shortcuts, clipboard and mic, and reads no windows, until the game closes. Push-to-talk is off in those games.
+    /// </summary>
+    public bool HandsOff { get; set; } = true;
+    /// <summary>Words in the game's folder or exe that mean hands off. Games with an Easy Anti-Cheat or BattlEye folder count too.</summary>
+    public List<string> HandsOffGames { get; set; } = [.. Jarvis.Core.Gaming.HandsOff.DefaultGames];
 }
 
 /// <summary>What JARVIS does when a game starts, undone when it closes. Apps are closed politely (like their X), never killed.</summary>

@@ -4463,6 +4463,51 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
     });
 }
 
+
+t.Test("hands off: Call of Duty and other anti-cheat games, by path or by the words that launched them", () =>
+{
+    t.True(HandsOff.Matches(@"F:\SteamLibrary\steamapps\common\Call of Duty HQ\bootstrapperCrashHandler.exe", null));
+    t.True(HandsOff.Matches(@"E:\SteamLibrary\steamapps\common\Call of Duty\_retail_\cod.exe", null));
+    t.True(HandsOff.Matches("Call of Duty Launching Call of Duty through Steam.", null));
+    t.True(HandsOff.Matches(@"C:\Riot Games\VALORANT\live\VALORANT.exe", null));
+    t.True(HandsOff.Matches(@"G:\SteamLibrary\steamapps\common\Rust\RustClient.exe", null));
+    t.False(HandsOff.Matches(@"G:\SteamLibrary\steamapps\common\Trusty Bell\game.exe", null)); // "Rust" is a whole word
+    t.False(HandsOff.Matches(@"F:\SteamLibrary\steamapps\common\Chained Together\ChainedTogether.exe", null));
+    t.False(HandsOff.Matches("Launching Forza Horizon 5 through Steam.", null));
+    t.True(HandsOff.Matches(@"D:\Games\My Shooter\shooter.exe", ["My Shooter"]));
+    t.False(HandsOff.Matches(null, null));
+    var config = new JarvisConfig();
+    t.True(config.Gaming.HandsOff);
+    t.True(config.Gaming.HandsOffGames.Contains("Call of Duty"));
+});
+
+t.Test("device paths: Windows' own paths become drive paths", () =>
+{
+    var devices = new Dictionary<string, string> { [@"\Device\HarddiskVolume3"] = "C:", [@"\Device\HarddiskVolume12"] = "F:" };
+    t.Equal(@"C:\Windows\explorer.exe", DevicePaths.ToDrivePath(@"\Device\HarddiskVolume3\Windows\explorer.exe", devices));
+    t.Equal(@"F:\SteamLibrary\steamapps\common\Call of Duty\cod.exe", DevicePaths.ToDrivePath(@"\Device\HarddiskVolume12\SteamLibrary\steamapps\common\Call of Duty\cod.exe", devices));
+    t.Null(DevicePaths.ToDrivePath(@"\Device\HarddiskVolume31\x.exe", devices)); // volume 3 is not volume 31
+    t.Equal(@"\\server\share\app.exe", DevicePaths.ToDrivePath(@"\Device\Mup\server\share\app.exe", devices));
+    t.Equal(@"C:\already.exe", DevicePaths.ToDrivePath(@"C:\already.exe", devices));
+    t.Null(DevicePaths.ToDrivePath(null, devices));
+});
+
+
+t.Test("positions: a chat list with a New button is not a row of profiles", () =>
+{
+    var claude = new List<UiElement>
+    {
+        new(1, "New session", "button", new ScreenRect(20, 80, 260, 110), true),
+        new(2, "+", "button", new ScreenRect(270, 80, 300, 110), true),
+        new(3, "Steam profile selection bugs, rename session", "list item", new ScreenRect(20, 130, 300, 160), true),
+        new(4, "Jarvis rebuild and push-to-talk", "list item", new ScreenRect(20, 170, 300, 200), true),
+    };
+    t.Null(Positions.Nth(claude, "profile", 1).Pick);
+    t.Equal(0, Positions.Nth(claude, "profile", 1).Group.Count);
+    t.False(Positions.IsAccountAddTile("+"));
+    t.True(Positions.IsAccountAddTile("Add Account"));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

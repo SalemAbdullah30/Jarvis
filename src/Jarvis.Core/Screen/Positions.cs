@@ -125,6 +125,13 @@ public static partial class Positions
         return words.Length == 0 ? "" : words[^1];
     }
 
+    /// <summary>
+    /// The add tile that marks a row of profiles: its name says account, profile, user or player ("Add Account").
+    /// A bare "+" or "New" isn't enough: Claude's "New session" button once passed for Steam's + tile.
+    /// </summary>
+    public static bool IsAccountAddTile(string name) =>
+        IsAddTile(name) && Regex.IsMatch(name, @"\b(?:account|profile|user|player|login)s?\b", RegexOptions.IgnoreCase);
+
     /// <summary>"Add Account", "Add a profile", "+", "New user": the tile that adds one, not one of them.</summary>
     public static bool IsAddTile(string name) =>
         Regex.IsMatch(name.Trim(), @"^(?:\+|add|new|plus|add\s+new)$|^(?:\+\s*)?(?:add|new|create)\s+(?:a\s+|an\s+|another\s+|new\s+)?(?:steam\s+)?(?:account|profile|user|player|login)s?\b", RegexOptions.IgnoreCase);
@@ -206,8 +213,8 @@ public static partial class Positions
         var controls = usable.Where(e => e.Kind != "text").ToList();
         if (IsAccountWord(noun))
         {
-            var anchor = controls.Where(e => IsAddTile(e.Name)).OrderByDescending(e => e.Rect.Width * e.Rect.Height).FirstOrDefault()
-                         ?? usable.Where(e => IsAddTile(e.Name)).OrderByDescending(e => e.Rect.Width * e.Rect.Height).FirstOrDefault();
+            var anchor = controls.Where(e => IsAccountAddTile(e.Name)).OrderByDescending(e => e.Rect.Width * e.Rect.Height).FirstOrDefault()
+                         ?? usable.Where(e => IsAccountAddTile(e.Name)).OrderByDescending(e => e.Rect.Width * e.Rect.Height).FirstOrDefault();
             if (anchor is not null)
             {
                 var others = controls.Where(e => e != anchor && !IsAddTile(e.Name)).ToList();
@@ -228,6 +235,9 @@ public static partial class Positions
                 }
                 if (tiles.Count > 0) return ReadingOrder(tiles);
             }
+            // No "Add Account" tile: this isn't a profile screen. A list of chats or files is not a row of profiles.
+            how = "no add-account tile on screen";
+            return [];
         }
 
         var kind = Single(noun) switch

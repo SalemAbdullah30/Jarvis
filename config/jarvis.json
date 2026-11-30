@@ -197,6 +197,13 @@
       "C:\\Program Files\\EA Games",
       "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games"
     ],
+    // Games with a kernel anti-cheat (Call of Duty's Ricochet and the like) won't go online while another program
+    // listens to the mouse or keyboard or reads windows. For these, JARVIS lets go of everything until the game closes:
+    // no push-to-talk, wake word, shortcuts or clipboard. Games with an Easy Anti-Cheat or BattlEye folder count too.
+    // Set to false to keep push-to-talk in those games (they may then refuse to connect).
+    "hands_off": true,
+    // Leave out to use the built-in list (Call of Duty, Valorant, Fortnite, Apex Legends, Rainbow Six, Battlefield, ...).
+    // "hands_off_games": ["Call of Duty", "Valorant"],
     // What JARVIS does when a game starts (undone when it closes). Apps close like clicking their X.
     "routine": {
       "enabled": true,

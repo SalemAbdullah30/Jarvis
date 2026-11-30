@@ -1,5 +1,42 @@
 # Next steps
 
+## 2026-11-30 (later): Call of Duty stuck at "Connecting to online services" while JARVIS runs
+
+Salem: with JARVIS running, Call of Duty never got past "Connecting to online services"; with JARVIS closed it
+connected at once. Ricochet (its kernel anti-cheat) quietly refuses to go online when a program it doesn't trust
+reaches into the PC (players report the same with reWASD and Spybot). What JARVIS did to the game:
+- Every 5 seconds, even while gaming, the frozen-app alert went through every window, the game's included:
+  OpenProcess on its process to read the name, then IsHungAppWindow on its window.
+- The game watcher and every window list (the island looks at windows every 1.2 s) opened each program
+  (OpenProcess) to read its path, Call of Duty's processes included.
+- Raw Input (Mouse 5, with INPUTSINK), global shortcuts and the clipboard listener stayed on during the game.
+
+What changed:
+- `ProcessNames`: a program's path comes from Windows' process list (NtQuerySystemInformation,
+  SystemProcessIdInformation), with no process opened. Used by the game watcher and every window list.
+  `\Device\HarddiskVolumeN\...` paths become drive paths (`DevicePaths`, tested). Startup logs a self-check line:
+  `Process names: read from Windows' process list; ...`, or a warning if the lookup misreads JARVIS himself.
+- Alerts and watches don't run at all while gaming.
+- Hands off (`gaming.hands_off`, on by default; `gaming.hands_off_games` list, plus any game with an
+  Easy Anti-Cheat or BattlEye folder): JARVIS lets go of Raw Input (RIDEV_REMOVE), the shortcuts, the clipboard
+  listener, the mic and the wake word, hides the island (no window reading), and starts no request, typed or spoken,
+  until the game closes. "Play Call of Duty" goes hands off the moment it launches, before the anti-cheat starts
+  (3 minutes to see the game, then back to normal if it never started). Log lines: `Hands off: ...` and
+  `Hands off over (... closed)`.
+- Profiles: only a tile whose name says account/profile/user ("Add Account") marks a profile row; a bare "+" or
+  "New" doesn't. With no app named, profiles are looked for in the window in front and launchers only, with a second
+  look 1.5 s later. (The first "open the first profile" at 01:38 pressed a chat in Claude's list.)
+
+Verified (Linux sandbox): `dotnet build` 0 warnings, 0 errors. Tests: 258 passed.
+
+NOT RUN (needs the owner's PC):
+- Call of Duty with JARVIS running. How to check: `scripts\run.ps1` (or "update yourself"), check the log has the
+  `Process names: read from Windows' process list` line, then say "play Call of Duty" (or start it from Steam).
+  The log should show `Hands off: Call of Duty ...`, and the game should get past "Connecting to online services".
+  After closing the game, `Hands off over` and Mouse 5 works again.
+- If it still won't connect with JARVIS hands off, the next suspect is JARVIS's own process being there at all
+  (unsigned exe); send the log lines from the launch.
+
 ## 2026-11-30: Steam profiles by place and by name; no more websites for names
 
 From the log of 2026-11-30 00:52 (Steam's "Who's playing?" screen):

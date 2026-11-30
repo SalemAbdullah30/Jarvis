@@ -329,7 +329,7 @@ internal sealed partial class JarvisApp
 
     private void CheckWatches()
     {
-        if (_routines is null || _routines.Watches.Count == 0 || Interlocked.Exchange(ref _watchBusy, 1) == 1) return;
+        if (_routines is null || _routines.Watches.Count == 0 || _handsOffFor is not null || Interlocked.Exchange(ref _watchBusy, 1) == 1) return;
         var quiet = _busy || _ptt.State != Jarvis.Core.Input.PttState.Idle || _mode == PerformanceMode.Gaming || _voice.IsSpeaking;
         var watches = _routines.Watches;
         _ = Task.Run(() =>

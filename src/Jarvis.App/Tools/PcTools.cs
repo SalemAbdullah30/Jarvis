@@ -95,6 +95,9 @@ internal sealed class PcTools
     /// </summary>
     public Func<string, CancellationToken, Task<ToolResult?>>? SiteGuard { get; set; }
 
+    /// <summary>A game was just started through its launcher (the words: its name and how it was launched).</summary>
+    public Action<string>? GameLaunched { get; set; }
+
     /// <summary>"It" now means this app.</summary>
     public void NoteApp(string app) => LastApp = app;
 
@@ -227,6 +230,7 @@ internal sealed class PcTools
             (a, _) =>
             {
                 var (ok, message, say) = _games.Launch(a.Text("game")!, a.Text("store"));
+                if (ok) GameLaunched?.Invoke($"{a.Text("game")} {message}");
                 return Task.FromResult(ok ? ToolResult.Done(message, say) : ToolResult.Fail(message));
             }, QuickAction: true));
 

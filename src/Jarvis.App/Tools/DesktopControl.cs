@@ -15,7 +15,6 @@ internal sealed class DesktopControl(string monitorOrder)
         ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow", "JarvisV3HiddenWindow"];
 
     private readonly uint _ownPid = (uint)Environment.ProcessId;
-    private readonly char[] _path = new char[1024];
 
     public IReadOnlyList<MonitorInfo> Monitors()
     {
@@ -240,20 +239,8 @@ internal sealed class DesktopControl(string monitorOrder)
         }
     }
 
-    private string? ProcessPath(uint pid)
-    {
-        var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (handle == IntPtr.Zero) return null;
-        try
-        {
-            var size = (uint)_path.Length;
-            return QueryFullProcessImageNameW(handle, 0, _path, ref size) ? new string(_path, 0, (int)size) : null;
-        }
-        finally
-        {
-            CloseHandle(handle);
-        }
-    }
+    /// <summary>The window's program, read from Windows' process list: no program (a game least of all) is opened to read it.</summary>
+    private static string? ProcessPath(uint pid) => ProcessNames.PathOf(pid);
 
     private static bool Overlaps(ScreenRect a, ScreenRect b) =>
         a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;

@@ -402,6 +402,20 @@ internal sealed partial class JarvisApp
         return (null, false, null);
     }
 
+    /// <summary>Hands off for an anti-cheat game: the shortcuts and the clipboard listener are let go.</summary>
+    private void ReleaseEveryday()
+    {
+        RemoveClipboardFormatListener(_window);
+        foreach (var (id, _) in ShortcutSlots) UnregisterHotKey(_window, id);
+    }
+
+    /// <summary>The game closed: shortcuts and the clipboard listener as they were set up.</summary>
+    private void RestoreEveryday()
+    {
+        if (_config.Notes.ClipboardHistory) AddClipboardFormatListener(_window);
+        if (_config.Notes.Shortcuts) RegisterShortcuts();
+    }
+
     private void DisposeEveryday()
     {
         _awake?.Cancel();

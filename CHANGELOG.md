@@ -4,6 +4,8 @@
 
 First public version of JARVIS V3 (Native Edition).
 
+- Games with a kernel anti-cheat (Call of Duty and others): JARVIS lets go of everything until the game closes, so the
+  game can go online. Program names are read without opening any program.
 - "Show me the first profile", "click the last account", "open Dr. Man profile": profiles and other tiles by
   place (left to right, the + tile not counted) or by name, in the app in front. Names said while an app is open
   are never opened as websites.

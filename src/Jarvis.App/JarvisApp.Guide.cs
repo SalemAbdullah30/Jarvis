@@ -849,7 +849,10 @@ internal sealed partial class JarvisApp
     /// <summary>High memory and frozen apps. Read-only checks; JARVIS never closes anything without a yes.</summary>
     private void CheckAlerts()
     {
-        if (!_config.Alerts.Enabled || Interlocked.Exchange(ref _alertBusy, 1) == 1) return;
+        // While a game runs nothing is said anyway, and reading every window (the game's too) every few seconds
+        // is exactly what an anti-cheat notices: no checks at all until it closes.
+        if (!_config.Alerts.Enabled || _mode == PerformanceMode.Gaming || _handsOffFor is not null) return;
+        if (Interlocked.Exchange(ref _alertBusy, 1) == 1) return;
         var quiet = _busy || _ptt.State != Jarvis.Core.Input.PttState.Idle || _mode == PerformanceMode.Gaming || _voice.IsSpeaking;
         _ = Task.Run(() =>
         {

@@ -5,12 +5,11 @@ using static Jarvis.App.Native;
 
 namespace Jarvis.App;
 
-/// <summary>Checks every few seconds whether a game is running. Read-only: it only looks at process paths.</summary>
+/// <summary>Checks every few seconds whether a game is running. Read-only: it only reads process paths from Windows' list, opening no process.</summary>
 internal sealed class GameWatcher
 {
     private readonly GameTracker _tracker;
     private readonly uint[] _ids = new uint[4096];
-    private readonly char[] _path = new char[1024];
 
     public GameWatcher(GamingSettings settings, Action<string> log)
     {
@@ -35,20 +34,8 @@ internal sealed class GameWatcher
         return _tracker.Update(ids, PathOf);
     }
 
-    private string? PathOf(uint pid)
-    {
-        var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (handle == IntPtr.Zero) return null;
-        try
-        {
-            var size = (uint)_path.Length;
-            return QueryFullProcessImageNameW(handle, 0, _path, ref size) ? new string(_path, 0, (int)size) : null;
-        }
-        finally
-        {
-            CloseHandle(handle);
-        }
-    }
+    /// <summary>From Windows' process list, without opening the process: a game's anti-cheat sees no handle from JARVIS.</summary>
+    private static string? PathOf(uint pid) => ProcessNames.PathOf(pid);
 
     private static List<string> FindSteamFolders()
     {

@@ -328,24 +328,38 @@ internal sealed partial class JarvisApp
         if (NamedAppMissing(app) is { } missing) return (null, null, null, missing);
         if (app is not null && PickWindow(app) is null) app = null;
         var first = PickWindow(app);
-        var windows = app is not null && first is not null ? [first] : SearchOrder(first);
+        // Profiles live in a launcher (Steam's "Who's playing?"): with no app named, the window in front and the
+        // launchers, never every open window (that once pressed a chat in Claude for "the first profile").
+        var windows = app is not null && first is not null ? [first]
+            : Positions.IsAccountWord(kind)
+                ? SearchOrder(first).Where(w => w == first || IsLauncher(w.App)).ToList()
+                : SearchOrder(first);
         NthPick? best = null;
         WindowInfo? bestWindow = null;
-        List<Uia.Found>? bestAll = null;
-        foreach (var w in windows)
+        // Steam may still be drawing the profile screen right after "open Steam": one more look a moment later.
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            var all = await ElementsInAsync(w, ct).ConfigureAwait(false);
-            var pick = Positions.Nth(all.Select(f => f.Element).ToList(), kind, position);
-            _log.Write($"Position pick in {w.App}: {Positions.Say(position)} {kind} → {(pick.Pick is { } e ? $"\"{e.Name}\"" : "none")}; {pick.Note}.");
-            if (pick.Pick is not null) return (all.First(f => f.Element == pick.Pick), w, pick, null);
-            if (best is null || pick.Group.Count > best.Group.Count) (best, bestWindow, bestAll) = (pick, w, all);
-            if (app is not null) break;
+            if (attempt > 0) await Task.Delay(1500, ct).ConfigureAwait(false);
+            foreach (var w in windows)
+            {
+                var all = await ElementsInAsync(w, ct).ConfigureAwait(false);
+                var pick = Positions.Nth(all.Select(f => f.Element).ToList(), kind, position);
+                _log.Write($"Position pick in {w.App}: {Positions.Say(position)} {kind} → {(pick.Pick is { } e ? $"\"{e.Name}\"" : "none")}; {pick.Note}.");
+                if (pick.Pick is not null) return (all.First(f => f.Element == pick.Pick), w, pick, null);
+                if (best is null || pick.Group.Count > best.Group.Count) (best, bestWindow) = (pick, w);
+                if (app is not null) break;
+            }
+            if (best is { Group.Count: > 0 }) break; // the row is there, the position just isn't in it
         }
         var where = bestWindow?.App ?? app ?? "the window in front";
         if (best is null || best.Group.Count == 0)
             return (null, null, null, $"I can't tell which things are {kind}s in {where}. Say the name as it's written instead.");
         return (null, bestWindow, best, $"There are only {best.Group.Count} {kind}s in {where} ({string.Join(", ", best.Group.Select(e => e.Name))}), so there's no {Positions.Say(position)} one past that.");
     }
+
+    private static bool IsLauncher(string app) =>
+        System.Text.RegularExpressions.Regex.IsMatch(app, @"steam|epic|battle\.?net|ea\b|ea app|origin|ubisoft|uplay|riot|xbox|gog|rockstar",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>The names in the profile row of the window, for "I can't see X; I can see A, B, C".</summary>
     private async Task<(NthPick? Row, List<Uia.Found> All, WindowInfo? Window)> AccountRowAsync(string? app, CancellationToken ct)

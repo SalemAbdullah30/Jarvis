@@ -208,6 +208,8 @@ internal sealed partial class JarvisApp : IDisposable
         _ = Task.Run(pc.WarmUp);
         StartHud();
 
+        _log.Write(ProcessNames.SelfCheck());
+        _pc.GameLaunched = OnGameLaunched;
         if (_config.Gaming.Detect)
         {
             _games = new GameWatcher(_config.Gaming, _log.Write);
@@ -396,6 +398,11 @@ internal sealed partial class JarvisApp : IDisposable
     {
         switch (e)
         {
+            case ListeningStarted when _handsOffFor is not null:
+                // A click on him, or Talk in the HUD, while an anti-cheat game runs: the mic stays closed.
+                _ptt.Cancel(DateTime.UtcNow);
+                _log.Write($"Hands off while {_handsOffFor} runs: not listening.");
+                return;
             case ListeningStarted:
                 // Tapping the key or saying "Jarvis" cuts him off at once. In a conversation he starts
                 // listening while still talking, and stops only when the owner actually talks over him.
@@ -497,6 +504,12 @@ internal sealed partial class JarvisApp : IDisposable
     /// <summary>Speech to text, then the model's reply, off the UI thread. A newer turn cancels an older one.</summary>
     private void StartTurn(byte[]? wav, string? typed, bool early = false, Task<string?>? live = null)
     {
+        if (_handsOffFor is { } handsOffGame)
+        {
+            // Nothing is read or pressed while an anti-cheat game runs: not even a typed request from the HUD.
+            _log.Write($"Hands off while {handsOffGame} runs: request not started.");
+            return;
+        }
         _turnStartedAt = DateTime.UtcNow;
         _turnCancel?.Cancel();
         var cancel = _turnCancel = new CancellationTokenSource();
@@ -985,6 +998,7 @@ internal sealed partial class JarvisApp : IDisposable
         var games = _games.RunningGames();
         var was = _runningGames.Count > 0;
         _runningGames = games;
+        CheckHandsOff(games);
         if (was == games.Count > 0) return;
         _log.Write(games.Count > 0 ? $"Game detected: {Path.GetFileName(games[0])}" : "Game closed.");
         ApplyMode();
@@ -1136,13 +1150,13 @@ internal sealed partial class JarvisApp : IDisposable
     {
         if (_mic is null || _window == IntPtr.Zero) return;
         var inCall = _modes.CallApp is not null && _config.Calls.PauseWakeWord;
-        var wanted = _config.WakeWord.Enabled && _ptt.Enabled && _mode != PerformanceMode.Gaming && !inCall;
+        var wanted = _config.WakeWord.Enabled && _ptt.Enabled && _mode != PerformanceMode.Gaming && !inCall && _handsOffFor is null;
         if (wanted == _wake.Running) return;
         if (!wanted)
         {
             _mic.StopWake();
             _wake.Stop();
-            _log.Write(_mode == PerformanceMode.Gaming ? "Wake word off while gaming." : inCall ? $"Wake word paused while {_modes.CallApp} uses the mic." : "Wake word off.");
+            _log.Write(_handsOffFor is not null ? $"Wake word off (hands off while {_handsOffFor} runs)." : _mode == PerformanceMode.Gaming ? "Wake word off while gaming." : inCall ? $"Wake word paused while {_modes.CallApp} uses the mic." : "Wake word off.");
             return;
         }
         var problem = _wake.Start(_config.Audio.SampleRate)

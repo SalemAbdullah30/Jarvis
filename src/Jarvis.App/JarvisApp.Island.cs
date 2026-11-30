@@ -57,7 +57,8 @@ internal sealed partial class JarvisApp
     private void RefreshCompanion()
     {
         if (_companion is null || _pc is null) return;
-        if (_media is not null) _media.Wanted = _mode != PerformanceMode.Gaming; // no reading while gaming: the PC stays free
+        var away = _mode == PerformanceMode.Gaming || _handsOffFor is not null;
+        if (_media is not null) _media.Wanted = !away; // no reading while gaming: the PC stays free
         var now = DateTime.UtcNow;
         var state = !_ptt.Enabled ? "paused" : _ptt.State == PttState.Listening ? "listening" : _busy ? "thinking" : _voice.IsSpeaking ? "speaking" : "ready";
         if (state == "speaking") _holdUntil = now.AddSeconds(5);
@@ -95,7 +96,7 @@ internal sealed partial class JarvisApp
             view = new IslandView(state, reply, Label: _lastQuick ? "Done · instant" : "JARVIS", Tone: _lastQuick ? "instant" : null, Small: _lastQuick ? heard : null);
         else view = new IslandView(state, null);
         _companion.Update(view);
-        _companion.Refresh(_mode == PerformanceMode.Gaming, _pc.ListMonitors());
+        _companion.Refresh(away, _pc.ListMonitors()); // hidden: he doesn't look at the windows (KeepClear) either
     }
 
     /// <summary>After a turn: a list or card from before this turn has had its moment.</summary>
