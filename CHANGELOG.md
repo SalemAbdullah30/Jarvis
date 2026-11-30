@@ -4,6 +4,8 @@
 
 First public version of JARVIS V3 (Native Edition).
 
+- "Play the video X" plays a video or song on the PC; "pause" and "play" reach whatever is playing (Windows Media
+  Player, VLC, Spotify), not only YouTube in Brave. Names are never turned into websites he didn't ask for.
 - Games with a kernel anti-cheat (Call of Duty and others): JARVIS lets go of everything until the game closes, so the
   game can go online. Program names are read without opening any program.
 - "Show me the first profile", "click the last account", "open Dr. Man profile": profiles and other tiles by

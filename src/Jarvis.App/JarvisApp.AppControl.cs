@@ -22,6 +22,7 @@ internal sealed partial class JarvisApp
     private void RegisterAppControlTools(ToolRegistry r)
     {
         RegisterUndoTools(r);
+        RegisterMediaTools(r);
         RegisterLessonTools(r);
         RegisterReleaseTools(r);
         RegisterDictationTools(r);
@@ -94,17 +95,29 @@ internal sealed partial class JarvisApp
     {
         var request = _currentRequest ?? "";
         if (request.Length == 0 || WantsBrowser(request)
-            || System.Text.RegularExpressions.Regex.IsMatch(request, @"\b(?:site|web|url|link|search|look up|dot com)\b|\.[a-z]{2,6}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
-            || Websites.KnownAddress(site) is not null || Websites.LooksLikeAddress(site))
+            || System.Text.RegularExpressions.Regex.IsMatch(request, @"\b(?:site|web|url|link|search|look up|dot com)\b|[a-z0-9-]\.[a-z]{2,6}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             return null;
+        // A site he named by its name ("open Netflix"). An address only counts when he said one: the model once
+        // turned "play the video jarvis-say" into jarvis-say.com.
+        var bare = System.Text.RegularExpressions.Regex.Replace(site, @"^(?:https?://)?(?:www\.)?|\.[a-z]{2,6}(?:/.*)?$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (Websites.KnownAddress(bare) is not null && UiElements.NameKey(request).Contains(UiElements.NameKey(bare), StringComparison.Ordinal)) return null;
         var front = PickWindow(null);
-        if (front is null || front.App is "Brave" or "Chrome" or "Google Chrome" or "Microsoft Edge" or "Firefox" or "File Explorer" or "Desktop") return null;
+        if (front is not null && front.App is "Brave" or "Chrome" or "Google Chrome" or "Microsoft Edge" or "Firefox") return null; // he's on the web already
+        // A video or song on the PC with that name ("JARVIS-say-my-name.mp4" on the Desktop).
+        if (PlayFile(bare) is { Ok: true } played)
+        {
+            _log.Write($"Site guard: \"{site}\" wasn't asked for as a site; played the file on the PC instead.");
+            return played;
+        }
+        if (front is null || front.App is "File Explorer" or "Desktop" or "Explorer")
+            return ToolResult.Fail($"Not opened in the browser: Salem didn't ask for the web and \"{site}\" isn't a site he named. " +
+                                   "Nothing on the PC has that name either. Tell him that; don't open a website or another app for this.");
         _log.Write($"Site guard: \"{site}\" isn't a site and the web wasn't asked for; looking in {front.App} instead.");
         // "Open Salem_Dilawan profile": the model passed the name alone; the word profile says what kind of thing it is.
-        var control = Positions.IsAccountWord(request) && !Positions.IsAccountWord(site) ? $"{site} profile" : site;
+        var control = Positions.IsAccountWord(request) && !Positions.IsAccountWord(bare) ? $"{bare} profile" : bare;
         var inApp = await ClickNamedAsync(control, front.App, null, ct).ConfigureAwait(false);
         if (inApp.Ok) return inApp;
-        return ToolResult.Fail($"Not opened in the browser: Salem didn't ask for the web and \"{site}\" isn't a site I know. {inApp.Message} " +
+        return ToolResult.Fail($"Not opened in the browser: Salem didn't ask for the web and \"{site}\" isn't a site he named. {inApp.Message} " +
             "Don't open a website or any other app for this; tell him what you can see.");
     }
 

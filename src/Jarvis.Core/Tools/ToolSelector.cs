@@ -17,7 +17,10 @@ public static partial class ToolSelector
         (G(@"\b(tabs?|brave|browser|youtube|video|videos|page|scroll|click|link|result|search|google|website|site|go to)\b"),
             ["brave_tabs", "brave_switch_tab", "brave_close_tab", "brave_new_tab", "brave_go", "brave_reload", "brave_tab_to_new_window", "page_click", "page_items", "page_scroll", "youtube", "open_website"]),
         (G(@"\b(volume|louder|quieter|loud|quiet|mute|unmute|sound|pause|play|resume|skip|next|previous|song|music|spotify|track|video|youtube)\b"),
-            ["volume", "media", "youtube"]),
+            ["volume", "media", "youtube", "now_playing"]),
+        // "Play the video JARVIS say": a video or song on the PC, opened in its player (not a website)
+        (G(@"\b(play|watch|video|movie|clip|song|audio|recording|mp4|mkv|mp3|desktop)\b"),
+            ["play_file", "now_playing"]),
         (G(@"\b(ram|memory|cpu|gpu|slow|lag|temperature|hot|process|processes|kill|force|disk|space|storage|drive|drives|internet|wi-?fi|network|online|ping|installed|programs|admin|terminal|eating|using)\b"),
             ["system_status", "top_processes", "kill_process", "disk_space", "biggest_folders", "biggest_files", "folder_size", "installed_apps", "network_status", "open_admin_terminal"]),
         // Tidying the desktop and making folders: these come first, so "tidy up" never ends at undo or focus_monitor.

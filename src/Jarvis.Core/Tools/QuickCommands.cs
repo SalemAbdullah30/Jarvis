@@ -214,6 +214,7 @@ public static partial class QuickCommands
         if (Everyday(t) is { } everyday) return everyday;
         if (Assistant(t) is { } assistant) return assistant;
         if (ProfilePick(t) is { } profile) return profile;
+        if (PlayFile(t, text) is { } file) return file;
         if (AppControl(t) is { } inApp) return inApp;
 
         if (ShowMeHow().Match(t) is { Success: true } showHow)
@@ -521,6 +522,30 @@ public static partial class QuickCommands
         }
         return null;
     }
+
+    /// <summary>
+    /// "Play the video JARVIS say", "open the video called JARVIS say my name", "play JARVIS say video on my desktop":
+    /// a video or song on this PC, opened in its own player. Before "play X" (a game) and never a website.
+    /// "Play the video" alone is the video that's open (VideoControl); "on YouTube" is YouTube.
+    /// </summary>
+    private static QuickCommand? PlayFile(string t, string said)
+    {
+        // "on YouTube" is trimmed off t as a place word, so his own words are checked.
+        if (said.Contains("youtube", StringComparison.OrdinalIgnoreCase)) return null;
+        var m = PlayFileFirst().Match(t);
+        if (!m.Success) m = PlayFileLast().Match(t);
+        if (!m.Success) return null;
+        var name = Jarvis.Core.Files.MediaFiles.CleanSpoken(m.Groups["name"].Value);
+        if (name.Length < 2 || name is "it" or "that" or "this" or "again" or "next" or "one" or "the" or "my" or "a" or "that one" or "this one" or "current" or "same") return null;
+        if (Positions.Parse(name) is not null || OrdinalStart().IsMatch(name)) return null; // "play the second video" is a page click
+        return new QuickCommand("play_file", new JsonObject { ["name"] = name });
+    }
+
+    [GeneratedRegex(@"^(?:play|open|start|watch|put on|run)\s+(?:the\s+|my\s+|that\s+)?(?:video|movie|clip|song|audio|recording|mp4|mp3)(?:\s+file)?\s+(?:called\s+|named\s+)?(?<name>.{2,60}?)$")]
+    private static partial Regex PlayFileFirst();
+
+    [GeneratedRegex(@"^(?:play|open|start|watch|put on)\s+(?:the\s+|my\s+)?(?<name>.{2,60}?)\s+(?:video|movie|clip|song|mp4|mp3)(?:\s+file)?(?:\s+(?:on|from|in)\s+(?:the\s+|my\s+)?(?:desktop|downloads|videos|music|pc|computer))?$")]
+    private static partial Regex PlayFileLast();
 
     private const string ProfileVerb = @"show me|show|point at|point to|point me to|highlight|find|where's|where is|click on|click|press|tap|select|pick|choose|open|log into|log in to|login to|login into|log onto|sign into|sign in to|switch to|go into|go to|use|enter";
 

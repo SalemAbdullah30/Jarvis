@@ -1,5 +1,33 @@
 # Next steps
 
+## 2026-11-30 (02:16): Brave isn't the default for everything
+
+From the log (02:13-02:15), with Brave closed and JARVIS-say-my-name.mp4 playing in Windows Media Player:
+- "Play the video jarvis-say" → the model opened jarvis-say.com (brave_new_tab), which failed: Brave wasn't open.
+  The site guard let it through because "jarvis-say.com" looks like an address, though Salem never said one.
+- "Pause" (he hears it as "Boz") → the youtube tool, Brave-only → "Brave's JARVIS extension isn't connected".
+- "What is playing" → "Nothing's playing": Windows Media Player doesn't report to Windows' media list.
+- Any sentence with "play", "video" or "search" gave the model only Brave and website tools.
+
+What changed:
+- `play_file` (and a quick command): "play the video JARVIS say", "open the video called …", "play … video on my
+  desktop" find a video or song by words from its name on the Desktop, Videos, Downloads, Music (and one folder
+  down) and open it in its own player (`MediaFiles`, tested). Never a game, never a website; "on YouTube" is YouTube.
+- Pause/play go to what's playing: the YouTube tab when Brave has one; otherwise something Windows reports
+  (media key), otherwise an open player window (Windows Media Player, Media Player, VLC, MPC, PotPlayer, mpv, …)
+  gets its own Play or Pause command (WM_APPCOMMAND to that window, no key pressed).
+- "What's playing" names the open player when Windows reports nothing.
+- Site guard: a site opens only when he asked for the web, named a site JARVIS knows, said an address, or a browser
+  is in front. Otherwise a file on the PC with that name is played, or the name is pressed in the app in front.
+  Trade-off: an unknown site by name alone ("open Hulu") now needs "website" or the address.
+- `brave_new_tab` with Brave closed opens the site in the default browser instead of failing.
+- Tool selection: "play", "video", "song", "desktop" bring `play_file` and `now_playing` to the model.
+
+Verified (Linux sandbox): `dotnet build` 0 warnings, 0 errors. Tests: 260 passed.
+
+NOT RUN (needs the owner's PC): with Brave closed, say "play the video JARVIS say" (it opens in its player),
+"pause" and "play" (Windows Media Player pauses and plays), "what's playing".
+
 ## 2026-11-30 (later): Call of Duty stuck at "Connecting to online services" while JARVIS runs
 
 Salem: with JARVIS running, Call of Duty never got past "Connecting to online services"; with JARVIS closed it

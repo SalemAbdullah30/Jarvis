@@ -400,7 +400,13 @@ internal sealed partial class JarvisApp
 
     private ToolResult NowPlayingSay()
     {
-        if (_media?.Current is not { } m) return ToolResult.Fail("Nothing's playing right now.");
+        if (_media?.Current is not { } m)
+        {
+            // Windows Media Player and other plain players don't tell Windows what's playing: say which one is open.
+            if (_pc?.PlayerWindow?.Invoke() is { } player)
+                return ToolResult.Done($"Windows doesn't report a song or video, but this player is open: {player}.", $"{player.Split(':')[0]} is open: {player[(player.IndexOf(':') + 1)..].Trim()}.");
+            return ToolResult.Fail("Nothing's playing right now.");
+        }
         _ = OnUi(() => { _companion?.ShowPage(NotchPage.NowPlaying, 8); return true; });
         var by = m.Artist.Length > 0 ? $" by {m.Artist}" : "";
         var where = m.App.Length > 0 ? $", on {m.App}" : "";

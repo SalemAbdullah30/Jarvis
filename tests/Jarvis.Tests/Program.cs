@@ -4508,6 +4508,43 @@ t.Test("positions: a chat list with a New button is not a row of profiles", () =
     t.True(Positions.IsAccountAddTile("Add Account"));
 });
 
+
+t.Test("media files: a video on the Desktop by words from its name", () =>
+{
+    var files = new[]
+    {
+        @"C:\Users\x\Desktop\notes.txt",
+        @"C:\Users\x\Desktop\JARVIS-say-my-name.mp4",
+        @"C:\Users\x\Videos\Call of Duty clip.mp4",
+        @"C:\Users\x\Music\Back in Black.mp3",
+    };
+    t.Equal(@"C:\Users\x\Desktop\JARVIS-say-my-name.mp4", MediaFiles.Best(files, "jarvis say"));
+    t.Equal(@"C:\Users\x\Desktop\JARVIS-say-my-name.mp4", MediaFiles.Best(files, "the video called JARVIS say my name"));
+    t.Equal(@"C:\Users\x\Desktop\JARVIS-say-my-name.mp4", MediaFiles.Best(files, "Jarvis say my name video on my desktop"));
+    t.Equal(@"C:\Users\x\Desktop\JARVIS-say-my-name.mp4", MediaFiles.Best(files, "say my name"));
+    t.Equal(@"C:\Users\x\Videos\Call of Duty clip.mp4", MediaFiles.Best(files, "call of duty clip"));
+    t.Equal(@"C:\Users\x\Music\Back in Black.mp3", MediaFiles.Best(files, "back in black"));
+    t.Null(MediaFiles.Best(files, "notes"));      // not a video or song
+    t.Null(MediaFiles.Best(files, "battlefield"));
+    t.Equal("JARVIS say", MediaFiles.CleanSpoken("the video JARVIS say."));
+});
+
+t.Test("quick: play the video X is a file on the PC, never a game or a website", () =>
+{
+    var play = QuickCommands.Match("Play the video jarvis-say.");
+    t.Equal("play_file", play?.Tool);
+    t.Equal("jarvis say", play?.Args["name"]?.GetValue<string>());
+    t.Equal("play_file", QuickCommands.Match("open the video called JARVIS say my name")?.Tool);
+    t.Equal("play_file", QuickCommands.Match("play JARVIS say my name video on my desktop")?.Tool);
+    t.Equal("play_file", QuickCommands.Match("play the song back in black")?.Tool);
+    t.Equal("youtube", QuickCommands.Match("pause the video")?.Tool);   // the video that's open
+    t.Equal("youtube", QuickCommands.Match("play the video")?.Tool);
+    t.Equal("youtube", QuickCommands.Match("Pause.")?.Tool);
+    t.False(QuickCommands.Match("play the second video")?.Tool == "play_file", QuickCommands.Match("play the second video")?.Tool);
+    t.False(QuickCommands.Match("play the video cats on youtube")?.Tool == "play_file", QuickCommands.Match("play the video cats on youtube")?.Tool);
+    t.Equal("launch_game", QuickCommands.Match("Play Call of Duty.")?.Tool);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

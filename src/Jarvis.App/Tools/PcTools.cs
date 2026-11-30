@@ -95,6 +95,12 @@ internal sealed class PcTools
     /// </summary>
     public Func<string, CancellationToken, Task<ToolResult?>>? SiteGuard { get; set; }
 
+    /// <summary>"Pause" / "play" with no YouTube tab in Brave (or Brave closed): whatever else is playing. Null: nothing handled it.</summary>
+    public Func<string, CancellationToken, Task<ToolResult?>>? NoYouTube { get; set; }
+
+    /// <summary>A video or music player window that's open ("Windows Media Player: ..."), for "what's playing".</summary>
+    public Func<string?>? PlayerWindow { get; set; }
+
     /// <summary>A game was just started through its launcher (the words: its name and how it was launched).</summary>
     public Action<string>? GameLaunched { get; set; }
 
@@ -378,8 +384,16 @@ internal sealed class PcTools
                 if (a.Text("search") is null && a.Text("site") is { } named && SiteGuard is { } guard
                     && await guard(named, ct).ConfigureAwait(false) is { } instead)
                     return instead;
-                if (_browser is null) return ToolResult.Fail("Brave tab control is turned off.");
                 var address = Websites.Address(a.Text("site"), a.Text("search"));
+                if (_browser is not { Connected: true })
+                {
+                    // Brave closed (or its extension off): the default browser opens it instead of a "brave_new_tab failed".
+                    if (address is null) return ToolResult.Fail("Brave isn't open, so there's no tab to make. Say a site or a search.");
+                    var opened = (long)Native.ShellExecuteW(IntPtr.Zero, "open", address, null, null, Native.SW_SHOWNORMAL) > 32;
+                    var spoken = a.Text("search") is { } sq ? $"Searching for {sq}." : $"Opening {a.Text("site")}.";
+                    return opened ? ToolResult.Done($"Opened {address} in the default browser (Brave's tab control isn't connected).", spoken)
+                        : ToolResult.Fail($"Windows wouldn't open {address}.");
+                }
                 var args = new JsonObject();
                 if (address is not null) args["url"] = address;
                 var result = await _browser.SendAsync("create", args, ct);
@@ -463,7 +477,8 @@ internal sealed class PcTools
                 return ToolResult.Done($"Scrolled {direction} {Math.Abs(moved)} pixels.", direction switch { "top" => "Back to the top.", "bottom" => "At the bottom.", "up" => "Scrolled up.", _ => "Scrolled down." });
             }, QuickAction: true));
 
-        r.Add(new ToolSpec("youtube", "Control the YouTube video in Brave: play, pause, skip forward/back, its own volume, mute, or status.",
+        r.Add(new ToolSpec("youtube", "Control the YouTube video in Brave: play, pause, skip forward/back, its own volume, mute, or status. " +
+            "Play and pause also reach a video player that's open (Windows Media Player, VLC) when there's no YouTube tab.",
             [
                 new ToolParam("action", "string", "What to do.", Choices: ["play", "pause", "seek_forward", "seek_backward", "set_volume", "mute", "unmute", "status"]),
                 new ToolParam("seconds", "number", "For seeking: how many seconds (default 10).", Required: false),
@@ -471,12 +486,18 @@ internal sealed class PcTools
             ], Risk.Change,
             async (a, ct) =>
             {
+                var action = a.Text("action")!.ToLowerInvariant();
+                // "Pause" means whatever is playing. With Brave closed, or no YouTube tab, it's the player that's open.
+                if (_browser is not { Connected: true })
+                    return NoYouTube is { } offBrave && await offBrave(action, ct).ConfigureAwait(false) is { } elsewhere ? elsewhere
+                        : ToolResult.Fail("Nothing's playing that I can reach: Brave isn't connected and no video player is open.");
                 var windows = await Tabs(ct);
                 var all = windows.SelectMany(w => w.Tabs).ToList();
                 var video = all.FirstOrDefault(t => t.Active && t.Site == "youtube" && windows[0].Tabs.Contains(t))
                             ?? all.FirstOrDefault(t => t.Site == "youtube");
-                if (video is null) return ToolResult.Fail("There's no YouTube tab open in Brave.");
-                var action = a.Text("action")!.ToLowerInvariant();
+                if (video is null)
+                    return NoYouTube is { } noTab && await noTab(action, ct).ConfigureAwait(false) is { } other ? other
+                        : ToolResult.Fail("There's no YouTube tab open in Brave.");
                 // Always send seconds and percent: extension 1.6.0 and older pass them straight to
                 // executeScript, which rejects missing (undefined) values. They're ignored unless needed.
                 var args = new JsonObject
