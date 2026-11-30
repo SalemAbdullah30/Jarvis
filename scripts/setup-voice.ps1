@@ -1,11 +1,12 @@
 # One-time setup for JARVIS's voice (Piper).
-# 1. Copies the Piper voices your old JARVIS already has (%LOCALAPPDATA%\SalemJarvis\models\piper)
-#    into models\piper. The old files are only read, never changed.
+# 1. Moves an older SalemJarvis folder to %LOCALAPPDATA%\JARVIS (never overwriting a file), then copies the
+#    Piper voices from %LOCALAPPDATA%\JARVIS\models\piper into models\piper. The source files are only read.
 # 2. Only if no voice was found: downloads "Alan" (en_GB-alan-medium, about 63 MB) from Hugging Face
 #    and keeps it only if its SHA-256 matches Hugging Face's own listing.
 # 3. Installs Piper into tools\piper if it's missing (normally it's already there).
 #   powershell -ExecutionPolicy Bypass -File scripts\setup-voice.ps1
 $ErrorActionPreference = 'Stop'
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\lib\Setup.Lib.ps1')
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = 'SilentlyContinue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -26,8 +27,10 @@ function Get-Verified($url, $file, $expected, $label) {
     Write-Host "$label downloaded and verified." -ForegroundColor Green
 }
 
-# 1. Voices from the old JARVIS
-$old = Join-Path $env:LOCALAPPDATA 'SalemJarvis\models\piper'
+# 1. Voices from the old JARVIS (the folder is moved to JARVIS first, nothing is overwritten)
+$moved = Move-LegacyFolder -OldPath (Join-Path $env:LOCALAPPDATA 'SalemJarvis') -NewPath (Join-Path $env:LOCALAPPDATA 'JARVIS')
+if ($moved) { Write-Host $moved }
+$old = Join-Path $env:LOCALAPPDATA 'JARVIS\models\piper'
 $copied = 0
 if (Test-Path $old) {
     Get-ChildItem -Path $old -Filter '*.onnx' -Recurse | ForEach-Object {

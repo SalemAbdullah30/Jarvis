@@ -415,6 +415,75 @@ t.Test("onboarding: the done flag is read from the settings file", () =>
     t.False(JarvisConfig.Parse("""{ "onboarding": { "done": false } }""").Onboarding.Done);
     t.Equal(0, JarvisConfig.Parse("""{ "onboarding": { "done": true } }""").Validate().Count);
 });
+t.Test("local folder: the old SalemJarvis folder is renamed to JARVIS, and nothing is lost", () =>
+{
+    var root = Path.Combine(Path.GetTempPath(), "jarvis-folder-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var tokens = Path.Combine(root, "SalemJarvis", "browser", "tokens");
+        Directory.CreateDirectory(tokens);
+        File.WriteAllText(Path.Combine(tokens, "brave"), "secret-1");
+        var piper = Path.Combine(root, "SalemJarvis", "models", "piper");
+        Directory.CreateDirectory(piper);
+        File.WriteAllText(Path.Combine(piper, "voice.onnx"), "voice");
+        var said = Jarvis.Core.Infrastructure.LocalFolders.Migrate(root);
+        t.True(said.Contains("Renamed"));
+        t.Equal("secret-1", File.ReadAllText(Path.Combine(root, "JARVIS", "browser", "tokens", "brave")));
+        t.True(File.Exists(Path.Combine(root, "JARVIS", "models", "piper", "voice.onnx")));
+        t.False(Directory.Exists(Path.Combine(root, "SalemJarvis")));
+    }
+    finally { Directory.Delete(root, true); }
+});
+
+t.Test("local folder: when both exist, only missing files are copied and nothing is overwritten", () =>
+{
+    var root = Path.Combine(Path.GetTempPath(), "jarvis-folder-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var old = Path.Combine(root, "SalemJarvis");
+        var now = Path.Combine(root, "JARVIS");
+        Directory.CreateDirectory(old);
+        Directory.CreateDirectory(now);
+        File.WriteAllText(Path.Combine(old, "a.txt"), "old-a");
+        File.WriteAllText(Path.Combine(old, "b.txt"), "old-b");
+        File.WriteAllText(Path.Combine(now, "a.txt"), "new-a");
+        var said = Jarvis.Core.Infrastructure.LocalFolders.Migrate(root);
+        t.True(said.Contains("Copied 1"));
+        t.Equal("new-a", File.ReadAllText(Path.Combine(now, "a.txt")));
+        t.Equal("old-b", File.ReadAllText(Path.Combine(now, "b.txt")));
+        t.True(Directory.Exists(old));
+    }
+    finally { Directory.Delete(root, true); }
+});
+
+t.Test("local folder: nothing to move returns nothing, and only the old folder name is rewritten", () =>
+{
+    t.Equal("", Jarvis.Core.Infrastructure.LocalFolders.Migrate(Path.Combine(Path.GetTempPath(), "no-such-" + Guid.NewGuid().ToString("N"))));
+    t.Equal(@"C:\Users\x\AppData\Local\JARVIS\browser\tokens\brave",
+        Jarvis.Core.Infrastructure.LocalFolders.Current(@"C:\Users\x\AppData\Local\SalemJarvis\browser\tokens\brave"));
+    t.Equal(@"C:\x\other\file", Jarvis.Core.Infrastructure.LocalFolders.Current(@"C:\x\other\file"));
+});
+
+t.Test("release check: a portable copy compares with GitHub's newest release, and says when it can't", () =>
+{
+    var newer = new Jarvis.Core.Update.ReleaseInfo("3.2.0", "JARVIS 3.2.0", "", "https://github.com/x/y/releases/tag/v3.2.0", DateTime.UtcNow);
+    var same = new Jarvis.Core.Update.ReleaseInfo("3.1.0", "", "", "https://github.com", DateTime.UtcNow);
+    var ahead = Jarvis.Core.Update.ReleaseCheck.Decide(true, newer, "3.1.0");
+    t.Equal(Jarvis.Core.Update.UpdateState.Available, ahead.State);
+    t.Equal(1, ahead.Behind);
+    t.True(ahead.Say.Contains("3.2.0"));
+    t.Equal(Jarvis.Core.Update.UpdateState.UpToDate, Jarvis.Core.Update.ReleaseCheck.Decide(true, same, "3.1.0").State);
+    t.Equal(Jarvis.Core.Update.UpdateState.CantCheck, Jarvis.Core.Update.ReleaseCheck.Decide(false, newer, "3.1.0").State);
+    t.Equal(Jarvis.Core.Update.UpdateState.CantCheck, Jarvis.Core.Update.ReleaseCheck.Decide(true, null, "3.1.0").State);
+});
+
+t.Test("privacy defaults: no last clip is kept, and the browser token lives in the JARVIS folder", () =>
+{
+    var c = new JarvisConfig();
+    t.False(c.Audio.SaveLastClip);
+    t.Equal(@"%LOCALAPPDATA%\JARVIS\browser\tokens\brave", c.Browser.TokenFile);
+});
+
 t.Test("config: comments, defaults and snake_case", () =>
 {
     var c = JarvisConfig.Parse("""

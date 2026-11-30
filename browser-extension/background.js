@@ -2,7 +2,7 @@
 // - Talks ONLY to JARVIS on this PC: ws://127.0.0.1:<port>, with the secret token JARVIS
 //   wrote into config.js when it created this folder.
 // - "scripting" and site permissions are optional and user-granted from the popup (one site at a
-//   time, or every site if the user chooses). With that grant JARVIS can read which links, results
+//   time, only when the user clicks Allow in the popup). With that grant JARVIS can read which links, results
 //   and videos are visible, click the one the owner names, and scroll — inside the page only. It never
 //   moves the mouse or types, and it never reads form fields or passwords.
 // - It only answers JARVIS's authenticated requests and reads back actual browser/player state.

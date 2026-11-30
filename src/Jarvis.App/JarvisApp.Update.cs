@@ -48,10 +48,36 @@ internal sealed partial class JarvisApp
     /// <summary>Fetches from GitHub (no password prompt, a time limit) and works out whether this copy is behind.</summary>
     private async Task<UpdateStatus> CheckForUpdateAsync(CancellationToken ct)
     {
+        if (!IsGitCheckout) return await CheckForNewReleaseAsync(ct).ConfigureAwait(false);
         var fetch = await GitAsync("fetch --quiet origin", 90, ct).ConfigureAwait(false);
         var counts = await GitAsync("rev-list --left-right --count HEAD...origin/main", 20, ct).ConfigureAwait(false);
         var numstat = await GitAsync("-c core.fileMode=false diff --ignore-cr-at-eol --numstat", 60, ct).ConfigureAwait(false);
         return UpdateCheck.Decide(fetch.Ok, counts.Output, numstat.Output);
+    }
+
+    /// <summary>For a portable or ZIP copy: asks GitHub for the newest published release. Only when updates are on in settings.</summary>
+    private async Task<UpdateStatus> CheckForNewReleaseAsync(CancellationToken ct)
+    {
+        if (!_config.Updates.Check)
+            return new UpdateStatus(UpdateState.CantCheck, 0, "Update checks are turned off in settings, so I haven't looked.");
+        var url = Releases.LatestUrl(_config.Updates.Repo);
+        if (url is null)
+            return new UpdateStatus(UpdateState.CantCheck, 0, "The update repository in settings isn't valid (updates.repo).");
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.UserAgent.ParseAdd("JARVIS/" + RunningVersion());
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using var response = await ReleaseHttp.SendAsync(request, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return ReleaseCheck.Decide(false, null, RunningVersion());
+            var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            return ReleaseCheck.Decide(true, Releases.Parse(json), RunningVersion());
+        }
+        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException) && !ct.IsCancellationRequested)
+        {
+            _log.Write($"Release check failed: {ex.Message}");
+            return ReleaseCheck.Decide(false, null, RunningVersion());
+        }
     }
 
     /// <summary>Starts scripts\update.ps1 with this process's id, then closes JARVIS so the build can replace its files.</summary>

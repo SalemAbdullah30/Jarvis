@@ -44,11 +44,11 @@ if (-not $SkipPublish) {
 foreach ($folder in @('config', 'hud', 'browser-extension', 'docs', 'scripts')) {
     Copy-Shippable (Join-Path $root $folder) (Join-Path $stage $folder)
 }
-# The setup and build scripts need the source code, so the portable package leaves them out.
-foreach ($left in @('scripts\setup.ps1', 'scripts\build.ps1')) {
+# The build script needs the source code, so the portable package leaves it out. setup.ps1 runs without it (portable mode).
+foreach ($left in @('scripts\build.ps1')) {
     Remove-Item -LiteralPath (Join-Rel $stage $left) -Force -ErrorAction SilentlyContinue
 }
-foreach ($file in @('LICENSE', 'README.md', 'SECURITY.md', 'CHANGELOG.md')) {
+foreach ($file in @('LICENSE', 'README.md', 'SECURITY.md', 'CHANGELOG.md', 'Setup JARVIS.cmd')) {
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $stage -Force
 }
 Set-Content -LiteralPath (Join-Path $stage 'VERSION.txt') -Encoding ASCII -Value $version
@@ -58,7 +58,7 @@ Set-Content -LiteralPath (Join-Path $stage 'Start JARVIS.cmd') -Encoding ASCII -
 $shipped = @(Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object { ($_.FullName.Substring($stage.Length).TrimStart('\', '/')) -replace '/', '\' })
 $leaks = @($shipped | Where-Object { Test-PackageExcluded $_ })
 if ($leaks.Count -gt 0) { throw ('Refusing to package private files: ' + ($leaks -join ', ')) }
-$required = @('config\jarvis.json', 'hud\index.html', 'hud\hud.js', 'hud\hud.css', 'browser-extension\manifest.json', 'scripts\run.ps1', 'Start JARVIS.cmd', 'README.md', 'LICENSE')
+$required = @('config\jarvis.json', 'hud\index.html', 'hud\hud.js', 'hud\hud.css', 'browser-extension\manifest.json', 'scripts\run.ps1', 'scripts\setup.ps1', 'scripts\uninstall.ps1', 'Setup JARVIS.cmd', 'Start JARVIS.cmd', 'README.md', 'LICENSE')
 if (-not $SkipPublish) { $required += 'JARVIS.exe' }
 $missing = @($required | Where-Object { -not (Test-Path -LiteralPath (Join-Rel $stage $_)) })
 if ($missing.Count -gt 0) { throw ('Missing from the package: ' + ($missing -join ', ')) }

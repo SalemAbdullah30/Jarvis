@@ -67,6 +67,44 @@ $missing = @('models', 'tools', 'data', 'logs') | Where-Object { $keep -notconta
 Check 'update: models, tools, data and logs are preserved' (-not $missing) ($missing -join ', ')
 Check 'update: user settings are preserved' ($keep -contains 'config\user-settings.json')
 
+# Static checks for Windows PowerShell 5.1 (the PC's default). Finds PowerShell 7-only syntax and parameters in the AST.
+# Works on any PowerShell because it only reads the parse tree and compares names as text.
+function Get-Ps51Problems {
+    param([string]$Text)
+    $banned = @('AsHashtable', 'SkipHttpErrorCheck', 'Parallel', 'AsByteStream', 'AdditionalChildPath')
+    $tokens = $null; $errs = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$errs)
+    $problems = @()
+    foreach ($tok in $tokens) {
+        $kind = $tok.Kind.ToString()
+        if ($kind -eq 'AndAnd' -or $kind -eq 'OrOr') { $problems += 'pipeline chain (&& or ||)' }
+        if ($kind -eq 'QuestionQuestion' -or $kind -eq 'QuestionDot') { $problems += 'null operator (?? or ?.)' }
+    }
+    foreach ($node in $ast.FindAll({ param($n) $true }, $true)) {
+        $kind = $node.GetType().Name
+        if ($kind -eq 'TernaryExpressionAst') { $problems += 'ternary operator (a ? b : c)' }
+        if ($kind -eq 'PipelineChainAst') { $problems += 'pipeline chain (&& or ||)' }
+        if ($node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -eq 'PSStyle') { $problems += '$PSStyle' }
+        if ($node -is [System.Management.Automation.Language.CommandParameterAst] -and ($banned -contains $node.ParameterName)) { $problems += ('parameter -' + $node.ParameterName) }
+        if ($node -is [System.Management.Automation.Language.CommandAst]) {
+            $name = $node.GetCommandName()
+            $args2 = @($node.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })
+            if ($name -eq 'Join-Path' -and $args2.Count -gt 2) { $problems += 'Join-Path with more than two parts' }
+            if ($name -eq 'Invoke-WebRequest' -or $name -eq 'iwr') {
+                $names = @($node.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { $_.ParameterName })
+                if ($names -notcontains 'UseBasicParsing') { $problems += 'Invoke-WebRequest without -UseBasicParsing' }
+            }
+        }
+    }
+    return @($problems | Select-Object -Unique)
+}
+
+Check 'PowerShell 5.1 check: a clean two-part Join-Path passes' (@(Get-Ps51Problems -Text 'Join-Path $a $b').Count -eq 0)
+Check 'PowerShell 5.1 check: a three-part Join-Path is caught' (@(Get-Ps51Problems -Text 'Join-Path $a $b $c') -contains 'Join-Path with more than two parts')
+Check 'PowerShell 5.1 check: ConvertFrom-Json -AsHashtable is caught' (@(Get-Ps51Problems -Text 'ConvertFrom-Json -AsHashtable') -contains 'parameter -AsHashtable')
+Check 'PowerShell 5.1 check: Invoke-WebRequest without -UseBasicParsing is caught' (@(Get-Ps51Problems -Text 'Invoke-WebRequest https://example.invalid') -contains 'Invoke-WebRequest without -UseBasicParsing')
+Check 'PowerShell 5.1 check: pipeline chain is caught' (@(Get-Ps51Problems -Text 'Get-Date && Get-Date') -contains 'pipeline chain (&& or ||)')
+
 # ---- scripts: parse, ASCII only (Windows PowerShell 5.1 reads BOM-less files as ANSI), no personal details
 $files = @(Get-ChildItem -Path (Join-Path $root 'scripts') -Recurse -Filter '*.ps1') + @(Get-ChildItem -Path (Join-Path $root 'tests') -Recurse -Filter '*.ps1')
 foreach ($f in $files) {
@@ -75,6 +113,8 @@ foreach ($f in $files) {
     Check ('parses: ' + $f.Name) ($errors.Count -eq 0) (($errors | ForEach-Object { $_.Message }) -join '; ')
     $text = [IO.File]::ReadAllText($f.FullName)
     Check ('ASCII only: ' + $f.Name) (-not ($text.ToCharArray() | Where-Object { [int]$_ -gt 127 }))
+    $p51 = @(Get-Ps51Problems -Text $text)
+    Check ('PowerShell 5.1 safe: ' + $f.Name) ($p51.Count -eq 0) ($p51 -join '; ')
     if ($f.FullName -ne $PSCommandPath) {   # this file lists the words on purpose
         Check ('no personal names: ' + $f.Name) (($text -notmatch 'Arctis') -and ($text -notmatch 'Kuwait') -and ($text -notmatch 'Corvallis'))
     }
@@ -104,6 +144,69 @@ try {
     Check 'copy plan: keeps settings and models out' ((-not ($planRels -contains 'config\user-settings.json')) -and (-not ($planRels -contains 'models\a.bin')))
 } finally { Remove-Item -LiteralPath $fake -Recurse -Force -ErrorAction SilentlyContinue }
 
+# ---- portable copy detection (setup skips the SDK and the build there)
+$portRoot = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-port-' + [guid]::NewGuid().ToString('N'))
+try {
+    New-Item -ItemType Directory -Force -Path $portRoot | Out-Null
+    Check 'portable: an empty folder is not a portable copy' (-not (Test-PortableCopy -Root $portRoot))
+    [IO.File]::WriteAllText((Join-Path $portRoot 'JARVIS.exe'), 'exe', [Text.Encoding]::ASCII)
+    Check 'portable: JARVIS.exe with no source is a portable copy' (Test-PortableCopy -Root $portRoot)
+    [IO.File]::WriteAllText((Join-Path $portRoot 'Jarvis.slnx'), '<Solution />', [Text.Encoding]::ASCII)
+    Check 'portable: a source checkout is never treated as portable' (-not (Test-PortableCopy -Root $portRoot))
+} finally { Remove-Item -LiteralPath $portRoot -Recurse -Force -ErrorAction SilentlyContinue }
+
+# ---- GitHub Actions: every action is pinned to a full commit SHA
+$workflowUses = @(Get-ChildItem -LiteralPath (Join-Path $root '.github\workflows') -Filter '*.yml' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) -split "`n" } | Where-Object { $_ -match '^\s*(-\s*)?uses:' })
+$unpinned = @($workflowUses | Where-Object { $_ -notmatch 'uses:\s+[^\s@]+@[0-9a-f]{40}\b' })
+Check 'actions: every uses line is pinned to a 40-character commit SHA' ($workflowUses.Count -gt 0 -and $unpinned.Count -eq 0) ($unpinned -join ' | ')
+
+# ---- uninstall: what is removed, what is kept, and what is never touched
+$unRoot = Join-Path ([IO.Path]::GetTempPath()) 'jarvis-un-root'
+$unLocal = Join-Path ([IO.Path]::GetTempPath()) 'jarvis-un-local'
+$unPlan = @(Get-UninstallPlan -Root $unRoot -LocalAppData $unLocal)
+$unAll = @($unPlan | ForEach-Object { $_.Paths })
+Check 'uninstall: conversation history and memory are removed by default' (($unPlan | Where-Object { $_.Paths -contains (Join-Path $unRoot 'data\history.jsonl') }).Default -eq $true)
+Check 'uninstall: the Google sign-in token is removed by default' (($unPlan | Where-Object { $_.Paths -contains (Join-Path $unRoot 'data\google-token.bin') }).Default -eq $true)
+Check 'uninstall: the Brave token folder is removed by default' (($unPlan | Where-Object { $_.Paths -contains (Join-Path $unLocal 'JARVIS\browser') }).Default -eq $true)
+Check 'uninstall: settings are kept by default' (($unPlan | Where-Object { $_.Paths -contains (Join-Path $unRoot 'config\user-settings.json') }).Default -eq $false)
+Check 'uninstall: downloaded models are kept by default' (($unPlan | Where-Object { $_.Paths -contains (Join-Path $unRoot 'models') }).Default -eq $false)
+Check 'uninstall: every planned path is inside a JARVIS folder' (@($unAll | Where-Object { -not (Test-SafeToDelete -Path $_ -Roots @($unRoot, (Join-Path $unLocal 'JARVIS'), (Join-Path $unLocal 'SalemJarvis'))) }).Count -eq 0)
+Check 'uninstall: the program folder itself is never removable' (-not (Test-SafeToDelete -Path $unRoot -Roots @($unRoot) -Protected @($unRoot)))
+Check 'uninstall: the old SalemJarvis folder itself may be removed' (Test-SafeToDelete -Path (Join-Path $unLocal 'SalemJarvis') -Roots @((Join-Path $unLocal 'SalemJarvis')))
+Check 'uninstall: a folder above JARVIS is refused' (-not (Test-SafeToDelete -Path (Split-Path -Parent $unRoot) -Roots @($unRoot)))
+Check 'uninstall: a sibling folder that only shares a name prefix is refused' (-not (Test-SafeToDelete -Path ($unRoot + 'X\file.txt') -Roots @($unRoot)))
+Check 'uninstall: a file inside the root is allowed' (Test-SafeToDelete -Path (Join-Path $unRoot 'data\history.jsonl') -Roots @($unRoot))
+
+# ---- moving the old SalemJarvis folder to JARVIS (nothing is lost, nothing is overwritten)
+$migRoot = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-mig-' + [guid]::NewGuid().ToString('N'))
+try {
+    $oldA = Join-Path $migRoot 'SalemJarvis'
+    $newA = Join-Path $migRoot 'JARVIS'
+    New-Item -ItemType Directory -Force -Path (Join-Path $oldA 'browser\tokens') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $oldA 'models\piper') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $oldA 'browser\tokens\brave'), 'token-from-old-jarvis', [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $oldA 'models\piper\alan.onnx'), 'voice-from-old-jarvis', [Text.Encoding]::ASCII)
+    $moveMsg = Move-LegacyFolder -OldPath $oldA -NewPath $newA
+    $movedToken = (Get-Content -LiteralPath (Join-Path $newA 'browser\tokens\brave') -Raw)
+    $movedVoice = (Get-Content -LiteralPath (Join-Path $newA 'models\piper\alan.onnx') -Raw)
+    Check 'migrate: old folder is moved to JARVIS when JARVIS does not exist yet' ((-not (Test-Path -LiteralPath $oldA)) -and ($movedToken -eq 'token-from-old-jarvis') -and ($movedVoice -eq 'voice-from-old-jarvis') -and ($moveMsg -match 'Moved'))
+
+    $oldB = Join-Path $migRoot 'SalemJarvis2'
+    $newB = Join-Path $migRoot 'JARVIS2'
+    New-Item -ItemType Directory -Force -Path (Join-Path $oldB 'models\piper') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $newB 'models\piper') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $oldB 'models\piper\alan.onnx'), 'OLD', [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $oldB 'settings.json'), 'old-settings', [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $newB 'models\piper\alan.onnx'), 'NEW', [Text.Encoding]::ASCII)
+    $copyMsg = Move-LegacyFolder -OldPath $oldB -NewPath $newB
+    $keptVoice = (Get-Content -LiteralPath (Join-Path $newB 'models\piper\alan.onnx') -Raw)
+    $copiedSettings = (Get-Content -LiteralPath (Join-Path $newB 'settings.json') -Raw)
+    Check 'migrate: files JARVIS already has are never overwritten' ($keptVoice -eq 'NEW')
+    Check 'migrate: only missing files are copied and the old folder is kept' (($copiedSettings -eq 'old-settings') -and (Test-Path -LiteralPath $oldB) -and ($copyMsg -match 'Copied 1 missing'))
+
+    Check 'migrate: a missing old folder gives an empty message' ((Move-LegacyFolder -OldPath (Join-Path $migRoot 'none') -NewPath $newA) -eq '')
+} finally { Remove-Item -LiteralPath $migRoot -Recurse -Force -ErrorAction SilentlyContinue }
+
 $pkgOut = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-pkg-' + [guid]::NewGuid().ToString('N'))
 try {
     & (Join-Path $root 'scripts\package.ps1') -SkipPublish -SkipSourceZip -OutputDir $pkgOut | Out-Null
@@ -115,7 +218,8 @@ try {
     $bad = @($shipped | Where-Object { Test-PackageExcluded $_ })
     Check 'package: no private, secret or model file is shipped' ($bad.Count -eq 0) ($bad -join ', ')
     Check 'package: the start file is there' (Test-Path -LiteralPath (Join-Rel $stage 'Start JARVIS.cmd'))
-    Check 'package: setup and build scripts are left out' ((-not (Test-Path -LiteralPath (Join-Rel $stage 'scripts\setup.ps1'))) -and (-not (Test-Path -LiteralPath (Join-Rel $stage 'scripts\build.ps1'))))
+    Check 'package: the setup script ships and the build script does not' ((Test-Path -LiteralPath (Join-Rel $stage 'scripts\setup.ps1')) -and (-not (Test-Path -LiteralPath (Join-Rel $stage 'scripts\build.ps1'))))
+    Check 'package: the Setup JARVIS.cmd launcher is there' (Test-Path -LiteralPath (Join-Rel $stage 'Setup JARVIS.cmd'))
     Check 'package: the app config ships without user settings' ((Test-Path -LiteralPath (Join-Rel $stage 'config\jarvis.json')) -and (-not (Test-Path -LiteralPath (Join-Rel $stage 'config\user-settings.json'))))
     $sumFile = Join-Path $pkgOut 'SHA256SUMS.txt'
     $sumLine = @(Get-Content -LiteralPath $sumFile | Where-Object { $_ -like ('*' + (Split-Path -Leaf $zip)) }) | Select-Object -First 1

@@ -835,7 +835,7 @@ internal sealed partial class JarvisApp : IDisposable
     private BrowserBridge? StartBrowserBridge()
     {
         if (!_config.Browser.Enabled) return null;
-        var tokenFile = Environment.ExpandEnvironmentVariables(_config.Browser.TokenFile);
+        var tokenFile = Jarvis.Core.Infrastructure.LocalFolders.Current(Environment.ExpandEnvironmentVariables(_config.Browser.TokenFile));
         string token;
         try
         {

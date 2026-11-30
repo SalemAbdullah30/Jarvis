@@ -1,12 +1,16 @@
 # Brave tab control: sets up the "JARVIS Tab Control" extension (same one the old JARVIS used).
-# - If it's already set up (%LOCALAPPDATA%\SalemJarvis\browser), it keeps its token and only updates its files.
+# - If it's already set up (%LOCALAPPDATA%\JARVIS\browser), it keeps its token and only updates its files.
+# - An older SalemJarvis folder is moved to JARVIS first, so the token and extension keep working.
 # - Otherwise it creates a new secret token, writes the extension folder, and opens Brave's extensions page.
 # The extension talks only to JARVIS on 127.0.0.1, with the token, and only answers JARVIS's requests.
 #   powershell -ExecutionPolicy Bypass -File scripts\setup-browser.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $root 'browser-extension'
-$base = Join-Path $env:LOCALAPPDATA 'SalemJarvis\browser'
+. (Join-Path $root 'scripts\lib\Setup.Lib.ps1')
+$moved = Move-LegacyFolder -OldPath (Join-Path $env:LOCALAPPDATA 'SalemJarvis') -NewPath (Join-Path $env:LOCALAPPDATA 'JARVIS')
+if ($moved) { Write-Host $moved }
+$base = Join-Path $env:LOCALAPPDATA 'JARVIS\browser'
 $tokenFile = Join-Path $base 'tokens\brave'
 $target = Join-Path $base 'brave-extension'
 $port = 47801

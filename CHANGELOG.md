@@ -16,9 +16,22 @@ First public beta. Not yet published; the release is a draft until the owner rev
 - **Speech threads:** automatic (`speech.threads` 0 = your processor count minus two, from 2 to 8).
 - **Greeting:** the HUD greets the owner by `owner_name`, not a placeholder name.
 - **Privacy:** personal names and private examples were removed from code, tests and docs. See `docs/SECURITY_REVIEW.md`.
-- **Tests:** 264 C# tests, the HUD welcome test (jsdom), and the setup, update and package tests.
+- **Last microphone clip is off by default:** `audio.save_last_clip` is `false`.
+- **Brave extension 1.11.0:** asks for permission one site at a time, only when you click. No "allow all sites" button.
+- **Older folder moves:** `%LOCALAPPDATA%\SalemJarvis` moves to `%LOCALAPPDATA%\JARVIS` on first start (app and setup
+  scripts). Nothing is overwritten.
+- **Update check without Git:** portable and ZIP copies check the latest GitHub release (when `updates.check` is on).
+- **Uninstall:** `scripts\uninstall.ps1` asks before each item. Personal data is removed by default; settings and
+  downloaded files are kept by default. `-WhatIf` shows the plan.
+- **Portable setup:** `Setup JARVIS.cmd` works in the portable folder too; it skips the SDK and the build there.
+- **Pinned downloads:** the VAD, keyword-spotting and full Kokoro files are pinned by SHA-256, and their hashes were
+  recomputed from the downloads. The Whisper model is not yet pinned (see `docs/SECURITY_REVIEW.md`).
+- **GitHub Actions:** every action is pinned to a full commit SHA.
+- **Tests:** 269 C# tests, 22 HUD welcome checks (jsdom), and 135 PowerShell setup, update, package and uninstall checks
+  (including static Windows PowerShell 5.1 checks).
 - **Not yet tested on Windows:** clean install and removal, the live first-run welcome, real downloads, the anti-cheat
-  "hands off" mode with a live game, Windows PowerShell 5.1, and the microphone on the owner's hardware.
+  "hands off" mode with a live game, Windows PowerShell 5.1, the Brave extension on a live Brave, and the microphone on
+  other hardware.
 
 - "Play the video X" plays a video or song on the PC; "pause" and "play" reach whatever is playing (Windows Media
   Player, VLC, Spotify), not only YouTube in Brave. Names are never turned into websites he didn't ask for.

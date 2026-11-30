@@ -6,6 +6,7 @@
     Nothing is installed or downloaded without your yes. Each step says what it does and how big it is.
     Safe to run again: it skips what is already in place. Your settings (config\user-settings.json),
     downloaded models, tools, data and logs are never touched.
+    The portable copy (JARVIS.exe, no source code) skips the .NET SDK and the build.
     Usage:  powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
             (or double-click "Setup JARVIS.cmd" in the JARVIS folder)
     -CheckOnly   show this PC's specs and what is already installed, then stop. Changes nothing.
@@ -17,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 . (Join-Path $PSScriptRoot 'lib\Setup.Lib.ps1')
+$portable = Test-PortableCopy -Root $root
 
 $logDir = Join-Path $root 'logs'
 New-Item -ItemType Directory -Force $logDir | Out-Null
@@ -122,7 +124,7 @@ $ollamaExe = Get-OllamaExe
 $ollamaList = Get-OllamaList -exe $ollamaExe
 $have = Get-InstalledPrerequisites -SdkList $sdkList -OllamaListOutput $ollamaList -OllamaInstalled ([bool]$ollamaExe)
 Write-Step 'What is already installed'
-Write-Info ('.NET 10 SDK: ' + $(if ($have.DotNetSdk10) { 'yes' } else { 'no' }))
+Write-Info ('.NET 10 SDK: ' + $(if ($portable) { 'not needed (portable copy)' } elseif ($have.DotNetSdk10) { 'yes' } else { 'no' }))
 Write-Info ('Ollama (local AI server): ' + $(if ($have.Ollama) { 'yes' } else { 'no' }))
 Write-Info ('Model qwen3:8b: ' + $(if ($have.Model) { 'yes' } else { 'no' }))
 Write-Info ('Speech files: ' + $(if (Test-Path (Join-Path $root 'models\ggml-small.en.bin')) { 'yes' } else { 'no' }))
@@ -136,18 +138,23 @@ if ($CheckOnly) {
 }
 
 # ---------------------------------------------------------------- 3. .NET 10 SDK (builds JARVIS)
-Write-Step '.NET 10 SDK (needed to build JARVIS)'
-if ($have.DotNetSdk10) {
-    Write-Info 'Already installed.'
+if ($portable) {
+    Write-Step 'Build tools'
+    Write-Info 'Not needed: the portable JARVIS is already built.'
 } else {
-    Write-Info 'JARVIS is built on this PC, so it needs the .NET 10 SDK (about 250 MB).'
-    if (Ask 'Install the .NET 10 SDK with winget now?' $true) {
-        if (-not (Install-WithWinget 'Microsoft.DotNet.SDK.10' '.NET 10 SDK')) { Write-Problem 'The .NET 10 SDK did not install. Run setup again after fixing it.'; exit 1 }
-        $sdkList = @(& dotnet --list-sdks 2>$null)
-        if (-not (Test-SdkListHas10 -SdkList $sdkList)) { Write-Problem 'Open a new PowerShell window and run setup again (the new install needs a new window).'; exit 1 }
+    Write-Step '.NET 10 SDK (needed to build JARVIS)'
+    if ($have.DotNetSdk10) {
+        Write-Info 'Already installed.'
     } else {
-        Write-Problem 'Setup stopped: JARVIS cannot be built without the .NET 10 SDK.'
-        exit 1
+        Write-Info 'JARVIS is built on this PC, so it needs the .NET 10 SDK (about 250 MB).'
+        if (Ask 'Install the .NET 10 SDK with winget now?' $true) {
+            if (-not (Install-WithWinget 'Microsoft.DotNet.SDK.10' '.NET 10 SDK')) { Write-Problem 'The .NET 10 SDK did not install. Run setup again after fixing it.'; exit 1 }
+            $sdkList = @(& dotnet --list-sdks 2>$null)
+            if (-not (Test-SdkListHas10 -SdkList $sdkList)) { Write-Problem 'Open a new PowerShell window and run setup again (the new install needs a new window).'; exit 1 }
+        } else {
+            Write-Problem 'Setup stopped: JARVIS cannot be built without the .NET 10 SDK.'
+            exit 1
+        }
     }
 }
 
@@ -229,13 +236,18 @@ if (Ask 'Set up the Brave extension now? (needs Brave)' $false) {
 }
 
 # ---------------------------------------------------------------- 9. build (runs the tests too)
-Write-Step 'Building JARVIS (and running its tests)'
-$global:LASTEXITCODE = 0
-try { & (Join-Path $PSScriptRoot 'build.ps1') } catch { Write-Problem $_.Exception.Message; $global:LASTEXITCODE = 1 }
-if ($LASTEXITCODE -ne 0) {
-    Write-Problem 'The build did not pass. Send the log file to the person helping you (see docs\BUG_REPORTS.md).'
-    Write-Info $logFile
-    exit 1
+if ($portable) {
+    Write-Step 'Build'
+    Write-Info 'Not needed in the portable copy.'
+} else {
+    Write-Step 'Building JARVIS (and running its tests)'
+    $global:LASTEXITCODE = 0
+    try { & (Join-Path $PSScriptRoot 'build.ps1') } catch { Write-Problem $_.Exception.Message; $global:LASTEXITCODE = 1 }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Problem 'The build did not pass. Send the log file to the person helping you (see docs\BUG_REPORTS.md).'
+        Write-Info $logFile
+        exit 1
+    }
 }
 
 # ---------------------------------------------------------------- 10. start

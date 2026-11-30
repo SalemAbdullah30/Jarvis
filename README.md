@@ -12,13 +12,6 @@ connect it, read-only Gmail and Calendar. See [Privacy](#privacy).
 > still need testing on more PCs. Read [Known limits](#known-limits) before you rely on it. Please report problems
 > with the [bug-report guide](docs/BUG_REPORTS.md).
 
-## Screenshots and demo video
-
-- **Screenshots: not added yet.** Planned: the HUD home screen, the first-run welcome, the settings page, the tray orb.
-- **Demo video: not added yet.** Planned: a short clip of a push-to-talk request and the reply.
-
-Nothing is shown here until the real captures exist.
-
 ## Features
 
 - **Talk to it.** Hold a key (Mouse 5, the forward side button, by default) and speak. The "Jarvis" wake word is on by
@@ -57,29 +50,28 @@ These are the setup script's tiers. Sizes are approximate.
 
 ## Install
 
-### Option 1: beginner setup from source (recommended for now)
+### Option 1: portable download (for friends)
 
-1. Install [Git](https://git-scm.com) if you don't have it, then clone or download this repository and unzip it.
-2. Double-click **Setup JARVIS.cmd** in the folder.
-3. The setup checks your PC and tells you what it found. It then asks before installing anything:
-   - the .NET 10 SDK (through `winget`),
-   - Ollama (through `winget`), and the chat model `qwen3:8b`,
-   - the speech and voice models (about 2 GB),
-   - optionally the Brave extension, and the vision model.
+1. Download `JARVIS-<version>-win-x64.zip` from the release page. Check it against `SHA256SUMS.txt` (see
+   [Verify a download](#verify-a-download)), then extract it to a folder you own, such as `Documents\JARVIS`.
+2. Double-click **Setup JARVIS.cmd** in that folder. It checks your PC, then asks before every install or download:
+   - Ollama (through `winget`). It runs the chat model on your PC.
+   - The chat model `qwen3:8b`.
+   - The speech and voice files (about 2 GB). Each one is checked against its SHA-256 before it is kept.
+   - Optionally the Brave extension and the vision model.
 
-   Answer yes or no at each question. Nothing large is downloaded without a yes.
-4. It builds JARVIS, runs the tests and starts it. Log files are in `logs\`, with names like `setup-<date>.log`.
+   Answer yes or no at each question. Nothing large is downloaded without a yes. Setup is safe to run again.
+3. Setup then starts JARVIS. The first screen asks for your name, microphone, voice and push-to-talk key.
+4. Next time, double-click **Start JARVIS.cmd**.
 
-### Option 2: portable download (no build)
+The portable folder contains `JARVIS.exe`, which includes what it needs, so it does not need the .NET SDK. Setup writes
+its log to `logs\setup-<date>.log`.
 
-1. Download `JARVIS-<version>-win-x64.zip` from the release page and extract it to a folder you own.
-2. Install [Ollama](https://ollama.com) and run `ollama pull qwen3:8b` once.
-3. Run the speech and voice setup once from that folder: `powershell -ExecutionPolicy Bypass -File scripts\setup-speech.ps1`
-   and `scripts\setup-kokoro-wake.ps1`. They download the models after asking.
-4. Double-click **Start JARVIS.cmd**.
+### Option 2: from source (for developers)
 
-The portable folder contains JARVIS.exe and does not need the .NET SDK. Check the download against `SHA256SUMS.txt`
-(see [Verify a download](#verify-a-download)).
+1. Install [Git](https://git-scm.com), clone or download this repository, and unzip it.
+2. Double-click **Setup JARVIS.cmd**. It also installs the .NET 10 SDK (through `winget`), builds JARVIS, runs the tests
+   and starts it.
 
 ### Optional: the vision model
 
@@ -141,11 +133,26 @@ fast-forward, then builds and restarts.
 
 JARVIS checks for a newer release about every ten minutes and tells you. It never downloads or installs one by itself.
 
+If you ran an earlier version, its `%LOCALAPPDATA%\SalemJarvis` folder moves to `%LOCALAPPDATA%\JARVIS` the first time
+it starts. Files that JARVIS already has are never overwritten, and the old folder is kept if a file can't be moved.
+
+## Uninstall
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1
+```
+
+The script asks before each item. Personal data is removed by default: your conversation history and memory, voice
+print, recordings and screenshots, the Google sign-in, the Brave token and the logs. Your settings and the downloaded
+speech and voice files are kept by default, so a reinstall is quick. It also removes JARVIS's Windows startup entry.
+It does not delete the program folder or Ollama. It tells you how to remove those and how to revoke Google access.
+Add `-WhatIf` to see what it would remove, without changing anything.
+
 ## Privacy
 
 - **Speech and the chat model run on your PC.** Recognition is whisper.cpp, and the chat model is served by your Ollama.
-- **The last turn's audio** is kept in `data\recordings\last.wav` and overwritten each time. This is on by default for
-  microphone checks; see the security review's decisions.
+- **The last turn's audio** is kept in `data\recordings\last.wav` only if you turn on `audio.save_last_clip`. It is off by
+  default. When it is on, the file is overwritten each time.
 - **Your data stays on the PC.** Logs are in `logs\`; history, lessons and reminders are in `data\`. Both are ignored
   by Git and never published with the code.
 - **Network access is limited.** The release check (on by default, `updates.check`), and Gmail and Calendar, read-only,
@@ -158,13 +165,13 @@ still needs testing.
 
 ## Known limits
 
-- **Not yet tested on Windows in this release:** a clean install and removal, the first-run welcome on a live PC,
-  real speech, voice and model downloads, the portable exe on a machine without the SDK, and the microphone on
+- **Not yet tested on Windows in this release:** a clean install and removal, the portable setup on a clean PC, the
+  uninstall script, the first-run welcome on a live PC, real speech, voice and model downloads, and the microphone on
   different hardware.
 - **Anti-cheat games:** "hands off" mode is designed not to touch anti-cheat software or game processes. A live test
   with an anti-cheat game is still pending. Do not assume a game is compatible until it has been tested.
-- **Windows PowerShell 5.1:** the setup scripts are written to run on it, but this has not been tested on 5.1.
-- **Brave extension:** the all-sites host permission is still under review (see the security review).
+- **Windows PowerShell 5.1:** the setup scripts are checked for 5.1 syntax by the tests, but they have not been run on 5.1 yet.
+- **Brave extension:** it asks for permission one site at a time, only when you click. You can remove a site's permission at any time.
 
 ## Troubleshooting
 

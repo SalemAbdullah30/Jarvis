@@ -69,7 +69,7 @@ if ($Full -and -not (Test-Path (Join-Path $kokoro 'model.onnx'))) {
         Move-Item "$file.download" $file -Force
     }
     if ((Get-Item $file).Length -ne 349886476) { Remove-Item $file -Force; throw 'kokoro-multi-lang-v1_0 is not the expected size. Nothing was kept.' }
-    Write-Host "SHA-256 (for the record): $(Get-Sha256 $file)"
+    if ((Get-Sha256 $file) -ne '60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4') { Remove-Item $file -Force; throw 'kokoro-multi-lang-v1_0 failed its checksum. Nothing was kept.' }
     & tar.exe -xjf $file -C $work 'kokoro-multi-lang-v1_0/model.onnx'
     if ($LASTEXITCODE -ne 0) { throw "Couldn't unpack the full Kokoro model." }
     Move-Item (Join-Path $work 'kokoro-multi-lang-v1_0\model.onnx') (Join-Path $kokoro 'model.onnx') -Force
@@ -79,7 +79,7 @@ if ($Full -and -not (Test-Path (Join-Path $kokoro 'model.onnx'))) {
 # Wake word
 $kws = Join-Path $root 'models\kws'
 if (-not (Test-Path (Join-Path $kws 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx'))) {
-    $dir = Get-Archive "$base/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2" 'kws.tar.bz2' $null
+    $dir = Get-Archive "$base/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2" 'kws.tar.bz2' 'f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a'
     New-Item -ItemType Directory -Force $kws | Out-Null
     $src = Join-Path $dir 'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01'
     foreach ($f in 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx', 'decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx',
@@ -104,13 +104,13 @@ Write-Host 'Your voice only: model ready (record your voice in HUD > Settings > 
 # Voice detector (Silero VAD): tells speech from noise, so turns end when you stop talking
 $vad = Join-Path $root 'models\vad'
 $vadFile = Join-Path $vad 'silero_vad.onnx'
-if (-not ((Test-Path $vadFile) -and (Get-Item $vadFile).Length -gt 500000)) {
+$vadSha = '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6'
+if (-not ((Test-Path $vadFile) -and (Get-Sha256 $vadFile) -eq $vadSha)) {
     New-Item -ItemType Directory -Force $vad | Out-Null
     Write-Host 'Downloading the voice detector ...'
     & curl.exe --fail --location --progress-bar --output "$vadFile.download" "$base/asr-models/silero_vad.onnx"
     if ($LASTEXITCODE -ne 0) { throw 'Download failed: voice detector' }
-    if ((Get-Item "$vadFile.download").Length -lt 500000) { Remove-Item "$vadFile.download" -Force; throw 'The voice detector download is too small. Nothing was kept.' }
-    Write-Host "SHA-256 (for the record): $(Get-Sha256 "$vadFile.download")"
+    if ((Get-Sha256 "$vadFile.download") -ne $vadSha) { Remove-Item "$vadFile.download" -Force; throw 'The voice detector failed its checksum. Nothing was kept.' }
     Move-Item "$vadFile.download" $vadFile -Force
 }
 Write-Host 'Voice detector: ready.' -ForegroundColor Green

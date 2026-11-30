@@ -2,19 +2,15 @@ const api = globalThis.browser || globalThis.chrome;
 const originLabel = document.getElementById("origin");
 const statusLabel = document.getElementById("status");
 const allowSite = document.getElementById("allow-site");
-const allowAll = document.getElementById("allow-all");
 const removeSite = document.getElementById("remove-site");
-const EVERY_SITE = ["https://*/*", "http://*/*"];
 let originPattern = "";
 let site = "";
 
+// Permission is per site, and only the site on screen is ever asked for (one click, one site).
 async function refresh() {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   let url;
   try { url = new URL(tab?.url || ""); } catch { url = null; }
-  const everywhere = await api.permissions.contains({ permissions: ["scripting"], origins: EVERY_SITE });
-  allowAll.disabled = everywhere;
-  allowAll.textContent = everywhere ? "Allowed on every site" : "Allow JARVIS on every site";
   if (!url || !["http:", "https:"].includes(url.protocol)) {
     originLabel.textContent = "This browser page can't be controlled.";
     statusLabel.textContent = "";
@@ -29,7 +25,7 @@ async function refresh() {
     ? "JARVIS can click, scroll and control video on this site."
     : "JARVIS can switch and close this tab, but can't click on this page until you allow it.";
   allowSite.disabled = granted;
-  removeSite.disabled = !granted || everywhere;
+  removeSite.disabled = !granted;
 }
 
 async function change(request, okText, failText) {
@@ -44,9 +40,6 @@ async function change(request, okText, failText) {
 allowSite.addEventListener("click", () => site && change(
   () => api.permissions.request({ permissions: ["scripting"], origins: [originPattern] }),
   `Allowed on ${site}.`, `Not allowed on ${site}.`));
-allowAll.addEventListener("click", () => change(
-  () => api.permissions.request({ permissions: ["scripting"], origins: EVERY_SITE }),
-  "Allowed on every site.", "Not allowed."));
 removeSite.addEventListener("click", () => site && change(
   () => api.permissions.remove({ origins: [originPattern] }),
   `Removed ${site}.`, `Couldn't remove ${site}.`));

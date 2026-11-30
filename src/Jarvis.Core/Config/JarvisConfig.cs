@@ -168,8 +168,8 @@ public sealed class AudioSettings
     public string VadModel { get; set; } = @"models\vad\silero_vad.onnx";
     public bool Tones { get; set; } = true;
     public float ToneVolume { get; set; } = 0.2f;
-    /// <summary>Keep the last clip as data/recordings/last.wav (overwritten each time) for checking the mic.</summary>
-    public bool SaveLastClip { get; set; } = true;
+    /// <summary>Keep the last clip as data/recordings/last.wav (overwritten each time) for checking the mic. Off by default, for privacy.</summary>
+    public bool SaveLastClip { get; set; } = false;
 }
 
 public sealed class ModelSettings
@@ -298,7 +298,7 @@ public sealed class BrowserSettings
     public bool Enabled { get; set; } = true;
     public int Port { get; set; } = 47801;
     /// <summary>The secret shared with the extension; the extension folder's config.js holds the same value.</summary>
-    public string TokenFile { get; set; } = @"%LOCALAPPDATA%\SalemJarvis\browser\tokens\brave";
+    public string TokenFile { get; set; } = @"%LOCALAPPDATA%\JARVIS\browser\tokens\brave";
 }
 
 /// <summary>The small corner panel. It hides itself during games and full-screen video.</summary>

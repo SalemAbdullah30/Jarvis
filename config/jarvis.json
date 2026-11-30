@@ -30,8 +30,8 @@
     "speech_threshold": 0.01,
     "tones": true,
     "tone_volume": 0.2,
-    // Keep the last turn as data\recordings\last.wav (overwritten every time) to check the mic.
-    "save_last_clip": true
+    // Off by default, for privacy. Turn it on to keep the last turn as data\recordings\last.wav (overwritten every time) to check the mic.
+    "save_last_clip": false
   },
 
   "model": {
@@ -110,7 +110,7 @@
     // It connects only to 127.0.0.1 with the secret token in this file.
     "enabled": true,
     "port": 47801,
-    "token_file": "%LOCALAPPDATA%\\SalemJarvis\\browser\\tokens\\brave"
+    "token_file": "%LOCALAPPDATA%\\JARVIS\\browser\\tokens\\brave"
   },
 
   "mini_hud": {

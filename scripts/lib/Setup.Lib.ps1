@@ -86,3 +86,84 @@ function Get-InstalledPrerequisites {
         Model       = (Test-OllamaModel -ListOutput $OllamaListOutput -Model 'qwen3:8b')
     }
 }
+
+# Moves the old SalemJarvis folder to JARVIS without losing anything and never overwrites a file.
+# Same rules as LocalFolders.Migrate in the app: nothing to do when the old folder is missing;
+# rename it when JARVIS does not exist yet; otherwise copy only the files JARVIS does not have
+# and keep the old folder. Returns a message, or an empty string when there was nothing to do.
+function Copy-MissingFiles {
+    param([string]$From, [string]$To)
+    $count = 0
+    $prefix = $From.TrimEnd('\', '/').Length + 1
+    foreach ($item in @(Get-ChildItem -LiteralPath $From -Recurse -Force -File)) {
+        $target = Join-Path $To $item.FullName.Substring($prefix)
+        if (Test-Path -LiteralPath $target) { continue }
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+        Copy-Item -LiteralPath $item.FullName -Destination $target
+        $count++
+    }
+    return $count
+}
+
+function Move-LegacyFolder {
+    param([string]$OldPath, [string]$NewPath)
+    try {
+        if (-not (Test-Path -LiteralPath $OldPath)) { return '' }
+        if (-not (Test-Path -LiteralPath $NewPath)) {
+            try {
+                Move-Item -LiteralPath $OldPath -Destination $NewPath -ErrorAction Stop
+                return 'Moved your JARVIS settings, models and tokens from the old SalemJarvis folder to JARVIS.'
+            } catch {
+                # The move failed (for example a file is open in another program). Copy instead, below.
+            }
+        }
+        $copied = Copy-MissingFiles -From $OldPath -To $NewPath
+        return ('Copied {0} missing file(s) from the old SalemJarvis folder to JARVIS. The old folder is kept.' -f $copied)
+    } catch {
+        return ('Could not move the old SalemJarvis folder: {0}. Nothing was deleted.' -f $_.Exception.Message)
+    }
+}
+
+# A portable copy is a folder with JARVIS.exe and no source code (no Jarvis.slnx). Setup skips the SDK and the build there.
+function Test-PortableCopy {
+    param([string]$Root)
+    return ((Test-Path -LiteralPath (Join-Path $Root 'JARVIS.exe')) -and (-not (Test-Path -LiteralPath (Join-Path $Root 'Jarvis.slnx'))))
+}
+
+# What JARVIS keeps about you, grouped for the uninstall questions. Default is the answer when you press Enter:
+# true = remove, false = keep. Personal data is removed by default; settings and big downloads are kept.
+function Get-UninstallPlan {
+    param([string]$Root, [string]$LocalAppData)
+    $data = Join-Path $Root 'data'
+    $jarvisLocal = Join-Path $LocalAppData 'JARVIS'
+    return @(
+        [pscustomobject]@{ Short = 'your conversation history and memory'; Default = $true; Paths = @(
+            (Join-Path $data 'history.jsonl'), (Join-Path $data 'memory.json'), (Join-Path $data 'memory-vectors.json'),
+            (Join-Path $data 'learned.json'), (Join-Path $data 'routines.json'), (Join-Path $data 'timers.json'),
+            (Join-Path $data 'last-folder.txt')) }
+        [pscustomobject]@{ Short = 'your voice print, recordings and screenshots'; Default = $true; Paths = @(
+            (Join-Path $data 'voiceprint.json'), (Join-Path $data 'recordings'), (Join-Path $data 'screenshots'), (Join-Path $data 'speech')) }
+        [pscustomobject]@{ Short = 'the Google sign-in token'; Default = $true; Paths = @((Join-Path $data 'google-token.bin')) }
+        [pscustomobject]@{ Short = 'the Brave tab-control token and extension copy'; Default = $true; Paths = @((Join-Path $jarvisLocal 'browser')) }
+        [pscustomobject]@{ Short = 'the logs'; Default = $true; Paths = @((Join-Path $Root 'logs')) }
+        [pscustomobject]@{ Short = 'the old SalemJarvis folder (from before the rename)'; Default = $true; Paths = @((Join-Path $LocalAppData 'SalemJarvis')) }
+        [pscustomobject]@{ Short = 'your settings (name, microphone, voice)'; Default = $false; Paths = @((Join-Path $Root 'config\user-settings.json')) }
+        [pscustomobject]@{ Short = 'the downloaded speech, voice and Piper files'; Default = $false; Paths = @((Join-Path $Root 'models'), (Join-Path $Root 'tools')) }
+    )
+}
+
+# True when the path is one of the roots or inside one. Protected paths are never removable, even inside a root.
+function Test-SafeToDelete {
+    param([string]$Path, [string[]]$Roots, [string[]]$Protected = @())
+    # Both sides use forward slashes so the same test works on any separator style.
+    $full = ([IO.Path]::GetFullPath($Path) -replace '\\', '/').TrimEnd('/')
+    foreach ($p in $Protected) {
+        if ($full -eq (([IO.Path]::GetFullPath($p) -replace '\\', '/').TrimEnd('/'))) { return $false }
+    }
+    foreach ($r in $Roots) {
+        $base = ([IO.Path]::GetFullPath($r) -replace '\\', '/').TrimEnd('/')
+        if ($full -eq $base) { return $true }
+        if ($full.StartsWith($base + '/', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}

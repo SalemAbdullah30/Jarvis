@@ -41,6 +41,8 @@ if (!firstInstance)
 try
 {
     Native.SetProcessDpiAwarenessContext(-4); // per-monitor v2: crisp tray orb on both monitors
+    var moved = LocalFolders.Migrate(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    if (moved.Length > 0) log.Write(moved);
 
     var config = ConfigLayers.Load(paths.ConfigFile, paths.UserSettingsFile, out var problems);
     problems.AddRange(config.Validate());
