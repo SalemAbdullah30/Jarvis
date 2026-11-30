@@ -40,3 +40,5 @@ dotnet run --project tests\Jarvis.Tests                      # tests only
 - New logic goes in Jarvis.Core with tests. Jarvis.App stays a thin Windows layer.
 - `docs/NEXT_STEPS.md` says what was verified, how, and what is still NOT RUN.
 - Commit at the end of a session. Never rewrite Git history.
+- Commit messages never include a session link (no `Claude-Session:` line or any claude.ai/chat URL): the repo is
+  public and the owner doesn't want his chats linked. A `Co-Authored-By:` line is fine.
