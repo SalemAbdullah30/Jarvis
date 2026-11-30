@@ -21,3 +21,6 @@ patches/
 
 # Release packages made by scripts\package.ps1
 dist/
+
+# Files Claude makes while working (previews, scratch): never part of the project
+Claude outputs/
