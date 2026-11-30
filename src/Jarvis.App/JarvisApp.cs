@@ -293,6 +293,7 @@ internal sealed partial class JarvisApp : IDisposable
                     CheckAlerts();
                     CheckWatches();
                     CheckExtensionVersion();
+                    CheckStuckTurn();
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)CaptureTimer:
                     FinishCapture();
@@ -506,8 +507,17 @@ internal sealed partial class JarvisApp : IDisposable
     {
         if (_handsOffFor is { } handsOffGame)
         {
-            // Nothing is read or pressed while an anti-cheat game runs: not even a typed request from the HUD.
-            _log.Write($"Hands off while {handsOffGame} runs: request not started.");
+            // Nothing is read or pressed while an anti-cheat game runs, not even for a typed request from the HUD.
+            // He gets an answer on screen (nothing spoken in a game), never a request left "thinking".
+            var why = $"I'm hands off while {handsOffGame} runs: its anti-cheat blocks the online connection if I touch anything. I'm back when you close it.";
+            _log.Write($"Hands off while {handsOffGame} runs: request not started{(typed is null ? "" : $" (\"{typed}\")")}.");
+            _busy = false;
+            _lastHeard = typed;
+            _lastReply = why;
+            _lastProblem = null;
+            _lastFailed = true;
+            _holdUntil = DateTime.UtcNow.AddSeconds(8);
+            RefreshTray(why);
             return;
         }
         _turnStartedAt = DateTime.UtcNow;
@@ -519,6 +529,7 @@ internal sealed partial class JarvisApp : IDisposable
             ? "Salem is in a game right now: keep the reply to one short sentence."
             : $"JARVIS mode: {policy.Label}.";
         _busy = true;
+        _busySince = DateTime.UtcNow;
         RefreshTray();
 
         _ = Task.Run(async () =>
@@ -530,17 +541,52 @@ internal sealed partial class JarvisApp : IDisposable
             }
             catch (OperationCanceledException)
             {
-                return; // a newer turn replaced this one
+                EndCancelledTurn(cancel); // a newer turn replaced this one, or it was stopped
+                return;
             }
             catch (Exception ex)
             {
                 outcome = new TurnOutcome(null, null, $"something went wrong ({ex.GetType().Name}: {ex.Message}).");
             }
-            if (cancel.IsCancellationRequested) return;
+            if (cancel.IsCancellationRequested)
+            {
+                EndCancelledTurn(cancel);
+                return;
+            }
             _outcomes.Enqueue(outcome);
             PostMessageW(_window, TurnDoneMessage, IntPtr.Zero, IntPtr.Zero);
         });
     }
+
+    private DateTime _busySince = DateTime.MaxValue;
+
+    /// <summary>
+    /// The safety net: no turn takes three minutes (the model's own limit is shorter). If he's still "thinking",
+    /// the turn is stopped and he's ready again, with a log line saying so.
+    /// </summary>
+    private void CheckStuckTurn()
+    {
+        if (!_busy || DateTime.UtcNow - _busySince < TimeSpan.FromMinutes(3)) return;
+        _log.Write($"A turn has been running since {_busySince.ToLocalTime():HH:mm:ss}: stopped it so he's ready again.");
+        _turnCancel?.Cancel();
+        _busy = false;
+        _stepLine = null;
+        RefreshTray();
+    }
+
+    /// <summary>
+    /// A stopped turn that no newer turn replaced: he's not thinking any more. Before this, a turn stopped with
+    /// nothing after it (a game going hands off as "play Battlefield 6" finished) left him "thinking" for good.
+    /// </summary>
+    private void EndCancelledTurn(CancellationTokenSource cancel) => _ = OnUi(() =>
+    {
+        if (!ReferenceEquals(_turnCancel, cancel) || !_busy) return true; // a newer turn is running: it owns "busy"
+        _busy = false;
+        _stepLine = null;
+        _log.Write("Turn stopped; nothing else running, so he's ready again.");
+        RefreshTray();
+        return true;
+    });
 
     private async Task<TurnOutcome> RunTurnAsync(byte[]? wav, string? typed, System.Text.Json.Nodes.JsonNode keepAlive, string situation, CancellationToken ct, bool early = false,
         Task<string?>? live = null)

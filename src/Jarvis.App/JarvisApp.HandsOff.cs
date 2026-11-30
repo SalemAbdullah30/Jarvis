@@ -68,7 +68,8 @@ internal sealed partial class JarvisApp
     {
         if (_handsOffFor is not null) return;
         _handsOffFor = game;
-        _turnCancel?.Cancel();
+        // The turn that launched the game ("play Battlefield 6") is finishing: it isn't stopped, so its reply still
+        // comes and it ends normally. Only listening stops, below.
         EndGuide();
         EndTalkMode($"{game} has an anti-cheat");
         Handle(_ptt.Cancel(DateTime.UtcNow)); // stop listening, nothing heard is used: the mic closes

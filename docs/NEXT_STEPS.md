@@ -1,5 +1,22 @@
 # Next steps
 
+## 2026-11-30 (03:11): stuck "thinking" while Battlefield 6 ran
+
+From the log: "Actually no, play Battlefield 6" launched the game, and hands off started at the same moment
+(03:01:56). Hands off stopped the current turn, the one that had launched the game, just as it finished. A stopped
+turn returned without its "done" step, and no newer turn followed, so `_busy` stayed true: "thinking" until restart.
+At 03:09 two typed requests from the HUD were refused with only a log line, so the HUD got no answer either.
+
+What changed:
+- A stopped turn that no newer turn replaced ends properly (`EndCancelledTurn`): he's ready again.
+- Hands off no longer stops the turn that launched the game; its reply still comes.
+- A request during hands off gets an answer on screen (HUD last turn, tray): "I'm hands off while Battlefield runs ...".
+- Safety net: a turn still running after 3 minutes is stopped, with a log line, so "thinking" can't last forever.
+
+Verified (Linux sandbox): `dotnet build` 0 warnings, 0 errors. Tests: 260 passed.
+NOT RUN (needs the owner's PC): "play Battlefield 6", then open the HUD: he shows ready (not thinking), and a typed
+request shows the hands-off answer. After the game closes, push-to-talk works again.
+
 ## 2026-11-30 (02:16): Brave isn't the default for everything
 
 From the log (02:13-02:15), with Brave closed and JARVIS-say-my-name.mp4 playing in Windows Media Player:
