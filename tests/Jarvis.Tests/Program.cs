@@ -3538,6 +3538,74 @@ t.Test("docked notch: flush with the top edge, flat top, rounded bottom, curved 
     t.Equal(900, dragged.CenterX);
 });
 
+t.Test("docked rail: dragged toward the other monitor he bends round the corner and down the side, never across", () =>
+{
+    // Salem's two screens: the main one on the right, the second on the left (negative x), lower.
+    var main = new MonitorInfo(1, new ScreenRect(0, 0, 2560, 1440), new ScreenRect(0, 0, 2560, 1400), true, @"\\.\DISPLAY1");
+    var second = new MonitorInfo(2, new ScreenRect(-1920, 360, 0, 1440), new ScreenRect(-1920, 360, 0, 1400), false, @"\\.\DISPLAY2");
+    bool Near(double a, double b) => Math.Abs(a - b) < 0.01;
+    foreach (var on in new[] { main, second })
+    {
+        var rail = new IslandRail(on);
+        // the rail is one unbroken line: no jumps where the straight edges meet the corners
+        foreach (var join in new[] { rail.TopStart - Math.PI * IslandRail.Radius / 2, rail.TopStart, rail.TopEnd, rail.TopEnd + Math.PI * IslandRail.Radius / 2 })
+        {
+            var (a, b) = (rail.At(join - 0.001), rail.At(join + 0.001));
+            t.True(Math.Abs(a.X - b.X) < 0.01 && Math.Abs(a.Y - b.Y) < 0.01, $"continuous at {join}");
+            t.True(Math.Abs(a.Tx - b.Tx) < 0.01 && Math.Abs(a.Ty - b.Ty) < 0.01, $"turns smoothly at {join}");
+        }
+        // on the top edge he hangs from the top and follows only the sideways part of a drag
+        var mid = rail.TopS((on.Work.Left + on.Work.Right) / 2.0);
+        t.True(Near(rail.At(mid).Y, on.Bounds.Top), "hangs from the top edge");
+        t.True(Near(rail.Push(mid, -100, 80), mid - 100), "along the top: sideways only");
+        t.True(rail.OnTop(mid, 104));
+
+        // keep pushing toward the other screen: round the corner, down the side, stops at the bottom, never crosses
+        foreach (var dx in new[] { -25.0, 25.0 })
+        {
+            var s = mid;
+            var bent = false;
+            for (var k = 0; k < 400; k++)
+            {
+                s = rail.Clamp(rail.Push(s, dx, 0), 104);
+                bent |= !rail.OnTop(s, 104) && !rail.OnSide(s, 104);
+                var box = rail.Box(s, 104, 34);
+                t.True(box.Left >= on.Work.Left && box.Right <= on.Work.Right && box.Top >= on.Bounds.Top && box.Bottom <= on.Work.Bottom, "never leaves his monitor");
+            }
+            t.True(bent, "bends in the corner on the way");
+            t.True(rail.OnSide(s, 104), "ends up straight on the side");
+            var end = rail.At(s);
+            t.True(Near(end.X, dx < 0 ? on.Work.Left : on.Work.Right), "flush against the side it was pushed toward");
+            t.True(Near(end.Y + 52, on.Work.Bottom - IslandRail.Margin), "stopped at the bottom of the side");
+            // dragging up (or back into the screen) brings him back round onto the top
+            var back = s;
+            for (var k = 0; k < 400; k++) back = rail.Clamp(rail.Push(back, 0, -25), 104);
+            t.True(rail.OnTop(back, 104) || rail.At(back).Ny > 0.99, "back up onto the top edge");
+        }
+
+        // his body is drawn in rail terms: a point and its rail spot agree, on the top, in a corner and on a side
+        foreach (var (s, v) in new[] { (mid, 10.0), (rail.TopStart - 20, 12.0), (rail.TopStart - 60, 30.0), (200.0, 17.0), (rail.Length - 200, 5.0), (rail.TopEnd + 30, 20.0) })
+        {
+            var (x, y) = rail.Inside(s, v);
+            var (u, back) = rail.Local(x, y);
+            t.True(Near(u, s) && Near(back, v), $"round trip at s={s:0}, depth={v}");
+        }
+
+        // let go half bent in a corner: he settles straight, on whichever is nearer
+        var corner = rail.TopStart - 10;
+        var settled = rail.Settle(corner, 104);
+        t.True(rail.OnTop(settled, 104) || rail.OnSide(settled, 104), "never rests half bent");
+        t.True(Near(rail.Settle(mid, 104), mid), "already straight: stays");
+
+        // saved one pixel in from a side, he comes back to the same spot
+        var onSide = rail.Clamp(300, 104);
+        var p = rail.At(onSide);
+        t.True(rail.SideAt(p.X + p.Nx, p.Y) is { } again && Near(again, onSide), "restored on the side");
+        t.Null(rail.SideAt((on.Work.Left + on.Work.Right) / 2.0, on.Bounds.Top)); // the top edge isn't a side
+    }
+    t.True(new IslandRail(second).Box(new IslandRail(second).Length - 60, 104, 34).Right <= 0, "on the second screen he stays left of the main one");
+});
+
 t.Test("teaching a phrase: Salem's own words from the log", () =>
 {
     var a = QuickCommands.TeachMacro("So I need you to remember one thing. When I say open everything I need, I mean brave and Claude, and then just, that's it, okay?");

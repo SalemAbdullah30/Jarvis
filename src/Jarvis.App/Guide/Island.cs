@@ -83,6 +83,15 @@ internal sealed partial class Island : IDisposable
     private IReadOnlyList<MonitorInfo> _monitors = [];
     private POINT _pressAt;
     private int _pressCenterX, _pressTop;
+    // Docked, he runs on a rail round his monitor's top corners and down its sides (IslandRail): dragged toward another
+    // monitor he bends round the corner and slides down the side of his own, never across.
+    private double _railS = double.NaN;  // his spot on the rail while he's off the straight top edge; NaN = on the top edge as usual
+    private MonitorInfo? _railOn;        // the monitor whose rail he's on (or being dragged along)
+    private double _dragS;               // the drag's spot on the rail
+    private POINT _dragLast;
+    private double _settleFrom, _settleTo, _settleAt = double.NaN; // easing straight after he's let go in a corner
+    private bool _railChecked;
+    private const double SettleMs = 220;
 
     public Island(string positionFile, Func<float> micLevel, Func<float> voiceLevel, Action talk, Action hud)
     {
@@ -213,6 +222,7 @@ internal sealed partial class Island : IDisposable
     private void KeepClear(IReadOnlyList<MonitorInfo> monitors)
     {
         if (WindowRects is null || _guide is not null || _pressed || _dragging || _centerX == int.MinValue) return;
+        if (!double.IsNaN(_railS) || !double.IsNaN(_settleAt)) return; // put on a side by hand: he stays there
         var now = DateTime.UtcNow;
         // Never move while you're using him: opened, held open, or under the pointer. Then a few seconds' calm,
         // so closing him doesn't send him straight off somewhere else.
@@ -229,6 +239,8 @@ internal sealed partial class Island : IDisposable
         var toTop = to.Top <= on.Work.Top + 12 && _top > on.Work.Top + 12;
         if (toTop && ++_homeVotes < 3) return;
         _homeVotes = 0;
+        // Docked, a side is only reached along the rail (by dragging): tucking into a side would show him on the next monitor.
+        if (Docked && IslandLayout.EdgeOf(on.Work, to, rw, rh) is IslandEdge.Left or IslandEdge.Right) return;
         // Tuck into the edge he's on, then pop out of the new spot's edge (see Present).
         (_centerX, _top) = to;
         _edge = IslandLayout.EdgeOf(on.Work, to, rw, rh);
@@ -266,6 +278,7 @@ internal sealed partial class Island : IDisposable
         var now = DateTime.UtcNow;
         if (_pendingDevice != on.Device) { _pendingDevice = on.Device; _pendingSince = now; return; }
         if (now - _pendingSince < TimeSpan.FromSeconds(1.5)) return;
+        ExitRail();
         (_centerX, _top) = Jarvis.Core.Hud.IslandLayout.Home(on, Saved(), monitors, Docked);
         (_edge, _popRequest) = (IslandEdge.Top, true);
         _homeDevice = on.Device;
@@ -344,6 +357,9 @@ internal sealed partial class Island : IDisposable
             case WM_LBUTTONDOWN:
                 GetCursorPos(out _pressAt);
                 (_pressCenterX, _pressTop) = (_centerX, _top);
+                _dragLast = _pressAt;
+                _settleAt = double.NaN;
+                if (Docked) StartRailDrag();
                 _pressed = true;
                 _dragging = false;
                 SetCapture(hwnd);
@@ -353,7 +369,17 @@ internal sealed partial class Island : IDisposable
                 if (!_dragging && Math.Abs(now.X - _pressAt.X) + Math.Abs(now.Y - _pressAt.Y) > 5) _dragging = true;
                 if (_dragging && _guide is null)
                 {
-                    if (_edge is IslandEdge.Left or IslandEdge.Right)
+                    if (Docked && _railOn is { } railOn)
+                    {
+                        // Docked: he runs along his monitor's rail with the drag. Pushed toward another monitor he bends
+                        // round the corner and slides down the side; he never crosses.
+                        var rail = new IslandRail(railOn);
+                        var len = (int)Math.Round(_w);
+                        _dragS = rail.Clamp(rail.Push(_dragS, now.X - _dragLast.X, now.Y - _dragLast.Y), len);
+                        _dragLast = now;
+                        PlaceOnRail(rail, _dragS, len);
+                    }
+                    else if (_edge is IslandEdge.Left or IslandEdge.Right)
                     {
                         // Slides along its side, and stays on that monitor.
                         _top = _pressTop + now.Y - _pressAt.Y;
@@ -374,10 +400,11 @@ internal sealed partial class Island : IDisposable
                 var wasDrag = _dragging;
                 _pressed = _dragging = false;
                 ReleaseCapture();
-                if (wasDrag && _guide is null) SavePosition();
+                if (wasDrag && _guide is null && !SettleOnRail()) SavePosition();
                 else if (!wasDrag && !NotchClick((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF)) && !NotchTap()) (_guideTap ?? _talk)();
                 return IntPtr.Zero;
             case WM_CAPTURECHANGED:
+                if (_dragging && _guide is null) SettleOnRail();
                 _pressed = _dragging = false;
                 return IntPtr.Zero;
             case WM_LBUTTONDBLCLK:
@@ -606,6 +633,9 @@ internal sealed partial class Island : IDisposable
         Animate(out var accent, out var text, out var dim);
         var w = (int)Math.Round(_w);
         var h = (int)Math.Round(_h);
+        StepRail();
+        var body = RailBody(w, h);
+        var (fw, fh) = body is { } fb ? (fb.Box.Width, fb.Box.Height) : (w, h);
         var px = (uint*)_bits;
         var radius = Math.Min(h / 2.0, 22);
         // Docked (and not off beside the guide's target): a notch hanging from the screen's top edge.
@@ -620,24 +650,32 @@ internal sealed partial class Island : IDisposable
         var rimColor = quiet ? Ice.Border : accent;
         var rimWidth = toned ? 2.0 : 1.4;
         var rimStrength = quiet ? 1.0 : toned ? 0.8 : _view.State == "speaking" ? 0.35 : 0.55;
-        for (var y = 0; y < h; y++)
+        for (var y = 0; y < fh; y++)
         {
-            for (var x = 0; x < w; x++)
+            for (var x = 0; x < fw; x++)
             {
                 var sy = flip ? h - y - 1 : y;
-                var d = docked ? NotchShape.Distance(x + 0.5, sy + 0.5, w, h, bottomRadius) : RoundRectDistance(x + 0.5, y + 0.5, w, h, radius);
+                double d, inset;
+                if (body is { } rb)
+                {
+                    // On the rail: the same notch, laid along it, so in a corner it bends round with it. Nothing outside
+                    // the rail (v < 0): in a corner that's the rounded-off bit, which is on screen, unlike the space above the top.
+                    var (u, v) = rb.Rail.Local(rb.Box.Left + x + 0.5, rb.Box.Top + y + 0.5);
+                    (d, inset) = (Math.Max(NotchShape.Distance(u - (rb.S - w / 2.0), v, w, h, bottomRadius), -v), v - 0.5);
+                }
+                else (d, inset) = (docked ? NotchShape.Distance(x + 0.5, sy + 0.5, w, h, bottomRadius) : RoundRectDistance(x + 0.5, y + 0.5, w, h, radius), sy);
                 var cover = Math.Clamp(0.5 - d, 0, 1);
                 var i = y * MaxW + x;
                 _shape[i] = (byte)(cover * 255);
                 if (cover <= 0) { px[i] = 0; continue; }
                 var rim = Math.Clamp(rimWidth - Math.Abs(d + 1.2), 0, 1) * rimStrength;
-                if (docked) rim *= Math.Clamp((sy - 2) / 8.0, 0, 1); // no glowing line where it meets the screen's edge
+                if (docked || body is not null) rim *= Math.Clamp((inset - 2) / 8.0, 0, 1); // no glowing line where it meets the screen's edge
                 double baseR = Ice.Ground.R, baseG = Ice.Ground.G, baseB = Ice.Ground.B;
                 if (_tint is { } tint)
                 {
                     // the album's colour rising from the bottom, like Nusa's lyrics view
                     var deep = AlbumColor.Deep(tint);
-                    var f = (double)y / h;
+                    var f = (double)y / fh;
                     f *= f;
                     baseR += (deep.R - baseR) * f; baseG += (deep.G - baseG) * f; baseB += (deep.B - baseB) * f;
                 }
@@ -660,13 +698,23 @@ internal sealed partial class Island : IDisposable
         var wide = h > CompactH + 8;
         var mode = CoreState(_view.State);
         var (coreX, coreY, coreR) = wide ? (CoreLeft, Math.Min(h / 2.0, 46.0), 17.0) : (w / 2.0, h / 2.0, Math.Min(11.0, h / 2.0 - 5));
-        DrawCore(px, w, h, coreX, coreY, coreR, mode, accent);
+        if (body is { } rc)
+        {
+            var (cx, cy) = rc.Rail.Inside(rc.S, h / 2.0);
+            (coreX, coreY) = (cx - rc.Box.Left, cy - rc.Box.Top);
+        }
+        DrawCore(px, fw, fh, coreX, coreY, coreR, mode, accent);
         if (mode is "done" or "alert")
         {
             GdiFlush();
             CoreGlyph(mode, coreX, coreY, coreR, accent);
             GdiFlush();
-            OpaqueText(px, w, h);
+            OpaqueText(px, fw, fh);
+        }
+        if (body is { } rp)
+        {
+            PresentRail(rp.Box);
+            return;
         }
 
         if (wide && (text is not null || _cLines is not null) && h >= Math.Min(WideHeight(), MaxH) - 6)
@@ -762,7 +810,10 @@ internal sealed partial class Island : IDisposable
         if (_shown && _monitors is { } monitors) KeepClear(monitors);
         // Glide to where it should be: home, or beside the guide's target. Each new goal starts a smooth
         // flight from wherever the island is drawn right now (so re-aiming mid-flight never jumps).
-        var (goalX, goalTop) = _guide is not null ? (_guideCenterX, _guideTop) : (_centerX, _top);
+        double goalX, goalTop;
+        if (_guide is not null) (goalX, goalTop) = (_guideCenterX, _guideTop);
+        else if (!double.IsNaN(_railS) && _railOn is not null) (goalX, goalTop) = RailCardSpot(w, h);
+        else (goalX, goalTop) = (_centerX, _top);
         var now = _clock.Elapsed.TotalMilliseconds;
         if (double.IsNaN(_drawX)) (_drawX, _drawTop) = (goalX, goalTop);
         else if (_popStage == 0 && _popRequest && _guide is null)
@@ -809,14 +860,142 @@ internal sealed partial class Island : IDisposable
         else if (_popStage == 0)
         {
             (_drawX, _drawTop) = (goalX, goalTop);
-            SetFrameMs(33);
+            SetFrameMs(double.IsNaN(_settleAt) ? 33u : 16u);
         }
-        var dst = new POINT { X = (int)Math.Round(_drawX - w / 2.0), Y = (int)Math.Round(_drawTop) };
+        Blit((int)Math.Round(_drawX - w / 2.0), (int)Math.Round(_drawTop), w, h);
+    }
+
+    /// <summary>Puts the frame on screen with its top-left corner here.</summary>
+    private void Blit(int left, int top, int w, int h)
+    {
+        var dst = new POINT { X = left, Y = top };
         var size = new SIZE { CX = w, CY = h };
         (_frameW, _frameH) = (w, h);
         var src = new POINT { X = 0, Y = 0 };
         var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = 245, AlphaFormat = AC_SRC_ALPHA };
         UpdateLayeredWindow(_hwnd, IntPtr.Zero, ref dst, ref size, _memDc, ref src, 0, ref blend, ULW_ALPHA);
+    }
+
+    // ------------------------------------------------------------ the rail (docked)
+
+    /// <summary>Starts a docked drag from where he is on his monitor's rail.</summary>
+    private void StartRailDrag()
+    {
+        if (!double.IsNaN(_railS) && _railOn is not null)
+        {
+            _dragS = _railS;
+            return;
+        }
+        _railOn = IslandLayout.MonitorOf(new ScreenRect(_centerX, _top, _centerX + 1, _top + 1), _monitors);
+        if (_railOn is not null) _dragS = new IslandRail(_railOn).TopS(_centerX);
+    }
+
+    /// <summary>
+    /// Puts him at s on the rail. All on the top edge, he's the usual notch again (his spot kept as the centre and top
+    /// edge); anywhere else he's drawn along the rail.
+    /// </summary>
+    private void PlaceOnRail(IslandRail rail, double s, int length)
+    {
+        var p = rail.At(s);
+        if (rail.OnTop(s, length))
+        {
+            _railS = double.NaN;
+            (_centerX, _top) = ((int)Math.Round(p.X), (int)Math.Round(p.Y));
+        }
+        else
+        {
+            _railS = s;
+            (_centerX, _top) = ((int)Math.Round(p.X + p.Nx), (int)Math.Round(p.Y)); // a pixel in from the edge, so it's on this monitor
+        }
+        _edge = _stuckEdge = rail.EdgeAt(s);
+        _popRequest = false;
+        _popStage = 0;
+    }
+
+    /// <summary>Let go half bent in a corner: eases him straight (onto the top edge or the side, whichever is nearer).</summary>
+    private bool SettleOnRail()
+    {
+        if (double.IsNaN(_railS) || _railOn is null) return false;
+        var to = new IslandRail(_railOn).Settle(_railS, (int)Math.Round(_w));
+        if (Math.Abs(to - _railS) < 0.5) return false;
+        (_settleFrom, _settleTo, _settleAt) = (_railS, to, _clock.Elapsed.TotalMilliseconds);
+        return true;
+    }
+
+    /// <summary>Each frame: comes back to a side he was left on, follows a monitor change, and eases a settle along.</summary>
+    private void StepRail()
+    {
+        if (!_railChecked && Docked && _centerX != int.MinValue && _monitors.Count > 0)
+        {
+            _railChecked = true;
+            if (IslandLayout.MonitorOf(new ScreenRect(_centerX, _top, _centerX + 1, _top + 1), _monitors) is { } on
+                && new IslandRail(on).SideAt(_centerX, _top) is { } saved)
+            {
+                _railOn = on;
+                var rail = new IslandRail(on);
+                PlaceOnRail(rail, rail.Clamp(saved, CompactW), CompactW);
+            }
+        }
+        if (_railOn is { } was && (!double.IsNaN(_railS) || !double.IsNaN(_settleAt)))
+        {
+            // the screens changed (unplugged, resolution): follow his monitor, or go back to the top if it's gone
+            if (_monitors.FirstOrDefault(m => m.Number == was.Number && m.Device == was.Device) is { } now) _railOn = now;
+            else
+            {
+                ExitRail();
+                return;
+            }
+        }
+        if (double.IsNaN(_settleAt) || _railOn is null) return;
+        var t = Math.Clamp((_clock.Elapsed.TotalMilliseconds - _settleAt) / SettleMs, 0, 1);
+        PlaceOnRail(new IslandRail(_railOn), _settleFrom + (_settleTo - _settleFrom) * IslandGlide.EaseInOutCubic(t), (int)Math.Round(_w));
+        if (double.IsNaN(_railS)) (_drawX, _drawTop) = (_centerX, _top);
+        if (t < 1) return;
+        _settleAt = double.NaN;
+        SavePosition();
+    }
+
+    /// <summary>Back to the top edge (moving to another monitor, or his monitor went away).</summary>
+    private void ExitRail()
+    {
+        _settleAt = double.NaN;
+        if (double.IsNaN(_railS)) return;
+        _railS = double.NaN;
+        _edge = _stuckEdge = IslandEdge.Top;
+        (_drawX, _drawTop) = (double.NaN, double.NaN);
+    }
+
+    /// <summary>His body on the rail, when it should be drawn along it: docked, small, and off the straight top edge.</summary>
+    private (IslandRail Rail, double S, ScreenRect Box)? RailBody(int w, int h)
+    {
+        if (!Docked || _guide is not null || double.IsNaN(_railS) || _railOn is null || _notchMode != 0) return null;
+        if (w > CompactW + 4 || h > CompactH + 4) return null; // opened up into a card: that sits flush against the side instead
+        var rail = new IslandRail(_railOn);
+        var box = rail.Box(_railS, w, h);
+        return box.Width is > 0 and <= MaxW && box.Height is > 0 and <= MaxH ? (rail, _railS, box) : null;
+    }
+
+    /// <summary>Opened up (talking, a card, the notch) while he's on a side: flush against that side, level with him.</summary>
+    private (double X, double Top) RailCardSpot(int w, int h)
+    {
+        var p = new IslandRail(_railOn!).At(_railS);
+        var work = _railOn!.Work;
+        var x = p.X < (work.Left + work.Right) / 2.0 ? work.Left + w / 2.0 + 4 : work.Right - w / 2.0 - 4;
+        var top = Math.Clamp(p.Y - h / 2.0, work.Top + 4, Math.Max(work.Top + 4, work.Bottom - h - 4));
+        return (x, top);
+    }
+
+    /// <summary>Puts a frame drawn along the rail on screen (no glide: the rail itself is the animation).</summary>
+    private void PresentRail(ScreenRect box)
+    {
+        var now = _clock.Elapsed.TotalMilliseconds;
+        (_drawX, _drawTop) = (box.Left + box.Width / 2.0, box.Top);
+        _glide.Aim(_drawX, _drawTop, _drawX, _drawTop, now, crossesMonitor: false); // stops any glide in flight
+        (_aimX, _aimTop) = (_drawX, _drawTop);
+        _popStage = 0;
+        _popRequest = false;
+        SetFrameMs(_dragging || !double.IsNaN(_settleAt) ? 16u : 33u);
+        Blit(box.Left, box.Top, box.Width, box.Height);
     }
 
     /// <summary>
