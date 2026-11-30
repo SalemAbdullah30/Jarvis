@@ -91,7 +91,7 @@ internal sealed class PcTools
 
     /// <summary>
     /// Before a site opens in the browser: a name he said while a desktop app is in front, with no word about the web
-    /// ("open Dr. Man profile" with Steam's profiles up), is something in that app. Non-null: don't open the browser.
+    /// ("open Dr. Lee profile" with Steam's profiles up), is something in that app. Non-null: don't open the browser.
     /// </summary>
     public Func<string, CancellationToken, Task<ToolResult?>>? SiteGuard { get; set; }
 

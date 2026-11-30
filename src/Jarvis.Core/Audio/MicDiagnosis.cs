@@ -8,7 +8,7 @@ public static class MicDiagnosis
             ? $"\"{micName}\" sent no audio at all. It may be unplugged, or another app may be holding it exclusively."
             : peak == 0f
                 ? $"\"{micName}\" sent pure silence (every sample was zero): it is muted, or it is a virtual mic " +
-                  "(Voicemod, Sonar, Steam) that isn't passing sound. Set audio.microphone_name to your real mic, e.g. \"Arctis Nova 7\"."
+                  "(Voicemod, Sonar, Steam) that isn't passing sound. Set audio.microphone_name to your real mic, e.g. \"Example Headset 7\"."
                 : null;
 
     /// <summary>Picks the first device whose name contains <paramref name="namePart"/>; -1 means the Windows default.</summary>

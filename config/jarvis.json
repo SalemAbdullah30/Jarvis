@@ -21,9 +21,10 @@
   },
 
   "audio": {
-    // Part of your microphone's name, e.g. "Arctis". Empty = the Windows default microphone.
+    // Part of your microphone's name, e.g. "Headset". Empty = the Windows default microphone (the default).
+    // The HUD's first-run welcome lets you pick one from the list.
     // The log lists every microphone name at start-up.
-    "microphone_name": "Arctis Nova 7",
+    "microphone_name": "",
     "sample_rate": 16000,
     // How loud counts as speech (0..1). The log shows the peak level of each turn to help you tune it.
     "speech_threshold": 0.01,
@@ -61,7 +62,7 @@
     "server_exe": "tools\\whisper\\whisper-server.exe",
     "model": "models\\ggml-small.en.bin",
     "port": 8178,
-    "threads": 8,
+    "threads": 0,                  // 0 = automatic: this PC's processor count minus two, from 2 to 8
     "language": "en",
     // Words Whisper keeps getting wrong: heard → meant.
     "corrections": { "screw shot": "screenshot", "screen shot": "screenshot", "chatgbt": "ChatGPT", "chirgbt": "ChatGPT", "button field": "Battlefield", "venomize": "minimize", "base it": "paste it", "based it": "paste it", "your gpt": "ChatGPT", "jarvisgbt": "ChatGPT", "jarvis gbt": "ChatGPT", "jarvis gpt": "ChatGPT", "chair gbt": "ChatGPT", "chirgpt": "ChatGPT", "chat gbt": "ChatGPT", "chat gpt": "ChatGPT" },

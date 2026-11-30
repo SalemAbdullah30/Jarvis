@@ -269,14 +269,14 @@ t.Test("mic diagnosis: no audio, pure silence, or fine", () =>
 {
     t.Contains("no audio at all", MicDiagnosis.Problem(0, 0f, "Mic")!);
     t.Contains("pure silence", MicDiagnosis.Problem(80, 0f, "Microphone (Voicemod)")!);
-    t.Null(MicDiagnosis.Problem(80, 0.003f, "Microphone (Arctis Nova 7)"));
+    t.Null(MicDiagnosis.Problem(80, 0.003f, "Microphone (Example Headset 7)"));
 });
 t.Test("mic choice by name part, as Windows lists them", () =>
 {
     string[] names = ["Microphone (Voicemod)", "Microphone (Steam Streaming Mic", "SteelSeries Sonar - Microphone ",
-        "Microphone (Arctis Nova 7)", "Microphone (e2eSoft iVCam)"];
-    t.Equal(3, MicDiagnosis.Choose(names, "Arctis Nova 7"));
-    t.Equal(3, MicDiagnosis.Choose(names, " arctis "));
+        "Microphone (Example Headset 7)", "Microphone (e2eSoft iVCam)"];
+    t.Equal(3, MicDiagnosis.Choose(names, "Example Headset 7"));
+    t.Equal(3, MicDiagnosis.Choose(names, " example "));
     t.Equal(2, MicDiagnosis.Choose(names, "Sonar"));
     t.Equal(-1, MicDiagnosis.Choose(names, ""));
     t.Equal(-1, MicDiagnosis.Choose(names, "Blue Yeti"));
@@ -377,18 +377,56 @@ t.Test("shipped config/jarvis.json is valid", () =>
     t.Equal("XButton2", config.PushToTalk.Key);
     t.Equal("qwen3:8b", config.Model.Name);
 });
+t.Test("beta defaults: Windows default microphone, automatic threads, welcome not finished yet", () =>
+{
+    var fresh = JarvisConfig.Parse("{}");
+    t.Equal("", fresh.Audio.MicrophoneName, "empty = the Windows default microphone");
+    t.Equal(0, fresh.Speech.Threads, "0 = automatic");
+    t.False(fresh.Onboarding.Done, "a new install shows the welcome");
+    var shipped = JarvisConfig.Parse(File.ReadAllText(Path.Combine(AppPaths.Find(AppContext.BaseDirectory).Root, "config", "jarvis.json")));
+    t.Equal("", shipped.Audio.MicrophoneName, "the shipped file does not name one person's headset");
+    t.Equal(0, shipped.Speech.Threads);
+});
+t.Test("speech threads: automatic follows the processor count, a set number wins", () =>
+{
+    var auto = JarvisConfig.Parse("{}").Speech;
+    t.Equal(8, auto.ThreadsFor(16), "a 16-thread PC keeps the old fixed value of 8");
+    t.Equal(6, auto.ThreadsFor(8));
+    t.Equal(2, auto.ThreadsFor(4));
+    t.Equal(2, auto.ThreadsFor(1), "never fewer than 2");
+    t.Equal(8, auto.ThreadsFor(64), "never more than 8");
+    var set = JarvisConfig.Parse("""{ "speech": { "threads": 3 } }""").Speech;
+    t.Equal(3, set.ThreadsFor(16));
+    t.Equal(3, set.ThreadsFor(2), "a set number is used as it is");
+});
+t.Test("speech threads: validation allows 0 (automatic) and 1 to 32 only", () =>
+{
+    static int Problems(int threads) =>
+        JarvisConfig.Parse($$"""{ "speech": { "threads": {{threads}} } }""").Validate().Count(p => p.Contains("speech.threads"));
+    t.Equal(1, Problems(-1), "negative is refused");
+    t.Equal(0, Problems(0));
+    t.Equal(0, Problems(1));
+    t.Equal(0, Problems(32));
+    t.Equal(1, Problems(33));
+});
+t.Test("onboarding: the done flag is read from the settings file", () =>
+{
+    t.True(JarvisConfig.Parse("""{ "onboarding": { "done": true } }""").Onboarding.Done);
+    t.False(JarvisConfig.Parse("""{ "onboarding": { "done": false } }""").Onboarding.Done);
+    t.Equal(0, JarvisConfig.Parse("""{ "onboarding": { "done": true } }""").Validate().Count);
+});
 t.Test("config: comments, defaults and snake_case", () =>
 {
     var c = JarvisConfig.Parse("""
     {
       // comment
       "push_to_talk": { "key": "F13", "mode": "hold" },
-      "audio": { "microphone_name": "Arctis" },
+      "audio": { "microphone_name": "Headset" },
     }
     """);
     t.Equal("F13", c.PushToTalk.Key);
     t.Equal("hold", c.PushToTalk.Mode);
-    t.Equal("Arctis", c.Audio.MicrophoneName);
+    t.Equal("Headset", c.Audio.MicrophoneName);
     t.Equal(1.0, c.PushToTalk.SilenceStopSeconds);
     t.Equal(0, c.Validate().Count);
 });
@@ -1892,9 +1930,9 @@ t.Test("opened HUD: icon tabs in their own row, the Bluetooth switch on its page
 
 t.Test("connections page: Wi-Fi name, Bluetooth on or off, and the devices connected", () =>
 {
-    const string connected = "    Software State         : On\n    State                  : connected\n    SSID                   : Home-5G\n    BSSID                  : aa:bb:cc\n";
+    const string connected = "    Software State         : On\n    State                  : connected\n    SSID                   : Home-WiFi\n    BSSID                  : aa:bb:cc\n";
     var (on, name) = LinkStatus.ParseWifi(connected);
-    t.True(on == true); t.Equal("Home-5G", name);
+    t.True(on == true); t.Equal("Home-WiFi", name);
     var (radioOff, noName) = LinkStatus.ParseWifi("    Software State         : Off\n    State                  : disconnected\n");
     t.True(radioOff == false); t.True(noName is null);
     t.True(LinkStatus.ParseWifi("There is no wireless interface on the system.").On is null);
@@ -1902,14 +1940,14 @@ t.Test("connections page: Wi-Fi name, Bluetooth on or off, and the devices conne
     t.True(LinkStatus.ParseRadio("Bluetooth is off.") == false);
     t.True(LinkStatus.ParseRadio("Bluetooth is disabled in Windows.") == false);
     t.True(LinkStatus.ParseRadio("I couldn't list the radios.") is null);
-    var status = new LinkStatus(true, "Home-5G", true, ["Arctis Nova 7"]);
-    t.Equal(("Home-5G", "Wi-Fi · connected"), status.NetworkTile);
+    var status = new LinkStatus(true, "Home-WiFi", true, ["Example Headset 7"]);
+    t.Equal(("Home-WiFi", "Wi-Fi · connected"), status.NetworkTile);
     t.Equal(("Bluetooth", "On · 1 connected"), status.BluetoothTile);
-    t.Equal("Connected: Arctis Nova 7", status.DevicesLine);
+    t.Equal("Connected: Example Headset 7", status.DevicesLine);
     var wired = new LinkStatus(null, null, true, [], "Ethernet");
     t.Equal(("Ethernet", "Online"), wired.NetworkTile, "a wired PC with no Wi-Fi adapter: Ethernet, never 'checking'");
     t.Equal("Bluetooth on  ·  Ethernet", wired.PillText);
-    t.Equal("Arctis Nova 7  ·  Ethernet", (wired with { BluetoothDevices = ["Arctis Nova 7"] }).PillText);
+    t.Equal("Example Headset 7  ·  Ethernet", (wired with { BluetoothDevices = ["Example Headset 7"] }).PillText);
     t.Equal(("Ethernet", "Online · Wi-Fi off"), (wired with { WifiOn = false }).NetworkTile);
     t.Equal(("Offline", "No network"), new LinkStatus(null, null, null, []).NetworkTile, "answered, nothing found");
     t.Equal(("Bluetooth", "No adapter found"), new LinkStatus(null, null, null, []).BluetoothTile);
@@ -1917,7 +1955,7 @@ t.Test("connections page: Wi-Fi name, Bluetooth on or off, and the devices conne
     t.True(NotchPages.Available(false, false).Contains(NotchPage.Connections));
     t.True(NotchPages.Named("wifi") == NotchPage.Connections);
     t.True(NotchPages.Named("bluetooth") == NotchPage.Connections);
-    t.Equal("Arctis Nova 7  ·  Home-5G", new LinkStatus(true, "Home-5G", true, ["Arctis Nova 7"]).PillText);
+    t.Equal("Example Headset 7  ·  Home-WiFi", new LinkStatus(true, "Home-WiFi", true, ["Example Headset 7"]).PillText);
     t.Equal("Bluetooth off  ·  Wi-Fi off", new LinkStatus(false, null, false, []).PillText);
     t.True(LinkStatus.Unknown.PillText is null, "nothing shown until Windows answers");
 });
@@ -3808,16 +3846,16 @@ t.Test("stopwatch, laps and the timer's progress", () =>
 
 t.Test("sound devices by what he calls them", () =>
 {
-    var outputs = new[] { "Speakers (Realtek(R) Audio)", "Headset Earphone (Arctis Nova 7)", "LG ULTRAGEAR (NVIDIA High Definition Audio)" };
+    var outputs = new[] { "Speakers (Realtek(R) Audio)", "Headset Earphone (Example Headset 7)", "LG ULTRAGEAR (NVIDIA High Definition Audio)" };
     t.Equal(1, Jarvis.Core.Everyday.AudioPick.Best(outputs, "headset"));
     t.Equal(1, Jarvis.Core.Everyday.AudioPick.Best(outputs, "my headphones"));
-    t.Equal(1, Jarvis.Core.Everyday.AudioPick.Best(outputs, "arctis"));
+    t.Equal(1, Jarvis.Core.Everyday.AudioPick.Best(outputs, "example"));
     t.Equal(0, Jarvis.Core.Everyday.AudioPick.Best(outputs, "speakers"));
     t.Equal(2, Jarvis.Core.Everyday.AudioPick.Best(outputs, "the monitor"));
     t.Equal(2, Jarvis.Core.Everyday.AudioPick.Best(outputs, "LG"));
     t.Equal(-1, Jarvis.Core.Everyday.AudioPick.Best(outputs, "airplane"));
-    var mics = new[] { "Microphone (Arctis Nova 7)", "Microphone (Realtek(R) Audio)" };
-    t.Equal(0, Jarvis.Core.Everyday.AudioPick.Best(mics, "arctis"));
+    var mics = new[] { "Microphone (Example Headset 7)", "Microphone (Realtek(R) Audio)" };
+    t.Equal(0, Jarvis.Core.Everyday.AudioPick.Best(mics, "example"));
 });
 
 t.Test("voice memos: names and chunks cut at pauses", () =>
@@ -4293,8 +4331,8 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
     {
         E(1, "Minimize", "button", 1700, 0, 1746, 30), E(2, "Close", "button", 1800, 0, 1846, 30),
         E(3, "Who's playing?", "text", 700, 120, 1100, 170, false),
-        E(4, "Dr. Man", "link", 300, 300, 460, 500), E(5, "Dr. Man", "text", 320, 470, 440, 495, false),
-        E(6, "Salim_Abdullah1", "link", 500, 300, 660, 500), E(7, "Salim_Abdullah1", "text", 510, 470, 650, 495, false),
+        E(4, "Dr. Lee", "link", 300, 300, 460, 500), E(5, "Dr. Lee", "text", 320, 470, 440, 495, false),
+        E(6, "Ryan_Abbott1", "link", 500, 300, 660, 500), E(7, "Ryan_Abbott1", "text", 510, 470, 650, 495, false),
         E(8, "Yellow Guy", "link", 700, 300, 860, 500),
         E(9, "Kid Account", "link", 900, 300, 1060, 500),
         E(10, "Add Account", "link", 1100, 300, 1260, 500),
@@ -4316,13 +4354,13 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
 
     t.Test("positions: Steam's first profile is the leftmost, the + tile is never a profile", () =>
     {
-        t.Equal("Dr. Man", Positions.Nth(steam, "profile", 1).Pick?.Name);
-        t.Equal("Salim_Abdullah1", Positions.Nth(steam, "profile", 2).Pick?.Name);
+        t.Equal("Dr. Lee", Positions.Nth(steam, "profile", 1).Pick?.Name);
+        t.Equal("Ryan_Abbott1", Positions.Nth(steam, "profile", 2).Pick?.Name);
         t.Equal("Kid Account", Positions.Nth(steam, "profile", -1).Pick?.Name); // the last profile, not "Add Account"
         t.Equal("Yellow Guy", Positions.Nth(steam, "account", -2).Pick?.Name);
         t.Equal(4, Positions.Nth(steam, "profile", 1).Group.Count); // the name labels under the pictures don't count twice
         t.Null(Positions.Nth(steam, "profile", 9).Pick);
-        t.True(Positions.Nth(steam, "profile", 1).Note.Contains("\"Dr. Man\", \"Salim_Abdullah1\""));
+        t.True(Positions.Nth(steam, "profile", 1).Note.Contains("\"Dr. Lee\", \"Ryan_Abbott1\""));
     });
 
     t.Test("positions: profiles that wrap onto a second row are counted row by row", () =>
@@ -4341,16 +4379,16 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
     {
         var small = new List<UiElement>
         {
-            E(1, "Dr. Man", "button", 300, 300, 460, 460), E(2, "Salim", "button", 500, 300, 660, 460),
+            E(1, "Dr. Lee", "button", 300, 300, 460, 460), E(2, "Ryan", "button", 500, 300, 660, 460),
             E(3, "Add Account", "button", 720, 350, 780, 410),
         };
-        t.Equal("Salim", Positions.Nth(small, "profile", -1).Pick?.Name);
+        t.Equal("Ryan", Positions.Nth(small, "profile", -1).Pick?.Name);
         var labels = new List<UiElement>
         {
-            E(1, "Dr. Man", "text", 320, 470, 440, 495, false), E(2, "Salim", "text", 520, 470, 640, 495, false),
+            E(1, "Dr. Lee", "text", 320, 470, 440, 495, false), E(2, "Ryan", "text", 520, 470, 640, 495, false),
             E(3, "Add Account", "link", 700, 300, 860, 460),
         };
-        t.Equal("Dr. Man", Positions.Nth(labels, "profile", 1).Pick?.Name);
+        t.Equal("Dr. Lee", Positions.Nth(labels, "profile", 1).Pick?.Name);
     });
 
     t.Test("positions: tabs and buttons by kind, other things by same-size tiles", () =>
@@ -4384,19 +4422,19 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
         t.Null(Positions.Split("Black Ops 2"));
         t.Equal(2, Positions.Split("profile 2")?.Position);
         t.True(Positions.IsKindWord("Profile"));
-        t.False(Positions.IsKindWord("Dr. Man"));
+        t.False(Positions.IsKindWord("Dr. Lee"));
     });
 
     t.Test("positions: names with the kind said after them, and a misheard name", () =>
     {
-        t.Equal("Dr. Man", Positions.StripKindWord("Dr. Man profile"));
-        t.Equal("Salim_Abdullah1", Positions.StripKindWord("Salim_Abdullah1's Steam account"));
+        t.Equal("Dr. Lee", Positions.StripKindWord("Dr. Lee profile"));
+        t.Equal("Ryan_Abbott1", Positions.StripKindWord("Ryan_Abbott1's Steam account"));
         t.Equal("profile", Positions.StripKindWord("profile"));
         t.True(Positions.IsAddTile("Add Account"));
         t.True(Positions.IsAddTile("+"));
         t.False(Positions.IsAddTile("Kid Account"));
         var profiles = Positions.Nth(steam, "profile", 1).Group;
-        t.Equal("Salim_Abdullah1", Positions.Closest(profiles, "Salem_Dilawan")?.Name); // speech got the end wrong
+        t.Equal("Ryan_Abbott1", Positions.Closest(profiles, "Ryan_Abbot")?.Name); // speech got the end wrong
         t.Null(Positions.Closest(profiles, "Zebra"));
     });
 
@@ -4404,7 +4442,7 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
     {
         t.NotNull(UiElements.Find(steam, "Account")); // the old, loose match: any name with "account" in it
         t.Null(UiElements.Find(steam, "Account", 90));
-        t.Equal("Dr. Man", UiElements.Find(steam, "dr man")?.Name);
+        t.Equal("Dr. Lee", UiElements.Find(steam, "dr lee")?.Name);
     });
 
     t.Test("quick: profiles by place or by name go to the app, never the model or a website", () =>
@@ -4426,12 +4464,12 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
         t.True(Positions.EndsWithKindWord("yellow profile"));
         t.False(Positions.EndsWithKindWord("Light"));
         t.False(Positions.EndsWithKindWord("of Us"));
-        var named = QuickCommands.Match("Open Dr. Man profile.");
+        var named = QuickCommands.Match("Open Dr. Lee profile.");
         t.Equal("click_control", named?.Tool);
-        t.Equal("dr man profile", named?.Args["control"]?.GetValue<string>());
+        t.Equal("dr lee profile", named?.Args["control"]?.GetValue<string>());
         t.False(named?.ModelIfFails ?? true);
-        t.Equal("click_control", QuickCommands.Match("open Salim_Abdullah1 profile")?.Tool);
-        t.Equal("salim_abdullah1 account", QuickCommands.Match("log into Salim_Abdullah1's account")?.Args["control"]?.GetValue<string>());
+        t.Equal("click_control", QuickCommands.Match("open Ryan_Abbott1 profile")?.Tool);
+        t.Equal("ryan_abbott1 account", QuickCommands.Match("log into Ryan_Abbott1's account")?.Args["control"]?.GetValue<string>());
         t.False(QuickCommands.Match("open my YouTube account")?.Tool == "click_control");
         t.Equal("open_app", QuickCommands.Match("open Steam")?.Tool);
         t.Equal("brave_switch_tab", QuickCommands.Match("open the first tab")?.Tool);
@@ -4439,12 +4477,12 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
 
     t.Test("websites: a name with a full stop isn't an address", () =>
     {
-        t.False(Websites.LooksLikeAddress("Dr. Man"));
-        t.False(Websites.LooksLikeAddress("Salem_Dilawan"));
+        t.False(Websites.LooksLikeAddress("Dr. Lee"));
+        t.False(Websites.LooksLikeAddress("Ryan_Abbot"));
         t.True(Websites.LooksLikeAddress("example.com"));
         t.True(Websites.LooksLikeAddress("news.bbc.co.uk"));
         t.True(Websites.LooksLikeAddress("https://dr.man/"));
-        t.Equal("https://www.google.com/search?q=Dr.%20Man", Websites.Address("Dr. Man", null));
+        t.Equal("https://www.google.com/search?q=Dr.%20Lee", Websites.Address("Dr. Lee", null));
         t.Equal("https://example.com/", Websites.Address("example.com", null));
     });
 
@@ -4454,8 +4492,8 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
         try
         {
             Owner.Name = "Sir";
-            t.Equal("Opened https://www.google.com/search?q=Salem_Dilawan.", Owner.Fill("Opened https://www.google.com/search?q=Salem_Dilawan."));
-            t.Equal("Clicked \"Salem_Abdullah1\" in Steam.", Owner.Fill("Clicked \"Salem_Abdullah1\" in Steam."));
+            t.Equal("Opened https://www.google.com/search?q=Salem_Abbot.", Owner.Fill("Opened https://www.google.com/search?q=Salem_Abbot."));
+            t.Equal("Clicked \"Ryan_Abbott1\" in Steam.", Owner.Fill("Clicked \"Ryan_Abbott1\" in Steam."));
             t.Equal("Saved salem.txt and Salem.docx.", Owner.Fill("Saved salem.txt and Salem.docx."));
             t.Equal("Waiting for Sir's yes. Sir, it's time. Thanks, Sir.", Owner.Fill("Waiting for Salem's yes. Salem, it's time. Thanks, Salem."));
         }

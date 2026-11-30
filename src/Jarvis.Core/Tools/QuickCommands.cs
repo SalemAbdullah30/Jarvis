@@ -489,9 +489,9 @@ public static partial class QuickCommands
 
     /// <summary>
     /// Profiles and accounts on a "who's playing?" screen (Steam's): "show me the first profile on Steam",
-    /// "click the last account", "open Dr. Man profile", "log into Salim_Abdullah1's account". Counted left to
+    /// "click the last account", "open Dr. Lee profile", "log into Ryan_Abbott1's account". Counted left to
     /// right in the app, the "Add Account" (+) tile never counted. Done without the model, and a miss is said
-    /// plainly with the names that are there (the model once took "Dr. Man" for a website).
+    /// plainly with the names that are there (the model once took "Dr. Lee" for a website).
     /// </summary>
     private static QuickCommand? ProfilePick(string t)
     {

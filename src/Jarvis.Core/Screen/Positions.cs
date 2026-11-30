@@ -104,8 +104,8 @@ public static partial class Positions
         Regex.IsMatch(thing ?? "", @"\b(?:profile|account|user|player|login|avatar)s?\b", RegexOptions.IgnoreCase);
 
     /// <summary>
-    /// The name without the kind of thing said after it: "Dr. Man profile" → "Dr. Man", "Salim's Steam account" →
-    /// "Salim". The whole thing comes back when nothing is left.
+    /// The name without the kind of thing said after it: "Dr. Lee profile" → "Dr. Lee", "Ryan's Steam account" →
+    /// "Ryan". The whole thing comes back when nothing is left.
     /// </summary>
     public static string StripKindWord(string thing)
     {
@@ -285,7 +285,7 @@ public static partial class Positions
         var edit = 1.0 - AppNames.Levenshtein(x, y) / (double)Math.Max(x.Length, y.Length);
         var prefix = 0;
         while (prefix < Math.Min(x.Length, y.Length) && x[prefix] == y[prefix]) prefix++;
-        // Speech gets the start of a name right more often than the end ("Salem_Dilawan" for "Salim_Abdullah1").
+        // Speech gets the start of a name right more often than the end ("Ryan_Abbot" for "Ryan_Abbott1").
         return Math.Min(1.0, edit + Math.Min(prefix, 4) * 0.02);
     }
 

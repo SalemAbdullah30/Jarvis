@@ -9,6 +9,8 @@ public sealed class JarvisConfig
 {
     /// <summary>The name JARVIS uses for you ("Sir" until you set it).</summary>
     public string OwnerName { get; set; } = Owner.DefaultName;
+    /// <summary>The first-run welcome (name, microphone, voice, push-to-talk). Shown until it is finished or skipped.</summary>
+    public OnboardingSettings Onboarding { get; set; } = new();
     /// <summary>Checking GitHub for a newer release. Off until you turn it on: JARVIS never phones home by default.</summary>
     public UpdateSettings Updates { get; set; } = new();
     public string StartMode { get; set; } = "normal";
@@ -106,8 +108,8 @@ public sealed class JarvisConfig
             problems.Add("model.memory_turns must be between 0 and 20.");
         if (Speech.Port is < 1024 or > 65535)
             problems.Add("speech.port must be between 1024 and 65535.");
-        if (Speech.Threads is < 1 or > 32)
-            problems.Add("speech.threads must be between 1 and 32.");
+        if (Speech.Threads is < 0 or > 32)
+            problems.Add("speech.threads must be between 0 and 32 (0 = automatic, from this PC's processor count).");
         if (string.IsNullOrWhiteSpace(Speech.ServerExe) || string.IsNullOrWhiteSpace(Speech.Model))
             problems.Add("speech.server_exe and speech.model must both be set.");
         if (Voice.Speed is < 0.5 or > 2.0)
@@ -156,7 +158,7 @@ public sealed class PushToTalkSettings
 
 public sealed class AudioSettings
 {
-    /// <summary>Part of the microphone's name, e.g. "Arctis". Empty uses the Windows default mic.</summary>
+    /// <summary>Part of the microphone's name, e.g. "Headset". Empty uses the Windows default mic.</summary>
     public string MicrophoneName { get; set; } = "";
     public int SampleRate { get; set; } = 16000;
     /// <summary>Loudness (RMS, 0..1) that counts as speech. Raise it if background noise keeps it listening.</summary>
@@ -199,13 +201,27 @@ public sealed class ModelSettings
 }
 
 /// <summary>Speech-to-text with whisper.cpp's server, on the CPU so games keep the whole GPU.</summary>
+/// <summary>First-run welcome. New installs start with Done = false; finishing or skipping it sets Done.</summary>
+public sealed class OnboardingSettings
+{
+    public bool Done { get; set; }
+}
+
 public sealed class SpeechSettings
 {
     /// <summary>Paths are relative to the Jarvis folder unless absolute.</summary>
     public string ServerExe { get; set; } = @"tools\whisper\whisper-server.exe";
     public string Model { get; set; } = @"models\ggml-small.en.bin";
     public int Port { get; set; } = 8178;
-    public int Threads { get; set; } = 8;
+    /// <summary>CPU threads for the speech server. 0 = automatic (see <see cref="ThreadsFor"/>).</summary>
+    public int Threads { get; set; } = 0;
+
+    /// <summary>
+    /// The thread count the speech server uses: the configured number, or with 0, this PC's processor count
+    /// minus two (so a 16-thread PC gets 8, the old fixed value), between 2 and 8.
+    /// </summary>
+    public int ThreadsFor(int processorCount) =>
+        Threads > 0 ? Threads : Math.Clamp(processorCount - 2, 2, 8);
     public string Language { get; set; } = "en";
     /// <summary>Words Whisper should expect, so names come out spelled right.</summary>
     public string Vocabulary { get; set; } = "Jarvis, ChatGPT, Claude, Steam, Brave, File Explorer.";

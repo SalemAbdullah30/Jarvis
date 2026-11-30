@@ -1,0 +1,7 @@
+{
+  "name": "jarvis-hud-tests",
+  "private": true,
+  "description": "Runs the HUD first-run welcome against hud/index.html and hud/hud.js in jsdom. Run: npm install, then node welcome-test.js ../../hud",
+  "scripts": { "test": "node welcome-test.js ../../hud" },
+  "devDependencies": { "jsdom": "24.1.3" }
+}

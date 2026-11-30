@@ -88,7 +88,7 @@ internal sealed class WhisperSidecar : IDisposable
         foreach (var arg in new[]
                  {
                      "-m", _model, "--host", "127.0.0.1", "--port", _settings.Port.ToString(),
-                     "-t", _settings.Threads.ToString(), "-l", _settings.Language, "-nt",
+                     "-t", _settings.ThreadsFor(Environment.ProcessorCount).ToString(), "-l", _settings.Language, "-nt",
                  })
             info.ArgumentList.Add(arg);
         try
@@ -101,7 +101,7 @@ internal sealed class WhisperSidecar : IDisposable
             _process.BeginOutputReadLine();
             _process.BeginErrorReadLine();
             if (_job != IntPtr.Zero) AssignProcessToJobObject(_job, _process.Handle);
-            _log($"Speech server starting (pid {_process.Id}, {Path.GetFileName(_model)}, {_settings.Threads} CPU threads).");
+            _log($"Speech server starting (pid {_process.Id}, {Path.GetFileName(_model)}, {_settings.ThreadsFor(Environment.ProcessorCount)} CPU threads).");
             return null;
         }
         catch (System.ComponentModel.Win32Exception ex)

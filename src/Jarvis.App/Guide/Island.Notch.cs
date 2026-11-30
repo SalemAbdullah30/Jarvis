@@ -416,7 +416,7 @@ internal sealed partial class Island
         EqualizerBars(px, w - 34, 10, color, w, h);
     }
 
-    // The idle pill: [core]  [ᛒ] Arctis Nova 7  ·  [network] Ethernet
+    // The idle pill: [core]  [ᛒ] Example Headset 7  ·  [network] Ethernet
     private const int PillCore = 22, PillFirst = 42, PillIcon = 20, PillGap = 10, PillDot = 14;
 
     private (string? Bt, string? Net) LinkParts(LinkStatus links) => (links.BluetoothShort, links.NetworkShort);

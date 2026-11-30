@@ -274,3 +274,18 @@ label.setting { cursor: pointer; }
   .setting select, .setting input[type=range], .seg.small { width: 100%; max-width: none; }
   .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* --------------------------------------------------------------- first-run welcome */
+.welcome { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(7, 9, 12, .84); backdrop-filter: blur(6px); }
+.welcome-card { width: min(540px, calc(100vw - 48px)); background: var(--card); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 26px 28px; display: flex; flex-direction: column; gap: 14px; }
+.welcome-card h2 { margin: 0; font: 600 22px var(--display); color: var(--text); }
+.welcome-card .kicker { margin: 0; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--cyan); }
+.welcome-card small { display: block; color: var(--dim); font-size: 13px; margin-top: 2px; }
+.welcome-step { display: flex; flex-direction: column; gap: 8px; min-height: 150px; }
+.welcome-step > .row { display: flex; gap: 8px; align-items: center; }
+.welcome-step select, .welcome-step input[type=text] { width: 100%; }
+.welcome-step .row select { flex: 1; min-width: 0; }
+.welcome-card .check { display: flex; gap: 8px; align-items: center; }
+.welcome-msg { margin: 0; min-height: 1.2em; color: var(--amber); font-size: 13px; }
+.welcome-msg.bad { color: var(--coral); }
+.welcome-actions { display: flex; align-items: center; gap: 10px; }

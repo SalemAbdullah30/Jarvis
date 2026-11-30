@@ -80,14 +80,14 @@ internal sealed partial class JarvisApp
 
         r.Add(new ToolSpec("click_control",
             "Press a named button, tab, link, list item or profile in an app window through its accessibility action (no mouse is used), e.g. Library in Steam, " +
-            "or a Steam profile by its name (\"open Dr. Man profile\" is control \"Dr. Man\"). Works on windows in the background too. " +
+            "or a Steam profile by its name (\"open Dr. Lee profile\" is control \"Dr. Lee\"). Works on windows in the background too. " +
             "A name Salem says while an app is open is something in that app, never a website.",
             [new ToolParam("control", "string", "The name as it appears on screen, e.g. \"Library\", or the kind (\"profile\") with position."), app, position],
             Risk.Change, async (a, ct) => await ClickNamedAsync(a.Text("control") ?? "", a.Text("app"), a.Text("position"), ct).ConfigureAwait(false), QuickAction: true));
     }
 
     /// <summary>
-    /// The model was about to open "Dr. Man" as a website while Steam's profiles were up. A site opens only when he
+    /// The model was about to open "Dr. Lee" as a website while Steam's profiles were up. A site opens only when he
     /// asked for the web, it's a site JARVIS knows, or it's a real address; otherwise the name is looked for in the
     /// app in front (and pressed there when it's found), and nothing opens in the browser.
     /// </summary>
@@ -113,7 +113,7 @@ internal sealed partial class JarvisApp
             return ToolResult.Fail($"Not opened in the browser: Salem didn't ask for the web and \"{site}\" isn't a site he named. " +
                                    "Nothing on the PC has that name either. Tell him that; don't open a website or another app for this.");
         _log.Write($"Site guard: \"{site}\" isn't a site and the web wasn't asked for; looking in {front.App} instead.");
-        // "Open Salem_Dilawan profile": the model passed the name alone; the word profile says what kind of thing it is.
+        // "Open Ryan_Abbot profile": the model passed the name alone; the word profile says what kind of thing it is.
         var control = Positions.IsAccountWord(request) && !Positions.IsAccountWord(bare) ? $"{bare} profile" : bare;
         var inApp = await ClickNamedAsync(control, front.App, null, ct).ConfigureAwait(false);
         if (inApp.Ok) return inApp;
@@ -152,7 +152,7 @@ internal sealed partial class JarvisApp
     private static IReadOnlyList<(string Name, int Min)> Variants(string thing)
     {
         var list = new List<string> { thing };
-        // "Dr. Man profile" → "Dr. Man": the kind of thing said after a name isn't part of the name on screen.
+        // "Dr. Lee profile" → "Dr. Lee": the kind of thing said after a name isn't part of the name on screen.
         if (Positions.StripKindWord(thing) is var named && !named.Equals(thing, StringComparison.OrdinalIgnoreCase) && !Positions.IsKindWord(thing))
             list.Add(named);
         var bare = System.Text.RegularExpressions.Regex.Replace(thing,
@@ -521,8 +521,8 @@ internal sealed partial class JarvisApp
     }
 
     /// <summary>
-    /// Nothing has that name. For a profile, speech may have got the name a little wrong ("Salem_Dilawan" for
-    /// "Salim_Abdullah1"): the clearly closest profile is pointed at (not pressed, it signs in) and he says "do it".
+    /// Nothing has that name. For a profile, speech may have got the name a little wrong ("Ryan_Abbot" for
+    /// "Ryan_Abbott1"): the clearly closest profile is pointed at (not pressed, it signs in) and he says "do it".
     /// Otherwise the names that are there are said, so he can say one of them.
     /// </summary>
     private async Task<ToolResult> ClickMissAsync(string control, string? app, CancellationToken ct)

@@ -27,8 +27,8 @@ public static partial class Owner
 
     /// <summary>
     /// Swaps the placeholder for the owner's name, only where it stands as a word in a sentence ("Salem's yes",
-    /// "Salem, it's time"). Inside a name or a link ("Salem_Abdullah1", "q=Salem", "salem.txt") it is left as it is:
-    /// that's his data, and "Opened ...q=Sir_Dilawan" was a wrong report of what was opened.
+    /// "Salem, it's time"). Inside a name or a link ("Ryan_Abbott1", "q=Salem", "salem.txt") it is left as it is:
+    /// that's his data, and "Opened ...q=Sir_Abbot" was a wrong report of what was opened.
     /// </summary>
     public static string Fill(string? text) =>
         string.IsNullOrEmpty(text) ? text ?? "" : PlaceholderWord().Replace(text, Name);

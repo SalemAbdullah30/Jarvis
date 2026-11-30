@@ -1,0 +1,252 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    Beginner setup for JARVIS V3: checks this PC, asks before every install or download, then builds and starts JARVIS.
+.DESCRIPTION
+    Nothing is installed or downloaded without your yes. Each step says what it does and how big it is.
+    Safe to run again: it skips what is already in place. Your settings (config\user-settings.json),
+    downloaded models, tools, data and logs are never touched.
+    Usage:  powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+            (or double-click "Setup JARVIS.cmd" in the JARVIS folder)
+    -CheckOnly   show this PC's specs and what is already installed, then stop. Changes nothing.
+    -NoLaunch    build and finish setup without starting JARVIS.
+#>
+param([switch]$CheckOnly, [switch]$NoLaunch)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+. (Join-Path $PSScriptRoot 'lib\Setup.Lib.ps1')
+
+$logDir = Join-Path $root 'logs'
+New-Item -ItemType Directory -Force $logDir | Out-Null
+$logFile = Join-Path $logDir ('setup-' + (Get-Date -Format 'yyyy-MM-dd') + '.log')
+
+function Write-Step([string]$text) {
+    Write-Host ''
+    Write-Host ('== ' + $text) -ForegroundColor Cyan
+    Add-Content -Path $logFile -Value ((Get-Date -Format 'HH:mm:ss') + '  ' + $text) -Encoding UTF8
+}
+function Write-Info([string]$text) {
+    Write-Host ('   ' + $text)
+    Add-Content -Path $logFile -Value ((Get-Date -Format 'HH:mm:ss') + '     ' + $text) -Encoding UTF8
+}
+function Write-Problem([string]$text) {
+    Write-Host ('   ' + $text) -ForegroundColor Yellow
+    Add-Content -Path $logFile -Value ((Get-Date -Format 'HH:mm:ss') + '   ! ' + $text) -Encoding UTF8
+}
+function Ask([string]$question, [bool]$default) {
+    $hint = if ($default) { '[Y/n]' } else { '[y/N]' }
+    $answer = Read-Host ('   ' + $question + ' ' + $hint)
+    $yes = ConvertTo-Consent -Answer $answer -Default $default
+    Add-Content -Path $logFile -Value ((Get-Date -Format 'HH:mm:ss') + '     asked: ' + $question + ' -> ' + $(if ($yes) { 'yes' } else { 'no' })) -Encoding UTF8
+    return $yes
+}
+function Test-Command([string]$name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
+
+function Get-OllamaExe {
+    $cmd = Get-Command ollama -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $local = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
+    if (Test-Path $local) { return $local }
+    return $null
+}
+
+function Get-OllamaList([string]$exe) {
+    if (-not $exe) { return '' }
+    $out = & $exe list 2>$null
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return (($out | ForEach-Object { "$_" }) -join "`n")
+}
+
+function Test-OllamaServer {
+    try {
+        $null = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/version' -TimeoutSec 4
+        return $true
+    } catch { return $false }
+}
+
+function Install-WithWinget([string]$id, [string]$label) {
+    if (-not (Test-Command 'winget')) {
+        Write-Problem 'winget (the Windows package manager) is not on this PC.'
+        Write-Info 'Install "App Installer" from the Microsoft Store (https://aka.ms/getwinget), then run setup again.'
+        return $false
+    }
+    Write-Info ('Installing ' + $label + ' with winget. Windows may ask for permission (click Yes).')
+    & winget install --id $id --exact --source winget --accept-package-agreements --accept-source-agreements
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Test-FreeSpaceHere([double]$needGB) {
+    $drive = (Get-Item $root).PSDrive
+    $free = (Get-PSDrive -Name $drive.Name).Free
+    if (Test-EnoughSpace -FreeBytes $free -NeedGB $needGB) { return $true }
+    Write-Problem ('Not enough free space here: about ' + $needGB + ' GB needed, ' + (Format-Size $free) + ' free.')
+    return $false
+}
+
+# ---------------------------------------------------------------- 1. this PC
+Write-Step 'Checking this PC'
+if (-not [Environment]::Is64BitOperatingSystem) {
+    Write-Problem 'JARVIS needs 64-bit Windows 10 or 11.'
+    exit 1
+}
+$os = Get-CimInstance Win32_OperatingSystem
+Write-Info ('Windows: ' + $os.Caption)
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+$threads = [int]$cpu.NumberOfLogicalProcessors
+Write-Info ('Processor: ' + ($cpu.Name.Trim()) + ' (' + $threads + ' threads)')
+$ramGB = [math]::Round(([double](Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory) / 1GB, 1)
+Write-Info ('Memory: ' + $ramGB + ' GB')
+$vramGB = 0
+$gpuName = 'none found'
+try {
+    $gpu = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic|Remote' } | Select-Object -First 1
+    if ($gpu) { $gpuName = $gpu.Name.Trim() }
+} catch { }
+$nvidia = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+if ($nvidia) {
+    try {
+        $mib = (& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
+        if ($mib) { $vramGB = [math]::Round([double]$mib / 1024, 1) }
+    } catch { }
+}
+Write-Info ('Graphics: ' + $gpuName + $(if ($vramGB -gt 0) { ' (' + $vramGB + ' GB memory)' } else { '' }))
+$tier = Get-HardwareTier -RamGB $ramGB -VramGB $vramGB
+Write-Info $tier.Advice
+Write-Info (Get-GraphicsNote -VramGB $vramGB)
+
+# ---------------------------------------------------------------- 2. what is already installed
+$sdkList = if (Test-Command 'dotnet') { @(& dotnet --list-sdks 2>$null) } else { @() }
+$ollamaExe = Get-OllamaExe
+$ollamaList = Get-OllamaList -exe $ollamaExe
+$have = Get-InstalledPrerequisites -SdkList $sdkList -OllamaListOutput $ollamaList -OllamaInstalled ([bool]$ollamaExe)
+Write-Step 'What is already installed'
+Write-Info ('.NET 10 SDK: ' + $(if ($have.DotNetSdk10) { 'yes' } else { 'no' }))
+Write-Info ('Ollama (local AI server): ' + $(if ($have.Ollama) { 'yes' } else { 'no' }))
+Write-Info ('Model qwen3:8b: ' + $(if ($have.Model) { 'yes' } else { 'no' }))
+Write-Info ('Speech files: ' + $(if (Test-Path (Join-Path $root 'models\ggml-small.en.bin')) { 'yes' } else { 'no' }))
+Write-Info ('Voice files: ' + $(if (Test-Path (Join-Path $root 'models\kokoro')) { 'yes' } else { 'no' }))
+Write-Info ('Vision model qwen3-vl:8b (optional): ' + $(if (Test-OllamaModel -ListOutput $ollamaList -Model 'qwen3-vl:8b') { 'yes' } else { 'no' }))
+
+if ($CheckOnly) {
+    Write-Host ''
+    Write-Host 'Check only: nothing was installed or downloaded.' -ForegroundColor Green
+    exit 0
+}
+
+# ---------------------------------------------------------------- 3. .NET 10 SDK (builds JARVIS)
+Write-Step '.NET 10 SDK (needed to build JARVIS)'
+if ($have.DotNetSdk10) {
+    Write-Info 'Already installed.'
+} else {
+    Write-Info 'JARVIS is built on this PC, so it needs the .NET 10 SDK (about 250 MB).'
+    if (Ask 'Install the .NET 10 SDK with winget now?' $true) {
+        if (-not (Install-WithWinget 'Microsoft.DotNet.SDK.10' '.NET 10 SDK')) { Write-Problem 'The .NET 10 SDK did not install. Run setup again after fixing it.'; exit 1 }
+        $sdkList = @(& dotnet --list-sdks 2>$null)
+        if (-not (Test-SdkListHas10 -SdkList $sdkList)) { Write-Problem 'Open a new PowerShell window and run setup again (the new install needs a new window).'; exit 1 }
+    } else {
+        Write-Problem 'Setup stopped: JARVIS cannot be built without the .NET 10 SDK.'
+        exit 1
+    }
+}
+
+# ---------------------------------------------------------------- 4. Ollama (runs the AI model)
+Write-Step 'Ollama (runs the AI model on this PC)'
+if (-not $ollamaExe) {
+    Write-Info 'Ollama is a free local AI server. JARVIS talks to it on this PC only (127.0.0.1).'
+    if (Ask 'Install Ollama with winget now?' $true) {
+        if (-not (Install-WithWinget 'Ollama.Ollama' 'Ollama')) { Write-Problem 'Ollama did not install. Install it from https://ollama.com/download, then run setup again.'; exit 1 }
+        $ollamaExe = Get-OllamaExe
+    } else {
+        Write-Problem 'Setup stopped: JARVIS needs Ollama to answer.'
+        exit 1
+    }
+} else {
+    Write-Info 'Already installed.'
+}
+
+Write-Info 'Ollama must be running. Open "Ollama" from the Start menu if it is not.'
+$tries = 0
+while (-not (Test-OllamaServer) -and $tries -lt 3) {
+    $tries++
+    Read-Host '   Start Ollama, then press Enter here' | Out-Null
+}
+if (-not (Test-OllamaServer)) { Write-Problem 'Ollama is not answering on 127.0.0.1:11434. Start it and run setup again.'; exit 1 }
+Write-Info 'Ollama is running.'
+
+# ---------------------------------------------------------------- 5. AI model (needed to answer)
+Write-Step 'AI model: qwen3:8b (the default model)'
+$ollamaList = Get-OllamaList -exe $ollamaExe
+if (Test-OllamaModel -ListOutput $ollamaList -Model 'qwen3:8b') {
+    Write-Info 'Already downloaded.'
+} else {
+    Write-Info 'This is the model JARVIS answers with. It is a large download (roughly 5 GB, shown by Ollama while it runs).'
+    if (Ask 'Download qwen3:8b now?' $true) {
+        if (-not (Test-FreeSpaceHere 8)) { exit 1 }
+        & $ollamaExe pull 'qwen3:8b'
+        if ($LASTEXITCODE -ne 0) { Write-Problem 'The download did not finish. Check your connection and run setup again.'; exit 1 }
+    } else {
+        Write-Problem 'Setup stopped: JARVIS needs this model to answer.'
+        exit 1
+    }
+}
+
+# ---------------------------------------------------------------- 6. optional vision model
+Write-Step 'Optional: vision model qwen3-vl:8b ("what is on my screen")'
+Write-Info 'Only needed if you want JARVIS to look at your screen or point at buttons. It is a large download (roughly 6 GB).'
+Write-Info 'JARVIS never downloads it by itself. Skip this now and you can add it later with: ollama pull qwen3-vl:8b'
+if (Test-OllamaModel -ListOutput (Get-OllamaList -exe $ollamaExe) -Model 'qwen3-vl:8b') {
+    Write-Info 'Already downloaded.'
+} elseif (Ask 'Download the vision model now?' $false) {
+    if (Test-FreeSpaceHere 9) { & $ollamaExe pull 'qwen3-vl:8b'; if ($LASTEXITCODE -ne 0) { Write-Problem 'The vision model did not download. JARVIS works without it.' } }
+} else {
+    Write-Info 'Skipped. JARVIS works without it; screen questions will say the vision model is missing.'
+}
+
+# ---------------------------------------------------------------- 7. speech and voice files
+Write-Step 'Speech and voice files'
+Write-Info (Get-SpeechDownloadNote)
+$speechReady = (Test-Path (Join-Path $root 'models\ggml-small.en.bin')) -and (Test-Path (Join-Path $root 'models\kokoro'))
+if ($speechReady) {
+    Write-Info 'Already downloaded.'
+} elseif (Ask 'Download the speech and voice files now?' $true) {
+    if (-not (Test-FreeSpaceHere 2)) { exit 1 }
+    try { & (Join-Path $PSScriptRoot 'setup-speech.ps1') } catch { Write-Problem ('Speech-to-text did not set up: ' + $_.Exception.Message); exit 1 }
+    try { & (Join-Path $PSScriptRoot 'setup-kokoro-wake.ps1') } catch { Write-Problem ('The voice files did not set up: ' + $_.Exception.Message); exit 1 }
+} else {
+    Write-Problem 'Setup stopped: JARVIS needs these files to hear and speak.'
+    exit 1
+}
+
+# ---------------------------------------------------------------- 8. optional Brave tab control
+Write-Step 'Optional: Brave tab control'
+Write-Info 'Lets JARVIS open, switch and read tabs in Brave through a small extension. It only talks to JARVIS on this PC.'
+if (Ask 'Set up the Brave extension now? (needs Brave)' $false) {
+    try { & (Join-Path $PSScriptRoot 'setup-browser.ps1') } catch { Write-Problem ('The Brave extension was not set up: ' + $_.Exception.Message) }
+} else {
+    Write-Info 'Skipped. You can set it up later with scripts\setup-browser.ps1.'
+}
+
+# ---------------------------------------------------------------- 9. build (runs the tests too)
+Write-Step 'Building JARVIS (and running its tests)'
+$global:LASTEXITCODE = 0
+try { & (Join-Path $PSScriptRoot 'build.ps1') } catch { Write-Problem $_.Exception.Message; $global:LASTEXITCODE = 1 }
+if ($LASTEXITCODE -ne 0) {
+    Write-Problem 'The build did not pass. Send the log file to the person helping you (see docs\BUG_REPORTS.md).'
+    Write-Info $logFile
+    exit 1
+}
+
+# ---------------------------------------------------------------- 10. start
+Write-Step 'Done'
+Write-Info ('Setup log: ' + $logFile)
+if ($NoLaunch) {
+    Write-Info 'Start JARVIS later with scripts\run.ps1 (or "Start JARVIS.cmd" in the portable version).'
+    exit 0
+}
+try { & (Join-Path $PSScriptRoot 'run.ps1') } catch { Write-Problem ('JARVIS did not start: ' + $_.Exception.Message); exit 1 }
+Write-Host ''
+Write-Host 'JARVIS is starting. Click the orb in the notification area (it may be under the ^ arrow).' -ForegroundColor Green
+Write-Host 'The first screen asks for your name, microphone, voice and talk button. You can skip it and change these later.'
+exit 0

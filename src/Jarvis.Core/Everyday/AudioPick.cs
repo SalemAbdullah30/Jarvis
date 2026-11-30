@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Jarvis.Core.Everyday;
 
 /// <summary>
-/// Which sound device he means: "my headset" → "Headset Earphone (Arctis Nova 7)", "speakers" →
+/// Which sound device he means: "my headset" → "Headset Earphone (Example Headset 7)", "speakers" →
 /// "Speakers (Realtek(R) Audio)", "the monitor" → "LG ULTRAGEAR (NVIDIA High Definition Audio)".
 /// </summary>
 public static partial class AudioPick

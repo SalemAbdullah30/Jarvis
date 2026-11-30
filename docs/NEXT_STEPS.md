@@ -88,9 +88,9 @@ From the log of 2026-11-30 00:52 (Steam's "Who's playing?" screen):
 - "Click / show me the first profile" and "show me the last profile" all landed on "Add Account" (the + tile).
   Two causes: the model dropped "first"/"last" (it passed just "Profile"), and the stand-in word "Account"
   matched "Add Account" loosely.
-- "Open Dr. Man profile" opened https://dr.man/ in the browser ("Dr. Man" was read as an address), and
-  "open Salem_Dilawan profile" (speech for Salim_Abdullah1) became a Google search. The log even said
-  "q=Sir_Dilawan": the owner-name fill rewrote "Salem" inside his own data.
+- "Open Dr. Lee profile" opened https://dr.man/ in the browser ("Dr. Lee" was read as an address), and
+  "open Ryan_Abbot profile" (speech for Ryan_Abbott1) became a Google search. The log even said
+  "q=Sir_Abbot": the owner-name fill rewrote "Salem" inside his own data.
 
 What changed:
 - New `Positions` (Jarvis.Core/Screen): "first", "2nd", "last", "second to last", "number 3", "leftmost".
@@ -100,7 +100,7 @@ What changed:
 - `point_at` and `click_control` take a `position`. If the model leaves it out, his own words are read for it
   ("click the first profile" with thing "Profile" → first).
 - Quick commands (no model): "show me the first profile on Steam", "click the last account", "open the second
-  to last profile", "open Dr. Man profile", "log into Salim_Abdullah1's account". A miss says the names that are
+  to last profile", "open Dr. Lee profile", "log into Ryan_Abbott1's account". A miss says the names that are
   there ("The profiles there are: …") instead of handing it to the model.
 - A misheard profile name: the clearly closest profile is pointed at (not pressed, it signs in) with
   "Did you mean …? Say do it and I'll open it."
@@ -108,7 +108,7 @@ What changed:
   "The plus" / "add account" points at the + tile.
 - Site guard: `open_website` / `brave_new_tab` with a name that isn't a known site or a real address, while a
   desktop app is in front and he said nothing about the web, looks for the name in that app (and presses it)
-  instead of opening the browser. "Dr. Man" is no longer an address (a full stop then a space is a name).
+  instead of opening the browser. "Dr. Lee" is no longer an address (a full stop then a space is a name).
 - `Owner.Fill` only swaps the placeholder where it stands as a word, never inside a name, file or link.
 - Every pick is logged: `Position pick in Steam: first profile → "…"; 6 profiles (…), left to right: …`.
 
@@ -119,7 +119,7 @@ Verified (Linux sandbox):
 NOT RUN (needs the owner's PC):
 - The real Steam "Who's playing?" screen. How Steam's window reports its tiles to Windows is a guess from
   the log (the + shows up as link "Add Account"). How to check: `scripts\run.ps1`, open Steam to the profile
-  screen, then say "show me the first profile", "show me the last profile", "open Dr. Man profile",
+  screen, then say "show me the first profile", "show me the last profile", "open Dr. Lee profile",
   "click the first profile". If a pick is wrong, send the `Position pick in Steam:` log lines: they list
   every tile he counted, in order.
 
@@ -148,7 +148,7 @@ Verified (Linux sandbox):
 
 NOT RUN (needs the owner's PC):
 - The island's new drawing (ring core, pill, notch tabs, Connections page, bottom-edge shape).
-- The Connections reading on real hardware (Ethernet, the Arctis Nova 7, the Bluetooth switch).
+- The Connections reading on real hardware (Ethernet, the Example Headset 7, the Bluetooth switch).
 - The HUD against the real JARVIS API.
 - How to check: say "update yourself" (or `scripts\run.ps1`), leave him idle for a few seconds, click him,
   open the Connections tab, then open the HUD (double-click him). Send the `Connections:` log lines if

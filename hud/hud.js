@@ -142,7 +142,8 @@ function svgUse(id) {
 }
 function greet() {
   const h = new Date().getHours();
-  $("greeting").textContent = (h < 5 ? "Working late, Salem." : h < 12 ? "Good morning, Salem." : h < 18 ? "Good afternoon, Salem." : "Good evening, Salem.");
+  const who = ownerName;
+  $("greeting").textContent = (h < 5 ? `Working late, ${who}.` : h < 12 ? `Good morning, ${who}.` : h < 18 ? `Good afternoon, ${who}.` : `Good evening, ${who}.`);
 }
 
 function modeKey(chosen) {
@@ -793,6 +794,154 @@ function restarting(text = "Restarting JARVIS…") {
   closeSettings();
 }
 
+// ---------------------------------------------------------------- first-run welcome
+// Shown until it is finished or skipped (settings: onboarding.done). Saves through the same settings API as the
+// drawer, so the same checks apply and JARVIS restarts once with the new values.
+const WELCOME_KEYS = ["Mouse 5", "Mouse 4", "Middle", "Caps Lock", "F13"];
+const WELCOME_KEY_LABELS = {
+  "Mouse 5": "Mouse 5 (side button, forward)", "Mouse 4": "Mouse 4 (side button, back)",
+  "Middle": "Middle mouse button", "Caps Lock": "Caps Lock", "F13": "F13",
+};
+const WELCOME_LAST = 3;
+const NAME_OK = /^[\p{L} '\-]{1,40}$/u;
+let ownerName = "Sir", welcomeStep = 0, welcomeSettings = null;
+
+function welcomeMsg(text = "", bad = false) {
+  const m = $("welcomeMsg");
+  m.textContent = text;
+  m.classList.toggle("bad", bad);
+}
+
+function showWelcomeStep(i) {
+  welcomeStep = Math.max(0, Math.min(WELCOME_LAST, i));
+  for (const s of document.querySelectorAll(".welcome-step")) s.classList.toggle("hidden", Number(s.dataset.step) !== welcomeStep);
+  $("welcomeKicker").textContent = `Welcome · step ${welcomeStep + 1} of ${WELCOME_LAST + 1}`;
+  $("welcomeBack").classList.toggle("hidden", welcomeStep === 0);
+  $("welcomeNext").textContent = welcomeStep === WELCOME_LAST ? "Finish" : "Next";
+  welcomeMsg("");
+}
+
+function fillWelcome(s) {
+  const v = s.values, o = s.options || {};
+  $("wName").value = v.owner_name && v.owner_name !== "Sir" ? v.owner_name : "";
+  const mics = o.microphones || [];
+  fillSelect("wMic", ["", ...mics], "", ["Windows default microphone", ...mics]);
+  const voices = o.voices || [];
+  const current = voices.includes(o.voice_current) ? o.voice_current : voices[0] || "";
+  fillSelect("wVoice", voices, current, voices.map(voiceLabel));
+  const saved = v.push_to_talk.key === "XButton2" ? "Mouse 5" : v.push_to_talk.key;
+  const keys = WELCOME_KEYS.includes(saved) ? WELCOME_KEYS : [saved, ...WELCOME_KEYS];
+  fillSelect("wKey", keys, saved, keys.map((k) => WELCOME_KEY_LABELS[k] || k));
+  $("wPtt").checked = v.push_to_talk.enabled !== false;
+}
+
+// Press any key or mouse button for the talk button (Escape cancels). Same names the drawer uses.
+function startWelcomeCapture() {
+  const b = $("wCapture");
+  b.classList.add("waiting");
+  b.textContent = "Press a key or mouse button…";
+  const stop = (name) => {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("mousedown", onMouse, true);
+    b.classList.remove("waiting");
+    b.textContent = "Press a key…";
+    if (!name) return;
+    const sel = $("wKey");
+    if (![...sel.options].some((o) => o.value === name)) sel.append(el("option", { value: name, text: name }));
+    sel.value = name;
+  };
+  const onKey = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    stop(e.key === "Escape" ? null : keyName(e));
+  };
+  const onMouse = (e) => {
+    const name = MOUSE[e.button];
+    if (!name) return;
+    e.preventDefault();
+    e.stopPropagation();
+    stop(name);
+  };
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("mousedown", onMouse, true);
+}
+
+function welcomeChanges(skip) {
+  if (skip) return { onboarding: { done: true } };
+  const v = welcomeSettings.values;
+  const name = $("wName").value.trim();
+  const voice = $("wVoice").value;
+  const kokoro = voice.startsWith("kokoro:");
+  const changes = {
+    audio: { microphone_name: $("wMic").value },
+    push_to_talk: { enabled: $("wPtt").checked, key: $("wKey").value },
+    onboarding: { done: true },
+  };
+  if (name) changes.owner_name = name;
+  if (voice) {
+    changes.voice = kokoro
+      ? { engine: "kokoro", kokoro_voice: voice.slice(7) }
+      : { engine: "piper", voices: [`models\\piper\\${voice}.onnx`, ...(v.voice.voices || []).filter((p) => !p.endsWith(`${voice}.onnx`))] };
+  }
+  return changes;
+}
+
+async function finishWelcome(skip) {
+  if (!skip) {
+    const name = $("wName").value.trim();
+    if (name && !NAME_OK.test(name)) return welcomeMsg("Use letters only, up to 40 (like Alex or Mary-Jane).", true);
+    if (!$("wKey").value) return welcomeMsg("Choose the talk button, or turn push-to-talk off.", true);
+  }
+  const next = $("welcomeNext"), skipBtn = $("welcomeSkip");
+  next.disabled = skipBtn.disabled = true;
+  welcomeMsg("Saving…");
+  try {
+    await api("settings", welcomeChanges(skip));
+    $("welcome").classList.add("hidden");
+    restarting("Saved. JARVIS is restarting…");
+  } catch (e) {
+    welcomeMsg(e.message, true);
+  } finally {
+    next.disabled = skipBtn.disabled = false;
+  }
+}
+
+function wireWelcome() {
+  $("welcomeForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (welcomeStep === 0) {
+      const name = $("wName").value.trim();
+      if (name && !NAME_OK.test(name)) return welcomeMsg("Use letters only, up to 40 (like Alex or Mary-Jane).", true);
+    }
+    if (welcomeStep < WELCOME_LAST) showWelcomeStep(welcomeStep + 1);
+    else finishWelcome(false);
+  });
+  $("welcomeBack").addEventListener("click", () => showWelcomeStep(welcomeStep - 1));
+  $("welcomeSkip").addEventListener("click", () => finishWelcome(true));
+  $("wPreview").addEventListener("click", () => act("voice-preview", { voice: $("wVoice").value }, null));
+  $("wCapture").addEventListener("click", startWelcomeCapture);
+}
+
+// Reads the settings once JARVIS answers (it may still be starting), then greets by name and shows the welcome if needed.
+async function startUp(tries = 0) {
+  let s;
+  try {
+    s = await api("settings");
+  } catch {
+    if (tries < 40) setTimeout(() => startUp(tries + 1), 1500);
+    return;
+  }
+  ownerName = s.values.owner_name || "Sir";
+  greet();
+  if (!s.values.onboarding || !s.values.onboarding.done) {
+    welcomeSettings = s;
+    fillWelcome(s);
+    showWelcomeStep(0);
+    $("welcome").classList.remove("hidden");
+    $("wName").focus();
+  }
+}
+
 // ---------------------------------------------------------------- wiring
 function wire() {
   $("orbButton").addEventListener("click", () => act("talk", {}, null));
@@ -892,6 +1041,7 @@ function wire() {
   $("addPhrase").addEventListener("click", addPhrase);
   $("phraseDoes").addEventListener("keydown", (e) => { if (e.key === "Enter") addPhrase(); });
   $("saveSettings").addEventListener("click", saveSettings);
+  wireWelcome();
   bindHelper();
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("keyCapture").classList.contains("waiting")) stopCapture(); });
   // Mouse side buttons would navigate this window back/forward; it has nowhere to go.
@@ -910,6 +1060,7 @@ wire();
 showPage((location.hash || "#home").slice(1));
 window.addEventListener("hashchange", () => showPage((location.hash || "#home").slice(1)));
 greet();
+startUp();
 every(60000, greet);
 renderFavs();
 renderWinSel();

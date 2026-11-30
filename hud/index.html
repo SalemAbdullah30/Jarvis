@@ -57,7 +57,7 @@
           <canvas id="orb" width="176" height="176"></canvas>
         </button>
         <div class="hero-text">
-          <h1 id="greeting">Good evening, Salem.</h1>
+          <h1 id="greeting">Good evening.</h1>
           <p><span class="state" id="stateText">Connecting…</span> · <span id="pttHint"></span></p>
           <div class="status">
             <span class="pill" id="pillModel" title="Local AI model (Ollama)">Model</span>
@@ -349,6 +349,40 @@
 </div>
 
 <div class="toast" id="toast" role="status"></div>
+<div class="welcome hidden" id="welcome" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
+  <form class="welcome-card" id="welcomeForm" novalidate>
+    <p class="kicker" id="welcomeKicker">Welcome</p>
+    <h2 id="welcomeTitle">Let's set JARVIS up for you</h2>
+    <section class="welcome-step" data-step="0">
+      <label for="wName"><b>What should JARVIS call you?</b></label>
+      <input id="wName" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Alex">
+      <small>Letters only. Leave it empty to be called "Sir".</small>
+    </section>
+    <section class="welcome-step hidden" data-step="1">
+      <label for="wMic"><b>Which microphone?</b></label>
+      <select id="wMic" aria-label="Microphone"></select>
+      <small>The Windows default works for most people. Pick a headset here if you want JARVIS to use that one.</small>
+    </section>
+    <section class="welcome-step hidden" data-step="2">
+      <label for="wVoice"><b>JARVIS's voice</b></label>
+      <div class="row wrap"><select id="wVoice" aria-label="Voice"></select><button type="button" id="wPreview">Preview</button></div>
+      <small>You can change this any time in Voice &amp; mic.</small>
+    </section>
+    <section class="welcome-step hidden" data-step="3">
+      <label for="wKey"><b>Talk button</b></label>
+      <div class="row wrap"><select id="wKey" aria-label="Talk button"></select><button type="button" id="wCapture">Press a key…</button></div>
+      <label class="check"><input type="checkbox" id="wPtt" checked> Use push-to-talk</label>
+      <small>Press it to start talking. JARVIS only listens to this key; nothing is ever pressed for you.</small>
+    </section>
+    <p class="welcome-msg" id="welcomeMsg" role="status"></p>
+    <div class="welcome-actions">
+      <button type="button" id="welcomeSkip" class="ghost">Skip for now</button>
+      <span class="grow"></span>
+      <button type="button" id="welcomeBack" class="ghost">Back</button>
+      <button type="submit" id="welcomeNext" class="primary">Next</button>
+    </div>
+  </form>
+</div>
 <div class="overlay hidden" id="overlay"><div><b id="overlayText">Restarting JARVIS…</b></div></div>
 <script src="hud.js"></script>
 </body>

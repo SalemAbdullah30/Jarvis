@@ -220,7 +220,7 @@ internal sealed partial class JarvisApp
 
         r.Add(new ToolSpec("audio_device", "Switch the default speaker/headset (kind output) or microphone (kind input), or list them (device \"list\").",
             [
-                new ToolParam("device", "string", "The device as he said it (\"headset\", \"speakers\", \"Arctis\"), or \"list\"."),
+                new ToolParam("device", "string", "The device as he said it (\"headset\", \"speakers\", \"Headset\"), or \"list\"."),
                 new ToolParam("kind", "string", "output or input.", Required: false, Choices: ["output", "input"]),
             ], Risk.Change,
             async (a, ct) => await Task.Run(() => AudioDevice(a.Text("device")!, a.Text("kind") != "input"), ct).ConfigureAwait(false), QuickAction: true));
@@ -370,7 +370,7 @@ internal sealed partial class JarvisApp
         return ToolResult.Done($"{(output ? "Sound now plays through" : "Microphone is now")} {device.Name}.", $"Switched to {Spoken(device.Name)}.");
     }
 
-    /// <summary>"Headset Earphone (Arctis Nova 7)" → "Arctis Nova 7"; "Speakers (Realtek(R) Audio)" → "Speakers".</summary>
+    /// <summary>"Headset Earphone (Example Headset 7)" → "Example Headset 7"; "Speakers (Realtek(R) Audio)" → "Speakers".</summary>
     private static string Spoken(string deviceName)
     {
         var m = System.Text.RegularExpressions.Regex.Match(deviceName, @"^(?<kind>[^(]+?)\s*\((?<model>.+)\)$");
