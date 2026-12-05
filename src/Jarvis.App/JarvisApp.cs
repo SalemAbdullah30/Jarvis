@@ -214,6 +214,7 @@ internal sealed partial class JarvisApp : IDisposable
 
         _log.Write(ProcessNames.SelfCheck());
         _pc.GameLaunched = OnGameLaunched;
+        _pc.LaunchNote = words => IsHandsOffGame(words) ? Jarvis.Core.Gaming.HandsOff.LaunchNote(GameName(words), _key.DisplayName) : null;
         if (_config.Gaming.Detect)
         {
             _games = new GameWatcher(_config.Gaming, _log.Write);

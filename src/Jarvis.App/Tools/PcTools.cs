@@ -107,6 +107,9 @@ internal sealed class PcTools
     /// <summary>A game was just started through its launcher (the words: its name and how it was launched).</summary>
     public Action<string>? GameLaunched { get; set; }
 
+    /// <summary>A sentence added to "Launching X" when JARVIS goes hands off for it (its anti-cheat), or null.</summary>
+    public Func<string, string?>? LaunchNote { get; set; }
+
     /// <summary>"It" now means this app.</summary>
     public void NoteApp(string app) => LastApp = app;
 
@@ -246,6 +249,7 @@ internal sealed class PcTools
             {
                 var (ok, message, say) = _games.Launch(a.Text("game")!, a.Text("store"));
                 if (ok) GameLaunched?.Invoke($"{a.Text("game")} {message}");
+                if (ok && LaunchNote?.Invoke($"{a.Text("game")} {message}") is { Length: > 0 } note) (message, say) = ($"{message} {note}", $"{say} {note}");
                 return Task.FromResult(ok ? ToolResult.Done(message, say) : ToolResult.Fail(message));
             }, QuickAction: true));
 

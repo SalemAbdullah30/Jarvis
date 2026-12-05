@@ -88,6 +88,8 @@ internal sealed partial class JarvisApp
         _log.Write($"Hands off: {game} has an anti-cheat, so JARVIS lets go until it closes: no {_key.DisplayName}" +
                    $"{(released ? "" : " (Windows didn't release it)")}, no shortcuts, no clipboard, no mic, no window reading. Push-to-talk is back when the game closes.");
         RefreshTray($"Hands off while {game} runs");
+        // Said so it doesn't look broken: the button makes no sound in the game because JARVIS isn't listening to it.
+        _tray?.ShowMessage("JARVIS hands off", HandsOff.Started(game, _key.DisplayName));
     }
 
     private void LeaveHandsOff()
@@ -101,5 +103,9 @@ internal sealed partial class JarvisApp
         MaintainWakeWord();
         _log.Write($"Hands off over ({game} closed): {_key.DisplayName}, shortcuts and the clipboard are back.");
         RefreshTray();
+        // Back: a notification, and one short line once nothing else is going on.
+        var back = HandsOff.Over(game, _key.DisplayName);
+        if (_mode != Jarvis.Core.Modes.PerformanceMode.Gaming && !_busy && _ptt.State == Jarvis.Core.Input.PttState.Idle) SpeakAside(back, chime: true);
+        else _tray?.ShowMessage("JARVIS", back);
     }
 }

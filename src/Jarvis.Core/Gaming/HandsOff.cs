@@ -8,6 +8,21 @@ namespace Jarvis.Core.Gaming;
 /// </summary>
 public static class HandsOff
 {
+    /// <summary>
+    /// Said with "Launching Call of Duty through Steam": the button and the mic go quiet on purpose (4 Dec: Mouse 5 gave
+    /// no sound in the game and it looked broken). <paramref name="key"/> is the push-to-talk key's name.
+    /// </summary>
+    public static string LaunchNote(string game, string key) =>
+        $"{game} has an anti-cheat, so I'm hands off until you close it: {key} and my mic are off, so the game stays online.";
+
+    /// <summary>The notification when hands off starts (shown before the game goes full screen).</summary>
+    public static string Started(string game, string key) =>
+        $"{game} has an anti-cheat, so {key}, my mic and the shortcuts are off until it closes. That keeps the game online.";
+
+    /// <summary>The notification and spoken line when the game closes.</summary>
+    public static string Over(string game, string key) =>
+        $"{game} closed. I'm back: tap {key} when you need me.";
+
     /// <summary>Folder or exe names of games known to have a kernel anti-cheat. Matched as words in the game's path.</summary>
     public static readonly IReadOnlyList<string> DefaultGames =
     [

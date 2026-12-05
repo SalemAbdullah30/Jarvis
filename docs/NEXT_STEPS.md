@@ -1,5 +1,19 @@
 # Next steps
 
+## 2026-12-04 (22:25): Mouse 5 quiet in Call of Duty
+
+From the log (21:27): "play Call of Duty" put JARVIS hands off (Call of Duty has an anti-cheat), which on purpose
+stops reading Mouse 5, the mic and the shortcuts until the game closes; that's what keeps the game able to go
+online (30 Nov). It was only written in the log, so the silent button looked broken.
+
+What changed (the hands-off itself is unchanged):
+- "Launching Call of Duty through Steam" now adds that he's hands off until it closes and Mouse 5 and the mic are off.
+- A notification says the same when hands off starts; when the game closes, a notification and one short line say
+  he's back.
+
+Verified (Linux sandbox): build 0 warnings; 283 C# tests, HUD checks and 136 PowerShell checks passed.
+NOT RUN (needs the owner's PC): play Call of Duty, hear the hands-off line, close it, hear "I'm back".
+
 ## 2026-12-04 (21:30): JARVIS updates himself, like an app
 
 What changed:

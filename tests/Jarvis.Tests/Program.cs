@@ -486,6 +486,16 @@ t.Test("release check: a portable copy compares with GitHub's newest release, an
     t.Equal(Jarvis.Core.Update.UpdateState.CantCheck, Jarvis.Core.Update.ReleaseCheck.Decide(true, null, "3.1.0").State);
 });
 
+t.Test("4 Dec: in an anti-cheat game Mouse 5 is quiet on purpose, and he says so (and when it's back)", () =>
+{
+    var key = "Mouse 5 (forward side button)";
+    t.Contains("hands off", HandsOff.LaunchNote("Call of Duty", key));
+    t.Contains(key, HandsOff.LaunchNote("Call of Duty", key));
+    t.Contains("game stays online", HandsOff.LaunchNote("Call of Duty", key));
+    t.True(HandsOff.Started("Call of Duty", key).Length <= 255, "fits a Windows notification");
+    t.Equal("Call of Duty closed. I'm back: tap Mouse 5 (forward side button) when you need me.", HandsOff.Over("Call of Duty", key));
+});
+
 t.Test("4 Dec: updates like an app: a notification and one line, then it installs itself from the release", () =>
 {
     // the release's own files: the portable ZIP or the source ZIP, and the checksums, only from this repository
