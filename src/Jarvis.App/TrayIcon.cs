@@ -55,14 +55,25 @@ internal sealed class TrayIcon : IDisposable
     /// A quiet notification with JARVIS's reply. No sound, and Windows holds it back during
     /// fullscreen games and Focus Assist, so it never interrupts a game.
     /// </summary>
-    public bool ShowMessage(string title, string text)
+    public bool ShowMessage(string title, string text, Action? onClick = null)
     {
         if (!_added) return false;
+        _onClick = onClick; // a newer notification replaces the old one, and what clicking it did
         var data = Data(NIF_INFO);
         data.szInfoTitle = title.Length > 63 ? title[..63] : title;
         data.szInfo = text.Length > 255 ? text[..254] + "…" : text;
         data.dwInfoFlags = NIIF_NOSOUND;
         return Shell_NotifyIconW(NIM_MODIFY, ref data);
+    }
+
+    private Action? _onClick;
+
+    /// <summary>Windows says the notification was clicked: run what it offered (installing an update), once.</summary>
+    public void Clicked()
+    {
+        var action = _onClick;
+        _onClick = null;
+        action?.Invoke();
     }
 
     private NOTIFYICONDATA Data(uint flags) => new()

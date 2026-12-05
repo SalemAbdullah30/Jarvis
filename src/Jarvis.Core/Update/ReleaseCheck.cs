@@ -2,7 +2,7 @@ namespace Jarvis.Core.Update;
 
 /// <summary>
 /// For a copy that is not a Git checkout (a portable folder or a ZIP): compares GitHub's newest published release
-/// with the version running. It only reads an answer; nothing is downloaded or installed.
+/// with the version running. It only reads an answer; the update itself happens when Salem says so.
 /// </summary>
 public static class ReleaseCheck
 {
@@ -17,7 +17,7 @@ public static class ReleaseCheck
             return new UpdateStatus(UpdateState.CantCheck, 0, "GitHub has no published JARVIS release to compare with yet.");
         if (Releases.IsNewer(latest.Version, running))
             return new UpdateStatus(UpdateState.Available, 1,
-                $"JARVIS {latest.Version} is out, and this copy is {running}. Get it from the release page. I won't install it myself.");
+                $"JARVIS {latest.Version} is out, and this copy is {running}. Say update yourself and I'll install it.");
         return new UpdateStatus(UpdateState.UpToDate, 0, $"You have the latest JARVIS ({running}).");
     }
 }

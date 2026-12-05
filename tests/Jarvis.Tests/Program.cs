@@ -486,6 +486,43 @@ t.Test("release check: a portable copy compares with GitHub's newest release, an
     t.Equal(Jarvis.Core.Update.UpdateState.CantCheck, Jarvis.Core.Update.ReleaseCheck.Decide(true, null, "3.1.0").State);
 });
 
+t.Test("4 Dec: updates like an app: a notification and one line, then it installs itself from the release", () =>
+{
+    // the release's own files: the portable ZIP or the source ZIP, and the checksums, only from this repository
+    var json = """
+    {"tag_name":"v3.2.0","name":"JARVIS 3.2.0","body":"Faster","html_url":"https://github.com/SalemAbdullah30/Jarvis/releases/tag/v3.2.0",
+     "assets":[
+      {"name":"JARVIS-3.2.0-win-x64.zip","size":90000000,"browser_download_url":"https://github.com/SalemAbdullah30/Jarvis/releases/download/v3.2.0/JARVIS-3.2.0-win-x64.zip"},
+      {"name":"JARVIS-3.2.0-source.zip","size":2000000,"browser_download_url":"https://github.com/SalemAbdullah30/Jarvis/releases/download/v3.2.0/JARVIS-3.2.0-source.zip"},
+      {"name":"SHA256SUMS.txt","size":300,"browser_download_url":"https://github.com/SalemAbdullah30/Jarvis/releases/download/v3.2.0/SHA256SUMS.txt"}]}
+    """;
+    var release = Releases.Parse(json)!;
+    t.Equal(3, release.Assets!.Count);
+    t.Equal("JARVIS-3.2.0-win-x64.zip", Releases.UpdateFiles(release, "SalemAbdullah30/Jarvis", portable: true)?.Zip.Name);
+    t.Equal("JARVIS-3.2.0-source.zip", Releases.UpdateFiles(release, "SalemAbdullah30/Jarvis", portable: false)?.Zip.Name);
+    t.Equal(90000000L, Releases.UpdateFiles(release, "SalemAbdullah30/Jarvis", portable: true)!.Value.Zip.Size);
+    t.Null(Releases.UpdateFiles(release, "someone/else", portable: true));                       // not this repository's files
+    var elsewhere = release with { Assets = [new ReleaseAsset("JARVIS-3.2.0-win-x64.zip", "https://evil.example/JARVIS-3.2.0-win-x64.zip", 1),
+        new ReleaseAsset("SHA256SUMS.txt", "https://github.com/SalemAbdullah30/Jarvis/releases/download/v3.2.0/SHA256SUMS.txt", 1)] };
+    t.Null(Releases.UpdateFiles(elsewhere, "SalemAbdullah30/Jarvis", portable: true));          // a ZIP from anywhere else never counts
+    t.Null(Releases.UpdateFiles(release with { Assets = [] }, "SalemAbdullah30/Jarvis", portable: true));
+    var hash = new string('a', 32) + new string('B', 32);
+    var sums = $"{new string('0', 64)}  JARVIS-3.2.0-source.zip\n{hash}  JARVIS-3.2.0-win-x64.zip\n";
+    t.Equal(hash.ToLowerInvariant(), Releases.Checksum(sums, "JARVIS-3.2.0-win-x64.zip"));
+    t.Equal(new string('0', 64), Releases.Checksum(sums.Replace("  JARVIS-3.2.0-source", " *JARVIS-3.2.0-source"), "JARVIS-3.2.0-source.zip"));
+    t.Null(Releases.Checksum(sums, "JARVIS-9.9.9-win-x64.zip"));
+    t.Null(Releases.Checksum("not a hash  JARVIS-3.2.0-win-x64.zip", "JARVIS-3.2.0-win-x64.zip"));
+    // what he says and shows: "update yourself" installs it now, for a ZIP copy too
+    t.Contains("update yourself", Jarvis.Core.Update.ReleaseCheck.Decide(true, release, "3.1.1").Say);
+    t.False(Jarvis.Core.Update.ReleaseCheck.Decide(true, release, "3.1.1").Say.Contains("won't install"));
+    t.Equal("Sir, I think I have an update. Just say update yourself, and I'll update myself.", Jarvis.Core.Update.UpdateNotice.Spoken("Sir"));
+    t.Contains("Click here to install it", Jarvis.Core.Update.UpdateNotice.Notification("version 3.2.0"));
+    t.Equal("version 3.2.0", Jarvis.Core.Update.UpdateNotice.What("3.2.0", 0));
+    t.Equal("3 changes", Jarvis.Core.Update.UpdateNotice.What(null, 3));
+    t.Equal("1 change", Jarvis.Core.Update.UpdateNotice.What(null, 0));
+    t.True(Jarvis.Core.Update.UpdateNotice.Notification("3 changes").Length <= 255, "fits a Windows notification");
+});
+
 t.Test("privacy defaults: no last clip is kept, and the browser token lives in the JARVIS folder", () =>
 {
     var c = new JarvisConfig();

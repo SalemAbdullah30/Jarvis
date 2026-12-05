@@ -4,7 +4,9 @@
 # Close JARVIS first, then run:
 #   powershell -ExecutionPolicy Bypass -File scripts\update-from-zip.ps1 -ZipPath "C:\Downloads\JARVIS-3.2.0-win-x64.zip"
 # -DryRun lists the files without copying anything. -Build rebuilds from source (needs the .NET 10 SDK).
-param([Parameter(Mandatory = $true)][string]$ZipPath, [switch]$DryRun, [switch]$Build)
+# JARVIS runs this itself for "update yourself" (or a click on its update notification) with -WaitPid (wait for it to
+# close) and -Restart (start it again afterwards: the new copy when everything worked, the old one otherwise).
+param([Parameter(Mandatory = $true)][string]$ZipPath, [switch]$DryRun, [switch]$Build, [int]$WaitPid = 0, [switch]$Restart)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'scripts\lib\Update.Lib.ps1')
@@ -27,11 +29,25 @@ function Get-VersionOf([string]$dir) {
     return 'unknown'
 }
 
+function Start-Jarvis([bool]$updated) {
+    if (-not $Restart -or $DryRun) { return }
+    $exe = Join-Path $root 'JARVIS.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { $exe = Join-Path $root 'src\Jarvis.App\bin\Release\net10.0\JARVIS.exe' }
+    if (-not (Test-Path -LiteralPath $exe)) { Write-Log 'No JARVIS.exe to start.'; return }
+    $startArgs = if ($updated) { '--after-restart --updated' } else { '--after-restart' }
+    Start-Process -FilePath $exe -ArgumentList $startArgs -WorkingDirectory $root
+    Write-Log ('Started JARVIS (' + $startArgs + ').')
+}
+
 Write-Log ('Update from ZIP: ' + $ZipPath + $(if ($DryRun) { ' (dry run)' } else { '' }))
-if (-not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) { Write-Log 'That ZIP file was not found.'; exit 1 }
+if ($WaitPid -gt 0 -and -not $DryRun) {
+    $old = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
+    if ($old) { $null = $old.WaitForExit(60000) }
+}
+if (-not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) { Write-Log 'That ZIP file was not found.'; Start-Jarvis $false; exit 1 }
 if (-not $DryRun) {
     $running = Get-Process -Name JARVIS -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$root\*" }
-    if ($running) { Write-Log 'JARVIS is running. Quit it from the tray orb, then run this again.'; exit 1 }
+    if ($running) { Write-Log 'JARVIS is running. Quit it from the tray orb, then run this again.'; exit 1 }  # still running: nothing to restart
 }
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -40,7 +56,7 @@ New-Item -ItemType Directory -Force $work | Out-Null
 try {
     Expand-Archive -LiteralPath $ZipPath -DestinationPath $work
     $marker = Get-ChildItem -LiteralPath $work -Recurse -File -Filter 'jarvis.json' | Where-Object { $_.Directory.Name -eq 'config' } | Select-Object -First 1
-    if (-not $marker) { Write-Log 'That ZIP does not look like JARVIS (no config\jarvis.json inside).'; exit 1 }
+    if (-not $marker) { Write-Log 'That ZIP does not look like JARVIS (no config\jarvis.json inside).'; Start-Jarvis $false; exit 1 }
     $src = $marker.Directory.Parent.FullName
     $plan = @(Get-UpdateCopyPlan -SourceRoot $src -DestinationRoot $root)
     Write-Log ('Version ' + (Get-VersionOf $root) + ' -> ' + (Get-VersionOf $src) + '. Files to copy: ' + $plan.Count + '.')
@@ -72,12 +88,13 @@ try {
             & $buildScript
             if ($LASTEXITCODE -ne 0) {
                 Write-Log 'Build failed. The files were copied and your settings are in data\backups. Run scripts\build.ps1 to see the errors.'
+                Start-Jarvis $false
                 exit 1
             }
             Write-Log 'Build ok.'
         }
     }
-    Write-Log 'Done. Start JARVIS with Start JARVIS.cmd (portable) or scripts\run.ps1 (source).'
+    if ($Restart) { Start-Jarvis $true } else { Write-Log 'Done. Start JARVIS with Start JARVIS.cmd (portable) or scripts\run.ps1 (source).' }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

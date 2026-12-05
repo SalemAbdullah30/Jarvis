@@ -331,6 +331,7 @@ internal sealed partial class JarvisApp : IDisposable
                     var trayEvent = (uint)LowWord(lParam);
                     if (trayEvent is NIN_SELECT or NIN_KEYSELECT) OpenHud();
                     else if (trayEvent == WM_CONTEXTMENU) ShowMenu();
+                    else if (trayEvent == NIN_BALLOONUSERCLICK) _tray?.Clicked();      // "click here to install it"
                     return IntPtr.Zero;
                 case WM_QUERYENDSESSION:
                     return 1;

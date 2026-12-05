@@ -3,8 +3,11 @@ using System.Text.RegularExpressions;
 
 namespace Jarvis.Core.Update;
 
-/// <summary>The newest published release of JARVIS, as GitHub describes it.</summary>
-public sealed record ReleaseInfo(string Version, string Name, string Notes, string Url, DateTime Published);
+/// <summary>The newest published release of JARVIS, as GitHub describes it, with the files attached to it.</summary>
+public sealed record ReleaseInfo(string Version, string Name, string Notes, string Url, DateTime Published, IReadOnlyList<ReleaseAsset>? Assets = null);
+
+/// <summary>A file attached to a release: its name, its download address and its size in bytes.</summary>
+public sealed record ReleaseAsset(string Name, string Url, long Size);
 
 /// <summary>
 /// Reads GitHub's "latest release" answer and decides whether it is newer than the copy running. Only the
@@ -36,12 +39,44 @@ public static partial class Releases
             var published = DateTime.TryParse(Text(root, "published_at"), System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var p) ? p : DateTime.MinValue;
             var url = Text(root, "html_url");
-            return new ReleaseInfo(version, Text(root, "name"), Text(root, "body"), url.StartsWith("https://", StringComparison.Ordinal) ? url : htmlFallback, published);
+            var assets = new List<ReleaseAsset>();
+            if (root.TryGetProperty("assets", out var list) && list.ValueKind == JsonValueKind.Array)
+                foreach (var a in list.EnumerateArray())
+                    if (a.ValueKind == JsonValueKind.Object && Text(a, "name") is { Length: > 0 } name && Text(a, "browser_download_url") is { Length: > 0 } link)
+                        assets.Add(new ReleaseAsset(name, link, a.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) ? bytes : 0));
+            return new ReleaseInfo(version, Text(root, "name"), Text(root, "body"), url.StartsWith("https://", StringComparison.Ordinal) ? url : htmlFallback, published, assets);
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// The ZIP that updates this kind of copy: the portable one (JARVIS.exe, no source) or the source one (it is built
+    /// here), plus SHA256SUMS.txt to check it against. Only files on this repository's own GitHub release download
+    /// address count, so a release can't point the update anywhere else. Null when either file is missing.
+    /// </summary>
+    public static (ReleaseAsset Zip, ReleaseAsset Sums)? UpdateFiles(ReleaseInfo release, string repo, bool portable)
+    {
+        if (!ValidRepo(repo) || release.Assets is not { Count: > 0 } assets) return null;
+        var home = $"https://github.com/{repo}/releases/download/";
+        bool Ours(ReleaseAsset a) => a.Url.StartsWith(home, StringComparison.OrdinalIgnoreCase) && !a.Url.Contains("..", StringComparison.Ordinal);
+        var want = $"JARVIS-{release.Version}-{(portable ? "win-x64" : "source")}.zip";
+        var zip = assets.FirstOrDefault(a => Ours(a) && string.Equals(a.Name, want, StringComparison.OrdinalIgnoreCase));
+        var sums = assets.FirstOrDefault(a => Ours(a) && string.Equals(a.Name, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase));
+        return zip is null || sums is null ? null : (zip, sums);
+    }
+
+    /// <summary>The SHA-256 for a file in SHA256SUMS.txt ("&lt;64 hex&gt;  name" or "&lt;hex&gt; *name"), lower case; null when it isn't listed.</summary>
+    public static string? Checksum(string sums, string fileName)
+    {
+        foreach (var line in sums.Split('\n'))
+        {
+            var m = SumLine().Match(line.Trim());
+            if (m.Success && string.Equals(m.Groups[2].Value.Trim(), fileName, StringComparison.OrdinalIgnoreCase)) return m.Groups[1].Value.ToLowerInvariant();
+        }
+        return null;
     }
 
     /// <summary>True when the release's version is higher than the running one. Compares major.minor.patch.</summary>
@@ -101,4 +136,7 @@ public static partial class Releases
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
+
+    [GeneratedRegex(@"^([0-9A-Fa-f]{64})\s+\*?(.+)$")]
+    private static partial Regex SumLine();
 }

@@ -225,6 +225,9 @@ try {
     $sumLine = @(Get-Content -LiteralPath $sumFile | Where-Object { $_ -like ('*' + (Split-Path -Leaf $zip)) }) | Select-Object -First 1
     $expected = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     Check 'package: SHA-256 in SHA256SUMS.txt matches the ZIP' ([bool]$sumLine -and ($sumLine.Split(' ')[0] -eq $expected))
+    # The self-update path: JARVIS passes -WaitPid and -Restart; a dry run with them reads the ZIP and changes nothing.
+    $dry = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\update-from-zip.ps1') -ZipPath $zip -DryRun -WaitPid 0 -Restart 2>&1
+    Check 'update from ZIP: the self-update options are accepted (dry run, nothing started)' (($LASTEXITCODE -eq 0) -and (($dry -join ' ') -notmatch 'Started JARVIS')) ($dry -join ' | ')
 } finally { Remove-Item -LiteralPath $pkgOut -Recurse -Force -ErrorAction SilentlyContinue }
 
 Write-Host ''

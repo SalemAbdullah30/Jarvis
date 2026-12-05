@@ -1,5 +1,27 @@
 # Next steps
 
+## 2026-12-04 (21:30): JARVIS updates himself, like an app
+
+What changed:
+- Every copy looks for updates in the background (`updates.check`, on by default): a Git copy fetches every half
+  hour; a ZIP or portable copy checks GitHub's latest published release every ten minutes.
+- An update is offered once: a notification by the clock ("Click here to install it, or say update yourself") and
+  one spoken line, never in a game, muted, quiet or mid-request (then it waits for a later check).
+- Clicking the notification, saying "update yourself" or the HUD's Update button installs it. Git copy: pull and
+  rebuild (`scripts\update.ps1`). ZIP copy: the release's portable (or source) ZIP is downloaded only from this
+  repository's release, checked against `SHA256SUMS.txt`, then `scripts\update-from-zip.ps1 -WaitPid -Restart`
+  waits for JARVIS to close, keeps settings, models and data, copies the files in and starts the new JARVIS.
+- Version 3.2.0.
+
+For ZIP users to get it, the owner publishes a release: push, then `git tag v3.2.0` and `git push origin v3.2.0`;
+GitHub Actions builds the ZIPs and SHA256SUMS.txt into a draft release; publish the draft. Copies older than 3.2.0
+are told about it but don't have the installer yet, so that one update is by hand; after that it's automatic.
+
+Verified (Linux sandbox): `dotnet build` 0 warnings, 0 errors. Tests: 282 C# passed; HUD welcome checks passed;
+136 PowerShell checks passed (including update-from-zip with -WaitPid and -Restart, dry run).
+NOT RUN (needs the owner's PC): the notification and its click, a real git pull update, and a real release download
+and install (needs a published v3.2.0 release).
+
 ## 2026-12-04: screen answers, WeBWorK fill and drag, the island moves aside, talk to stop work
 
 From the 30 Nov to 4 Dec logs and Salem's requests:

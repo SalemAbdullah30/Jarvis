@@ -18,6 +18,7 @@ internal static partial class Native
     public const uint MM_WIM_DATA = 0x03C0;
     public const uint NIN_SELECT = 0x0400;
     public const uint NIN_KEYSELECT = 0x0401;
+    public const uint NIN_BALLOONUSERCLICK = 0x0405; // the notification (or its entry in the notification centre) was clicked
 
     public const uint WS_POPUP = 0x80000000;
     public const uint WS_EX_TOOLWINDOW = 0x00000080;

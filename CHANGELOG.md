@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased (2026-12-04)
+## 3.2.0 (2026-12-04)
 
+- **Updates itself, like an app:** when there's an update, a notification by the clock says so and JARVIS says it
+  once ("I think I have an update. Just say update yourself"). Click the notification or say "update yourself":
+  a Git copy pulls and rebuilds; a ZIP or portable copy downloads the release ZIP, checks it against
+  `SHA256SUMS.txt`, keeps your settings, models and data, and restarts. Nothing installs without your click or word.
 - **Screen answers:** "look at the screen and answer" speaks the answer and lists every answer in the island; "show
   me" points at it.
 - **WeBWorK:** "put the right answer in" types the answers into the boxes (never submits) and checks each went in.

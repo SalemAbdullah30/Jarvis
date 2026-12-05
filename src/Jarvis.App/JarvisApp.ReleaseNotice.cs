@@ -9,10 +9,10 @@ using Jarvis.Core.Update;
 namespace Jarvis.App;
 
 /// <summary>
-/// For everyone (cloned or downloaded): with updates turned on in settings, JARVIS checks GitHub's latest published
-/// release every ten minutes. When a newer one appears, it shows a notification by the clock and a card in the HUD,
-/// and says one line out loud once it is allowed to speak (not while a game runs, and not when muted or quiet).
-/// It never downloads or installs anything itself, and it never moves focus.
+/// For a ZIP or portable copy: with updates turned on in settings, JARVIS checks GitHub's latest published release
+/// every ten minutes (a Git copy watches its commits instead, JarvisApp.Update). When a newer one appears, a
+/// notification by the clock offers it (clicking installs it) and he says one line once he's allowed to speak (not in
+/// a game, not muted or quiet, not mid-request). He installs it only when clicked or told "update yourself".
 /// </summary>
 internal sealed partial class JarvisApp
 {
@@ -39,20 +39,9 @@ internal sealed partial class JarvisApp
                 lock (_releaseLock) release = _release;
                 if (release is null) return Task.FromResult(ToolResult.Done("You have the latest JARVIS.", "You have the latest JARVIS."));
                 var notes = Releases.Summary(release.Notes);
-                var say = $"JARVIS {release.Version} is out. {(notes.Length > 0 ? notes : "Get it from the release page.")}";
+                var say = $"JARVIS {release.Version} is out. {(notes.Length > 0 ? notes + " " : "")}Say update yourself and I'll install it.";
                 return Task.FromResult(ToolResult.Done($"{say} Get it from {release.Url}.", say));
             }, QuickAction: true));
-    }
-
-    /// <summary>What "update JARVIS" says for a copy installed from a release: where to get the new one. It never installs.</summary>
-    private ToolResult ReleaseUpdateAnswer()
-    {
-        ReleaseInfo? release;
-        lock (_releaseLock) release = _release;
-        if (release is null)
-            return ToolResult.Done("You have the latest JARVIS, or updates are turned off in settings.", "You have the latest JARVIS.");
-        var say = $"JARVIS {release.Version} is ready. Close JARVIS, get it from the release page, and start it again. I won't install it myself.";
-        return ToolResult.Done($"{say} Release page: {release.Url}", say);
     }
 
     /// <summary>One release check. Quiet when updates are off or GitHub can't be reached; the log says why.</summary>
@@ -98,31 +87,47 @@ internal sealed partial class JarvisApp
             if (release is not null) _log.Write($"Update available: JARVIS {release.Version} (this copy is {RunningVersion()}), {release.Url}");
         }
         if (release is null) return;
-        if (_trayNoticeFor != release.Version)
+        await OfferUpdateAsync("version " + release.Version, UpdateNotice.What(release.Version, 0)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Offers an update the way apps do: a notification by the clock (clicking it installs the update) and one spoken
+    /// line, each once per update (<paramref name="key"/>: the version, or GitHub's newest commit). If he's in a game,
+    /// muted, quiet, or in the middle of a request, the spoken line waits for a later check.
+    /// </summary>
+    private async Task OfferUpdateAsync(string key, string what)
+    {
+        if (_trayNoticeFor != key)
         {
-            _trayNoticeFor = release.Version;
+            _trayNoticeFor = key;
             await OnUi(() =>
             {
-                _tray?.ShowMessage("JARVIS update", $"JARVIS {release.Version} is available. Say \"what's new\" to hear the changes.");
+                _tray?.ShowMessage(UpdateNotice.Title, UpdateNotice.Notification(what), InstallFromNotification);
                 return true;
             }).ConfigureAwait(false);
         }
-        // Spoken once per version. If a game or quiet mode blocks it now, it waits here and is said at a later check.
-        if (AnnouncedVersion() == release.Version) return;
-        if (_mode == PerformanceMode.Gaming || _modes.Muted || _modes.EffectivelyQuiet) return;
-        RememberAnnounced(release.Version);
-        await AnnounceReleaseAsync(release).ConfigureAwait(false);
-    }
-
-    /// <summary>One spoken line and a HUD card. The caller has already checked that speaking is allowed right now.</summary>
-    private async Task AnnounceReleaseAsync(ReleaseInfo release)
-    {
-        var line = $"Good news, {Jarvis.Core.Config.Owner.Name}. JARVIS {release.Version} is out. Say what's new to hear the changes.";
+        if (AnnouncedVersion() == key) return;
+        if (_mode == PerformanceMode.Gaming || _modes.Muted || _modes.EffectivelyQuiet || _handsOffFor is not null) return;
+        if (_busy || _ptt.State != Jarvis.Core.Input.PttState.Idle || _voice.IsSpeaking) return;
+        RememberAnnounced(key);
+        var line = UpdateNotice.Spoken(Jarvis.Core.Config.Owner.Name);
         await OnUi(() =>
         {
-            SpeakAside(line, chime: true, new IslandCard("JARVIS update", line, []));
+            SpeakAside(line, chime: true, new IslandCard(UpdateNotice.Title, line, []));
             return true;
         }).ConfigureAwait(false);
+    }
+
+    /// <summary>The update notification was clicked: install it, as "update yourself" would.</summary>
+    private void InstallFromNotification()
+    {
+        _log.Write("Update notification clicked: installing the update.");
+        _ = Task.Run(async () =>
+        {
+            var result = await _pc!.Registry.InvokeAsync("update_jarvis", [], CancellationToken.None).ConfigureAwait(false);
+            if (!result.Ok)
+                await OnUi(() => { _tray?.ShowMessage(UpdateNotice.Title, result.Message); SpeakAside(result.Message, chime: false); return true; }).ConfigureAwait(false);
+        });
     }
 
     private string AnnouncedFile => Path.Combine(_paths.Data, "updates.json");
