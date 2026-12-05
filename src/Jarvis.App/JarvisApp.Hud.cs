@@ -241,7 +241,7 @@ internal sealed partial class JarvisApp
     {
         var now = DateTime.UtcNow;
         var state = !_ptt.Enabled ? "paused"
-            : _ptt.State == PttState.Listening ? "listening"
+            : _ptt.State == PttState.Listening && !_workListen ? "listening"
             : _busy ? "thinking"
             : _voice.IsSpeaking ? "speaking"
             : "ready";

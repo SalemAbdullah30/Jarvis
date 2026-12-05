@@ -203,7 +203,14 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
             // qwen3 sometimes returns nothing at all (often right after it loaded): one more try before giving up.
             if (!answer.Ok && answer.Error?.Contains("empty reply", StringComparison.OrdinalIgnoreCase) == true)
                 answer = await model.AskAsync(messages, keepAlive, maxTokens, ct, toolList, think).ConfigureAwait(false);
-            if (!answer.Ok) return Reply(false, "", steps, messages, start, answer.Error);
+            if (!answer.Ok)
+            {
+                // It went quiet after a tool worked ("What the screen shows: Nucleosome", then nothing at all):
+                // say what the tool found rather than failing the whole turn.
+                if (steps.Count > 0 && steps[^1].Result.Ok && answer.Error?.Contains("empty reply", StringComparison.OrdinalIgnoreCase) == true)
+                    return Reply(true, Found(steps[^1].Result), steps, messages, start);
+                return Reply(false, "", steps, messages, start, answer.Error);
+            }
             if (answer.Calls.Count == 0)
             {
                 // It stopped early: some of the things he asked for haven't been tried yet.
@@ -223,6 +230,9 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
                     messages.Add(new ChatMessage("user", Nudge));
                     continue;
                 }
+                // "No other actions needed, sir." after a tool worked says nothing: say what was done instead.
+                if (steps.Count > 0 && ClaimCheck.SaysNothing(answer.Text) && steps.Where(st => st.Result.Ok).Select(st => st.Result.Say ?? st.Result.Message).ToList() is { Count: > 0 } done)
+                    return Reply(true, string.Join(" ", done), steps, messages, start);
                 return Reply(true, answer.Text, steps, messages, start);
             }
 
@@ -234,7 +244,8 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
                 // The same call with its arguments in another order is still the same call ("typed it" twice).
                 var key = call.Name + string.Join("&", call.Arguments.OrderBy(kv => kv.Key, StringComparer.Ordinal)
                     .Select(kv => kv.Key + "=" + (kv.Value?.ToJsonString() ?? "null")));
-                var result = seen.Add(key)
+                var repeat = !seen.Add(key);
+                var result = !repeat
                     ? await tools.InvokeAsync(call.Name, call.Arguments, ct).ConfigureAwait(false)
                     : ToolResult.Fail("Already done in this request; don't repeat it.");
                 var step = new AgentStep(call.Name, call.Arguments, result);
@@ -243,7 +254,8 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
                 messages.Add(new ChatMessage("tool", (result.Ok ? "" : "FAILED: ") + result.Message, ToolName: call.Name));
                 // Quick actions answer with the tool's own words: its Say when done, its reason when it failed.
                 var quick = tools.Get(call.Name)?.QuickAction == true && (!result.Ok || result.Say is not null);
-                if (quick) says.Add(result.Ok ? result.Say! : result.Message);
+                // a repeated call isn't run, and isn't said either ("Already done…" is for the model, not for Salem)
+                if (quick && !repeat) says.Add(result.Ok ? result.Say! : result.Message);
                 allQuick &= quick;
             }
             quickSays.AddRange(says);
@@ -264,6 +276,15 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
     }
 
     // The trace keeps only real tool calls and their results (not the nudge or a rejected claim).
+    /// <summary>A tool's result as something to say: its own short line, or its message without the bookkeeping, kept short.</summary>
+    public static string Found(ToolResult result)
+    {
+        if (result.Say is { Length: > 0 } say) return say;
+        var text = System.Text.RegularExpressions.Regex.Replace(result.Message, @"^(?:What the screen shows|Text on [^:]+|Summary of ""[^""]*"")\s*:\s*", "");
+        text = text.Split('\n')[0].Trim();
+        return text.Length > 280 ? text[..280].TrimEnd() + "…" : text;
+    }
+
     private static AgentReply Reply(bool ok, string text, List<AgentStep> steps, List<ChatMessage> messages, int start, string? error = null) =>
         new(ok, text, steps, error)
         {
@@ -274,12 +295,35 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
 /// <summary>Spots replies that claim an action or quote PC facts, which must come from a tool.</summary>
 public static partial class ClaimCheck
 {
-    public static bool LooksLikeClaim(string reply) => Claim().IsMatch(reply);
+    /// <summary>
+    /// True when a reply says (or promises) it did something on the PC. Read sentence by sentence: an offer asked as a
+    /// question ("Would you like me to open it?") isn't a claim, and neither is "without opening it".
+    /// </summary>
+    public static bool LooksLikeClaim(string reply)
+    {
+        foreach (System.Text.RegularExpressions.Match m in Sentence().Matches(reply))
+        {
+            var sentence = m.Value.Trim();
+            if (sentence.Length == 0 || Offer().IsMatch(sentence)) continue;
+            if (Claim().IsMatch(Without().Replace(sentence, " "))) return true;
+        }
+        return false;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"[^.!?]+[.!?]*")]
+    private static partial System.Text.RegularExpressions.Regex Sentence();
+
+    // A question that asks or offers ("Would you like me to explain what it does?", "Shall I open it?", "Is Brave open?").
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?:(?:sir|yes|no|okay|ok|well|so)[,\s]+)*(?:would|should|shall|do|does|did|can|could|want|is|are|was|were|how|what|which|where|when|who|why|any)\b[^?]*\?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex Offer();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(?:without|before|instead of|rather than)\s+\w+ing\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex Without();
 
     [System.Text.RegularExpressions.GeneratedRegex(
         @"\b(arrang(ing|ed)|eras(ing|ed)|cleared|typed|pressed|sent|pasted|delet(ing|ed)|remov(ing|ed)|resiz(ing|ed)|" +
-        @"open(ing|ed)|clos(ing|ed)|mov(ing|ed)|minimi[sz](ing|ed)|maximi[sz](ing|ed)|restor(ing|ed)|focus(ing|ed)|" +
-        @"launch(ing|ed)|start(ing|ed)|kill(ing|ed)|mut(ing|ed)|unmut(ing|ed)|paus(ing|ed)|resum(ing|ed)|skipp(ing|ed)|" +
+        @"open(ing|ed)|clos(ing|ed)|mov(ing|ed)|cent(er|re)(ing|ed)|snapp(ing|ed)|click(ing|ed)|undid|undone|back to tab \d|minimi[sz](ing|ed)|maximi[sz](ing|ed)|restor(ing|ed)|focus(ing|ed)|" +
+        @"launch(ing|ed)|start(ing|ed)|kill(ing|ed)|play(ing|ed)|now playing|mut(ing|ed)|unmut(ing|ed)|paus(ing|ed)|resum(ing|ed)|skipp(ing|ed)|" +
         @"cancel+(ing|ed)|search(ing|ed)|found|turn(ing|ed) (it )?(up|down)|done|is now|now (open|in front|on)|" +
         @"in front|in focus|pasted|typed|sent|saved|copied|clicked|pressed|scrolled|wrote|took a screenshot|taken|resized|accepted|reviewed|learned|learnt|added|removed|connected|scheduled|checked|remembered|noted|got it noted|i'll remember|i will remember|already (open|closed|running|on)|timer (is )?set|set (a|the|your) \w+ timer|" +
         @"volume (is|at|to|set)|\d+(\.\d+)? ?(gb|mb|gigs?|%|percent)|is (open|running|closed)|" +
@@ -289,6 +333,12 @@ public static partial class ClaimCheck
         @"(i'll|i will|i'm going to|let me|i can do that|sure,? i'll)\s+(now\s+)?(\w+\s+)?(open|close|move|minimi[sz]e|maximi[sz]e|restore|focus|bring|launch|start|pause|play|resume|mute|unmute|skip|switch|scroll|click|set|turn|search|find|remember|put|show|look|check|take|paste|type|send|save|click|press|scroll|write|copy|share|post|resize))(?!\w)",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex Claim();
+
+    /// <summary>A reply after the tools that tells him nothing ("No other actions needed, sir.", "Nothing else to do.").</summary>
+    public static bool SaysNothing(string? reply) =>
+        System.Text.RegularExpressions.Regex.IsMatch((reply ?? "").Trim(),
+            @"^(?:(?:sir|okay|ok|alright|all right)[,.!\s]+)*(?:no (?:other|further|more|additional) (?:actions?|steps?|tools?|changes?)(?: (?:are|is))? (?:needed|required|necessary)|nothing (?:else|more|further) (?:to do|needed|required)|(?:that's|that is) all(?: (?:that's|that is) needed)?|no action (?:needed|required))(?:[,\s]+sir)?[.!]*$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 }
 
 /// <summary>Durations spoken the way people say them.</summary>

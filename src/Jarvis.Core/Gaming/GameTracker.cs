@@ -43,6 +43,21 @@ public sealed partial class GameTracker
         return _known.Values.Where(p => p is not null).Select(p => p!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    /// <summary>
+    /// The game itself among the running game-folder programs: a game starts with helpers first (a crash handler, an
+    /// anti-cheat launcher, a bootstrapper), so the first one found is often not the game. Falls back to the first.
+    /// Only for naming and the game routine; what counts as a running game is unchanged.
+    /// </summary>
+    public static string MainGame(IReadOnlyList<string> paths)
+    {
+        foreach (var p in paths)
+            if (!HelperName().IsMatch(Path.GetFileNameWithoutExtension(p))) return p;
+        return paths.Count > 0 ? paths[0] : "";
+    }
+
+    [GeneratedRegex("crash|anti.?cheat|launcher|bootstrap|helper|updater|redist|setup|unins|report|webhelper|service", RegexOptions.IgnoreCase)]
+    private static partial Regex HelperName();
+
     /// <summary>Steam's libraryfolders.vdf lists every library; games live in each one's steamapps\common.</summary>
     public static IReadOnlyList<string> SteamGameFolders(string libraryFoldersVdf)
     {

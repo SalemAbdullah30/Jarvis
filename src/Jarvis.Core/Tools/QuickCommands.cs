@@ -36,6 +36,13 @@ public static partial class QuickCommands
     /// <summary>"Stop", "never mind", "quiet": stop talking, do nothing, stay in the conversation.</summary>
     public static bool IsStop(string text) => Stop().IsMatch(Tidy(text));
 
+    /// <summary>
+    /// He stopped himself mid-sentence: "show me the, wait, just wait", "open, hold on". Nothing is done (on 4 Dec the
+    /// words "the", "wait" and "just" were each pointed at). Ends with wait / hold on / hang on / never mind / scratch that.
+    /// </summary>
+    public static bool IsHold(string text) =>
+        Hold().IsMatch(Regex.Replace(text.ToLowerInvariant(), @"[^a-z' ]", " ").Trim()) && !IsStop(text);
+
     /// <summary>While a guide is showing: "do it", "do it for me", "click it for me".</summary>
     public static bool IsGuideDoIt(string text) => GuideDoIt().IsMatch(Tidy(text));
 
@@ -50,6 +57,23 @@ public static partial class QuickCommands
 
     /// <summary>"Stand by", "that's all", "go to sleep": ends a "Jarvis" conversation.</summary>
     public static bool IsStandBy(string text) => StandBy().IsMatch(Tidy(text));
+
+    /// <summary>
+    /// "Again", "again, again", "one more time", "do it again twice": how many more times to do the last plain command.
+    /// Null when that isn't what he said.
+    /// </summary>
+    public static int? AgainCount(string text)
+    {
+        var t = Regex.Replace(text.ToLowerInvariant(), @"[^a-z ]", " ");
+        t = Regex.Replace(t, @"\b(?:jarvis|please|and|now|ok|okay)\b", " ");
+        t = Regex.Replace(t, @"\s+", " ").Trim();
+        if (t.Length == 0) return null;
+        var m = Regex.Match(t, @"^(?:(?:do|try) (?:it|that|this) )?(?:(?<again>again|once more|one more time)(?: |$))+(?<times>twice|two times|three times|2 times|3 times)?$");
+        if (!m.Success) m = Regex.Match(t, @"^(?:do (?:it|that|this) )?(?<times>two|three|2|3) more times$");
+        if (!m.Success) return null;
+        var times = m.Groups["times"].Value switch { "twice" or "two times" or "2 times" or "two" or "2" => 2, "three times" or "3 times" or "three" or "3" => 3, _ => 0 };
+        return Math.Clamp(times > 0 ? times : m.Groups["again"].Captures.Count, 1, 5);
+    }
 
     /// <summary>"Thank you", "thanks Jarvis", "perfect, thank you": the owner's "that's it". Closes a guide and sends the island home.</summary>
     public static bool IsThanks(string text) => Thanks().IsMatch(Tidy(text));
@@ -81,6 +105,9 @@ public static partial class QuickCommands
     /// </summary>
     public static IReadOnlyList<QuickCommand>? Steps(string text, bool explorerInFront = false)
     {
+        // "Look at my screen and take a picture and tell me the answer": one thing, not three steps.
+        if (Jarvis.Core.Screen.ScreenAnswer.Asks(text) || Jarvis.Core.Screen.ScreenAnswer.PointAsks(text) || Jarvis.Core.Screen.ScreenFill.Asks(text)
+            || Jarvis.Core.Screen.ScreenDrag.Asks(text)) return null;
         // Words inside quotes are one thing to say ("with a caption, \"Hi, there\""): commas and "and" there don't split steps.
         var quoted = new List<string>();
         var shielded = QuotedSpan().Replace(text.Trim().TrimEnd('.', '!', '?'), m => { quoted.Add(m.Value); return $"\u0001{quoted.Count - 1}\u0002"; });
@@ -90,11 +117,25 @@ public static partial class QuickCommands
         var steps = new List<QuickCommand>();
         for (var i = 0; i < parts.Count; i++)
         {
-            if (Match(parts[i], explorerInFront) is { } step) { steps.Add(step); continue; }
+            if (Match(parts[i], explorerInFront) is { } step)
+            {
+                steps.Add(step);
+                // "Close File Explorer and go to the second tab": once Explorer is closed or put away, its tabs aren't meant.
+                if (step.Tool is "window_action" && step.Args["app"]?.GetValue<string>() is { } closed
+                    && Regex.IsMatch(closed, @"explorer", RegexOptions.IgnoreCase)
+                    && step.Args["action"]?.GetValue<string>() is "close" or "minimize") explorerInFront = false;
+                continue;
+            }
             // Speech-to-text puts commas in odd places: "Pause, minimize, Brave." → "minimize Brave".
             if (i + 1 < parts.Count && Match(parts[i] + " " + parts[i + 1], explorerInFront) is { } joined) { steps.Add(joined); i++; continue; }
             return null;
         }
+        // Said twice ("Open Steam. Open Steam.", "Click it. Click it."): speech repeats, he doesn't mean it twice.
+        // Things that move by a step (scrolling, volume, skipping) are left: twice there means twice.
+        for (var i = steps.Count - 1; i > 0; i--)
+            if (steps[i].Tool == steps[i - 1].Tool && steps[i].Args.ToJsonString() == steps[i - 1].Args.ToJsonString()
+                && steps[i].Tool is not ("page_scroll" or "volume" or "media" or "youtube" or "scroll_window" or "brave_switch_tab"))
+                steps.RemoveAt(i);
         // "Open a new tab and search for X": one new tab with the search, not two tabs.
         for (var i = steps.Count - 2; i >= 0; i--)
         {
@@ -125,6 +166,37 @@ public static partial class QuickCommands
     {
         // A phrase the owner taught ("coffee" → "keep my pc awake") is read as the command it points to.
         text = PhraseAliases.Resolve(text);
+        // "The second tab in Brave" means Brave's tabs even with File Explorer in front.
+        if (explorerInFront && Regex.IsMatch(text, @"\b(?:brave|browser|chrome)\b", RegexOptions.IgnoreCase)) explorerInFront = false;
+        // Speech often hears "click" as "lick" ("Lick it."): nobody asks JARVIS to lick anything.
+        text = Regex.Replace(text, @"^(\s*)lick\b", "$1click", RegexOptions.IgnoreCase);
+        // "Look at my screen and tell me the answer to this question": the vision model answers it (shown and said).
+        // "Move the boxes to the right places", "drag the labels": a drag-and-drop question, done with the mouse.
+        if (Jarvis.Core.Screen.ScreenDrag.Asks(text))
+        {
+            var dragArgs = new JsonObject();
+            if (Jarvis.Core.Screen.ScreenAnswer.Monitor(text) is { } dragMonitor) dragArgs["monitor"] = dragMonitor;
+            return new QuickCommand("drag_answers_on_screen", dragArgs);
+        }
+        // "Look at the screen and put the right answer in the boxes": solved, then typed into the page's answer boxes.
+        if (Jarvis.Core.Screen.ScreenFill.Asks(text))
+        {
+            var fillArgs = new JsonObject();
+            if (Jarvis.Core.Screen.ScreenAnswer.Monitor(text) is { } fillMonitor) fillArgs["monitor"] = fillMonitor;
+            return new QuickCommand("fill_answers_on_screen", fillArgs);
+        }
+        // "Show me the right answer": the same, and then he points at it on the screen.
+        if (Jarvis.Core.Screen.ScreenAnswer.PointAsks(text) || Jarvis.Core.Screen.ScreenAnswer.Asks(text))
+        {
+            var answerArgs = new JsonObject();
+            if (Jarvis.Core.Screen.ScreenAnswer.PointAsks(text)) answerArgs["point"] = true;
+            if (Jarvis.Core.Screen.ScreenAnswer.Monitor(text) is { } answerMonitor) answerArgs["monitor"] = answerMonitor;
+            return new QuickCommand("answer_on_screen", answerArgs);
+        }
+        // "What do you see on monitor one?": look at that monitor.
+        if (Regex.IsMatch(text, @"^\W*(?:what|tell me what)\s+(?:do|can)?\s*(?:you\s+)?see\s+(?:on|in)\s+(?:this\s+|my\s+|the\s+)?(?:monitor|screen)\b", RegexOptions.IgnoreCase)
+            && Jarvis.Core.Screen.ScreenAnswer.Monitor(text) is { } lookMonitor)
+            return new QuickCommand("look_at_screen", new JsonObject { ["question"] = "What is on this screen right now, and which app is in front?", ["monitor"] = lookMonitor }, ModelIfFails: true);
         // Routines keep their own words and numbers ("at 8:30", "3.5 GB"), so they're read before tidying.
         if (Jarvis.Core.Schedule.RoutineWords.Daily(text) is { } daily)
             return new QuickCommand("daily_reminder", new JsonObject { ["time"] = daily.Time, ["label"] = daily.Label, ["days"] = daily.Days });
@@ -190,6 +262,10 @@ public static partial class QuickCommands
         // "Show me file called games": the arrow goes to that folder on the desktop (the name is cleaned in the app).
         if (Regex.Match(text.Trim(), @"^(?:please\s+)?(?:show me|point (?:at|to)|where(?:'s| is))\s+(?:me\s+)?(?:the\s+|a\s+|my\s+)?(?<thing>(?:file|folder)s?\s+(?:called|named)\s+.{1,60}?)(?:\s+is)?[.!?]?$", RegexOptions.IgnoreCase) is { Success: true } pointAt)
             return new QuickCommand("point_at", new JsonObject { ["thing"] = SpokenNames.PointName(pointAt.Groups["thing"].Value) });
+        // "Show me the chat where it says Jarvis Steam Profile Bugs": the thing with those words (4 Dec: it searched for a
+        // search box instead, and then pointed at "Search").
+        if (Regex.Match(text.Trim(), "^(?:(?:no|okay|ok|now)[, ]+)?(?:please\\s+)?(?:show me|point (?:at|to)|where(?:'s| is)|find)\\s+(?:me\\s+)?(?:the|a|my)\\s+(?:chat|conversation|thread|message|email|tab|project|item|link|button|file|folder|video|song|playlist)\\s+(?:where it says|that says|which says|saying|called|named|titled|with)\\s+[\"“']?(?<thing>[^\"”']{2,80}?)[\"”']?(?:\\s+is)?[.!?]*$", RegexOptions.IgnoreCase) is { Success: true } says)
+            return new QuickCommand("point_at", new JsonObject { ["thing"] = says.Groups["thing"].Value.Trim().TrimEnd('.', ',') });
         // "Show me." on its own: the folder JARVIS worked on last (the app decides which that is).
         if (Regex.IsMatch(text.Trim().TrimEnd('.', '!', '?'), @"^(?:show me|show it|show me it|where is it|where's it|point at it)$", RegexOptions.IgnoreCase))
             return new QuickCommand("point_at", new JsonObject { ["thing"] = "" });
@@ -264,10 +340,15 @@ public static partial class QuickCommands
         {
             var args = new JsonObject { ["what"] = shot.Groups["what"].Success ? shot.Groups["what"].Value : "screen" };
             if (shot.Groups["target"].Success) args["target"] = shot.Groups["target"].Value;
+            if (shot.Groups["send"].Success && shot.Groups["target"].Success) args["send"] = true; // "…paste it to ChatGPT and send it"
             return new QuickCommand("screenshot", args);
         }
         if (PasteShot().Match(t) is { Success: true } paste)
-            return new QuickCommand("paste_screenshot", new JsonObject { ["target"] = paste.Groups["target"].Value });
+        {
+            var pasteArgs = new JsonObject { ["target"] = paste.Groups["target"].Value };
+            if (paste.Groups["send"].Success) pasteArgs["send"] = true;
+            return new QuickCommand("paste_screenshot", pasteArgs);
+        }
 
         // "press enter", "press control s": keys into the app in front. Only key names, so "press Play" still clicks.
         // "remove the last screenshot": the Recycle Bin, after he says yes (recycle_file asks first).
@@ -305,6 +386,8 @@ public static partial class QuickCommands
             return new QuickCommand("jarvis_version", new JsonObject());
         if (MinimizeAllWords().IsMatch(t))
             return new QuickCommand("minimize_all", new JsonObject());
+        if (CloseAllWords().IsMatch(t))
+            return new QuickCommand("close_all", new JsonObject());
         // Monitors come before window names: "focus monitor one" is a monitor, not a window called "monitor one".
         if (FocusMonitor().Match(t) is { Success: true } mon)
             return new QuickCommand("focus_monitor", new JsonObject { ["monitor"] = mon.Groups["mon"].Value });
@@ -353,6 +436,7 @@ public static partial class QuickCommands
         {
             var size = resize.Groups["size"].Value switch
             {
+                var c when c.StartsWith("cent", StringComparison.Ordinal) || c.StartsWith("middle", StringComparison.Ordinal) => "center",
                 "smaller" or "shrink" => "smaller",
                 "bigger" or "larger" or "enlarge" => "bigger",
                 "full screen" or "fullscreen" => "maximize",
@@ -394,10 +478,15 @@ public static partial class QuickCommands
             var scrollArgs = new JsonObject { ["direction"] = scroll.Groups["dir"].Value, ["screens"] = screens };
             if (scroll.Groups["area"].Success) scrollArgs["area"] = scroll.Groups["area"].Value;
             else if (scroll.Groups["side"].Success) scrollArgs["area"] = "left"; // a site's sidebar (ChatGPT's chats) is on the left
+            if (NamesBrave().IsMatch(text.ToLowerInvariant())) scrollArgs["app"] = "Brave"; // "in Brave, scroll up": Brave, whatever is in front
             return new QuickCommand("page_scroll", scrollArgs);
         }
         if (ScrollEnd().Match(t) is { Success: true } end)
-            return new QuickCommand("page_scroll", new JsonObject { ["direction"] = end.Groups["dir"].Value });
+        {
+            var endArgs = new JsonObject { ["direction"] = end.Groups["dir"].Value };
+            if (NamesBrave().IsMatch(text.ToLowerInvariant())) endArgs["app"] = "Brave";
+            return new QuickCommand("page_scroll", endArgs);
+        }
         if (ClickNth().Match(t) is { Success: true } click)
         {
             var kind = click.Groups["kind"].Value switch
@@ -789,10 +878,10 @@ public static partial class QuickCommands
     [GeneratedRegex(@"\s*(?:,\s*and then|\s+and then|,\s*then|\s+then|,\s*and|\s+and|,\s*plus|\s+plus(?=\s+(?:open|close|minimi[sz]e|maximi[sz]e|focus|press|hit|type|click|paste|take|show|move|resize|play|pause|mute|undo|switch|go|start|run|send|search|scroll|remove|delete|make|new|turn|set)\b)|,?\s*after that,?|,|\.)\s+")]
     private static partial Regex StepSplit();
 
-    [GeneratedRegex(@"^(?:take|grab|make|get|capture)?\s*(?:a|an|the)?\s*(?:screenshot|screen shot|screen capture|snip|snapshot)(?:\s+of\s+(?:the\s+|my\s+)?(?<what>screen|window|this window|area|part of the screen|monitor (?:1|2|one|two)|(?:first|second) monitor|[\w ]{2,20}?))?(?:\s+and\s+(?:paste|put|drop|send|share|post)\s+it\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}))?$")]
+    [GeneratedRegex(@"^(?:take|grab|make|get|capture)?\s*(?:a|an|the)?\s*(?:screenshot|screen shot|screen capture|snip|snapshot)(?:\s+of\s+(?:the\s+|my\s+)?(?<what>screen|window|this window|area|part of the screen|monitor (?:1|2|one|two)|(?:first|second) monitor|[\w ]{2,20}?))?(?:\s+and\s+(?:paste|put|drop|send|share|post)\s+it\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}?))?(?:\s+and\s+(?<send>send|submit|enter)(?:\s+it)?)?$")]
     private static partial Regex Screenshot();
 
-    [GeneratedRegex(@"^(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip|a screenshot|a screen shot|a shot|the shot)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30})$")]
+    [GeneratedRegex(@"^(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip|a screenshot|a screen shot|a shot|the shot)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}?)(?:\s+and\s+(?<send>send|submit|enter)(?:\s+it)?)?$")]
     private static partial Regex PasteShot();
 
     [GeneratedRegex(@"^(?<verb>type|write|enter|input)[,:]?\s+(?<text>.+?)(?:\s+(?:in|into|on)\s+(?<target>[\w .'-]{2,30}?))?(?:,?\s+and\s+(?<send>send)(?:\s+it)?)?$", RegexOptions.IgnoreCase)]
@@ -839,6 +928,10 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:please\s+|jarvis[\s,]+)*(?:minimi[sz]e|hide)\s+(?:all(?:\s+(?:the\s+)?(?:apps?|windows?|programs?))?|everything|every\s+(?:app|window|program|thing)s?)(?:\s+(?:you\s+see|open|on\s+(?:the\s+)?screen|that'?s\s+open))?[.!?]?$", RegexOptions.IgnoreCase)]
     private static partial Regex MinimizeAllWords();
 
+    /// <summary>"close all the applications", "close everything", "close all the apps that are running right now".</summary>
+    [GeneratedRegex(@"^(?:please\s+|jarvis[\s,]+)*(?:close|quit|exit)\s+(?:all(?:\s+(?:of\s+)?(?:the\s+|my\s+)?(?:apps?|applications?|windows?|programs?))?|everything|every\s+(?:app|application|window|program)s?)(?:\s+(?:that\s+are|that'?s|which\s+are|you\s+see|open|opened|running|on\s+(?:the\s+)?screen|right\s+now|now))*[.!?]?$", RegexOptions.IgnoreCase)]
+    private static partial Regex CloseAllWords();
+
     [GeneratedRegex(@"^(?:move|put|send|throw|drag)\s+(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+window)?\s+(?:back\s+)?(?:to|on|onto)\s+(?:the\s+)?(?:(?<mon>first|second|third|main|other|left|right|1|2|3)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>1|2|3|one|two|three))$")]
     private static partial Regex MoveApp();
 
@@ -860,11 +953,14 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:(?:and|ok|okay|hey|jarvis|brave|in brave|on brave|please|now|so|then|can you|could you|would you|will you|i want you to|go ahead and|just|actually|no|nope|wait|sorry|oh|alright|all right)\s+)+")]
     private static partial Regex Lead();
 
-    [GeneratedRegex(@"(?:\s+(?:please|for me|now|jarvis|in brave|on brave|in the browser|on the page|on youtube|in youtube|on screen|on the screen))+$")]
+    [GeneratedRegex(@"(?:\s+(?:please|for me|now|right now|there|over there|jarvis|in brave|on brave|in the browser|on the page|on youtube|in youtube|on screen|on the screen))+$")]
     private static partial Regex Trail();
 
     [GeneratedRegex(@"^(?:stop|stop talking|stop it|okay stop|quiet|be quiet|shh+|hush|shut up|never ?mind|cancel|cancel that|forget it|skip|skip it|enough)$")]
     private static partial Regex Stop();
+
+    [GeneratedRegex(@"(?:^|\s)(?:(?:just|please|ok|okay|no|um|uh)\s+)*(?:wait|hold on|hang on|never ?mind|scratch that)(?:\s+(?:a|one)\s+(?:sec(?:ond)?|minute|moment))?(?:\s+(?:please|jarvis|sir))?\s*$")]
+    private static partial Regex Hold();
 
     [GeneratedRegex(@"^(?:okay\s+)?(?:stand ?by|stand bye|start by|stand by please|go to sleep|that's all|that is all|that's it|that's it for now|we're done|we are done|goodbye|bye|stop listening|go to standby)$")]
     private static partial Regex StandBy();
@@ -880,6 +976,9 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?(?:\s+(?:of|in|on|through|under|by|with|where)\s+(?:the\s+)?[\w ]{2,30}?)?\s+)?(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?(?:\s+(?:on|in)\s+(?:the\s+)?(?:(?<area>left|right)(?:\s+(?:side|panel|sidebar))?|(?<side>sidebar|side bar|chats|chat list|history|menu)))?(?:\s+(?:i want|i'd like|i wanna|so i can|to see|show me|i need)\b.*)?$")]
     private static partial Regex Scroll();
+
+    [GeneratedRegex(@"\b(?:in|on)\s+(?:the\s+)?brave\b|^brave\b|\bbrave'?s\b")]
+    private static partial Regex NamesBrave();
 
     [GeneratedRegex(@"^(?:scroll|go|jump)\s+(?:back\s+)?(?:up\s+)?to\s+the\s+(?<dir>top|bottom)(?:\s+of\s+the\s+page)?$")]
     private static partial Regex ScrollEnd();
@@ -1032,7 +1131,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:stop watching|don't watch|stop the daily reminder(?: to| for| about)?|cancel (?:the |my )?daily reminder(?: to| for| about)?|remove (?:the |my )?(?:daily reminder|watch|routine)(?: to| for| about| on)?)\s+(?<which>.{2,40})$")]
     private static partial Regex RoutineRemove();
 
-    [GeneratedRegex(@"^(?:make|set|resize|turn)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:(?:a|even|little|bit|lot|much|more|slightly|way)\s+)*(?<size>smaller|bigger|larger|normal size|normal|regular size|default size|half (?:the )?screen|half size|left half|right half|full screen|fullscreen)$|^(?<size>shrink|enlarge)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?$|^(?:put|snap|move)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:on|to)\s+the\s+(?<size>left half|right half)(?:\s+of\s+the\s+screen)?$")]
+    [GeneratedRegex(@"^(?:make|set|resize|turn)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:(?:a|even|little|bit|lot|much|more|slightly|way)\s+)*(?<size>smaller|bigger|larger|normal size|normal|regular size|default size|half (?:the )?screen|half size|left half|right half|full screen|fullscreen)$|^(?<size>shrink|enlarge)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?$|^(?:put|snap|move)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:on|to)\s+the\s+(?<size>left half|right half)(?:\s+of\s+the\s+screen)?$|^(?<size>center|centre)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?(?:\s+(?:on|in)\s+(?:the|my)\s+(?:screen|monitor))?$|^(?:put|move|place|bring)\s+(?:the\s+)?(?<app>[\w' -]+?)(?:\s+window)?\s+(?:(?:a\s+)?(?:little\s+)?(?:bit\s+)?(?:to\s+the\s+(?:left|right)\s+)?(?:to\s+(?<size>center|centre)\s+it|(?:on|in|to|into)\s+the\s+(?<size>center|centre|middle)(?:\s+of\s+(?:the|my)\s+(?:screen|monitor))?))$")]
     private static partial Regex Resize();
 
     [GeneratedRegex(@"^(?:youtube|google|amazon|github|reddit|maps)$")]

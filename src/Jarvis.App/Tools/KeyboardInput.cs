@@ -55,6 +55,75 @@ internal static class KeyboardInput
         return SendChunked(inputs);
     }
 
+    /// <summary>
+    /// Drags from one screen point to another the way a hand does: press, move there in small steps, let go. Web pages'
+    /// drag-and-drop (labels onto targets) only notices real, gradual movement. The pointer goes back where it was.
+    /// </summary>
+    public static bool Drag(int fromX, int fromY, int toX, int toY, int steps = 24, int stepMs = 18)
+    {
+        var had = GetCursorPos(out var was);
+        if (!MoveTo(fromX, fromY)) return false;
+        Thread.Sleep(80);
+        if (!SendChunked([Mouse(MouseEventLeftDown)])) return false;
+        Thread.Sleep(150);
+        // a small first nudge: pages start a drag only once the pointer has moved a few pixels while held
+        MoveTo(fromX + Math.Sign(toX - fromX) * 6, fromY + Math.Sign(toY - fromY) * 6);
+        Thread.Sleep(60);
+        for (var i = 1; i <= steps; i++)
+        {
+            MoveTo(fromX + (toX - fromX) * i / steps, fromY + (toY - fromY) * i / steps);
+            Thread.Sleep(stepMs);
+        }
+        Thread.Sleep(150);
+        var ok = SendChunked([Mouse(MouseEventLeftUp)]);
+        Thread.Sleep(120);
+        if (had) SetCursorPos(was.X, was.Y);
+        return ok;
+    }
+
+    /// <summary>Moves the pointer with a real mouse-move input (absolute, across all monitors), not just by placing it.</summary>
+    private static bool MoveTo(int x, int y)
+    {
+        int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = Math.Max(2, GetSystemMetrics(78)), vh = Math.Max(2, GetSystemMetrics(79));
+        var input = new Input
+        {
+            Type = InputMouse,
+            U = new InputUnion { Mi = new MouseInputData { Dx = (int)Math.Round((x - vx) * 65535.0 / (vw - 1)), Dy = (int)Math.Round((y - vy) * 65535.0 / (vh - 1)), Flags = 0x0001 | 0x8000 | 0x4000 } },
+        };
+        return SendChunked([input]);
+    }
+
+    /// <summary>
+    /// Turns the mouse wheel over a screen point (notches: positive scrolls up, negative down), the way a hand would, for
+    /// apps that scroll only with the wheel (Steam, games' launchers). The pointer goes back where it was.
+    /// </summary>
+    public static bool Wheel(int x, int y, int notches)
+    {
+        var had = GetCursorPos(out var was);
+        if (!MoveTo(x, y)) return false;
+        Thread.Sleep(40);
+        var ok = true;
+        for (var i = 0; i < Math.Abs(notches) && ok; i++)
+        {
+            ok = SendChunked([new Input { Type = InputMouse, U = new InputUnion { Mi = new MouseInputData { MouseData = unchecked((uint)(Math.Sign(notches) * 120)), Flags = 0x0800 } } }]);
+            Thread.Sleep(12);
+        }
+        Thread.Sleep(60);
+        if (had) SetCursorPos(was.X, was.Y);
+        return ok;
+    }
+
+    /// <summary>Clicks once at a screen point (into a box on a page), then puts the pointer back where it was.</summary>
+    public static bool Click(int x, int y)
+    {
+        var had = GetCursorPos(out var was);
+        if (!SetCursorPos(x, y)) return false;
+        var ok = SendChunked([Mouse(MouseEventLeftDown), Mouse(MouseEventLeftUp)]);
+        Thread.Sleep(80);
+        if (had) SetCursorPos(was.X, was.Y);
+        return ok;
+    }
+
     /// <summary>Moves the pointer to a screen point and double-clicks it, which is how Windows opens a desktop icon or a file.</summary>
     public static bool DoubleClick(int x, int y)
     {
@@ -130,4 +199,16 @@ internal static class KeyboardInput
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetCursorPos(int x, int y);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorPoint
+    {
+        public int X, Y;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetCursorPos(out CursorPoint point);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
 }

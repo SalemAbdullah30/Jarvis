@@ -209,6 +209,12 @@ public static partial class Positions
 
     private static List<UiElement> Group(IReadOnlyList<UiElement> elements, string noun, out string how)
     {
+        // "the", "wait", "just": words from a sentence he broke off, not things on screen (4 Dec: "the first the")
+        if (Regex.IsMatch(noun.Trim(), @"^(?:the|a|an|it|this|that|these|those|wait|just|um|uh|so|and|or|then|now|there|here)$", RegexOptions.IgnoreCase))
+        {
+            how = "not a thing on screen";
+            return [];
+        }
         var usable = elements.Where(e => !IsWindowChrome(e.Name) && e.Rect.Width >= 8 && e.Rect.Height >= 8).ToList();
         var controls = usable.Where(e => e.Kind != "text").ToList();
         if (IsAccountWord(noun))
@@ -253,6 +259,16 @@ public static partial class Positions
         {
             how = $"{kind}s";
             return ReadingOrder(OnePerTile(controls.Where(e => e.Kind == kind && !IsAddTile(e.Name))));
+        }
+
+        // A name, not a kind ("the second Call of Duty"): only things called that. The browser's own buttons once counted
+        // as sixteen "Call of Duty"s and "Reload" was picked.
+        if (!EndsWithKindWord(noun) && (noun.Trim().Contains(' ') || noun.Any(char.IsUpper) || noun.Any(char.IsDigit) || noun.Any(c => c > 127)))
+        {
+            var key = UiElements.NameKey(noun);
+            how = $"things named \"{noun.Trim()}\"";
+            return key.Length == 0 ? [] : ReadingOrder(OnePerTile(usable.Where(e =>
+                UiElements.NameScore(key, e.Name) >= 70 || key.Length >= 4 && UiElements.NameKey(e.Name).Contains(key, StringComparison.Ordinal))));
         }
 
         // The biggest set of same-size, same-kind clickable things: tiles, cards, avatars.

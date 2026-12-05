@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased (2026-12-04)
+
+- **Screen answers:** "look at the screen and answer" speaks the answer and lists every answer in the island; "show
+  me" points at it.
+- **WeBWorK:** "put the right answer in" types the answers into the boxes (never submits) and checks each went in.
+- **Drag and drop:** labels are dragged onto the right targets, and each is checked.
+- **Island:** bends round the corner instead of crossing monitors; slides right out of the way on every monitor.
+- **Interrupt:** talking while he works stops the work and listens.
+- **Fixes:** scrolling Brave or Steam, centering a window, checkboxes near a thing, undo across monitors, and more
+  (see `docs/NEXT_STEPS.md`).
+
 ## 3.1.0 (2026-11-30)
 
 First public beta. Not yet published; the release is a draft until the owner reviews it.

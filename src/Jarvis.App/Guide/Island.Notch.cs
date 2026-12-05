@@ -59,6 +59,9 @@ internal sealed partial class Island
 
     public bool NotchIsOpen => _notchMode == 2;
 
+    /// <summary>The pointer is over the island right now.</summary>
+    public bool Hovered => _mouseX >= 0;
+
     /// <summary>Hangs from the top edge of the screen like a notch (the default), rather than floating below it.</summary>
     public bool Docked { get; set; } = true;
 
@@ -87,8 +90,8 @@ internal sealed partial class Island
     /// <summary>Open after a click on him (or while a voice command pinned it), never just from hovering; only when JARVIS is idle with nothing else to show.</summary>
     private bool NotchOpen(DateTime now, string state) =>
         state is "ready" or "listening" or "speaking" or "thinking" && (state != "ready" || (_view.Text is null && _view.Lines is null))
-        && _guide is null && _done is null && _note is null && !_dragging
-        && (now < _pinnedUntil || _volumeDrag || (_notchMode == 2 && _mouseX >= 0)); // open stays open while the pointer is on him
+        && _guide is null && _done is null && _note is null
+        && (now < _pinnedUntil || _volumeDrag || (_notchMode == 2 && (_mouseX >= 0 || _dragging))); // open stays open while the pointer is on him, or while he's dragged (he bends open)
 
     /// <summary>
     /// A click on him opens the notch for a while, and a click with it open closes it. Hovering no longer makes him bigger.
@@ -129,8 +132,7 @@ internal sealed partial class Island
     private bool NotchInput(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (_notchSource is null) return false;
-        var x = (short)((long)lParam & 0xFFFF);
-        var y = (short)(((long)lParam >> 16) & 0xFFFF);
+        var (x, y) = FlatPoint((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF)); // bent along the rail: its flat spot
         var now = DateTime.UtcNow;
         switch (msg)
         {

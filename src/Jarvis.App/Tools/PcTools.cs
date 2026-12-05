@@ -98,6 +98,9 @@ internal sealed class PcTools
     /// <summary>"Pause" / "play" with no YouTube tab in Brave (or Brave closed): whatever else is playing. Null: nothing handled it.</summary>
     public Func<string, CancellationToken, Task<ToolResult?>>? NoYouTube { get; set; }
 
+    /// <summary>A file named in words rather than a path ("jarvis say my name .mb4"): the video or song it means, or null.</summary>
+    public Func<string, ToolResult?>? FileByName { get; set; }
+
     /// <summary>A video or music player window that's open ("Windows Media Player: ..."), for "what's playing".</summary>
     public Func<string?>? PlayerWindow { get; set; }
 
@@ -193,9 +196,10 @@ internal sealed class PcTools
             })), QuickAction: true));
 
         r.Add(new ToolSpec("resize_window",
-            "Make an open app's window smaller or bigger, a normal size in the middle of its monitor, or the left or right half of it. " +
+            "Make an open app's window smaller or bigger, a normal size in the middle of its monitor, the left or right half of it, " +
+            "or keep its size and move it to the middle of its screen (center: \"center it\", \"put it in the middle\"). " +
             "This is NOT minimize (which hides it) or maximize.",
-            [app, new ToolParam("size", "string", "How big.", Choices: ["smaller", "bigger", "normal", "left_half", "right_half"])], Risk.Change,
+            [app, new ToolParam("size", "string", "How big.", Choices: ["smaller", "bigger", "normal", "center", "left_half", "right_half"])], Risk.Change,
             (a, _) => Task.FromResult(WithWindow(a.Text("app")!, w =>
             {
                 var size = (a.Text("size") ?? "normal").ToLowerInvariant().Replace(' ', '_');
@@ -204,7 +208,7 @@ internal sealed class PcTools
                 if (monitor is null) return ToolResult.Fail("Windows didn't report any monitors.");
                 var fills = w.State != WindowState.Normal;
                 var target = Layout.Resized(size, fills ? monitor.Work : DesktopControl.RectOf(w.Handle), monitor.Work, fills);
-                if (target is null) return ToolResult.Fail($"I don't know the size \"{size}\". Use smaller, bigger, normal, left_half or right_half.");
+                if (target is null) return ToolResult.Fail($"I don't know the size \"{size}\". Use smaller, bigger, normal, center, left_half or right_half.");
                 if (!_desktop.PlaceIn(w, target)) return ToolResult.Fail($"Windows didn't let me resize {w.App}. If it runs as administrator, Windows blocks that.");
                 var said = size switch
                 {
@@ -212,6 +216,7 @@ internal sealed class PcTools
                     "bigger" => $"Made {w.App} bigger.",
                     "left_half" => $"{w.App} is on the left half.",
                     "right_half" => $"{w.App} is on the right half.",
+                    "center" => $"{w.App} is in the middle of the screen.",
                     _ => $"{w.App} is back to a normal size.",
                 };
                 return ToolResult.Done($"{said} It's now {target.Width}x{target.Height} on monitor {monitor.Number}.", said);
@@ -222,6 +227,10 @@ internal sealed class PcTools
             async (a, ct) =>
             {
                 var name = a.Text("name")!;
+                // "Open library", "open the store" are places in Steam, not apps (4 Dec: "I couldn't find an app called library")
+                if (global::System.Text.RegularExpressions.Regex.Match(name.Trim(), @"^(?:the\s+|my\s+|steam'?s?\s+)?(?<place>library|downloads|friends|store)$",
+                        global::System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } place && Registry.Get("steam") is not null)
+                    return await Registry.InvokeAsync("steam", new JsonObject { ["place"] = place.Groups["place"].Value.ToLowerInvariant() }, ct).ConfigureAwait(false);
                 var (ok, message, say) = OpenAppOrGame(name);
                 if (ok) await BringOpenedToFrontAsync(name, ct).ConfigureAwait(false);
                 return ok ? ToolResult.Done(message, say) : ToolResult.Fail(message);
@@ -275,7 +284,14 @@ internal sealed class PcTools
 
         r.Add(new ToolSpec("open_file", "Open a file with its usual app: a full path, or a number from the last search_files result.",
             [new ToolParam("path_or_number", "string", "A full path, or \"1\" for the first search result.")], Risk.Change,
-            (a, _) => Task.FromResult(Wrap(_files.Open(a.Text("path_or_number")!), null)), QuickAction: true));
+            (a, _) =>
+            {
+                var spoken = a.Text("path_or_number")!;
+                var opened = Wrap(_files.Open(spoken), null);
+                // "Open jarvis-staymyname.mb4": not a real path, but a video he named. Find it like "play the video" does.
+                if (!opened.Ok && FileByName is { } byName && byName(spoken) is { Ok: true } found) return Task.FromResult(found);
+                return Task.FromResult(opened);
+            }, QuickAction: true));
 
         r.Add(new ToolSpec("system_status", "RAM, CPU, the apps using the most memory, and the GPU (load, video memory, temperature).", [], Risk.Read,
             (_, _) => Task.FromResult(ToolResult.Done(_system.Status()))));
@@ -354,7 +370,7 @@ internal sealed class PcTools
 
         r.Add(new ToolSpec("brave_switch_tab",
             "Switch to a tab: in the app in front (VS Code, Terminal, File Explorer) if it has tabs, otherwise in Brave. A site name always means Brave.", [tab], Risk.Change,
-            async (a, ct) => AppTab is { } appTab && await appTab("switch", a.Text("tab") ?? "current", ct).ConfigureAwait(false) is { } inApp ? inApp : await WithTab(a.Text("tab")!, ct, async t =>
+            async (a, ct) => AppTab is { } appTab && await appTab("switch", a.Text("tab") ?? "current", ct).ConfigureAwait(false) is { } inApp ? inApp : await TabOrKeys(a.Text("tab")!, ct, async t =>
             {
                 var result = await _browser!.SendAsync("activate", new JsonObject { ["tabId"] = t.Id }, ct);
                 var active = result?["active"]?.GetValue<bool>() == true;
@@ -457,12 +473,14 @@ internal sealed class PcTools
         r.Add(new ToolSpec("page_scroll", "Scroll the Brave page: down or up (by screens), or to the top or bottom.",
             [new ToolParam("direction", "string", "Which way.", Choices: ["down", "up", "top", "bottom"]),
              new ToolParam("screens", "number", "How far, in screens (default 1; \"a bit\" = 0.5).", Required: false),
-             new ToolParam("area", "string", "Which part of the page scrolls: \"left\" (a sidebar such as ChatGPT's chats), \"right\", or leave out for the main part.", Required: false, Choices: ["left", "right", "main"])],
+             new ToolParam("area", "string", "Which part of the page scrolls: \"left\" (a sidebar such as ChatGPT's chats), \"right\", or leave out for the main part.", Required: false, Choices: ["left", "right", "main"]),
+             new ToolParam("app", "string", "\"Brave\" when he named Brave (\"in Brave, scroll up\"): Brave's page scrolls even when another app is in front. Leave out for the window in front.", Required: false)],
             Risk.Change,
             async (a, ct) =>
             {
                 var direction = a.Text("direction") ?? "down";
-                if (DesktopScroll is { } desktopScroll
+                var toBrave = a.Text("app") is { } named && named.Contains("brave", StringComparison.OrdinalIgnoreCase);
+                if (!toBrave && DesktopScroll is { } desktopScroll
                     && await desktopScroll(direction, Math.Clamp(a.Number("screens") ?? 1, 0.25, 10), a.Text("area"), ct).ConfigureAwait(false) is { } scrolled)
                     return scrolled;
                 var (result, problem) = await PageAsync(new JsonObject
@@ -491,7 +509,17 @@ internal sealed class PcTools
                 if (_browser is not { Connected: true })
                     return NoYouTube is { } offBrave && await offBrave(action, ct).ConfigureAwait(false) is { } elsewhere ? elsewhere
                         : ToolResult.Fail("Nothing's playing that I can reach: Brave isn't connected and no video player is open.");
-                var windows = await Tabs(ct);
+                IReadOnlyList<BrowserWindow> windows;
+                try
+                {
+                    windows = await Tabs(ct);
+                }
+                catch (InvalidOperationException) when (_browser is not { Connected: true })
+                {
+                    // the extension went away between the check and the ask
+                    return NoYouTube is { } gone && await gone(action, ct).ConfigureAwait(false) is { } instead ? instead
+                        : ToolResult.Fail("Nothing's playing that I can reach: Brave isn't connected and no video player is open.");
+                }
                 var all = windows.SelectMany(w => w.Tabs).ToList();
                 var video = all.FirstOrDefault(t => t.Active && t.Site == "youtube" && windows[0].Tabs.Contains(t))
                             ?? all.FirstOrDefault(t => t.Site == "youtube");
@@ -592,6 +620,27 @@ internal sealed class PcTools
         return found is null ? ToolResult.Fail(problem!) : await action(found).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Switches tab through the extension; when it isn't connected (Brave asleep, or just restarted), a tab said by place
+    /// ("the second tab", "the last tab", "next tab") is switched with Brave's own keys instead of failing.
+    /// </summary>
+    private async Task<ToolResult> TabOrKeys(string spoken, CancellationToken ct, Func<BrowserTab, Task<ToolResult>> action)
+    {
+        try
+        {
+            return await WithTab(spoken, ct, action).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException) when (_browser is not { Connected: true })
+        {
+            if (TabFinder.KeysFor(spoken) is not { } keys || WindowFinder.Find(_desktop.Windows(), "Brave") is not { } brave) throw;
+            _desktop.Focus(brave);
+            await Task.Delay(150, ct).ConfigureAwait(false);
+            if (!KeyboardInput.Press(keys.Keys)) throw;
+            LastApp = "Brave";
+            return ToolResult.Done($"Pressed {keys.Keys} in Brave (its tab control isn't connected, so I used Brave's own keys).", keys.Say);
+        }
+    }
+
     private static string Label(BrowserTab t) =>
         t.Site.Length > 0 ? char.ToUpperInvariant(t.Site[0]) + t.Site[1..] : $"tab {t.Index + 1}";
 
@@ -613,6 +662,10 @@ internal sealed class PcTools
     {
         var windows = _desktop.Windows();
         var window = WindowFinder.Find(windows, spoken, LastApp);
+        // "Close it" / "close the video" right after a video started: the player window it's playing in.
+        if (window is null && global::System.Text.RegularExpressions.Regex.IsMatch(spoken.Trim(), @"^(?:the\s+|this\s+|that\s+)?(?:video|movie|clip|song|music|player|video player|media player|it|that|this)$", global::System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            window = windows.FirstOrDefault(w => global::System.Text.RegularExpressions.Regex.IsMatch(w.Process,
+                @"^(wmplayer|microsoft\.media\.player|vlc|mpc-hc(64)?|mpc-be(64)?|potplayer(mini)?(64)?|mpv|video\.ui)\.exe$", global::System.Text.RegularExpressions.RegexOptions.IgnoreCase));
         if (window is null && LastApp is null && spoken.Trim().ToLowerInvariant() is "it" or "that" or "this")
             return ToolResult.Fail("Which window do you mean? Tell me the app.");
         if (window is null)

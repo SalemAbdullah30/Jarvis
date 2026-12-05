@@ -55,6 +55,12 @@ internal sealed class BrowserBridge(int port, string token, Action<string> log) 
     public async Task<JsonNode?> SendAsync(string action, JsonObject? args, CancellationToken ct, int timeoutMs = 6000)
     {
         var socket = _socket;
+        // JARVIS just restarted, or Brave woke its extension: it comes back within a few seconds, so wait a moment first.
+        for (var waited = 0; socket is not { State: WebSocketState.Open } && waited < 3000; waited += 100)
+        {
+            await Task.Delay(100, ct).ConfigureAwait(false);
+            socket = _socket;
+        }
         if (socket is not { State: WebSocketState.Open })
             throw new InvalidOperationException("Brave's JARVIS extension isn't connected. Is Brave open, with the JARVIS Tab Control extension on?");
         var id = Interlocked.Increment(ref _ids);

@@ -280,6 +280,64 @@ internal sealed class Uia
             .FirstOrDefault();
 
     /// <summary>Whether a text box takes text through its accessibility value.</summary>
+    /// <summary>
+    /// The boxes a web page wants typed into (homework answer boxes): editable, visible, inside the page itself (not Brave's
+    /// address bar), in reading order, top to bottom then left to right. Names don't matter: answer boxes often have none.
+    /// </summary>
+    public IReadOnlyList<(ScreenRect Rect, IUIAutomationElement Native)> PageBoxes(IntPtr window, ScreenRect within)
+    {
+        if (_automation.ElementFromHandle(window, out var root) != 0 || root is null) return [];
+        if (root.FindAll(TreeScopeDescendants, _all, out var array) != 0 || array is null) return [];
+        array.get_Length(out var count);
+        var pages = new List<ScreenRect>();
+        var edits = new List<(ScreenRect Rect, IUIAutomationElement Native)>();
+        var deadline = DateTime.UtcNow.AddSeconds(4);
+        for (var i = 0; i < count && i < 6000 && DateTime.UtcNow < deadline; i++)
+        {
+            if (array.GetElement(i, out var e) != 0 || e is null) continue;
+            try
+            {
+                if (e.get_CurrentControlType(out var type) != 0 || type is not (50030 or 50004)) continue; // document, edit
+                if (e.get_CurrentIsOffscreen(out var off) == 0 && off != 0) continue;
+                e.get_CurrentBoundingRectangle(out var r);
+                var rect = new ScreenRect(r.left, r.top, r.right, r.bottom);
+                if (rect.Width <= 0 || rect.Height <= 0) continue;
+                if (type == 50030) { pages.Add(rect); continue; }
+                if (e.get_CurrentIsEnabled(out var enabled) == 0 && enabled == 0) continue;
+                if (e.get_CurrentIsPassword(out var secret) == 0 && secret != 0) continue; // never a password box
+                if (Pattern<IUIAutomationValuePattern>(e, ValuePattern) is not { } value || value.get_CurrentIsReadOnly(out var ro) == 0 && ro != 0) continue;
+                if (rect.Width < 16 || rect.Height < 10 || rect.Height > 200) continue; // a text area for an essay isn't an answer box
+                edits.Add((rect, e));
+            }
+            catch (COMException)
+            {
+            }
+        }
+        bool Inside(ScreenRect r, ScreenRect o) => r.Left >= o.Left - 2 && r.Top >= o.Top - 2 && r.Right <= o.Right + 2 && r.Bottom <= o.Bottom + 2;
+        // No page area reported means no way to tell a page's box from Brave's own address bar: nothing, rather than the address bar.
+        if (pages.Count == 0) return [];
+        // The page area that starts highest is the tab itself; frames inside it (Canvas showing WeBWorK) sit within it.
+        var top = pages.Min(p => p.Top);
+        return edits
+            .Where(b => Inside(b.Rect, within) && b.Rect.Top >= top && pages.Any(p => Inside(b.Rect, p)))
+            .GroupBy(b => b.Rect).Select(g => g.First())
+            .OrderBy(b => b.Rect.Top / 12).ThenBy(b => b.Rect.Left) // the same line (within a few pixels) reads left to right
+            .ToList();
+    }
+
+    /// <summary>Puts the keyboard focus in a box (no mouse). False if it won't take it.</summary>
+    public static bool Focus(IUIAutomationElement e)
+    {
+        try
+        {
+            return e.SetFocus() == 0;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
+
     public static bool TakesText(Found found)
     {
         try
@@ -352,7 +410,8 @@ internal sealed class Uia
     [ComImport, Guid("D22108AA-8AC5-49A5-837B-37BBB3D7591E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     public interface IUIAutomationElement
     {
-        void _SetFocus(); void _GetRuntimeId(); void _FindFirst();
+        [PreserveSig] int SetFocus();
+        void _GetRuntimeId(); void _FindFirst();
         [PreserveSig] int FindAll(int scope, IUIAutomationCondition condition, out IUIAutomationElementArray found);
         void _FindFirstBuildCache(); void _FindAllBuildCache(); void _BuildUpdatedCache(); void _GetCurrentPropertyValue();
         void _GetCurrentPropertyValueEx(); void _GetCachedPropertyValue(); void _GetCachedPropertyValueEx(); void _GetCurrentPatternAs();

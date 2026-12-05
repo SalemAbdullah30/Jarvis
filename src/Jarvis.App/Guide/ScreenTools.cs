@@ -11,6 +11,9 @@ internal static class ScreenTools
     /// <summary>The pixels of a screen area as a PNG (longer side at most 1280 px).</summary>
     public static byte[]? Capture(ScreenRect area) => Grab(area) is { } g ? Png.Encode(g.Pixels, g.Width, g.Height) : null;
 
+    /// <summary>A screenshot no bigger than <paramref name="maxSide"/> pixels on its longest side (for the vision model).</summary>
+    public static byte[]? Capture(ScreenRect area, int maxSide) => Grab(area) is { } g ? Png.Encode(g.Pixels, g.Width, g.Height, maxSide) : null;
+
     /// <summary>A screenshot at full size: PNG plus the raw pixels (for the clipboard).</summary>
     public static (byte[] Png, byte[] Pixels, int Width, int Height)? Screenshot(ScreenRect area)
     {

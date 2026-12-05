@@ -13,7 +13,7 @@ namespace Jarvis.App;
 /// </summary>
 internal sealed partial class JarvisApp
 {
-    private sealed record IslandList(string Title, IReadOnlyList<string> Lines, DateTime Until, DateTime SetAt);
+    private sealed record IslandList(string Title, IReadOnlyList<string> Lines, DateTime Until, DateTime SetAt, bool Plain = false, bool Sticky = false);
 
     private sealed record IslandCardShown(IslandCard Card, DateTime Until, DateTime SetAt);
 
@@ -24,11 +24,15 @@ internal sealed partial class JarvisApp
     private volatile string? _understood;
     private DateTime _turnStartedAt;
 
-    private void ShowList(string title, IEnumerable<string> lines, int seconds = 45)
+    /// <summary>
+    /// A list in the island. Sticky (answers he's reading): it isn't cleared by the next thing he says ("stand by"), only by
+    /// "thank you" or a newer list; and for ten minutes after it times out, pointing at the island brings it back.
+    /// </summary>
+    private void ShowList(string title, IEnumerable<string> lines, int seconds = 45, bool plain = false, bool sticky = false)
     {
         var rows = lines.Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Replace('\n', ' ').Trim()).Take(6).ToList();
         if (rows.Count == 0) return;
-        _islandList = new IslandList(title, rows, DateTime.UtcNow.AddSeconds(seconds), DateTime.UtcNow);
+        _islandList = new IslandList(title, rows, DateTime.UtcNow.AddSeconds(seconds), DateTime.UtcNow, plain, sticky);
     }
 
     private void ShowCard(IslandCard card, int seconds = 12) =>
@@ -60,10 +64,10 @@ internal sealed partial class JarvisApp
         var away = _mode == PerformanceMode.Gaming || _handsOffFor is not null;
         if (_media is not null) _media.Wanted = !away; // no reading while gaming: the PC stays free
         var now = DateTime.UtcNow;
-        var state = !_ptt.Enabled ? "paused" : _ptt.State == PttState.Listening ? "listening" : _busy ? "thinking" : _voice.IsSpeaking ? "speaking" : "ready";
+        var state = !_ptt.Enabled ? "paused" : _ptt.State == PttState.Listening && !_workListen ? "listening" : _busy ? "thinking" : _voice.IsSpeaking ? "speaking" : "ready";
         if (state == "speaking") _holdUntil = now.AddSeconds(5);
         var label = _talkMode ? "Listening · say \"stand by\" to stop" : "Listening";
-        var list = _islandList is { } l && now < l.Until ? l : null;
+        var list = _islandList is { } l && (now < l.Until || l.Sticky && _companion.Hovered && now - l.Until < TimeSpan.FromMinutes(10)) ? l : null;
         var card = _islandCard is { } c && now < c.Until ? c : null;
         var heard = _lastHeard is { Length: > 0 } h ? $"heard “{(h.Length > 60 ? h[..60] + "…" : h)}”" : null;
         var lane = _lane;
@@ -74,6 +78,11 @@ internal sealed partial class JarvisApp
             var preview = Preview(live);
             view = new IslandView(state, live, Label: label, Small: preview, Tone: preview is null ? null : "instant");
         }
+        // An answer list or card he's reading stays up while JARVIS listens for the next thing (talk mode listens straight
+        // after speaking, and "Go ahead, I'm listening…" used to replace the answers within a moment).
+        else if (state == "listening" && !_voice.IsSpeaking && list is not null) view = new IslandView(state, null, Label: list.Title, Lines: list.Lines, Plain: list.Plain);
+        else if (state == "listening" && !_voice.IsSpeaking && card is not null)
+            view = new IslandView(state, card.Card.Line, Label: card.Card.Title, Tone: card.Card.Tone is "warn" or "done" or "guide" ? card.Card.Tone : null);
         else if (state == "listening" && _voice.IsSpeaking && now > _ackUntil) view = new IslandView("speaking", _lastReply, Label: "JARVIS");
         else if (state == "listening" && _voice.IsSpeaking) view = new IslandView(state, "Yes, sir?", Label: label);
         else if (state == "listening") view = new IslandView(state, "Go ahead, I'm listening…", Dim: true, Label: label);
@@ -83,7 +92,7 @@ internal sealed partial class JarvisApp
             view = new IslandView(state, _lastHeard is { Length: > 0 } lh ? $"“{lh}”" : "…", Dim: true,
                 Label: _deepThinking ? "Thinking it through" : "Thinking", Tone: "thinking");
         else if (state == "paused") view = new IslandView(state, null);
-        else if (list is not null) view = new IslandView(state, null, Label: list.Title, Lines: list.Lines);
+        else if (list is not null) view = new IslandView(state, null, Label: list.Title, Lines: list.Lines, Plain: list.Plain);
         else if (card is not null)
             view = new IslandView(state, card.Card.Line, Label: card.Card.Title, Tone: card.Card.Tone is "warn" or "done" or "guide" or "sleep" or "wake" ? card.Card.Tone : null,
                 Chips: card.Card.Chips.Count > 0 ? card.Card.Chips : null);
@@ -102,7 +111,7 @@ internal sealed partial class JarvisApp
     /// <summary>After a turn: a list or card from before this turn has had its moment.</summary>
     private void ClearStaleIslandExtras()
     {
-        if (_islandList is { } l && l.SetAt < _turnStartedAt) _islandList = null;
+        if (_islandList is { Sticky: false } l && l.SetAt < _turnStartedAt) _islandList = null;
         if (_islandCard is { } c && c.SetAt < _turnStartedAt) _islandCard = null;
     }
 }

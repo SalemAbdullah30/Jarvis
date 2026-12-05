@@ -292,6 +292,10 @@ internal sealed partial class JarvisApp
         var windows = _pc!.Desktop.Windows().Where(w => w.Title != "JARVIS").ToList();
         if (app is not null) return WindowFinder.Find(windows, app, _pc.LastApp);
         var front = _pc.Desktop.Foreground();
+        // "Open Steam", then "open the first profile": Steam is meant, even if its window came up behind the one he was in.
+        if (_justOpened is { } opened && DateTime.UtcNow - opened.At < TimeSpan.FromSeconds(20)
+            && WindowFinder.Find(windows, opened.App) is { } fresh && (front is null || front.Handle != fresh.Handle))
+            return fresh;
         if (front is not null && front.Title != "JARVIS") return front;
         return _pc.LastApp is { } last ? WindowFinder.Find(windows, last) : null;
     }
@@ -340,20 +344,25 @@ internal sealed partial class JarvisApp
     {
         if (NamedAppMissing(app) is { } missing) return (null, null, null, missing);
         if (app is not null && PickWindow(app) is null) app = null;
-        var first = PickWindow(app);
         // Profiles live in a launcher (Steam's "Who's playing?"): with no app named, the window in front and the
         // launchers, never every open window (that once pressed a chat in Claude for "the first profile").
-        var windows = app is not null && first is not null ? [first]
-            : Positions.IsAccountWord(kind)
-                ? SearchOrder(first).Where(w => w == first || IsLauncher(w.App)).ToList()
-                : SearchOrder(first);
+        List<WindowInfo> Windows()
+        {
+            var first = PickWindow(app);
+            return app is not null && first is not null ? [first]
+                : Positions.IsAccountWord(kind)
+                    ? SearchOrder(first).Where(w => w == first || IsLauncher(w.App)).ToList()
+                    : SearchOrder(first);
+        }
         NthPick? best = null;
         WindowInfo? bestWindow = null;
-        // Steam may still be drawing the profile screen right after "open Steam": one more look a moment later.
-        for (var attempt = 0; attempt < 2; attempt++)
+        // Steam may still be drawing the profile screen right after "open Steam" (it took over five seconds on 4 Dec):
+        // more looks while it was only just opened, one more otherwise.
+        var fresh = _justOpened is { } opened && DateTime.UtcNow - opened.At < TimeSpan.FromSeconds(20) && IsLauncher(opened.App);
+        for (var attempt = 0; attempt < (fresh ? 6 : 2); attempt++)
         {
             if (attempt > 0) await Task.Delay(1500, ct).ConfigureAwait(false);
-            foreach (var w in windows)
+            foreach (var w in Windows()) // looked up each time: a launcher just opened may only now have its window
             {
                 var all = await ElementsInAsync(w, ct).ConfigureAwait(false);
                 var pick = Positions.Nth(all.Select(f => f.Element).ToList(), kind, position);
@@ -691,7 +700,11 @@ internal sealed partial class JarvisApp
         if (closable.Count > 0) tabs = closable;
         _log.Write($"Tabs in {window.App}: {tabs.Count} found ({string.Join(", ", tabs.Take(8).Select(t => (t.Selected ? "*" : "") + t.Found.Element.Name))}).");
         if (tabs.Count == 0)
-            return ToolResult.Fail($"{window.App} has no tabs I can see. If you meant Brave, say \"close the Brave tab\".");
+        {
+            // Switching to a tab is harmless: with no tabs here (Steam in front) and Brave open, it's Brave's tabs he means.
+            if (op == "switch" && !named.Success && _pc!.Desktop.Windows().Any(w => w.App == "Brave" && w.State != WindowState.Minimized)) return null;
+            return ToolResult.Fail($"{window.App} has no tabs I can see. If you meant Brave, say \"in Brave\" too.");
+        }
 
         var index = AppTabs.Pick(tabs.Select(t => (t.Found.Element, t.Selected)).ToList(), which, AppTabs.SpokenName(request));
         if (index is not { } i) return ToolResult.Fail($"I can't tell which {window.App} tab you mean. Name it, or say the next or the previous one.");
@@ -721,7 +734,19 @@ internal sealed partial class JarvisApp
         var (ok, moved, message) = await Task.Run(() => _uia.Scroll((IntPtr)front.Handle, direction, screens, area), ct).ConfigureAwait(false);
         _actions.Write("scroll_app", new JsonObject { ["app"] = front.App, ["direction"] = direction }, ok, message);
         _pc.NoteApp(front.App);
-        if (!ok) return ToolResult.Fail($"{message} ({front.App}). Scroll it with the mouse wheel.");
+        if (!ok)
+        {
+            // Nothing scrolls through accessibility (Steam draws its own page): turn the mouse wheel over the window's
+            // middle instead, the way a hand would. Top and bottom: enough notches to get there.
+            var r = Jarvis.App.Tools.DesktopControl.RectOf(front.Handle);
+            if (r.Width < 80 || r.Height < 80) return ToolResult.Fail($"{message} ({front.App}).");
+            var notches = direction switch { "top" => 60, "bottom" => -60, "up" => (int)Math.Ceiling(5 * screens), _ => -(int)Math.Ceiling(5 * screens) };
+            var wheeled = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.Wheel(r.Left + r.Width / 2, r.Top + r.Height / 2, notches), ct).ConfigureAwait(false);
+            _actions.Write("scroll_app_wheel", new JsonObject { ["app"] = front.App, ["direction"] = direction }, wheeled, "");
+            if (!wheeled) return ToolResult.Fail($"{message} ({front.App}), and the mouse wheel didn't go through.");
+            return ToolResult.Done($"Scrolled {front.App} {direction} with the mouse wheel.",
+                direction switch { "top" => "Back to the top.", "bottom" => "At the bottom.", "up" => "Scrolled up.", _ => "Scrolled down." });
+        }
         if (!moved) return ToolResult.Done($"{front.App} didn't move: already at the {(direction is "up" or "top" ? "top" : "bottom")}.",
             direction is "up" or "top" ? "That's the top." : "That's the bottom.");
         return ToolResult.Done($"Scrolled {front.App} {direction}.", direction switch { "top" => "Back to the top.", "bottom" => "At the bottom.", "up" => "Scrolled up.", _ => "Scrolled down." });

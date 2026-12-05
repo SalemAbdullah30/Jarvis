@@ -21,6 +21,7 @@ internal sealed partial class JarvisApp
             [new ToolParam("name", "string", "Words from the file's name as he said them, e.g. \"JARVIS say\".")], Risk.Change,
             (a, _) => Task.FromResult(PlayFile(a.Text("name") ?? "")), QuickAction: true));
         _pc!.NoYouTube = PauseOrPlayAnywhereAsync;
+        _pc.FileByName = spoken => !Path.IsPathRooted(spoken) && PlayFile(spoken) is { Ok: true } played ? played : null;
         _pc.PlayerWindow = () => PlayerWindow() is { } w ? $"{w.App}: {w.Title}" : null;
     }
 
@@ -32,6 +33,8 @@ internal sealed partial class JarvisApp
             if (_pc!.Files.Folder(spoken) is { } f && Directory.Exists(f) && seen.Add(f)) yield return f;
         if (LastFolder is { } last && Directory.Exists(last) && seen.Add(last)) yield return last;
     }
+
+    private (string Path, DateTime At)? _lastPlayed;
 
     private ToolResult PlayFile(string spoken)
     {
@@ -59,8 +62,12 @@ internal sealed partial class JarvisApp
             return ToolResult.Fail($"I can't find a video or song called \"{name}\" on your Desktop, Videos, Downloads or Music." +
                                    (some.Count > 0 ? $" There's {string.Join(", ", some)}." : "") + " I didn't open anything on the web; say \"on YouTube\" if you meant YouTube.");
         }
+        // The model sometimes asks twice in one go ("jarvis say my name", then "say my name"): one player window, not two.
+        if (_lastPlayed is { } recent && string.Equals(recent.Path, best, StringComparison.OrdinalIgnoreCase) && DateTime.UtcNow - recent.At < TimeSpan.FromSeconds(15))
+            return ToolResult.Done($"{Path.GetFileName(best)} is already playing (opened a moment ago).", $"Playing {Path.GetFileNameWithoutExtension(best)}.");
         var (ok, message) = _pc!.Files.Open(best);
         if (!ok) return ToolResult.Fail(message);
+        _lastPlayed = (best, DateTime.UtcNow);
         _actions.Write("play_file", new JsonObject { ["name"] = name }, true, best);
         return ToolResult.Done($"Playing {Path.GetFileName(best)} (from {Path.GetDirectoryName(best)}).", $"Playing {Path.GetFileNameWithoutExtension(best)}.");
     }

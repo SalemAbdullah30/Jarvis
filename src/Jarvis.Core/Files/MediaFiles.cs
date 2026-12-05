@@ -28,8 +28,10 @@ public static partial class MediaFiles
         t = Regex.Replace(t, @"^(?:video|movie|clip|song|audio|recording|file|mp4|mp3)\s+(?:file\s+)?(?:called|named)?\s*", "", RegexOptions.IgnoreCase);
         t = Regex.Replace(t, @"^(?:called|named)\s+", "", RegexOptions.IgnoreCase);
         t = Regex.Replace(t, @"\s+(?:video|movie|clip|song|file|mp4|mp3)$", "", RegexOptions.IgnoreCase);
+        // the file type said out loud, often misheard: ".mp4", "dot mp4", ".mb4", "mp four"
+        t = Regex.Replace(t, @"[\s,]*(?:\.|\bdot\s+)?\s*\b(?:m\s?[pb]\s?(?:4|four|3|three)|mkv|mov|avi|wav|webm|m4a)$", "", RegexOptions.IgnoreCase);
         t = Regex.Replace(t, @"\.(?:mp4|mkv|mov|avi|mp3|wav|m4a|webm)$", "", RegexOptions.IgnoreCase);
-        return t.Trim();
+        return t.Trim().TrimEnd(',', '.').Trim();
     }
 
     private static string[] Words(string s) =>
@@ -59,10 +61,18 @@ public static partial class MediaFiles
     {
         var said = CleanSpoken(spoken);
         if (said.Length < 2) return null;
-        return paths.Where(IsMedia)
+        var media = paths.Where(IsMedia).ToList();
+        var best = media
             .Select((p, i) => (p, i, Score: Score(said, p)))
             .Where(x => x.Score >= 70)
             .OrderByDescending(x => x.Score).ThenBy(x => x.i)
             .Select(x => x.p).FirstOrDefault();
+        if (best is not null) return best;
+        // Speech got part of it wrong ("Jarvis C" for "JARVIS say"): when only one file has a word he said (a real word,
+        // four letters or more), that's the one.
+        var words = Words(said).Where(w => w.Length >= 4).ToList();
+        if (words.Count == 0) return null;
+        var having = media.Where(p => Words(Path.GetFileNameWithoutExtension(p)).Any(words.Contains)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return having.Count == 1 ? having[0] : null;
     }
 }

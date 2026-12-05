@@ -16,7 +16,7 @@ namespace Jarvis.App;
 /// </summary>
 internal sealed partial class JarvisApp
 {
-    private sealed record WindowSnap(long Handle, string App, UndoNative.Placement Place);
+    private sealed record WindowSnap(long Handle, string App, UndoNative.Placement Place, ScreenRect Bounds);
 
     private sealed record TabSnap(int Id, int WindowId, string Url, bool Active);
 
@@ -60,7 +60,7 @@ internal sealed partial class JarvisApp
         if (windowTool && _pc is not null)
         {
             windows = _pc.Desktop.Windows().Where(w => w.Title != "JARVIS")
-                .Select(w => UndoNative.Get(w.Handle) is { } p ? new WindowSnap(w.Handle, w.App, p) : null)
+                .Select(w => UndoNative.Get(w.Handle) is { } p ? new WindowSnap(w.Handle, w.App, p, Jarvis.App.Tools.DesktopControl.RectOf(w.Handle)) : null)
                 .OfType<WindowSnap>().ToList();
             front = _pc.Desktop.Foreground()?.Handle ?? 0;
         }
@@ -120,7 +120,12 @@ internal sealed partial class JarvisApp
         var changed = 0;
         foreach (var w in entry.Windows)
         {
-            if (UndoNative.Get(w.Handle) is not { } now || UndoNative.Same(now, w.Place)) continue;
+            // A maximized window moved to the other monitor keeps its placement: where it is on screen tells the change.
+            if (UndoNative.Get(w.Handle) is not { } now) continue;
+            var bounds = Jarvis.App.Tools.DesktopControl.RectOf(w.Handle);
+            var moved = Math.Abs(bounds.Left - w.Bounds.Left) > 4 || Math.Abs(bounds.Top - w.Bounds.Top) > 4
+                        || Math.Abs(bounds.Width - w.Bounds.Width) > 4 || Math.Abs(bounds.Height - w.Bounds.Height) > 4;
+            if (UndoNative.Same(now, w.Place) && !moved) continue;
             if (UndoNative.Set(w.Handle, w.Place)) changed++;
         }
         if (entry.Foreground != 0 && _pc!.Desktop.Foreground()?.Handle != entry.Foreground
@@ -256,6 +261,13 @@ internal static partial class UndoNative
     public static bool Set(long handle, Placement place)
     {
         place.Length = (uint)Marshal.SizeOf<Placement>();
+        if (Kind(place.ShowCmd) == 2)
+        {
+            // back to its own monitor first (where its normal size is), then maximized there
+            var normal = place;
+            normal.ShowCmd = ShowNoActivate;
+            SetWindowPlacement((IntPtr)handle, ref normal);
+        }
         place.ShowCmd = Kind(place.ShowCmd) switch { 0 => ShowMinNoActive, 2 => ShowMaximized, _ => ShowNoActivate };
         return SetWindowPlacement((IntPtr)handle, ref place);
     }

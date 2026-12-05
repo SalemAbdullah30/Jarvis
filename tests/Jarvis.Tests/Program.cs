@@ -333,6 +333,15 @@ t.Test("game folders match whole folders, any case", () =>
     t.False(g.IsGamePath(@"C:\Program Files (x86)\Steam\steam.exe"));
     t.False(g.IsGamePath(null));
 });
+t.Test("games: named after the game, not the crash handler or anti-cheat launcher that starts first", () =>
+{
+    t.Equal(@"F:\SteamLibrary\steamapps\common\Battlefield 6\bf6.exe", GameTracker.MainGame([
+        @"F:\SteamLibrary\steamapps\common\Battlefield 6\EAAntiCheat.GameServiceLauncher.exe",
+        @"F:\SteamLibrary\steamapps\common\Battlefield 6\bf6.exe"]));
+    t.Equal(@"C:\Games\COD\cod.exe", GameTracker.MainGame([@"C:\Games\COD\bootstrapperCrashHandler.exe", @"C:\Games\COD\cod.exe"]));
+    t.Equal(@"C:\Games\COD\bootstrapperCrashHandler.exe", GameTracker.MainGame([@"C:\Games\COD\bootstrapperCrashHandler.exe"]), "only helpers: still named");
+});
+
 t.Test("each process path is looked up once; closed games drop off", () =>
 {
     var g = new GameTracker([@"C:\Games"]);
@@ -1032,6 +1041,295 @@ t.Test("claim check: every false claim from the 04:04-04:06 log is caught", () =
         "I can't switch browser tabs yet.", "A gigabyte is a thousand megabytes, roughly.", "Sure. How long should the timer be?",
     ];
     foreach (var f in fine) t.False(ClaimCheck.LooksLikeClaim(f), f);
+});
+t.Test("a yes to his own offer becomes the offer (the 30 Nov log: a bare \"Yes.\" came back empty)", () =>
+{
+    t.Equal("Check which folders or files are taking up the most space.", Offers.Accept("The local disk C is heavily used, sir. Would you like me to check which folders or files are taking up the most space?", "Yes."));
+    t.Equal("Open it.", Offers.Accept("No, sir. Olam is not open. Would you like me to open it for you?", "yes please"));
+    t.Null(Offers.Accept("Done.", "Yes."));
+    t.Null(Offers.Accept("Would you like me to open it?", "No."));
+    t.Null(Offers.Accept("Would you like me to open it?", "Yes, open Steam instead."));
+});
+t.Test("screen questions (2 Dec log): asked, answered, shown and said", () =>
+{
+    // what he said that night, and other ways to say it
+    foreach (var said in new[]
+    {
+        "Look at my screen and take a picture and tell me the answer of this question.",
+        "Can you tell me the answer to this question?",
+        "Take a screenshot and tell me the answer.",
+        "What's the answer to this question on my screen?",
+        "Which option is correct?",
+        "Solve this problem.",
+        "Answer the question on monitor two.",
+    })
+    {
+        t.True(ScreenAnswer.Asks(said), said);
+        t.Equal("answer_on_screen", QuickCommands.Match(said)?.Tool, said);
+        t.Null(QuickCommands.Steps(said)); // one request, never "take a screenshot" plus something else
+    }
+    t.Equal(2, QuickCommands.Match("Answer the question on monitor two.")?.Args["monitor"]?.GetValue<int>());
+    t.Equal(1, ScreenAnswer.Monitor("look at the first monitor and answer this"));
+    // not a question on the screen
+    foreach (var other in new[] { "Take a screenshot and paste it to ChatGPT.", "Answer the email from Sam.", "Type the answer.", "Answer the phone.", "Ask ChatGPT for the answer to this question." })
+        t.False(ScreenAnswer.Asks(other), other);
+    t.Equal("screenshot", QuickCommands.Steps("Take a screenshot and paste it to ChatGPT.")?[0].Tool);
+
+    // the vision model's reply: the answer, a reason, or no question at all
+    var (answer, why) = ScreenAnswer.Parse("ANSWER: B) Nucleosome\nWHY: DNA wraps around histone octamers to form nucleosomes.");
+    t.Equal("B) Nucleosome", answer);
+    t.Equal("DNA wraps around histone octamers to form nucleosomes", why);
+    t.Equal("Nucleosome", ScreenAnswer.Parse("Nucleosome").Answer);
+    t.Equal("45 N", ScreenAnswer.Parse("**Answer:** 45 N.").Answer);
+    t.Equal("Option 2: mitosis", ScreenAnswer.Parse("The answer is Option 2: mitosis").Answer);
+    t.Null(ScreenAnswer.Parse("ANSWER: none").Answer);
+    t.Null(ScreenAnswer.Parse("").Answer);
+    t.Equal("The answer is B, Nucleosome.", ScreenAnswer.Say("B) Nucleosome"));
+    t.Equal("The answer is 45 N.", ScreenAnswer.Say("45 N"));
+    t.Equal("B) Nucleosome · DNA wraps around histones", ScreenAnswer.CardLine("B) Nucleosome", "DNA wraps around histones."));
+
+    // "What do you see on this monitor one?" looks at that monitor
+    var look = QuickCommands.Match("What do you see on this monitor one?");
+    t.Equal("look_at_screen", look?.Tool);
+    t.Equal(1, look?.Args["monitor"]?.GetValue<int>());
+
+    // when the model goes quiet after the screen was read, what was read is said
+    t.Equal("Nucleosome", Agent.Found(ToolResult.Done("What the screen shows: Nucleosome")));
+    t.Equal("Paused.", Agent.Found(ToolResult.Done("YouTube paused at 1:02.", "Paused.")));
+});
+t.Test("\"show me the right answer\": answered, then pointed at like \"show me\"", () =>
+{
+    foreach (var said in new[] { "Show me the right answer.", "Show me the correct answer", "Point at the correct option.", "Where's the right answer?", "Can you show me the answer?", "Show me which option is correct." })
+    {
+        var cmd = QuickCommands.Match(said);
+        t.Equal("answer_on_screen", cmd?.Tool, said);
+        t.True(cmd?.Args["point"]?.GetValue<bool>() == true, said);
+        t.Null(QuickCommands.Steps(said));
+    }
+    t.False(QuickCommands.Match("Tell me the answer to this question.")?.Args["point"] is not null, "telling isn't pointing");
+    t.False(ScreenAnswer.PointAsks("show me the settings button"), "an ordinary show me");
+    t.Equal("point_at", QuickCommands.Match("show me the first profile on Steam")?.Tool);
+    // what to look for on the screen: the choice's words before its letter
+    t.Equal("Nucleosome", ScreenAnswer.Targets("B) Nucleosome")[0]);
+    t.Equal("mitosis", ScreenAnswer.Targets("Option 2: mitosis")[0]);
+    t.Equal("45 N", ScreenAnswer.Targets("45 N")[0]);
+    var longOne = ScreenAnswer.Targets("C) The cell membrane controls what enters and leaves the cell");
+    t.Equal("The cell membrane controls what", longOne[1]);
+});
+t.Test("WeBWorK (2 Dec): \"put the right answer\" solves and types into the boxes", () =>
+{
+    foreach (var said in new[] { "Look at the screen and put the right answer.", "Put the right answers in the boxes.", "Type the answers in.", "Fill in the answers for me.", "Fill in the blanks.", "Look at my screen and type the right answer in the box." })
+    {
+        t.True(ScreenFill.Asks(said), said);
+        t.Equal("fill_answers_on_screen", QuickCommands.Match(said)?.Tool, said);
+        t.Null(QuickCommands.Steps(said));
+    }
+    foreach (var other in new[] { "Type hello in the box.", "Look at the screen and tell me what is the right answer.", "Put the answer in ChatGPT.", "Type my password." })
+        t.False(ScreenFill.Asks(other), other);
+    t.Equal("answer_on_screen", QuickCommands.Match("Look at the screen and tell me what is the right answer.")?.Tool);
+
+    // the answers for the Laplace problem, as the model might write them, cleaned for WeBWorK
+    string J(IReadOnlyList<string> xs) => string.Join(" | ", xs);
+    t.Equal("1/s + 8/(s^2+64) | s>0", J(ScreenFill.Parse("{\"answers\": [\"1/s + 8/(s^2+64)\", \"s>0\"]}")));
+    t.Equal("1/s + 8/(s^2+64) | s > 0", J(ScreenFill.Parse("<think>L{1}=1/s</think>\n```json\n{\"answers\": [\"\\\\frac{1}{s} + \\\\frac{8}{s^2+64}\", \"s > 0\"]}\n```")));
+    t.Equal("1/s + 8/(s^2+64)", ScreenFill.Clean(@"\frac{1}{s} + \frac{8}{s^2+64}"));
+    t.Equal("s>=0", ScreenFill.Clean(@"s \geq 0").Replace(" ", ""));
+    t.Equal("(0,inf)", ScreenFill.Clean(@"(0, \infty)").Replace(" ", ""));
+    t.Equal("sqrt(x+1)", ScreenFill.Clean(@"\sqrt{x+1}"));
+    t.Equal("2*pi", ScreenFill.Clean("2·π"));
+    t.Equal("1/s | s>0", J(ScreenFill.Parse("a. 1/s\nb. s>0")));
+    // 2 Dec: the boxes, found from the "help (…)" link after each one (WeBWorK's math boxes aren't text boxes to Windows).
+    // Positions from his screenshot: box (a) at x 198-218, box (b) at x 28-49.
+    OcrLine L(params (string Text, int Left, int Top, int Right, int Bottom)[] words) =>
+        new(string.Join(" ", words.Select(w => w.Text)), words.Select(w => new OcrWord(w.Text, new ScreenRect(w.Left, w.Top, w.Right, w.Bottom))).ToList());
+    var page = new[]
+    {
+        L(("Next", 243, 454, 280, 470), ("Problem", 284, 454, 330, 470)),
+        L(("F(s)", 30, 638, 60, 657), ("=", 165, 640, 175, 655), ("help", 231, 640, 262, 656), ("(formulas)", 265, 640, 322, 656)),
+        L(("b.", 18, 688, 30, 702), ("For", 33, 688, 52, 702), ("what", 55, 688, 85, 702)),
+        L(("help", 60, 733, 90, 749), ("(inequalities)", 93, 733, 168, 749)),
+    };
+    var anchors = ScreenFill.HelpAnchors(page);
+    t.Equal(2, anchors.Count);
+    t.True(anchors[0].X is > 198 and < 218 && anchors[0].Y is > 638 and < 657, $"box (a) at {anchors[0]}");
+    t.True(anchors[1].X is > 28 and < 49 && anchors[1].Y is > 731 and < 751, $"box (b) at {anchors[1]}");
+    // no boxes found: the model says where they are
+    var spotted = "{\"answers\": [{\"answer\": \"1/s + 8/(s^2+64)\", \"x\": 230, \"y\": 600}, {\"answer\": \"s>0\", \"x\": 40, \"y\": 690}]}";
+    t.Equal("1/s + 8/(s^2+64) | s>0", J(ScreenFill.Parse(spotted)));
+    t.Equal(2, ScreenFill.Spots(spotted).Count);
+    t.Equal((40, 690), ScreenFill.Spots(spotted)[1]);
+    t.Equal(0, ScreenFill.Spots("{\"answers\": [\"1/s\"]}").Count);
+    // 2 Dec 22:12: "base" is what speech heard for "paste"; "fill up" works too
+    foreach (var said in new[] { "Look at the screen and base the right answer.", "Look at the screen and fill up the right answer.", "Paste the right answer in the box." })
+        t.Equal("fill_answers_on_screen", QuickCommands.Match(said)?.Tool, said);
+    // right after he heard the answer, "paste it" puts it in the box
+    foreach (var said in new[] { "Paste it.", "Put it in.", "Type it in the box.", "Base it.", "Okay, paste that in." })
+        t.True(ScreenFill.FollowUp(said), said);
+    t.False(ScreenFill.FollowUp("Paste it to ChatGPT."));
+    t.False(ScreenFill.FollowUp("Paste the screenshot."));
+    // the line format the model is asked for, read in its numbered order
+    t.Equal("1/s + 8/(s^2+64) | s>0", J(ScreenFill.Parse("BOX 2: s>0\nBOX 1: 1/s + 8/(s^2+64)")));
+    t.Contains("BOX 2: <answer>", ScreenFill.Prompt([(300, 200), (300, 600)]));
+    t.Equal("(s - b) / ((s - b)^2 + 4)", ScreenFill.Clean("(s - b) / [(s - b)^2 + 4]"));
+    // "…paste it to ChatGPT and send it": ChatGPT, and send
+    var shot = QuickCommands.Match("Take a screenshot and paste it to ChatGPT and send it.");
+    t.Equal("chatgpt", shot?.Args["target"]?.GetValue<string>()?.ToLowerInvariant());
+    t.True(shot?.Args["send"]?.GetValue<bool>() == true);
+    var pasteSend = QuickCommands.Match("Paste it to ChatGPT and send it.");
+    t.Equal("chatgpt", pasteSend?.Args["target"]?.GetValue<string>()?.ToLowerInvariant());
+    t.True(pasteSend?.Args["send"]?.GetValue<bool>() == true);
+    // 2 Dec 22:18 (Problem 4): after a wrong answer a red "!" sits between the box and "help (formulas)", so 20 px left of the
+    // link hit the "!", and Ctrl+A selected the whole page. The box is now found in the pixels: a light area bordered all round.
+    bool[,] Page(int w, int h)
+    {
+        var g = new bool[w, h];
+        for (var x = 0; x < w; x++) for (var y = 0; y < h; y++) g[x, y] = true; // light background
+        return g;
+    }
+    void Dark(bool[,] g, int l, int tp, int r, int b) { for (var x = l; x <= r; x++) for (var y = tp; y <= b; y++) g[x, y] = false; }
+    void Outline(bool[,] g, int l, int tp, int r, int b) { Dark(g, l, tp, r, tp); Dark(g, l, b, r, b); Dark(g, l, tp, l, b); Dark(g, r, tp, r, b); }
+    var p4 = Page(1000, 900);
+    for (var gx = 600; gx < 760; gx += 7) Dark(p4, gx, 726, gx + 3, 748);     // the math before the box: glyphs with gaps
+    Outline(p4, 768, 724, 792, 750);                                            // the answer box (red border after a wrong answer)
+    Dark(p4, 800, 727, 822, 747); Dark(p4, 810, 730, 811, 740);                 // the red "!" button…
+    for (var y = 730; y <= 740; y++) { p4[810, y] = true; p4[811, y] = true; }  // …with its thin white "!"
+    Outline(p4, 826, 726, 930, 748);                                            // the help link's own border
+    for (var hx = 835; hx < 925; hx += 5) Dark(p4, hx, 731, hx + 2, 743);      // "help (formulas)"
+    var found = ScreenFill.BoxLeftOf((x, y) => p4[x, y], 1000, 900, 835, 737);
+    t.True(found is { X: > 768 and < 792, Y: > 724 and < 750 }, $"inside the box, not on the \"!\": {found}");
+    // Problem 1's layout: no "!", the box right before the link
+    var p1 = Page(400, 800);
+    Outline(p1, 198, 628, 218, 666);
+    Outline(p1, 224, 630, 330, 664);
+    for (var hx = 231; hx < 322; hx += 5) Dark(p1, hx, 640, hx + 2, 656);
+    var first = ScreenFill.BoxLeftOf((x, y) => p1[x, y], 400, 800, 231, 647);
+    t.True(first is { X: > 198 and < 218 }, $"box (a): {first}");
+    // nothing bordered to the left: no box (better than clicking at random)
+    t.Null(ScreenFill.BoxLeftOf((x, y) => Page(300, 300)[x, y], 300, 300, 250, 150));
+    // a rough guess snaps onto the real box
+    var near = ScreenFill.BoxNear((x, y) => p4[x, y], 1000, 900, 760, 720);
+    t.True(near is { X: > 768 and < 792 }, $"snapped: {near}");
+    // OCR sometimes runs "help(formulas)" together
+    t.Equal(1, ScreenFill.HelpLinks([L(("=", 760, 730, 766, 744), ("help(formulas)", 835, 730, 925, 745))]).Count);
+    t.Equal(835, ScreenFill.HelpLinks([L(("help", 835, 730, 860, 745), ("formulas)", 863, 730, 925, 745))])[0].Left);
+    // the two-step solve: read the problem from a close-up, then the chat model solves it
+    t.Contains("PROBLEM:", ScreenFill.TranscribePrompt([(500, 600)]));
+    t.Contains("BOX 1: <answer>", ScreenFill.SolvePrompt("PROBLEM: f(t) = L^-1{5/s^2 - 3/(s+8)}\nBOX 1: f(t)", 1));
+    // 2 Dec 22:25-22:29: boxes missed (0 found) when the help links weren't read. Now the boxes drawn on the page are found
+    // directly: bordered light rectangles; a button (filled) or a "help (…)" link (excluded by its words) isn't one.
+    var pg = Page(1200, 900);
+    Outline(pg, 200, 300, 222, 326);                                   // box 1, empty
+    Outline(pg, 400, 300, 520, 326); Dark(pg, 410, 306, 470, 318);     // box 2, an old answer in it
+    Dark(pg, 230, 302, 330, 324); for (var hx = 240; hx < 320; hx++) for (var hy = 306; hy < 320; hy++) pg[hx, hy] = true; // help link: border…
+    Outline(pg, 230, 302, 330, 324);
+    for (var hx = 238; hx < 322; hx += 5) Dark(pg, hx, 308, hx + 2, 318);                                                    // …and its words
+    // box 3 with rounded corners (the corners light)
+    Outline(pg, 600, 420, 660, 446); foreach (var (cx, cy) in new[] { (600, 420), (660, 420), (600, 446), (660, 446), (601, 420), (600, 421), (659, 420), (660, 421) }) pg[cx, cy] = true;
+    Dark(pg, 200, 600, 330, 630);                                      // "Submit Answers": a filled button
+    for (var gx = 50; gx < 180; gx += 7) Dark(pg, gx, 302, gx + 3, 324); // math glyphs before box 1
+    var boxes = ScreenFill.FindBoxes((x, y) => !pg[x, y], (x, y) => pg[x, y], 1200, 900, 250, 700, [new ScreenRect(238, 308, 260, 318)]);
+    t.Equal(3, boxes.Count);
+    t.True(boxes[0].Left == 200 && boxes[1].Left == 400 && boxes[2].Left == 600, string.Join(" ", boxes.Select(b => $"{b.Left},{b.Top}")));
+    // did a paste go in? the columns with ink in the box: the text cursor (one column) isn't a change, an answer is
+    t.False(ScreenFill.Changed([], [12]));
+    t.True(ScreenFill.Changed([], [3, 4, 5, 6, 7, 8]));
+    t.True(ScreenFill.Changed([3, 4, 5, 6, 7, 8, 9, 10], [3, 4, 5]));                 // a shorter new answer replaced a longer one
+    t.False(ScreenFill.Changed([3, 4, 5, 6], [3, 4, 5, 6, 7]));
+    var ink = ScreenFill.Ink(new byte[] { 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255 }, 2, 2);
+    t.True(ink.SetEquals([1]), "the dark pixel's column");
+    t.Equal(0, ScreenFill.Parse("I can't see the question.").Count);
+    t.Contains("2 empty answer boxes", ScreenFill.Prompt([(300, 200), (300, 600)]));
+
+    // the reason said on the same line as the answer (2 Dec log) isn't spoken as part of it
+    var (answer, why) = ScreenAnswer.Parse("ANSWER: D) Regulatory transcription factors bind to enhancers WHY: In eukaryotic transcription initiation, that is the last step");
+    t.Equal("D) Regulatory transcription factors bind to enhancers", answer);
+    t.Equal("In eukaryotic transcription initiation, that is the last step", why);
+    t.Equal("False", ScreenAnswer.Parse("ANSWER: False WHY: Making histones more positive increases condensation").Answer);
+});
+t.Test("2 Dec 23:00 log: drag and drop, every answer shown, the list stays readable", () =>
+{
+    // "move the boxes": a drag-and-drop question, done with the mouse
+    foreach (var said in new[] { "Move the boxes to the right places.", "Drag the labels to their targets.", "Put them in the right places.", "Match them.", "Drag the terms into the right boxes." })
+    {
+        t.True(ScreenDrag.Asks(said), said);
+        t.Equal("drag_answers_on_screen", QuickCommands.Match(said)?.Tool, said);
+    }
+    foreach (var other in new[] { "Move Steam to the second monitor.", "Move this tab to the other window.", "Put the right answer in the box.", "Move the file to the desktop." })
+        t.False(ScreenDrag.Asks(other), other);
+    t.Equal("fill_answers_on_screen", QuickCommands.Match("Look at the screen for part A and fill up the answers.")?.Tool);
+    var moves = ScreenDrag.Moves("{\"moves\": [{\"label\": \"silent\", \"x\": 520, \"y\": 700}, {\"label\": \"nonsense\", \"x\": 520, \"y\": 760}, {\"label\": \"bad\", \"x\": 2000, \"y\": 1}]}");
+    t.Equal(2, moves.Count);
+    t.Equal("nonsense", moves[1].Label);
+    t.Equal(0, ScreenDrag.Moves("I can't tell.").Count);
+
+    // 2 Dec log: every label was dragged straight up (the model gave its example numbers, 500,300…). Now the empty targets
+    // come from the pixels, the model only says which label goes in which, and a drag counts only once the label is inside.
+    bool[,] Page(int w, int h)
+    {
+        var g = new bool[w, h];
+        for (var x = 0; x < w; x++) for (var y = 0; y < h; y++) g[x, y] = true; // light background
+        return g;
+    }
+    void Dark(bool[,] g, int l, int tp, int r, int b) { for (var x = l; x <= r; x++) for (var y = tp; y <= b; y++) g[x, y] = false; }
+    void Outline(bool[,] g, int l, int tp, int r, int b) { Dark(g, l, tp, r, tp); Dark(g, l, b, r, b); Dark(g, l, tp, l, b); Dark(g, r, tp, r, b); }
+    var dd = Page(1200, 900);
+    for (var dx = 300; dx <= 500; dx += 10) { Dark(dd, dx, 400, Math.Min(dx + 5, 500), 400); Dark(dd, dx, 440, Math.Min(dx + 5, 500), 440); }   // dashed empty target
+    for (var dy = 400; dy <= 440; dy += 10) { Dark(dd, 300, dy, 300, Math.Min(dy + 5, 440)); Dark(dd, 500, dy, 500, Math.Min(dy + 5, 440)); }
+    Outline(dd, 300, 520, 500, 560);                                                                                // solid empty target
+    Outline(dd, 700, 400, 860, 440); Dark(dd, 720, 410, 840, 430);                                                  // a label tile: filled, not a target
+    var found = ScreenDrag.Targets((x, y) => !dd[x, y], (x, y) => dd[x, y], 1200, 900, 110, 899);
+    t.Equal(2, found.Count, string.Join(" ", found.Select(f => $"{f.Left},{f.Top} {f.Width}x{f.Height}")));
+    t.True(found[0].Top == 400 && found[1].Top == 520, "reading order");
+    var tile = new OcrLine("nonsense", [new OcrWord("nonsense", new ScreenRect(310, 470, 380, 490))]);
+    t.Equal(1, ScreenDrag.Empty([new ScreenRect(300, 400, 500, 440), new ScreenRect(300, 460, 500, 500)], [tile]).Count); // a sparse tile isn't empty
+    var said2 = ScreenDrag.Assignments("TARGET 1: silent\n**Target 2:** \"nonsense\"\nTARGET 3: <label>");
+    t.Equal(2, said2.Count);
+    t.Equal("silent", said2[1]);
+    t.Equal("nonsense", said2[2]);
+    t.Contains("TARGET 2: <label>", ScreenDrag.TargetsPrompt([(400, 300), (400, 500)]));
+    var question = new OcrLine("Drag the silent mutation label to its target", "Drag the silent mutation label to its target".Split(' ')
+        .Select((w, i) => new OcrWord(w, new ScreenRect(100 + i * 60, 200, 150 + i * 60, 220))).ToList());
+    var silentTile = new OcrLine("silent", [new OcrWord("silent", new ScreenRect(720, 610, 780, 630))]);
+    t.Equal(720, ScreenDrag.FindLabel([question, silentTile], "silent")?.Left);                          // the tile, not the sentence
+    t.True(ScreenDrag.Within(new ScreenRect(320, 410, 380, 430), new ScreenRect(300, 400, 500, 440)));
+    t.False(ScreenDrag.Within(new ScreenRect(720, 610, 780, 630), new ScreenRect(300, 400, 500, 440)));
+
+    // "select all that apply": every answer, each on its own row, and all of them said
+    var (both, why) = ScreenAnswer.ParseAll("ANSWER: UGU\nANSWER: UGC\nWHY: Cysteine is encoded by UGU and UGC");
+    t.Equal("UGU | UGC", string.Join(" | ", both));
+    t.Equal("Cysteine is encoded by UGU and UGC", why);
+    t.Equal("The answers are UGU; and UGC.", ScreenAnswer.SayAll(both));
+    var rows = ScreenAnswer.Rows(both, why);
+    t.Equal("UGU", rows[0]);
+    t.Equal("UGC", rows[1]);
+    // one long answer: wrapped over rows, not cut to one line
+    var (one, _) = ScreenAnswer.ParseAll("ANSWER: B) No. Some of the globin pairs near the bottom of the table are closer together on the tree than other pairs near the top of the table WHY: the model");
+    var longRows = ScreenAnswer.Rows(one, null);
+    t.True(longRows.Count >= 2 && longRows.All(r => r.Length <= 64), string.Join(" / ", longRows));
+    t.Equal(one[0], string.Join(" ", longRows));
+    t.Equal("B) Nucleosome", ScreenAnswer.ParseAll("ANSWER: B) Nucleosome WHY: x").Answers[0]);
+});
+t.Test("quick commands from the 1-2 Dec log: \"Lick it\", said twice, a listed tab name", () =>
+{
+    t.Equal(QuickCommand.FollowUp, QuickCommands.Match("Lick it.")?.Tool);
+    t.Equal(1, QuickCommands.Steps("Click it. Click it.")?.Count);
+    t.Equal(1, QuickCommands.Steps("Open Steam. Open Steam.")?.Count);
+    t.Equal(2, QuickCommands.Steps("Scroll down. Scroll down.")?.Count); // twice there means twice
+    var windows = new[]
+    {
+        new BrowserWindow(1, true, true, "normal", 0, 0, 800, 600, [new BrowserTab(11, 1, 0, "Homework", "https://mylab.pearson.com/hw", true, false)]),
+        new BrowserWindow(2, false, false, "normal", 0, 0, 800, 600, [new BrowserTab(21, 2, 0, "SalemAbdullah30/Jarvis", "https://github.com/SalemAbdullah30/Jarvis", true, false)]),
+    };
+    t.Equal(11, TabFinder.Find(windows, "Homework (pearson)").Tab?.Id ?? -1);
+});
+t.Test("claim check: the 30 Nov log (an offer isn't a claim; \"Playing X\" is)", () =>
+{
+    t.False(ClaimCheck.LooksLikeClaim("It's a hidden environment configuration file, sir. Usually used by developers to set up variables for apps or scripts. Not much to see without opening it. Would you like me to explain what it does?"));
+    t.False(ClaimCheck.LooksLikeClaim("No, sir. Would you like me to open it for you?"));
+    t.True(ClaimCheck.LooksLikeClaim("Yes, sir. Playing JARVIS-say-my-name.mp4."));
+    t.True(ClaimCheck.LooksLikeClaim("Done, sir. What's the task?"));
+    t.True(ClaimCheck.LooksLikeClaim("Brave is already closed. Would you like me to open it again?"));
+    t.True(ClaimCheck.LooksLikeClaim("Opened it, anything else?"));
 });
 t.Test("agent: a claim without a tool gets one nudge, then the real tool runs", async () =>
 {
@@ -2237,7 +2535,30 @@ t.Test("quick commands: window actions, monitors, video, music and volume", () =
     t.Equal("up", Q("turn it up").Args["action"]!.GetValue<string>());
     t.Equal("mute", Q("mute").Args["action"]!.GetValue<string>());
     t.Equal("guide", QuickCommands.Match("show me how to close it")!.Tool);
-    t.Null(QuickCommands.Match("close everything"));
+    // "Close everything" is every app (close_all), never a window called "everything".
+    foreach (var all in new[] { "close everything", "Close all the application.", "Close everything.", "Close all the app that are running right now.", "close all windows" })
+        t.Equal("close_all", QuickCommands.Match(all)?.Tool, all);
+    t.False(QuickCommands.Match("close all tabs")?.Tool == "close_all", "tabs aren't apps");
+    // "Again. Again.": the last plain command twice; "do it again" once; anything else isn't "again"
+    t.Equal(2, QuickCommands.AgainCount("Again. Again."));
+    t.Equal(1, QuickCommands.AgainCount("do it again"));
+    t.Equal(1, QuickCommands.AgainCount("one more time"));
+    t.Equal(2, QuickCommands.AgainCount("again twice"));
+    t.Null(QuickCommands.AgainCount("open steam again"));
+    t.Null(QuickCommands.AgainCount("say that again"));
+    // "Minimize Claude there": "there" is a filler word, not part of the name
+    t.Equal("claude", QuickCommands.Match("Minimize Claude there.")?.Args["app"]?.GetValue<string>()?.ToLowerInvariant());
+    // "Close File Explorer and go to the second tab in Brave": Brave's tab, though Explorer was in front
+    var two = QuickCommands.Steps("Close File Explorer and go to the second tab in Brave.", explorerInFront: true);
+    t.Equal("brave_switch_tab", two?[1].Tool);
+    t.Equal("brave_switch_tab", QuickCommands.Match("go to the second tab in Brave", explorerInFront: true)?.Tool);
+    t.Equal("explorer_switch_tab", QuickCommands.Match("go to the second tab", explorerInFront: true)?.Tool);
+    // Brave's own keys for a tab said by place, for when its extension isn't connected
+    t.Equal("ctrl+2", TabFinder.KeysFor("2")?.Keys);
+    t.Equal("ctrl+1", TabFinder.KeysFor("the first tab")?.Keys);
+    t.Equal("ctrl+9", TabFinder.KeysFor("last")?.Keys);
+    t.Equal("ctrl+tab", TabFinder.KeysFor("next")?.Keys);
+    t.Null(TabFinder.KeysFor("youtube"));
     t.Equal("open_app", QuickCommands.Match("Open Notepad.")!.Tool);
     t.Equal(QuickCommand.Mode, Q("mute yourself").Tool);
 });
@@ -3604,6 +3925,22 @@ t.Test("docked rail: dragged toward the other monitor he bends round the corner 
         t.Null(rail.SideAt((on.Work.Left + on.Work.Right) / 2.0, on.Bounds.Top)); // the top edge isn't a side
     }
     t.True(new IslandRail(second).Box(new IslandRail(second).Length - 60, 104, 34).Right <= 0, "on the second screen he stays left of the main one");
+
+    // A card while he talks (or the open notch) is much thicker: its corner turns wider so it bends instead of tearing,
+    // and he stays at the same spot along the edge.
+    var thin = new IslandRail(main);
+    var thick = IslandRail.For(main, 240);
+    t.True(thick.CornerRadius >= 240 && IslandRail.For(main, 34).CornerRadius == IslandRail.Radius, "the corner turns wider than he is thick");
+    var onTop = thin.TopS(1280);
+    t.True(Near(thick.At(thick.From(thin, onTop)).X, 1280), "same spot on the top edge");
+    var onSideS = thin.Clamp(400, 104);
+    t.True(Near(thick.At(thick.From(thin, onSideS)).Y, thin.At(onSideS).Y), "same spot on a side");
+    for (var s = thick.Clamp(0, 640); s <= thick.Clamp(1e9, 640); s += 25)
+    {
+        var box = thick.Box(s, 640, 240);
+        t.True(box.Left >= 0 && box.Right <= 2560 && box.Top >= 0 && box.Bottom <= 1400, "a big card bent anywhere stays on his monitor");
+        t.True(box.Width <= 680 && box.Height <= 680, "and fits the island's bitmap");
+    }
 });
 
 t.Test("teaching a phrase: Salem's own words from the log", () =>
@@ -4458,6 +4795,114 @@ t.Test("island keeps clear of windows: top when clear, bottom or a side when cov
     t.Null(IslandLayout.ClearSpot(work, [new ScreenRect(0, 0, 1920, 1040)], 300, 60, (960, 974)));
 });
 
+t.Test("3 Dec log: Brave named, centering, the checkbox near a thing, a name's position, empty replies", () =>
+{
+    // "In Brave, scroll up to the top" scrolled Steam (in front): Brave named means Brave
+    t.Equal("Brave", QuickCommands.Match("In Brave, scroll up to the top.")?.Args["app"]?.GetValue<string>());
+    t.Equal("Brave", QuickCommands.Match("In Brave, scroll down a little.")?.Args["app"]?.GetValue<string>());
+    t.Null(QuickCommands.Match("Scroll up.")?.Args["app"]);
+    // "Center it." was answered with words alone ("Centered Claude."); now it's a real move, the same size
+    foreach (var (said, app) in new[] { ("Center it.", "it"), ("Center Claude.", "claude"), ("Put it on the center of the screen.", "it"),
+                 ("Move Claude a little bit to the left to center it.", "claude"), ("Put it in the middle.", "it") })
+    {
+        var c = QuickCommands.Match(said);
+        t.Equal("resize_window", c?.Tool, said);
+        t.Equal("center", c?.Args["size"]?.GetValue<string>(), said);
+        t.Equal(app, c?.Args["app"]?.GetValue<string>(), said);
+    }
+    var centred = Layout.Resized("center", new ScreenRect(100, 100, 900, 700), new ScreenRect(0, 0, 1920, 1040), false)!;
+    t.True(centred.Left == 560 && centred.Top == 220 && centred.Width == 800 && centred.Height == 600, $"{centred.Left},{centred.Top} {centred.Width}x{centred.Height}");
+    t.True(ClaimCheck.LooksLikeClaim("Centered Claude."));
+    t.True(ClaimCheck.LooksLikeClaim("Yes, sir. Clicking the first profile."));
+    t.True(ClaimCheck.LooksLikeClaim("Undo. Back to tab 2."));
+    // "No other actions needed, sir." after Steam was moved: say what was done instead
+    t.True(ClaimCheck.SaysNothing("No other actions needed, sir."));
+    t.True(ClaimCheck.SaysNothing("Nothing else to do."));
+    t.False(ClaimCheck.SaysNothing("Moved Steam to monitor 2."));
+
+    // "Click on the checkbox near the W10": the checkbox whose name holds W10, else the nearest checkbox on its row
+    var page = new List<UiElement>
+    {
+        new(1, "Assignment W10 Thursday", "link", new ScreenRect(200, 300, 420, 320), true),
+        new(2, "Assignment W10 Thursday | Quiz is not marked as done.", "checkbox", new ScreenRect(900, 298, 920, 318), true),
+        new(3, "Assignment W11 Tuesday | Quiz is not marked as done.", "checkbox", new ScreenRect(900, 348, 920, 368), true),
+        new(4, "Final Exam Dec. 7, 7:30-9:20am, room 110", "link", new ScreenRect(200, 400, 520, 420), true),
+        new(5, "Mark as done", "checkbox", new ScreenRect(900, 449, 920, 469), true),
+        new(6, "Mark as done", "checkbox", new ScreenRect(900, 399, 920, 419), true),
+    };
+    t.Equal(2, UiElements.Find(page, "checkbox near the w10")?.Number);
+    t.Equal(2, UiElements.Find(page, "the check box next to W-10")?.Number);
+    t.Equal(6, UiElements.Find(page, "box near Final Exam Dec. 7, 7:30-9:20am, room 110")?.Number);
+    t.Equal(1, UiElements.Find(page, "Assignment W10 Thursday")?.Number);           // a plain name is unchanged
+
+    // "the second Call of Duty" in Brave picked the Reload button out of 16 toolbar buttons: only things called that count
+    var toolbar = new[] { "Tab search", "Reload", "Bookmark this tab", "View site information", "Brave Shields" }
+        .Select((n, i) => new UiElement(i + 1, n, "button", new ScreenRect(100 + i * 40, 10, 132 + i * 40, 42), true)).ToList();
+    toolbar.Add(new UiElement(9, "Call of Duty®", "link", new ScreenRect(300, 400, 500, 430), true));
+    var second = Positions.Nth(toolbar, "Call of Duty®", 2);
+    t.Null(second.Pick);
+    t.Equal(1, second.Group.Count);
+});
+
+t.Test("4 Dec log: a broken-off sentence does nothing, the chat by its words, a just-opened Steam, Steam's places", () =>
+{
+    // "Show me the, wait, just wait." pointed at "the", "wait" and "just" (three times "Hide sidebar")
+    t.True(QuickCommands.IsHold("Show me the, wait, just wait."));
+    t.True(QuickCommands.IsHold("Open, hold on."));
+    t.True(QuickCommands.IsHold("Hang on a second."));
+    t.False(QuickCommands.IsHold("Wait for the download to finish."));
+    t.False(QuickCommands.IsHold("Set a timer for one second."));
+    t.False(QuickCommands.IsHold("Never mind."));                       // that's a stop, handled as one
+    var row = Enumerable.Range(0, 6).Select(i => new UiElement(i + 1, $"Chat {i}", "button", new ScreenRect(10, 100 + i * 40, 200, 130 + i * 40), true)).ToList();
+    t.Null(Positions.Nth(row, "the", 1).Pick);
+    t.Null(Positions.Nth(row, "wait", 1).Pick);
+    // "Show me the chat where it says Jarvis Steam Profile Bugs": point at it (it hunted for a search box before)
+    var chat = QuickCommands.Match("No, show me the chat where it says \"Jarvis Steam Profile Bugs\".");
+    t.Equal("point_at", chat?.Tool);
+    t.Equal("Jarvis Steam Profile Bugs", chat?.Args["thing"]?.GetValue<string>());
+    // "Now bugs" pointed at the chat's "More options" button: the chat itself wins
+    var sidebar = new List<UiElement>
+    {
+        new(1, "More options for Jarvis Steam profile bugs", "button", new ScreenRect(250, 300, 270, 320), true),
+        new(2, "Jarvis Steam profile bugs", "link", new ScreenRect(20, 300, 240, 320), true),
+    };
+    t.Equal(2, UiElements.Find(sidebar, "bugs")?.Number);
+    t.Equal(2, UiElements.Find(sidebar, "Jarvis Steam Profile Bugs")?.Number);
+});
+
+t.Test("3 Dec: he slides to the right out of the way, on every monitor, even over a maximized window", () =>
+{
+    // monitor 2 (to the right of a 2560 monitor 1): his row is its top edge, his home the top centre
+    var work = new ScreenRect(2560, 0, 4480, 1040);
+    var rightmost = 4480 - 96 - 52;
+    var browser = new ScreenRect(2900, 0, 3900, 1040);                                  // a window under him
+    t.Equal(3960, IslandLayout.AsideX(work, [browser], 104, 34, 0, 3520, 3520, rightmost, 150));        // just clear of it, a gap kept
+    t.True(IslandLayout.AsideX(work, [browser], 104, 34, 0, 3520, 3520, rightmost, 150) > 3900, "past the window's right edge");
+    // a maximized window covers the whole row: the right end, short of its close buttons, never the left or the bottom
+    var maximized = new ScreenRect(2552, -8, 4488, 1048);
+    var end = IslandLayout.AsideX(work, [maximized], 104, 34, 0, 3520, 3520, rightmost, 150);
+    t.Equal(4480 - 150 - 52 - 6, end);
+    t.Null(IslandLayout.AsideX(work, [maximized], 104, 34, 0, end!.Value, 3520, rightmost, 150));   // already there: stays
+    // home is clear again: back home; nothing over him: stays home
+    t.Equal(3520, IslandLayout.AsideX(work, [], 104, 34, 0, end.Value, 3520, rightmost, 150));
+    t.Null(IslandLayout.AsideX(work, [new ScreenRect(2600, 200, 3000, 800)], 104, 34, 0, 3520, 3520, rightmost, 150));
+    // clear where he is now (right of home): he doesn't hop about
+    t.Null(IslandLayout.AsideX(work, [browser], 104, 34, 0, 4100, 3520, rightmost, 150));
+
+    // the slide: a small lean back, then past the spot by at most 16 px, and exactly on it at the end; never hidden
+    var lean = Enumerable.Range(0, 101).Select(i => IslandGlide.Along(1000, 1600, i / 100.0)).ToList();
+    t.True(lean.Min() < 1000 && lean.Min() >= 1000 - IslandGlide.Overshoot, $"lean {lean.Min()}");
+    t.True(lean.Max() > 1600 && lean.Max() <= 1600 + IslandGlide.Overshoot, $"overshoot {lean.Max()}");
+    t.Equal(1600.0, lean[^1]);
+    var glide = new IslandGlide();
+    glide.Slide(1000, 0, 1600, 0, 0);
+    t.True(glide.Moving);
+    var (mx, my) = glide.Step(400);
+    t.True(mx > 1000 && mx < 1600 && my == 0, $"mid-slide {mx},{my}");
+    t.Equal((1600.0, 0.0), glide.Step(5000));
+    t.False(glide.Moving);
+});
+
 
 // ---------- Positions: "the first profile", Steam's "Who's playing?" row ----------
 {
@@ -4699,6 +5144,13 @@ t.Test("media files: a video on the Desktop by words from its name", () =>
     t.Equal(@"C:\Users\x\Desktop\JARVIS-say-my-name.mp4", MediaFiles.Best(files, "say my name"));
     t.Equal(@"C:\Users\x\Videos\Call of Duty clip.mp4", MediaFiles.Best(files, "call of duty clip"));
     t.Equal(@"C:\Users\x\Music\Back in Black.mp3", MediaFiles.Best(files, "back in black"));
+    // the 30 Nov log: the file type misheard, and a word misheard
+    t.Equal(@"C:\Users\x\Desktop\JARVIS-say-my-name.mp4", MediaFiles.Best(files, "say my name .mb4"));
+    t.Equal(@"C:\Users\x\Desktop\JARVIS-say-my-name.mp4", MediaFiles.Best(files, "jarvis say my name .mb4"));
+    t.Equal(@"C:\Users\x\Desktop\JARVIS-say-my-name.mp4", MediaFiles.Best(files, "Jarvis, say my name, .mb4."));
+    t.Equal(@"C:\Users\x\Desktop\JARVIS-say-my-name.mp4", MediaFiles.Best(files, "jarvis c"));
+    t.Equal(@"C:\Users\x\Desktop\JARVIS-say-my-name.mp4", MediaFiles.Best(files, "say my name dot mp4"));
+    t.Null(MediaFiles.Best(files, "something else entirely"));
     t.Null(MediaFiles.Best(files, "notes"));      // not a video or song
     t.Null(MediaFiles.Best(files, "battlefield"));
     t.Equal("JARVIS say", MediaFiles.CleanSpoken("the video JARVIS say."));

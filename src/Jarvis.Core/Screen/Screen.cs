@@ -82,7 +82,7 @@ public static class Png
 /// <summary>Something on screen JARVIS can point at (from Windows UI Automation).</summary>
 public sealed record UiElement(int Number, string Name, string Kind, ScreenRect Rect, bool CanDo);
 
-public static class UiElements
+public static partial class UiElements
 {
     private static readonly Dictionary<int, string> Kinds = new()
     {
@@ -162,13 +162,64 @@ public static class UiElements
     {
         var s = spoken.Trim().TrimEnd('.');
         if (int.TryParse(s, out var n)) return elements.FirstOrDefault(e => e.Number == n);
+        if (NearMatch(elements, s, minScore) is { } near) return near.Element;
         var key = NameKey(Regex.Replace(s, @"\b(the|button|link|tab|menu|item|option)\b", "", RegexOptions.IgnoreCase));
         return elements
             .Select(e => (e, Score: NameScore(key, e.Name)))
-            .Where(x => x.Score >= minScore).OrderByDescending(x => x.Score).ThenByDescending(x => x.e.CanDo).ThenByDescending(x => x.e.Kind == "button")
+            .Where(x => x.Score >= minScore).OrderByDescending(x => x.Score)
+            .ThenBy(x => MenuFor().IsMatch(x.e.Name)) // "More options for Jarvis Steam profile bugs" is the menu, not the chat
+            .ThenByDescending(x => x.e.CanDo).ThenByDescending(x => x.e.Kind == "button")
             .ThenBy(x => x.e.Kind == "text")
             .Select(x => x.e).FirstOrDefault();
     }
+
+    /// <summary>
+    /// "The checkbox near W10", "the box next to Final Exam", "the button for Quiz 3": an element of that kind tied to the
+    /// named thing. First one whose own name holds the thing (a checkbox named "Assignment W10 Thursday | Quiz…"), else
+    /// the one of that kind closest to it, the same row first.
+    /// </summary>
+    private static (UiElement Element, int Score)? NearMatch(IReadOnlyList<UiElement> elements, string s, int minScore)
+    {
+        var m = NearWords().Match(s);
+        if (!m.Success) return null;
+        var word = m.Groups["kind"].Value.ToLowerInvariant().Replace(" ", "");
+        string[] kinds = word switch
+        {
+            "checkbox" or "tickbox" or "toggle" or "switch" => ["checkbox"],
+            "box" => ["checkbox", "text box"],
+            "field" or "textbox" or "input" => ["text box"],
+            "radio" or "radiobutton" => ["option", "checkbox"],
+            "dropdown" => ["dropdown"],
+            "link" => ["link"],
+            _ => ["button", "split button"],
+        };
+        var thing = m.Groups["thing"].Value.Trim();
+        var ofKind = elements.Where(e => kinds.Contains(e.Kind)).ToList();
+        if (ofKind.Count == 0 || thing.Length == 0) return null;
+        // its own name holds the thing: "W10" in "Assignment W10 Thursday | Quiz is not marked as done."
+        var asWords = new Regex(@"(?<![\w])" + Regex.Escape(thing).Replace("\\ ", "\\s+").Replace("-", "-?") + @"(?![\w])", RegexOptions.IgnoreCase);
+        var thingKey = NameKey(thing);
+        var own = ofKind.FirstOrDefault(e => asWords.IsMatch(e.Name.Replace("-", "")) || asWords.IsMatch(e.Name))
+                  ?? ofKind.Select(e => (e, Score: NameScore(thingKey, e.Name))).Where(x => x.Score >= minScore).OrderByDescending(x => x.Score).Select(x => x.e).FirstOrDefault();
+        if (own is not null) return (own, 100);
+        // else the thing itself, and the element of that kind nearest it (the same row counts most)
+        var others = elements.Where(e => !kinds.Contains(e.Kind)).ToList();
+        var anchor = others.FirstOrDefault(e => asWords.IsMatch(e.Name))
+                     ?? Find(others, thing, minScore);
+        if (anchor is null) return null;
+        int Gap(int a0, int a1, int b0, int b1) => Math.Max(0, Math.Max(a0 - b1, b0 - a1));
+        var best = ofKind.Where(e => e != anchor)
+            .Select(e => (e, Cost: Gap(e.Rect.Left, e.Rect.Right, anchor.Rect.Left, anchor.Rect.Right)
+                                + 3 * Math.Abs(e.Rect.Top + e.Rect.Height / 2 - (anchor.Rect.Top + anchor.Rect.Height / 2))))
+            .OrderBy(x => x.Cost).FirstOrDefault();
+        return best.e is not null && best.Cost <= 900 ? (best.e, 80) : null;
+    }
+
+    [GeneratedRegex(@"^(?:more options|options|actions|more actions|menu|settings) for\b", RegexOptions.IgnoreCase)]
+    private static partial Regex MenuFor();
+
+    [GeneratedRegex(@"^(?:the\s+)?(?<kind>check ?box|tick ?box|box|button|link|field|text ?box|input|drop ?down|toggle|switch|radio(?: ?button)?)\s+(?:that'?s\s+|that is\s+)?(?:near|next to|beside|by|for|close to|right of|left of|on the (?:left|right) of|to the (?:left|right) of)\s+(?:the\s+)?(?<thing>.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex NearWords();
 
     private static string Short(string name) => name.Length > 80 ? name[..80] + "…" : name.Replace('\n', ' ');
 }

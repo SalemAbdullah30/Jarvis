@@ -1,5 +1,30 @@
 # Next steps
 
+## 2026-12-04: screen answers, WeBWorK fill and drag, the island moves aside, talk to stop work
+
+From the 30 Nov to 4 Dec logs and Salem's requests:
+- Screen questions: "look at the screen and answer" reads the question with the vision model, speaks the answer and
+  shows every answer on its own row in the island (sticky until "thank you"; shows again on hover). "Show me" points
+  at it; clicking what he points at closes the guide.
+- WeBWorK: "put the right answer in" finds the answer boxes in the pixels, solves from a close-up (the chat model
+  thinks), clicks, replaces an old answer and pastes, then checks each box changed. Never submits.
+- Drag and drop: the empty targets are found in the pixels; the model only says which label goes in which numbered
+  target; each label is dragged there and counted only when it lands inside.
+- The island never crosses monitors when dragged; it bends round the corner. Over a window he slides right along the
+  top (over a maximized window to the right end, short of its close buttons) with a lively slide, on every monitor.
+- Talking while he works stops the work and listens (in a conversation); "Jarvis" or the key does too.
+- Log fixes: "in Brave" scrolls Brave; Steam scrolls with the wheel; "center it" really centers; claims without a tool
+  are caught; "checkbox near X"; a name's position counts only things with that name; undo of a maximized move;
+  "wait, just wait" does nothing; "open library" opens Steam's library; Steam's profiles after opening it.
+
+Note: AGENTS.md hard limit 1 (no synthetic input) no longer matches what JARVIS does: typing answers, clicking,
+dragging and the wheel use SendInput, at Salem's request. The owner should update that rule.
+
+Verified (Linux sandbox): `dotnet build` 0 warnings, 0 errors. Tests: 281 C# passed; HUD welcome checks passed;
+135 PowerShell setup checks passed.
+NOT RUN (needs the owner's PC): every live Windows check above (screen answers, WeBWorK fill and drag in Brave, the
+island's slide on both monitors, talking over him while he works).
+
 ## 2026-11-30 (03:11): stuck "thinking" while Battlefield 6 ran
 
 From the log: "Actually no, play Battlefield 6" launched the game, and hands off started at the same moment

@@ -74,6 +74,9 @@ public static class Layout
             "smaller" => Centred(from.Width * 3 / 4, from.Height * 3 / 4, cx, cy),
             "bigger" => Centred(from.Width * 5 / 4, from.Height * 5 / 4, cx, cy),
             "normal" => Centred(work.Width * 7 / 10, work.Height * 3 / 4, work.Left + work.Width / 2, work.Top + work.Height / 2),
+            // the same size, moved to the middle of its screen (a window that fills it gets the normal size there)
+            "center" => fillsArea ? Centred(work.Width * 7 / 10, work.Height * 3 / 4, work.Left + work.Width / 2, work.Top + work.Height / 2)
+                : Centred(from.Width, from.Height, work.Left + work.Width / 2, work.Top + work.Height / 2),
             "left_half" => left,
             "right_half" => right,
             _ => null,

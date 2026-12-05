@@ -40,6 +40,45 @@ internal sealed partial class JarvisApp
             "Minimize every open app window, except JARVIS, the Windows shell and any app that is full screen (a game or a video). Nothing is closed.",
             [], Risk.Change,
             async (_, ct) => await Task.Run(MinimizeAll, ct).ConfigureAwait(false), QuickAction: true));
+
+        r.Add(new ToolSpec("close_all",
+            "Close every open app window (\"close everything\", \"close all the apps\"), the same as pressing each one's X, so an app with " +
+            "unsaved work still asks first. Leaves JARVIS, Ollama, the Windows shell and anything full screen (a game or a video) alone.",
+            [], Risk.Change,
+            async (_, ct) => await Task.Run(CloseAll, ct).ConfigureAwait(false), QuickAction: true));
+    }
+
+    /// <summary>Closes every app window, one by one, the way its own X button does. Never JARVIS, Ollama, the shell, or a full-screen game or video.</summary>
+    private ToolResult CloseAll()
+    {
+        var monitors = _pc!.Desktop.Monitors();
+        var windows = _pc.Desktop.Windows()
+            .Where(w => w.Title != "JARVIS" && w.Title != "Program Manager" && !ShellProcesses.Contains(w.Process)
+                        && !w.Process.Contains("ollama", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(w.Process, "JARVIS.exe", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var closed = new List<string>();
+        var kept = new List<string>();
+        var stuck = new List<string>();
+        foreach (var window in windows)
+        {
+            var monitor = monitors.FirstOrDefault(m => m.Number == window.Monitor);
+            if (window.State != WindowState.Minimized && monitor is not null && CoversMonitor(DesktopControl.RectOf(window.Handle), monitor.Bounds))
+            {
+                kept.Add(window.App);
+                continue;
+            }
+            var (ok, message) = _pc.Desktop.SetState(window, "close");
+            if (ok) closed.Add(window.App);
+            else stuck.Add(message);
+        }
+        var names = closed.Distinct().ToList();
+        var parts = new List<string> { names.Count == 0 ? "Nothing was closed." : $"Closed {string.Join(", ", names)}." };
+        if (kept.Count > 0) parts.Add($"Left alone, full screen: {string.Join(", ", kept.Distinct())}.");
+        if (stuck.Count > 0) parts.Add(string.Join(" ", stuck));
+        var text = string.Join(" ", parts);
+        var say = names.Count == 0 ? text : names.Count == 1 ? $"Closed {names[0]}." : $"Closed {names.Count} apps.";
+        return names.Count > 0 ? ToolResult.Done(text, say) : ToolResult.Fail(text);
     }
 
     private static readonly HashSet<string> ShellProcesses = new(StringComparer.OrdinalIgnoreCase)

@@ -85,12 +85,32 @@ public static class TabFinder
         ["ninth"] = 9, ["nine"] = 9, ["tenth"] = 10, ["ten"] = 10,
     };
 
+    /// <summary>
+    /// Brave's own keys for a tab said by place ("the second tab" → Ctrl+2, "the last tab" → Ctrl+9, "next" → Ctrl+Tab),
+    /// for when its extension isn't connected. Null for a tab said by name: only the extension can find that.
+    /// </summary>
+    public static (string Keys, string Say)? KeysFor(string spoken)
+    {
+        var key = AppNames.Normalize(spoken).Replace("tab", "").Replace("the", "");
+        switch (key)
+        {
+            case "next" or "right": return ("ctrl+tab", "Next tab.");
+            case "previous" or "prev" or "left" or "before": return ("ctrl+shift+tab", "Previous tab.");
+            case "last" or "final": return ("ctrl+9", "Last tab.");
+        }
+        var number = int.TryParse(key, out var n) ? n : Ordinals.GetValueOrDefault(key, 0);
+        return number is >= 1 and <= 8 ? ($"ctrl+{number}", $"Tab {number}.") : null;
+    }
+
     public static (BrowserTab? Tab, string? Problem) Find(IReadOnlyList<BrowserWindow> windows, string spoken)
     {
         var current = windows.FirstOrDefault(w => w.Tabs.Count > 0);
         if (current is null) return (null, "Brave has no open tabs.");
         var tabs = current.Tabs;
         var active = tabs.FirstOrDefault(t => t.Active) ?? tabs[0];
+        // The model copies a tab as JARVIS listed it, "Homework (pearson)": the title is the part before the site.
+        if (System.Text.RegularExpressions.Regex.Match(spoken.Trim(), @"^(?<title>.+?)\s*\((?<site>[\w.-]+)\)$") is { Success: true } listed)
+            spoken = listed.Groups["title"].Value;
         var key = AppNames.Normalize(spoken).Replace("tab", "");
 
         switch (key)

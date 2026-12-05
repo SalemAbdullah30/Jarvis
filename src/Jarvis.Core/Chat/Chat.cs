@@ -46,6 +46,16 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
     public int LastPromptTokens { get; private set; }
     public int ContextTokens => contextTokens;
 
+    /// <summary>
+    /// When the answer comes back empty but the model wrote its reasoning (some vision models think even when asked not
+    /// to, and run out of room before answering), use the reasoning instead. Only for screen reading, where the answer
+    /// lines are picked out of the text; never for anything spoken as is.
+    /// </summary>
+    public bool ReasoningWhenEmpty { get; init; }
+
+    /// <summary>Why the last reply was empty, for the log: why Ollama stopped, how many tokens went in and came out.</summary>
+    public string LastEmptyDetail { get; private set; } = "";
+
     public async Task<ChatResult> AskAsync(IReadOnlyList<ChatMessage> messages, JsonNode keepAlive, int maxTokens,
         CancellationToken ct = default, JsonArray? tools = null, bool? think = null, double? temperature = null)
     {
@@ -87,6 +97,13 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
             var text = CleanReply(message?["content"]?.GetValue<string>() ?? "");
             var calls = ParseToolCalls(message?["tool_calls"] as JsonArray);
             if (calls.Count > 0) return new ChatResult(true, text, null, calls);
+            if (text.Length == 0)
+            {
+                var thinking = message?["thinking"]?.GetValue<string>() ?? "";
+                LastEmptyDetail = $"stopped: {root?["done_reason"]?.ToString() ?? "?"}, prompt {root?["prompt_eval_count"]?.ToString() ?? "?"} tokens of {contextTokens}, " +
+                                  $"reply {root?["eval_count"]?.ToString() ?? "?"} tokens, reasoning {thinking.Length} characters";
+                if (ReasoningWhenEmpty && thinking.Trim().Length > 0) return new ChatResult(true, thinking.Trim());
+            }
             return text.Length == 0
                 ? new ChatResult(false, "", EmptyReply)
                 : new ChatResult(true, text);

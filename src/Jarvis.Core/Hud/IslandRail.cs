@@ -10,25 +10,45 @@ namespace Jarvis.Core.Hud;
 /// </summary>
 public sealed class IslandRail
 {
-    /// <summary>How tightly the rail turns in a corner. Bigger than his thickness, so his body bends rather than folds.</summary>
+    /// <summary>How tightly the rail turns in a corner for the small orb and the pill. A thicker card turns wider (<see cref="For"/>).</summary>
     public const double Radius = 96;
 
     /// <summary>The gap he keeps from the bottom end of a side.</summary>
     public const int Margin = 6;
 
-    private readonly double _l, _t, _r, _b, _side, _arc, _top;
+    private readonly double _l, _t, _r, _b, _rad, _side, _arc, _top;
 
     /// <summary>The rail of a monitor: its top edge (he hangs from it like a notch) and the sides of its work area.</summary>
-    public IslandRail(MonitorInfo on) : this(on.Work.Left, on.Bounds.Top, on.Work.Right, on.Work.Bottom)
+    public IslandRail(MonitorInfo on, double radius = Radius) : this(on.Work.Left, on.Bounds.Top, on.Work.Right, on.Work.Bottom, radius)
     {
     }
 
-    public IslandRail(double left, double top, double right, double bottom)
+    public IslandRail(double left, double top, double right, double bottom, double radius = Radius)
     {
-        (_l, _t, _r, _b) = (left, top, right, bottom);
-        _side = Math.Max(0, _b - (_t + Radius));
-        _arc = Math.PI * Radius / 2;
-        _top = Math.Max(0, (_r - Radius) - (_l + Radius));
+        (_l, _t, _r, _b, _rad) = (left, top, right, bottom, radius);
+        _side = Math.Max(0, _b - (_t + _rad));
+        _arc = Math.PI * _rad / 2;
+        _top = Math.Max(0, (_r - _rad) - (_l + _rad));
+    }
+
+    /// <summary>
+    /// The rail to draw a body this thick along: the corner turns wider than he is thick, so a tall card bends round it
+    /// instead of tearing. The small orb and the pill use the usual rail.
+    /// </summary>
+    public static IslandRail For(MonitorInfo on, int thickness) => new(on, Math.Max(Radius, thickness * 1.5));
+
+    /// <summary>How tightly this rail turns in a corner.</summary>
+    public double CornerRadius => _rad;
+
+    /// <summary>
+    /// The same spot on this rail as <paramref name="s"/> on <paramref name="other"/> (of the same monitor): where it
+    /// touches the screen's edge there. Straight stretches keep the exact spot; in a corner it keeps the angle.
+    /// </summary>
+    public double From(IslandRail other, double s)
+    {
+        if (Math.Abs(other._rad - _rad) < 0.001) return s;
+        var p = other.At(s);
+        return Local(p.X, p.Y).U;
     }
 
     /// <summary>The whole rail, end to end.</summary>
@@ -40,7 +60,7 @@ public sealed class IslandRail
     public double TopEnd => _side + _arc + _top;
 
     /// <summary>The spot on the top edge at this x.</summary>
-    public double TopS(double x) => TopStart + (x - (_l + Radius));
+    public double TopS(double x) => TopStart + (x - (_l + _rad));
 
     /// <summary>
     /// The point on the screen's edge at s, the way the rail runs there (a unit vector toward bigger s), and the way
@@ -51,18 +71,18 @@ public sealed class IslandRail
         if (s < _side) return (_l, _b - s, 0, -1, 1, 0);
         if (s < TopStart)
         {
-            var a = Math.PI + (s - _side) / Radius;
+            var a = Math.PI + (s - _side) / _rad;
             var (c, sn) = (Math.Cos(a), Math.Sin(a));
-            return (_l + Radius + Radius * c, _t + Radius + Radius * sn, -sn, c, -c, -sn);
+            return (_l + _rad + _rad * c, _t + _rad + _rad * sn, -sn, c, -c, -sn);
         }
-        if (s <= TopEnd) return (_l + Radius + (s - TopStart), _t, 1, 0, 0, 1);
+        if (s <= TopEnd) return (_l + _rad + (s - TopStart), _t, 1, 0, 0, 1);
         if (s < TopEnd + _arc)
         {
-            var a = 1.5 * Math.PI + (s - TopEnd) / Radius;
+            var a = 1.5 * Math.PI + (s - TopEnd) / _rad;
             var (c, sn) = (Math.Cos(a), Math.Sin(a));
-            return (_r - Radius + Radius * c, _t + Radius + Radius * sn, -sn, c, -c, -sn);
+            return (_r - _rad + _rad * c, _t + _rad + _rad * sn, -sn, c, -c, -sn);
         }
-        return (_r, _t + Radius + (s - TopEnd - _arc), 0, 1, -1, 0);
+        return (_r, _t + _rad + (s - TopEnd - _arc), 0, 1, -1, 0);
     }
 
     /// <summary>The screen point <paramref name="depth"/> pixels in from the edge at s.</summary>
@@ -78,9 +98,9 @@ public sealed class IslandRail
     /// </summary>
     public (double U, double V) Local(double x, double y)
     {
-        var cl = _l + Radius;
-        var cr = _r - Radius;
-        var cy = _t + Radius;
+        var cl = _l + _rad;
+        var cr = _r - _rad;
+        var cy = _t + _rad;
         if (y < cy && x < cl) return Corner(x - cl, y - cy, Math.PI, _side);
         if (y < cy && x > cr) return Corner(x - cr, y - cy, 1.5 * Math.PI, TopEnd);
         var top = (U: TopStart + (x - cl), V: y - _t);
@@ -96,7 +116,7 @@ public sealed class IslandRail
         var a = Math.Atan2(dy, dx);
         if (a < 0) a += 2 * Math.PI;
         a = Math.Clamp(a, from, from + Math.PI / 2);
-        return (startS + (a - from) * Radius, Radius - Math.Sqrt(dx * dx + dy * dy));
+        return (startS + (a - from) * _rad, _rad - Math.Sqrt(dx * dx + dy * dy));
     }
 
     /// <summary>
@@ -147,9 +167,9 @@ public sealed class IslandRail
     /// </summary>
     public double? SideAt(double x, double y)
     {
-        if (y <= _t + Radius || y > _b) return null;
+        if (y <= _t + _rad || y > _b) return null;
         if (Math.Abs(x - (_l + 1)) < 1.5) return _b - y;
-        if (Math.Abs(x - (_r - 1)) < 1.5) return TopEnd + _arc + (y - (_t + Radius));
+        if (Math.Abs(x - (_r - 1)) < 1.5) return TopEnd + _arc + (y - (_t + _rad));
         return null;
     }
 

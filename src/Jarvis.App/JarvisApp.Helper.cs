@@ -9,6 +9,7 @@ using Jarvis.Core.Hud;
 using Jarvis.Core.Input;
 using Jarvis.Core.Modes;
 using Jarvis.Core.Speech;
+using Jarvis.Core.Screen;
 using Jarvis.Core.Tools;
 using Microsoft.Win32;
 using static Jarvis.App.Native;
@@ -200,6 +201,12 @@ internal sealed partial class JarvisApp
             _log.Write("Stopped on request (nothing else done).");
             return new TurnOutcome(text, "", null);
         }
+        if (QuickCommands.IsHold(text))
+        {
+            // "Show me the, wait, just wait": he's still deciding. Nothing done; he keeps listening.
+            _log.Write($"\"{text}\": he's holding on, so nothing was done.");
+            return new TurnOutcome(text, "", null);
+        }
         if (QuickCommands.IsThanks(text) && EchoThanks(text))
         {
             _log.Write($"Ignored \"{text}\": heard while I was talking (speech-to-text echo).");
@@ -268,12 +275,21 @@ internal sealed partial class JarvisApp
         var explorer = _pc!.ForegroundApp() is "File Explorer" or "Explorer";
         // A phrase the owner taught JARVIS ("learn them") runs its tool straight away.
         var learnedCall = _learned?.Shortcut(text);
-        var steps = MacroSteps(text, explorer)
+        // "Again", "again, again", "one more time": the last plain command once more (or as many times as he said it).
+        // "Paste it" / "put it in the box" right after he was told the answer on screen: that answer, typed into the box.
+        var fillTold = ScreenFill.FollowUp(text) && _lastScreenAnswer is { } told && DateTime.UtcNow - told.At < TimeSpan.FromMinutes(3)
+                       && _pc.Registry.Get("fill_answers_on_screen") is not null; // before any other reading of "paste it"
+        var again = QuickCommands.AgainCount(text) is { } times && _lastCommand is { Count: > 0 } last && last.All(Repeatable)
+            ? Enumerable.Repeat(last, times).SelectMany(s => s).ToList() : null;
+        var filling = fillTold && _lastScreenAnswer is { } answerToFill
+            ? new List<QuickCommand> { new("fill_answers_on_screen", new JsonObject { ["answers"] = answerToFill.Answer }) } : null;
+        var steps = filling ?? again ?? MacroSteps(text, explorer)
             ?? (learnedCall is { } lc && _pc.Registry.Get(lc.Tool) is not null ? [new QuickCommand(lc.Tool, lc.Args)]
             : QuickCommands.Steps(text, explorer) is { } several ? several
             : QuickCommands.Match(text, explorer) is { } one ? [one] : null);
         if (steps is null) return null;
         steps = steps.Select(PreferInstalledApp).ToList();
+        if (again is null) _lastCommand = [.. steps];
         _understood = Jarvis.Core.Hud.IslandWords.Steps(steps);
         _lane = "instant"; // a plain command: the island's edge turns green
         _ = OnUi(() => { RefreshCompanion(); return true; });
@@ -290,6 +306,15 @@ internal sealed partial class JarvisApp
             {
                 says.Add(ApplyMode(step.Args["mode"]!.GetValue<string>()));
                 continue;
+            }
+            if (step.Tool == QuickCommand.FollowUp && step.Args["it"]?.GetValue<bool>() == true && step.Args["action"]?.GetValue<string>() == "open"
+                && _pointedAt is { } pointed && DateTime.UtcNow - pointed.At < TimeSpan.FromSeconds(90))
+            {
+                // "Show me the first profile", then "click it": the thing he was just shown.
+                var target = new JsonObject { ["control"] = pointed.Args["thing"]?.DeepClone() };
+                if (pointed.Args["app"] is { } pointedApp) target["app"] = pointedApp.DeepClone();
+                if (pointed.Args["position"] is { } pointedPosition) target["position"] = pointedPosition.DeepClone();
+                step = new QuickCommand("click_control", target);
             }
             if (step.Tool == QuickCommand.FollowUp)
             {
@@ -351,8 +376,25 @@ internal sealed partial class JarvisApp
     }
 
     /// <summary>After every tool call: remember numbered lists for follow-ups, and show progress in the island.</summary>
+    private List<QuickCommand>? _lastCommand; // the last plain command, for "again"
+
+    /// <summary>What "again" may repeat: moving through things (scrolling, the next tab, volume, skipping), never closing, deleting or sending.</summary>
+    private static bool Repeatable(QuickCommand step) =>
+        step.Tool is "screenshot" || step.Tool is "paste_screenshot" && step.Args["send"]?.GetValue<bool>() != true // another screenshot into ChatGPT, not sent
+        || step.Tool is not (QuickCommand.Mode or QuickCommand.FollowUp)
+        && !System.Text.RegularExpressions.Regex.IsMatch(step.Tool, "close|delete|remove|send|kill|shutdown|restart|empty|type|paste|uninstall|update|launch|open|play_file")
+        && !(step.Tool == "window_action" && step.Args["action"]?.GetValue<string>() is "close");
+
+    private (string Answer, DateTime At)? _lastScreenAnswer; // the answer he was just told, which "paste it" right after means
+    private (JsonObject Args, DateTime At)? _pointedAt; // what he was just shown, which "click it" right after means
+    private (string App, DateTime At)? _justOpened; // the app he just opened, which "the first profile" right after means
+
     private void RecordStep(string tool, JsonObject args, ToolResult result, int number, int total)
     {
+        if (result.Ok && tool is "open_app" && args["name"]?.GetValue<string>() is { Length: > 0 } openedName) _justOpened = (openedName, DateTime.UtcNow);
+        if (result.Ok && tool is "point_at" && args["thing"] is not null) _pointedAt = ((JsonObject)args.DeepClone(), DateTime.UtcNow);
+        else if (tool is "click_control") _pointedAt = null; // used up
+        else if (result.Ok && tool is "focus_window" or "click_control" or "point_at" or "window_action") _justOpened = null; // he's moved on
         _results.RememberFromTool(tool, args, result.Message, DateTime.UtcNow);
         if (_results.Latest is { } latest && DateTime.UtcNow - latest.At < TimeSpan.FromSeconds(2) && latest.Labels.Count > 1)
             ShowList(ListTitle(latest.Kind), latest.Labels); // a numbered list: show it in the island for picking

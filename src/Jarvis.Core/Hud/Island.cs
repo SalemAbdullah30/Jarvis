@@ -166,6 +166,37 @@ public static class IslandLayout
         return best == current ? null : best;
     }
 
+    /// <summary>
+    /// Where he slides to so he's not over what's being worked on: along his own row, to the right, never up, down or
+    /// round a corner. Home (where Salem put him) whenever it's clear; else where he is when that's clear and to the right
+    /// of home; else the first clear spot right of home; else, when the window covers the whole row (a maximized browser),
+    /// the right end of the row, short of the window's minimize, maximize and close buttons. Null when he should stay.
+    /// </summary>
+    /// <param name="rightmost">The furthest right his middle may go (the straight part of the top edge).</param>
+    /// <param name="captionReserve">How much of the right end to leave for a maximized window's caption buttons.</param>
+    public static int? AsideX(ScreenRect work, IReadOnlyList<ScreenRect> windows, int width, int height, int top, int currentX, int homeX,
+        int rightmost, int captionReserve, int margin = 6, int step = 8)
+    {
+        long Covered(int x)
+        {
+            var box = new ScreenRect(x - width / 2 - margin, top, x - width / 2 + width + margin, top + height);
+            long total = 0;
+            foreach (var w in windows) total += Overlap(box, w);
+            return total;
+        }
+        int? Move(int x) => Math.Abs(x - currentX) <= 2 ? null : x;
+
+        var leftmost = work.Left + width / 2 + margin;
+        rightmost = Math.Max(leftmost, rightmost);
+        homeX = Math.Clamp(homeX, leftmost, rightmost);
+        if (Covered(homeX) == 0) return Move(homeX);
+        if (currentX > homeX && currentX <= rightmost && Covered(currentX) == 0) return null;
+        for (var x = homeX + step; x <= rightmost; x += step)
+            if (Covered(x) == 0) return Move(x);
+        var end = Math.Max(homeX, Math.Min(rightmost, work.Right - captionReserve - width / 2 - margin));
+        return Move(end);
+    }
+
     /// <summary>Which edge a spot is flush against. ClearSpot's spots each sit against exactly one edge.</summary>
     public static IslandEdge EdgeOf(ScreenRect work, (int CenterX, int Top) spot, int width, int height, int margin = 6)
     {

@@ -257,6 +257,10 @@ internal static partial class Native
     [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT point);
 
+    /// <summary>Whether a key or mouse button is down right now (high bit). 0x01 is the left mouse button.</summary>
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int key);
+
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int index);
 

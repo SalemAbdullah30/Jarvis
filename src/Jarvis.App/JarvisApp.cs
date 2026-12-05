@@ -67,6 +67,10 @@ internal sealed partial class JarvisApp : IDisposable
     private volatile bool _talkMode;      // after "Jarvis": keep listening after each answer until "stand by"
     private DateTime _rearmAfter, _heldLogAt;
     private bool _quietStart;
+    // Listening while he works (in a conversation): nothing is taken from it until Salem actually talks; then the work
+    // stops and what he says becomes the next request (StopWork). Before, a slow turn left him stuck on "working".
+    private bool _workListen;
+    private DateTime _workListenLogged = DateTime.MinValue;
     private bool _noChime;
     private DateTime _ackUntil;
 
@@ -170,7 +174,7 @@ internal sealed partial class JarvisApp : IDisposable
         var protectedFile = Path.Combine(_paths.Root, "config", "protected_processes.json");
         if (_config.MiniHud.Enabled)
             _companion = new Island(Path.Combine(_paths.Data, "island.json"),
-                micLevel: () => _ptt.State == PttState.Listening ? _micLevel : 0,
+                micLevel: () => _ptt.State == PttState.Listening && !_workListen ? _micLevel : 0,
                 voiceLevel: () => _voice.Level,
                 talk: IslandClick,
                 hud: OpenHud) { FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor, Docked = _config.MiniHud.Docked };
@@ -320,6 +324,7 @@ internal sealed partial class JarvisApp : IDisposable
                     while (_uiWork.TryDequeue(out var work)) work();
                     return IntPtr.Zero;
                 case TurnDoneMessage:
+                    if (!_outcomes.IsEmpty) EndWorkListen();
                     while (_outcomes.TryDequeue(out var outcome)) OnTurnDone(outcome);
                     return IntPtr.Zero;
                 case TrayIcon.CallbackMessage:
@@ -386,7 +391,15 @@ internal sealed partial class JarvisApp : IDisposable
             if (level >= _config.Audio.SpeechThreshold) _lastLoud = DateTime.UtcNow;
             _ptt.AudioLevel(level, DateTime.UtcNow);
             // Talking over him (in a conversation he listens while he speaks): stop his voice, keep recording.
-            if (_ptt.State == PttState.Listening && _interruption is not null && _voice.IsSpeaking && _interruption.Hear(raw.Value))
+            if (_ptt.State == PttState.Listening && _workListen && !_voice.IsSpeaking && _interruption is not null && _interruption.Hear(raw.Value))
+            {
+                // He talked while JARVIS was working: drop the work, keep recording what he says.
+                _workListen = false;
+                _interruption = null;
+                StopWork("you started talking while he was working");
+                _sounds!.Start();
+            }
+            else if (_ptt.State == PttState.Listening && _interruption is not null && _voice.IsSpeaking && _interruption.Hear(raw.Value))
             {
                 _voice.Stop();
                 _holdUntil = DateTime.MinValue;
@@ -407,8 +420,11 @@ internal sealed partial class JarvisApp : IDisposable
             case ListeningStarted:
                 // Tapping the key or saying "Jarvis" cuts him off at once. In a conversation he starts
                 // listening while still talking, and stops only when the owner actually talks over him.
-                if (_quietStart && _voice.IsSpeaking) _interruption = new WakeWords.Interruption(_config.Audio.SpeechThreshold);
+                if (_workListen) _interruption = new WakeWords.Interruption(_config.Audio.SpeechThreshold);
+                else if (_quietStart && _voice.IsSpeaking) _interruption = new WakeWords.Interruption(_config.Audio.SpeechThreshold);
                 else { _voice.Stop(); _interruption = null; }
+                // The key, or his name, while he's working: that's a new request, so the old one stops now.
+                if (!_workListen && _busy) StopWork("you started a new request");
                 var problem = _mic!.Start(_window);
                 if (problem is not null)
                 {
@@ -420,19 +436,39 @@ internal sealed partial class JarvisApp : IDisposable
                 }
                 _turnSource = _nextSource;
                 _nextSource = ListenSource.Key;
-                _stepLine = null;
+                if (!_workListen) _stepLine = null; // listening while he works: his step stays on the island
                 // Calling his name needs no beep: the island shows he's listening. Keys and conversations still chime.
                 if (!_quietStart && !_noChime && _turnSource != ListenSource.Wake) _sounds!.Start();
                 _quietStart = false;
                 _liveGeneration++;
                 _liveText = null;
                 _liveNextAt = DateTime.UtcNow.AddMilliseconds(700);
-                _lastProblem = null;
+                if (!_workListen) _lastProblem = null;
                 SetTimer(_window, PttTimer, 100, IntPtr.Zero);
-                _log.Write("Listening…");
-                _lane = null;
-                _understood = null;
-                WarmUpForTurn(); // a cold model, speech server and voice load while he talks
+                if (!_workListen) _log.Write("Listening…");
+                else if (DateTime.UtcNow - _workListenLogged > TimeSpan.FromSeconds(30))
+                {
+                    _workListenLogged = DateTime.UtcNow;
+                    _log.Write("Listening while he works: talk and he stops to hear you.");
+                }
+                if (!_workListen)
+                {
+                    _lane = null;
+                    _understood = null;
+                    WarmUpForTurn(); // a cold model, speech server and voice load while he talks
+                }
+                RefreshTray();
+                break;
+
+            case ListeningStopped when _workListen:
+                // He never talked while JARVIS worked: nothing to hear, nothing to start.
+                KillTimer(_window, PttTimer);
+                _workListen = false;
+                _interruption = null;
+                _liveGeneration++;
+                _liveText = null;
+                _micLevel = 0;
+                _mic!.Stop();
                 RefreshTray();
                 break;
 
@@ -560,6 +596,34 @@ internal sealed partial class JarvisApp : IDisposable
 
     private DateTime _busySince = DateTime.MaxValue;
 
+    /// <summary>Stops the request he's working on and leaves him ready (listening, when he was).</summary>
+    private void StopWork(string why)
+    {
+        if (!_busy) return;
+        _log.Write($"Stopped working ({why}); listening.");
+        _turnCancel?.Cancel();
+        _busy = false;
+        _stepLine = null;
+        _voice.Stop();
+        while (_outcomes.TryDequeue(out _)) { } // a reply that just arrived is for the request he's replacing
+        RefreshTray();
+    }
+
+    /// <summary>The work finished while he was only listening in case Salem talked: stop listening so the reply is given.</summary>
+    private void EndWorkListen()
+    {
+        if (!_workListen) return;
+        _workListen = false;
+        if (_ptt.State != PttState.Listening) return;
+        KillTimer(_window, PttTimer);
+        _ptt.Cancel(DateTime.UtcNow);
+        _interruption = null;
+        _liveGeneration++;
+        _liveText = null;
+        _micLevel = 0;
+        _mic!.Stop();
+    }
+
     /// <summary>
     /// The safety net: no turn takes three minutes (the model's own limit is shorter). If he's still "thinking",
     /// the turn is stopped and he's ready again, with a log line saying so.
@@ -650,6 +714,12 @@ internal sealed partial class JarvisApp : IDisposable
             return new TurnOutcome(speech.Text, answered.Reply, null);
         }
 
+        // "Yes" to an offer he just heard ("Would you like me to check which folders…?"): do what was offered.
+        if (DateTime.Now - _lastAt < TimeSpan.FromSeconds(90) && Jarvis.Core.Chat.Offers.Accept(_lastReply, speech.Text) is { } acceptedOffer)
+        {
+            _log.Write($"\"{speech.Text}\" says yes to the offer: {acceptedOffer}");
+            speech = speech with { Text = acceptedOffer };
+        }
         _currentRequest = speech.Text; // what he actually said: tools check it (e.g. "send" only when he said send)
         _personality.Heard(speech.Text, now); // notices "still not working" (no jokes for a while) and repeats
         if (await TryQuickAsync(speech.Text, now, started, ct).ConfigureAwait(false) is { } quickOutcome) return quickOutcome;
@@ -884,6 +954,7 @@ internal sealed partial class JarvisApp : IDisposable
         // is what lets a plain command run before the silence timer ends the turn.
         var justWentQuiet = _micLevel < _config.Audio.SpeechThreshold && now - _lastLoud > TimeSpan.FromMilliseconds(200) && _liveSnapshotAt <= _lastLoud;
         if (now < _liveNextAt && !justWentQuiet) return;
+        if (_workListen) return; // nothing to read until he actually talks over the work
         if (_whisper.MissingFiles() is not null) return;
         // Skip a pass when the owner has gone quiet: he's probably about to stop, and the final pass
         // shouldn't have to wait behind a live one.
@@ -976,6 +1047,7 @@ internal sealed partial class JarvisApp : IDisposable
         KillTimer(_window, PttTimer);
         _ptt.Cancel(now);
         _interruption = null;
+        _workListen = false;
         _wakeQuietUntil = now.AddSeconds(1.5);
         _liveGeneration++;
         _liveText = null;
@@ -1046,9 +1118,10 @@ internal sealed partial class JarvisApp : IDisposable
         _runningGames = games;
         CheckHandsOff(games);
         if (was == games.Count > 0) return;
-        _log.Write(games.Count > 0 ? $"Game detected: {Path.GetFileName(games[0])}" : "Game closed.");
+        var main = Jarvis.Core.Gaming.GameTracker.MainGame(games);
+        _log.Write(games.Count > 0 ? $"Game detected: {Path.GetFileName(main)}" : "Game closed.");
         ApplyMode();
-        if (games.Count > 0) StartGameRoutine(games[0]);
+        if (games.Count > 0) StartGameRoutine(main);
         else EndGameRoutine();
     }
 
@@ -1080,7 +1153,7 @@ internal sealed partial class JarvisApp : IDisposable
         if (_tray is null) return;
         var policy = PerformanceModes.Policy(_mode);
         var state = !_ptt.Enabled ? OrbState.Paused
-            : _ptt.State == PttState.Listening ? OrbState.Listening
+            : _ptt.State == PttState.Listening && !_workListen ? OrbState.Listening
             : _busy ? OrbState.Thinking
             : _mode == PerformanceMode.Gaming ? OrbState.Gaming
             : OrbState.Ready;
@@ -1224,14 +1297,16 @@ internal sealed partial class JarvisApp : IDisposable
         if (_capture is not null) return;
         var now = DateTime.UtcNow;
         var idle = _ptt.State == PttState.Idle;
-        if (!WakeWords.MayWake(_wake.Running, _ptt.Enabled, _mode == PerformanceMode.Gaming, idle, _busy, now, _wakeQuietUntil))
+        // "Jarvis" while he's working stops the work and listens (ListeningStarted stops it), after his first second on it.
+        var workingLong = _busy && now - _busySince > TimeSpan.FromSeconds(1);
+        if (!WakeWords.MayWake(_wake.Running, _ptt.Enabled, _mode == PerformanceMode.Gaming, idle, _busy && !workingLong, now, _wakeQuietUntil))
         {
             if (idle) _log.Write("Heard \"Jarvis\" while busy; ignored.");
             return;
         }
         WakeWithVoiceCheck(() =>
         {
-            if (_ptt.State != PttState.Idle || _busy) return;
+            if (_ptt.State != PttState.Idle) return;
             var fresh = !_talkMode;
             _log.Write(fresh ? "Heard \"Jarvis\": listening after every answer until you say \"stand by\"." : "Heard \"Jarvis\".");
             StartTalkMode();
@@ -1277,6 +1352,18 @@ internal sealed partial class JarvisApp : IDisposable
             return;
         }
         var waitForVoice = _voice.IsSpeaking && !_config.WakeWord.Interrupt;
+        // Working on something (a second in): listen anyway, so talking stops the work instead of waiting it out.
+        if (_busy && _config.WakeWord.Interrupt && _ptt.State == PttState.Idle && !_voice.IsSpeaking && _outcomes.IsEmpty && _capture is null
+            && _dictation is null && now - _busySince > TimeSpan.FromSeconds(1) && now >= _rearmAfter)
+        {
+            _workListen = true;
+            _quietStart = true;
+            _nextSource = ListenSource.Conversation;
+            Handle(_ptt.Toggle(now));
+            _quietStart = false;
+            if (_ptt.State != PttState.Listening) _workListen = false;
+            return;
+        }
         if (_ptt.State != PttState.Idle || _busy || waitForVoice || !_outcomes.IsEmpty || _capture is not null)
         {
             // Diagnosis: while he talks, say why the mic isn't open yet (so "I talked and he didn't stop" can be traced).

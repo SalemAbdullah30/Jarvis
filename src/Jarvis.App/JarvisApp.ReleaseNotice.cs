@@ -56,6 +56,8 @@ internal sealed partial class JarvisApp
     }
 
     /// <summary>One release check. Quiet when updates are off or GitHub can't be reached; the log says why.</summary>
+    private int _releaseFailCode; // the last failing answer, so a lasting one is logged once
+
     private async Task CheckReleaseAsync(CancellationToken ct)
     {
         if (!_config.Updates.Check) return;
@@ -76,9 +78,17 @@ internal sealed partial class JarvisApp
         {
             if (!response.IsSuccessStatusCode)
             {
-                _log.Write($"Update check: GitHub answered {(int)response.StatusCode}; trying again in ten minutes.");
+                // Said once, not every ten minutes: 404 is what GitHub answers while the repository has no published
+                // release yet (or is private), which is normal, so it isn't an error.
+                var code = (int)response.StatusCode;
+                if (code != _releaseFailCode)
+                    _log.Write(code == 404
+                        ? $"Update check: {_config.Updates.Repo} has no published release on GitHub yet (or is private). I'll keep checking quietly."
+                        : $"Update check: GitHub answered {code}; trying again in ten minutes (said once until it changes).");
+                _releaseFailCode = code;
                 return;
             }
+            _releaseFailCode = 0;
             _releaseEtag = response.Headers.ETag?.ToString();
             var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (json.Length > 512 * 1024) return; // a release answer is never this big: refuse rather than parse it

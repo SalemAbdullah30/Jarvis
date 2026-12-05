@@ -231,6 +231,7 @@ public sealed class SpeechSettings
         ["screw shot"] = "screenshot", ["screen shot"] = "screenshot", ["chatgbt"] = "ChatGPT", ["chirgbt"] = "ChatGPT", ["button field"] = "Battlefield",
         ["venomize"] = "minimize", ["minimise"] = "minimize", ["base it"] = "paste it", ["based it"] = "paste it",
         ["your gpt"] = "ChatGPT", ["jarvisgbt"] = "ChatGPT", ["jarvis gbt"] = "ChatGPT", ["jarvis gpt"] = "ChatGPT", ["chair gbt"] = "ChatGPT", ["chirgpt"] = "ChatGPT", ["chat gbt"] = "ChatGPT", ["chat gpt"] = "ChatGPT",
+        ["jgpt"] = "ChatGPT", ["j gpt"] = "ChatGPT", ["chatgpc"] = "ChatGPT", ["chat gpc"] = "ChatGPT", ["chagivity"] = "ChatGPT", ["chagpt"] = "ChatGPT",
     };
 }
 
