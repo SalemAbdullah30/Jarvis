@@ -44,6 +44,9 @@ public static partial class ToolSelector
             ["start_preset", "save_preset", "list_presets", "side_by_side"]),
         (G(@"\b(projects?|code|repo|git|tests?|commits?|changes|build)\b"),
             ["list_projects", "project_changes", "run_project_tests"]),
+        // Coding: writing code for him, and fixing himself (his logs, then himself, Claude Code or Codex)
+        (G(@"\b(code|coding|script|program|function|class|write me|yourself|your (own )?(errors?|bugs?|logs?|code|mistakes?)|wrong with you|bugs?|claude|codex|apply (it|the fix)|the fix)\b"),
+            ["write_code", "check_myself", "fix_myself", "apply_fix"]),
         (G(@"\b(remember|forget|recall|you know|my \w+ (is|are)|what do you know)\b"),
             ["remember", "recall", "forget", "recall_conversation"]),
         (G(@"\b(notes?|note that|jot|write (this |that )?down|lists?|memos?|voice notes?|recording)\b"),

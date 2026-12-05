@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Jarvis.Core.Audio;
 using Jarvis.Core.Browser;
 using Jarvis.Core.Chat;
+using Jarvis.Core.Coding;
 using Jarvis.Core.Config;
 using Jarvis.Core.Desktop;
 using Jarvis.Core.Files;
@@ -484,6 +485,133 @@ t.Test("release check: a portable copy compares with GitHub's newest release, an
     t.Equal(Jarvis.Core.Update.UpdateState.UpToDate, Jarvis.Core.Update.ReleaseCheck.Decide(true, same, "3.1.0").State);
     t.Equal(Jarvis.Core.Update.UpdateState.CantCheck, Jarvis.Core.Update.ReleaseCheck.Decide(false, newer, "3.1.0").State);
     t.Equal(Jarvis.Core.Update.UpdateState.CantCheck, Jarvis.Core.Update.ReleaseCheck.Decide(true, null, "3.1.0").State);
+});
+
+t.Test("4 Dec: fix yourself: his logs read into problems, shown with the ways to fix them", () =>
+{
+    var log = new[]
+    {
+        "21:04:31.250  You: \"Let's head close and open library.\" (live words, 727 ms)",
+        "21:04:32.341  Tool open_app {\"name\":\"library\"} → FAILED: I couldn't find an app called \"library\" in Start.",
+        "21:37:52.410  You: \"In Brave, scroll up to the top.\" (live words, 356 ms)",
+        "21:37:52.676  Tool page_scroll {\"direction\":\"top\"} → FAILED: Nothing in that window scrolls for me. (Steam). Scroll it with the mouse wheel.",
+        "21:38:01.282  Tool page_scroll {\"direction\":\"top\",\"screens\":1} → FAILED: Nothing in that window scrolls for me. (Steam). Scroll it with the mouse wheel.",
+        "21:38:01.534  Tool page_scroll {\"direction\":\"top\",\"screens\":1} → FAILED: Already done in this request; don't repeat it.",
+        "21:39:00.000  Tool point_at threw NullReferenceException: Object reference not set to an instance of an object.",
+        "21:40:00.000  Conversation reply claimed an action (\"Centered Claude.\"): handing it to the tools.",
+        "21:41:00.000  Turn failed: Model: the model gave an empty reply",
+        "21:42:00.000  Health check at startup: 15 of 16 checks passed, 1 warning.",
+        "21:43:00.000  Listening…",
+    };
+    var found = SelfCheck.Find(log);
+    t.Equal("page_scroll failed: Nothing in that window scrolls for me. (Steam). Scroll it with the mouse wheel.", found[0].Summary); // seen twice: first
+    t.Equal(2, found[0].Count);
+    t.Equal("In Brave, scroll up to the top.", found[0].Heard);
+    t.Equal("page_scroll", found[0].Tool);
+    t.False(found.Any(f => f.Summary.Contains("Already done")), "a refused repeat isn't a problem");
+    t.True(found.Any(f => f.Kind == "crash" && f.Tool == "point_at"));
+    t.True(found.Any(f => f.Kind == "claim"));
+    t.True(found.Any(f => f.Kind == "turn"));
+    t.Equal("setup", found[^1].Kind);                                                       // the PC's setup last
+    t.Equal(SelfCheck.Key("I can't see \"W10\" in Brave."), SelfCheck.Key("I can't see \"checkbox near W10\" in Brave."));
+    t.Equal("Seen 2 times, last at 21:38:01", found[0].Seen);
+    t.Equal(0, SelfCheck.Find(["21:00:00.000  Listening…", "21:00:01.000  You: \"Hi.\""]).Count);
+
+    // what goes to Claude Code or Codex: the problems, and the rules (Debug build, tests, no commits, no settings)
+    var task = CodingPrompts.AgentTask(found, new DateTime(2026, 12, 4));
+    t.Contains("AGENTS.md", task);
+    t.Contains("-c Debug", task);
+    t.Contains("Don't commit", task);
+    t.Contains("hands_off", task);
+    t.Contains("He had said: \"In Brave, scroll up to the top.\"", task);
+    t.Equal(Fixer.Claude, CodingPrompts.FixerIn("Send them to Claude."));
+    t.Equal(Fixer.Codex, CodingPrompts.FixerIn("give it to codex"));
+    t.Equal(Fixer.Self, CodingPrompts.FixerIn("Fix them yourself."));
+    t.Equal(Fixer.Self, CodingPrompts.FixerIn("correct them"));
+    t.Null(CodingPrompts.FixerIn("what time is it"));
+    // Claude Code: print mode, edits accepted, only build/test/diff commands; the task on stdin, never the command line
+    var claude = AgentCli.Arguments(Fixer.Claude);
+    t.Equal("-p", claude[0]);
+    t.True(claude.Contains("acceptEdits") && claude.Contains("Bash(dotnet build *)") && !claude.Any(x => x.Contains("dangerously")), string.Join(" ", claude));
+    t.Equal("exec --sandbox workspace-write -", string.Join(" ", AgentCli.Arguments(Fixer.Codex)));
+    t.Equal("/d /s /c \"C:\\npm\\codex.cmd exec --sandbox workspace-write -\"", AgentCli.CmdLine(@"C:\npm\codex.cmd", AgentCli.Arguments(Fixer.Codex)));
+    t.Contains("\"C:\\Program Files\\npm\\claude.cmd\"", AgentCli.CmdLine(@"C:\Program Files\npm\claude.cmd", ["-p"]));
+
+    // saying it
+    foreach (var said in new[] { "Fix yourself.", "What's wrong with you?", "Check yourself for errors.", "Find your bugs.", "Look at your logs." })
+        t.Equal("check_myself", QuickCommands.Match(said)?.Tool, said);
+    t.Equal("doctor", QuickCommands.Match("Check yourself.")?.Tool);                        // the health check, as before
+    t.Equal("claude", QuickCommands.Match("Send them to Claude.")?.Args["how"]?.GetValue<string>());
+    t.Equal("codex", QuickCommands.Match("Give it to Codex.")?.Args["how"]?.GetValue<string>());
+});
+
+t.Test("4 Dec: his own fix is shown first, only touches his source, and must match exactly once", () =>
+{
+    var reply = """
+    <think>the message is wrong</think>
+    FILE: src/Jarvis.App/JarvisApp.AppControl.cs
+    <<<<<<< SEARCH
+            if (!ok) return ToolResult.Fail($"{message} ({front.App}).");
+    =======
+            if (!ok) return ToolResult.Fail($"{message} ({front.App}). Scroll it with the wheel.");
+    >>>>>>> REPLACE
+    WHY: say how to scroll it
+    """;
+    var edits = CodeEdits.Parse(reply);
+    t.Equal(1, edits.Count);
+    t.Equal("src/Jarvis.App/JarvisApp.AppControl.cs", edits[0].File);
+    var file = "class A\r\n{\r\n        if (!ok) return ToolResult.Fail($\"{message} ({front.App}).\");\r\n}\r\n";
+    var (changed, problem) = CodeEdits.Apply(file, edits[0]);
+    t.Null(problem);
+    t.Contains("Scroll it with the wheel.", changed!);
+    t.True(changed!.Contains("\r\n") && !changed.Replace("\r\n", "").Contains('\n'), "the file keeps its own line endings");
+    t.NotNull(CodeEdits.Apply("x\nx\n", new CodeEdit("src/a.cs", "x", "y")).Problem);          // more than once: refused
+    t.NotNull(CodeEdits.Apply("abc", new CodeEdit("src/a.cs", "zzz", "y")).Problem);             // not there: refused
+    t.True(CodeEdits.Allowed("src/Jarvis.Core/Tools/QuickCommands.cs"));
+    t.True(CodeEdits.Allowed(@"tests\Jarvis.Tests\Program.cs"));
+    t.False(CodeEdits.Allowed("config/user-settings.json"));
+    t.False(CodeEdits.Allowed("../outside.cs"));
+    t.False(CodeEdits.Allowed("C:/Windows/x.cs"));
+    t.False(CodeEdits.Allowed("src/Jarvis.App/bin/Release/x.cs"));
+    t.False(CodeEdits.Allowed(".git/config"));
+    var preview = CodeEdits.Preview(edits[0]);
+    t.True(preview[1].StartsWith("- ") && preview[2].StartsWith("+ "), string.Join("|", preview));
+    t.Equal(0, CodeEdits.Parse("WHY: I'd need to see the scroll code").Count);
+});
+
+t.Test("4 Dec: write me code: a file with a safe name in the folder he named, never overwriting", () =>
+{
+    var code = CodeFiles.Extract("""
+    FILE: rename_photos.py
+    ```python
+    import os
+    print("hi")
+    ```
+    SUMMARY: Renames photos by date. Run it with python rename_photos.py.
+    """)!;
+    t.Equal("rename_photos.py", code.FileName);
+    t.Equal("python", code.Language);
+    t.Contains("import os", code.Code);
+    t.Equal("Renames photos by date. Run it with python rename_photos.py.", code.Summary);
+    t.Null(CodeFiles.Extract("Sorry, I can't."));
+    t.Equal("script.ps1", CodeFiles.SafeName(null, "powershell"));
+    t.Equal("my_tool.py", CodeFiles.SafeName("my?tool", "python"));
+    t.Equal("x.cs", CodeFiles.SafeName(@"..\..\Windows\x.cs", "csharp"));          // no folders from the model
+    t.Equal("_CON.txt", CodeFiles.SafeName("CON", "text"));
+    t.Equal("a-3.py", CodeFiles.Unique("a.py", n => n is "a.py" or "a-2.py"));
+    t.Equal("python", CodeFiles.LanguageIn("Write me a Python script that renames files"));
+    t.Equal("csharp", CodeFiles.LanguageIn("write a function in C# that adds numbers"));
+    t.Null(CodeFiles.LanguageIn("write me a script that cleans my downloads"));
+    t.Equal("homework", CodeFiles.FolderIn("write me a python script in my homework folder"));
+    t.Equal("desktop", CodeFiles.FolderIn("make a batch file on the desktop"));
+    t.Null(CodeFiles.FolderIn("write me a script"));
+    foreach (var said in new[] { "Write me a Python script that renames my photos.", "Can you make a website for my portfolio?", "Code me a function that sorts numbers.", "Create a PowerShell script to clean my downloads." })
+    {
+        var q = QuickCommands.Match(said);
+        t.Equal("write_code", q?.Tool, said);
+        t.Equal(said, q?.Args["request"]?.GetValue<string>(), said);
+    }
+    t.False(QuickCommands.Match("Write an email to my professor.")?.Tool == "write_code");
 });
 
 t.Test("4 Dec: in an anti-cheat game Mouse 5 is quiet on purpose, and he says so (and when it's back)", () =>

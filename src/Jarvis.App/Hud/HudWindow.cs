@@ -14,7 +14,7 @@ internal sealed class HudWindow(string profileFolder, Action<string> log)
     public bool IsOpen => _process is { HasExited: false };
     public int? ProcessId => IsOpen ? _process!.Id : null;
 
-    public string? Open(string url)
+    public string? Open(string url, int width = 1600, int height = 920)
     {
         if (IsOpen)
         {
@@ -37,7 +37,7 @@ internal sealed class HudWindow(string profileFolder, Action<string> log)
         var info = new ProcessStartInfo(edge) { UseShellExecute = false };
         foreach (var arg in new[]
                  {
-                     $"--app={url}", $"--user-data-dir={profileFolder}", "--window-size=1600,920",
+                     $"--app={url}", $"--user-data-dir={profileFolder}", $"--window-size={width},{height}",
                      "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
                      "--disable-features=Translate,msEdgeSidebarV2,EdgeCollections", "--force-dark-mode",
                  })

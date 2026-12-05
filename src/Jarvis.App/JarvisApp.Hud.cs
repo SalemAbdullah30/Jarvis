@@ -135,6 +135,8 @@ internal sealed partial class JarvisApp
         switch (request.Method, request.Path)
         {
             case ("GET", "/api/state"): return Ok(State());
+            case ("GET", "/api/box"): return Ok(BoxState());
+            case ("POST", "/api/box/action"): return await BoxActionAsync(b);
             case ("GET", "/api/system"): return Ok(await SystemAsync(ct));
             case ("GET", "/api/desktop"): return Ok(DesktopState());
             case ("GET", "/api/tabs"): return Ok(await TabsAsync(ct));

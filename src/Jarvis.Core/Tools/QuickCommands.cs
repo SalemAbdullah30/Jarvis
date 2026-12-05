@@ -193,6 +193,13 @@ public static partial class QuickCommands
             if (Jarvis.Core.Screen.ScreenAnswer.Monitor(text) is { } answerMonitor) answerArgs["monitor"] = answerMonitor;
             return new QuickCommand("answer_on_screen", answerArgs);
         }
+        // "Fix yourself", "what's wrong with you": his own logs, read and shown in the code box with the ways to fix them.
+        if (FixYourself().IsMatch(Tidy(text))) return new QuickCommand("check_myself", []);
+        // "Send them to Claude", "give it to Codex": what he found goes to that helper.
+        if (SendToFixer().Match(text) is { Success: true } sendTo)
+            return new QuickCommand("fix_myself", new JsonObject { ["how"] = sendTo.Groups["who"].Value.ToLowerInvariant().StartsWith("codex", StringComparison.Ordinal) ? "codex" : "claude" });
+        // "Write me a Python script that renames my photos": his model writes it into a file, opened in VS Code.
+        if (WriteCodeAsk().IsMatch(text.Trim())) return new QuickCommand("write_code", new JsonObject { ["request"] = text.Trim() });
         // "What do you see on monitor one?": look at that monitor.
         if (Regex.IsMatch(text, @"^\W*(?:what|tell me what)\s+(?:do|can)?\s*(?:you\s+)?see\s+(?:on|in)\s+(?:this\s+|my\s+|the\s+)?(?:monitor|screen)\b", RegexOptions.IgnoreCase)
             && Jarvis.Core.Screen.ScreenAnswer.Monitor(text) is { } lookMonitor)
@@ -955,6 +962,15 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"(?:\s+(?:please|for me|now|right now|there|over there|jarvis|in brave|on brave|in the browser|on the page|on youtube|in youtube|on screen|on the screen))+$")]
     private static partial Regex Trail();
+
+    [GeneratedRegex(@"^(?:please\s+)?(?:fix yourself|fix your(?:self|\s+own)?\s+(?:errors|bugs|problems|issues|code|mistakes)|check (?:yourself|your (?:own )?(?:logs|code)) for (?:errors|bugs|problems|issues|mistakes)|find (?:your|the) (?:own )?(?:errors|bugs|problems|issues|mistakes)|what'?s wrong with you|what is wrong with you|look (?:at|through|into) your (?:own )?(?:logs|errors|code|mistakes)|debug yourself|repair yourself|heal yourself|correct yourself|check your (?:own )?(?:logs|errors|mistakes)|go fix yourself|figure out (?:what'?s|what is) wrong with you)$")]
+    private static partial Regex FixYourself();
+
+    [GeneratedRegex(@"\b(?:send|give|pass|hand|forward)\s+(?:it|them|these|those|this|that|the (?:errors|problems|bugs|issues|fix|fixes|mistakes))\s+(?:over\s+)?to\s+(?<who>claude(?: code)?|cloud(?: code)?|codex)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SendToFixer();
+
+    [GeneratedRegex(@"^(?:(?:can|could|would|will) you\s+|please\s+|jarvis[, ]+|hey jarvis[, ]+|i need you to\s+|i want you to\s+)*(?:write|make|create|code|build|generate|program)\s+(?:me\s+)?(?:a |an |some |the )?(?:[\w#+.-]+\s+){0,3}(?:script|program|code|function|class|module|app|application|website|web ?page|html page|batch file|macro|algorithm|calculator|game in [\w#+]+)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex WriteCodeAsk();
 
     [GeneratedRegex(@"^(?:stop|stop talking|stop it|okay stop|quiet|be quiet|shh+|hush|shut up|never ?mind|cancel|cancel that|forget it|skip|skip it|enough)$")]
     private static partial Regex Stop();

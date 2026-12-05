@@ -201,6 +201,16 @@ internal sealed partial class JarvisApp
             _log.Write("Stopped on request (nothing else done).");
             return new TurnOutcome(text, "", null);
         }
+        if (BoxReply(text) is { } boxed)
+        {
+            // the code box asked a question ("fix them myself, or send them to Claude or Codex?") and this is the answer
+            var boxResult = await _pc!.Registry.InvokeAsync(boxed.Tool, boxed.Args, ct).ConfigureAwait(false);
+            var boxSaid = boxResult.Ok ? boxResult.Say ?? boxResult.Message : boxResult.Message;
+            _conversation.Record(text, boxSaid, now);
+            _log.Write($"Tool {boxed.Tool} {JsonText.Compact(boxed.Args)} → {(boxResult.Ok ? "OK" : "FAILED")}: {boxResult.Message}");
+            _log.Write($"JARVIS: \"{boxSaid}\" (code box, no model needed)");
+            return new TurnOutcome(text, boxSaid, null, Quick: true, Failed: !boxResult.Ok);
+        }
         if (QuickCommands.IsHold(text))
         {
             // "Show me the, wait, just wait": he's still deciding. Nothing done; he keeps listening.

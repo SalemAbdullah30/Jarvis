@@ -1,5 +1,29 @@
 # Next steps
 
+## 2026-12-04 (23:59): JARVIS codes, and fixes himself
+
+What changed:
+- "Fix yourself" / "what's wrong with you" / "find your bugs": he reads today's and yesterday's logs (failed tools,
+  crashes, failed turns, claims without a tool, empty vision answers, quick commands that missed) and his health
+  check, and opens a box of its own (box.html, a small Edge app window) listing them, with tick boxes and three
+  choices: fix them himself, send them to Claude, send them to Codex. Answer by voice or click.
+- Himself: his local model reads the code around each problem and proposes search-and-replace changes, shown in
+  the box. Only files in src, tests, hud or scripts; the text must match exactly once. "Apply it" applies them, then
+  builds in Debug (the running Release exe isn't locked) and runs the tests; anything failing puts the code back.
+- Claude / Codex (Salem's choice per request, so the local-first rule holds): `claude -p ... --permission-mode
+  acceptEdits` with only Read/Edit/Write/Glob/Grep and dotnet build/run/test and git status/diff allowed, or
+  `codex exec --sandbox workspace-write -`, run in the Jarvis folder with the task on stdin (rules: AGENTS.md,
+  Debug build, tests, no commits, no settings, hands-off untouched). Output streams into the box; then JARVIS
+  builds and tests their change himself and reports. Nothing is committed; "Restart JARVIS with it" rebuilds.
+- "Write me a Python script that …": his model writes it into a new file (never overwriting) in the folder he
+  names, else the folder open in VS Code, else Documents\JARVIS Code, and opens it in VS Code (Notepad without
+  VS Code; never run).
+
+Verified (Linux sandbox): build 0 warnings; 286 C# tests, HUD checks, 136 PowerShell checks passed; the box page
+rendered in jsdom (issues, tick boxes, proposal diff, buttons; text never treated as markup).
+NOT RUN (needs the owner's PC): the box window, a self-fix applied and built, a real Claude Code and Codex run
+(needs the claude / codex command installed and signed in), and a script written and opened in VS Code.
+
 ## 2026-12-04 (22:25): Mouse 5 quiet in Call of Duty
 
 From the log (21:27): "play Call of Duty" put JARVIS hands off (Call of Duty has an anti-cheat), which on purpose

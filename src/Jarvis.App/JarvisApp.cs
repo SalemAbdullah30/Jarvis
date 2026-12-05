@@ -200,6 +200,7 @@ internal sealed partial class JarvisApp : IDisposable
         RegisterScreenshotTools(_pc.Registry);
         RegisterEverydayTools(_pc.Registry);
         RegisterUpdateTools(_pc.Registry);
+        RegisterCodingTools(_pc.Registry);
         InitEveryday();
         StartUpdateWatch();
         StartMcp(_pc.Registry);

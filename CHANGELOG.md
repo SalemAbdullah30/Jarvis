@@ -2,6 +2,10 @@
 
 ## 3.2.0 (2026-12-04)
 
+- **Fix yourself:** JARVIS reads his own logs and health check, shows the problems in a box, and fixes them himself
+  (you see the change first; built and tested, undone if it fails) or hands them to Claude Code or Codex.
+- **Writes code:** "write me a script that …" saves a new file in the folder you name (or your VS Code project) and
+  opens it in VS Code.
 - **Updates itself, like an app:** when there's an update, a notification by the clock says so and JARVIS says it
   once ("I think I have an update. Just say update yourself"). Click the notification or say "update yourself":
   a Git copy pulls and rebuilds; a ZIP or portable copy downloads the release ZIP, checks it against
