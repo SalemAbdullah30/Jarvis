@@ -80,10 +80,16 @@ public static partial class Transcript
 /// <summary>When a helper process (the speech server) should be running, from the mode's model rule.</summary>
 public static class SidecarPolicy
 {
+    /// <summary>
+    /// In a game, speech-to-text and the voice stay this long after he last talked, then go: on 5 Dec (Minecraft) they
+    /// were unloaded after every answer and loaded again for the next one, two to three seconds each turn.
+    /// </summary>
+    public static readonly TimeSpan GamingGrace = TimeSpan.FromSeconds(90);
+
     public static bool ShouldStop(ModelResidency residency, DateTime lastUsed, DateTime now, TimeSpan keepWarm, bool busy) =>
         !busy && residency switch
         {
-            ModelResidency.OnDemand => true,
+            ModelResidency.OnDemand => now - lastUsed >= GamingGrace,
             ModelResidency.KeepWarm => now - lastUsed >= keepWarm,
             _ => false,
         };

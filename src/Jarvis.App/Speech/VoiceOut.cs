@@ -207,7 +207,7 @@ internal sealed class VoiceOut : IDisposable
     public void Maintain(bool lean, TimeSpan keepWarm)
     {
         if (!_kokoro.IsLoaded || IsSpeaking) return;
-        if (lean) _kokoro.Unload("game running or standby");
+        if (lean) { if (DateTime.UtcNow - _kokoro.LastUsed > Jarvis.Core.Speech.SidecarPolicy.GamingGrace) _kokoro.Unload("game running or standby"); }
         else if (DateTime.UtcNow - _kokoro.LastUsed > keepWarm) _kokoro.Unload("not used for a while");
     }
 

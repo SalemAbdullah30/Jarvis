@@ -46,7 +46,11 @@ public static partial class ToolSelector
             ["list_projects", "project_changes", "run_project_tests"]),
         // Coding: writing code for him, and fixing himself (his logs, then himself, Claude Code or Codex)
         (G(@"\b(code|coding|script|program|function|class|write me|yourself|your (own )?(errors?|bugs?|logs?|code|mistakes?)|wrong with you|bugs?|claude|codex|apply (it|the fix)|the fix)\b"),
-            ["write_code", "check_myself", "fix_myself", "apply_fix"]),
+            ["write_code", "check_myself", "fix_myself", "apply_fix", "open_in_vscode"]),
+        (G(@"\b(vs ?code|visual studio|directory|directly|folder|project)\b"),
+            ["open_in_vscode"]),
+        (G(@"\b(focused|focus on|in front|using right now|what app)\b"),
+            ["front_window"]),
         (G(@"\b(remember|forget|recall|you know|my \w+ (is|are)|what do you know)\b"),
             ["remember", "recall", "forget", "recall_conversation"]),
         (G(@"\b(notes?|note that|jot|write (this |that )?down|lists?|memos?|voice notes?|recording)\b"),

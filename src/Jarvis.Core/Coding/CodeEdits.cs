@@ -96,6 +96,50 @@ public static partial class CodeEdits
     private static partial Regex Block();
 }
 
+/// <summary>
+/// Finding a project folder by its spoken name, to open in VS Code: "Minecraft" finds ".minecraft" or "Minecraft",
+/// "jarvis" finds "Jarvis". Candidates come in priority order (Desktop, Documents, source\repos, home, AppData).
+/// </summary>
+public static class CodeFolders
+{
+    /// <summary>The best folder for the name, or null. Exact names first, then a folder whose name starts with it.</summary>
+    public static string? Best(IEnumerable<string> folders, string spoken)
+    {
+        var want = Key(spoken);
+        if (want.Length < 2) return null;
+        var list = folders.ToList();
+        return list.FirstOrDefault(f => Key(Leaf(f)) == want)
+               ?? list.FirstOrDefault(f => want.Length >= 4 && Key(Leaf(f)).StartsWith(want, StringComparison.Ordinal));
+    }
+
+    /// <summary>The last part of a path, whichever slash it uses.</summary>
+    private static string Leaf(string path) => path.TrimEnd('\\', '/').Split('\\', '/').Last();
+
+    /// <summary>Letters and digits only, lower case, no leading dot: ".minecraft" and "Minecraft" are both "minecraft".</summary>
+    public static string Key(string name) =>
+        new string(name.Trim().TrimStart('.').ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+}
+
+/// <summary>
+/// Typing his request back as the message: "Paste the screenshot to ChatGPT and send it" once typed those very words
+/// into ChatGPT and sent them. Text that is his whole request (or nearly) is never typed.
+/// </summary>
+public static class TypeGuard
+{
+    public static bool IsRequestEcho(string text, string? request)
+    {
+        if (string.IsNullOrWhiteSpace(request)) return false;
+        var t = Words(text);
+        var r = Words(request);
+        if (t.Split(' ').Length < 4 || r.Length == 0) return false; // a few words could be anything
+        if (t == r) return true;
+        return r.Contains(t, StringComparison.Ordinal) && t.Length >= r.Length * 0.7;
+    }
+
+    private static string Words(string s) =>
+        string.Join(' ', new string(s.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+}
+
 /// <summary>A new file of code JARVIS wrote for Salem ("write me a script that renames my photos").</summary>
 public sealed record WrittenCode(string FileName, string Code, string Language, string? Summary);
 

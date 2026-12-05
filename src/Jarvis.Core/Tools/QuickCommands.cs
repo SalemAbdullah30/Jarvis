@@ -37,6 +37,18 @@ public static partial class QuickCommands
     public static bool IsStop(string text) => Stop().IsMatch(Tidy(text));
 
     /// <summary>
+    /// He corrected himself: "Open YouTube. I mean, open WhatsApp." is "Open WhatsApp." (5 Dec: both were tried).
+    /// Only what comes after the last "I mean" / "I meant" / "no wait", when that's a request of its own.
+    /// </summary>
+    public static string SelfCorrected(string text)
+    {
+        var m = SelfCorrection().Matches(text);
+        if (m.Count == 0) return text;
+        var rest = text[(m[^1].Index + m[^1].Length)..].Trim();
+        return rest.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 2 ? char.ToUpperInvariant(rest[0]) + rest[1..] : text;
+    }
+
+    /// <summary>
     /// He stopped himself mid-sentence: "show me the, wait, just wait", "open, hold on". Nothing is done (on 4 Dec the
     /// words "the", "wait" and "just" were each pointed at). Ends with wait / hold on / hang on / never mind / scratch that.
     /// </summary>
@@ -170,6 +182,8 @@ public static partial class QuickCommands
         if (explorerInFront && Regex.IsMatch(text, @"\b(?:brave|browser|chrome)\b", RegexOptions.IgnoreCase)) explorerInFront = false;
         // Speech often hears "click" as "lick" ("Lick it."): nobody asks JARVIS to lick anything.
         text = Regex.Replace(text, @"^(\s*)lick\b", "$1click", RegexOptions.IgnoreCase);
+        // "What am I focused on right now?": the window in front, straight from Windows (not a look at the screen).
+        if (FrontQuestion().IsMatch(Tidy(text))) return new QuickCommand("front_window", []);
         // "Look at my screen and tell me the answer to this question": the vision model answers it (shown and said).
         // "Move the boxes to the right places", "drag the labels": a drag-and-drop question, done with the mouse.
         if (Jarvis.Core.Screen.ScreenDrag.Asks(text))
@@ -193,6 +207,9 @@ public static partial class QuickCommands
             if (Jarvis.Core.Screen.ScreenAnswer.Monitor(text) is { } answerMonitor) answerArgs["monitor"] = answerMonitor;
             return new QuickCommand("answer_on_screen", answerArgs);
         }
+        // "In VS Code, open the Minecraft directory": that folder opened in VS Code (it heard "directory" as "directly").
+        if (OpenInVsCode().Match(Tidy(text)) is { Success: true } vs && (vs.Groups["vs1"].Success || vs.Groups["vs2"].Success))
+            return new QuickCommand("open_in_vscode", new JsonObject { ["folder"] = vs.Groups["name"].Value.Trim() });
         // "Fix yourself", "what's wrong with you": his own logs, read and shown in the code box with the ways to fix them.
         if (FixYourself().IsMatch(Tidy(text))) return new QuickCommand("check_myself", []);
         // "Send them to Claude", "give it to Codex": what he found goes to that helper.
@@ -962,6 +979,17 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"(?:\s+(?:please|for me|now|right now|there|over there|jarvis|in brave|on brave|in the browser|on the page|on youtube|in youtube|on screen|on the screen))+$")]
     private static partial Regex Trail();
+
+    [GeneratedRegex(@"(?:^|[.,!?]\s*|\s)(?:i mean|i meant|no wait|wait no|sorry i meant)[,.]?\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex SelfCorrection();
+
+    private const string VsCode = @"(?:vs ?code|v ?s ?code|visual studio code|visual studio|bs code)";
+
+    [GeneratedRegex(@"^(?:(?:in|on|with|inside)\s+(?<vs1>" + VsCode + @")\s+)?(?:open|load|show|bring up|pull up)\s+(?:up\s+)?(?:the\s+|my\s+)?(?:(?:directory|directly|direct|folder|project|repo|workspace)\s+(?:called\s+|named\s+|for\s+|of\s+)?(?<name>[\w .-]{2,40}?)|(?<name>[\w .-]{2,40}?)\s+(?:directory|directly|direct|folder|project|repo|workspace))(?:\s+(?:in|on|with|into|inside|using)\s+(?<vs2>" + VsCode + @"))?$")]
+    private static partial Regex OpenInVsCode();
+
+    [GeneratedRegex(@"^(?:what|which)\s+(?:app|application|window|program)\s+(?:am i|i'?m|i m|i am|is)\s+(?:using|focused on)(?:\s+right now)?$|^what\s+(?:am i|i'?m|i m|i am)\s+(?:focused|focusing)(?:\s+on)?(?:\s+right now)?(?:\s+on)?$|^what(?:'s|\s+is|\s+s)\s+(?:in front|focused)(?:\s+right now)?$")]
+    private static partial Regex FrontQuestion();
 
     [GeneratedRegex(@"^(?:please\s+)?(?:fix yourself|fix your(?:self|\s+own)?\s+(?:errors|bugs|problems|issues|code|mistakes)|check (?:yourself|your (?:own )?(?:logs|code)) for (?:errors|bugs|problems|issues|mistakes)|find (?:your|the) (?:own )?(?:errors|bugs|problems|issues|mistakes)|what'?s wrong with you|what is wrong with you|look (?:at|through|into) your (?:own )?(?:logs|errors|code|mistakes)|debug yourself|repair yourself|heal yourself|correct yourself|check your (?:own )?(?:logs|errors|mistakes)|go fix yourself|figure out (?:what'?s|what is) wrong with you)$")]
     private static partial Regex FixYourself();

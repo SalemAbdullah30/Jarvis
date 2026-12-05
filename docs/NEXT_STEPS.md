@@ -1,5 +1,28 @@
 # Next steps
 
+## 2026-12-05 (03:30): a folder in VS Code, and the rest of the 5 Dec log
+
+From the log:
+- "In VS Code, open the Directly Minecraft" (directory heard as "directly") pressed a control named that and failed;
+  "open Minecraft directory and VS Code" just opened VS Code's empty window.
+- "Open YouTube. I mean, open WhatsApp." tried both.
+- "What I'm focused right now on." was claimed twice with no tool.
+- "Paste their screenshot to ChatGPT and send it" also typed those very words into ChatGPT and sent them.
+- In a game (Minecraft), speech-to-text and the voice were unloaded after every answer and loaded again for the next.
+
+What changed:
+- `open_in_vscode` (and a quick command for "open the X directory/folder/project in VS Code", "in VS Code, open …"):
+  finds the folder by name (Desktop, Documents, source\repos, home, Downloads, AppData; "Minecraft" finds
+  .minecraft; one level down on the Desktop and in Documents) and opens it with VS Code's own command
+  (bin\code.cmd, -r into an empty Welcome window), else Code.exe with the folder.
+- "I mean" / "I meant" / "no wait": only what comes after is the request.
+- `front_window` answers "what am I focused on", "what app am I using", "what's in front" from Windows.
+- type_in_page refuses text that is the request itself.
+- In a game, speech-to-text and the voice stay 90 s after he last talked, then unload.
+
+Verified (Linux sandbox): build 0 warnings; 287 C# tests, HUD checks and 136 PowerShell checks passed.
+NOT RUN (needs the owner's PC): "open the Minecraft directory in VS Code" with VS Code closed and open.
+
 ## 2026-12-04 (23:59): JARVIS codes, and fixes himself
 
 What changed:

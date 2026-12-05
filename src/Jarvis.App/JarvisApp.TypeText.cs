@@ -21,7 +21,9 @@ internal sealed partial class JarvisApp
                 new ToolParam("target", "string", "The site, e.g. ChatGPT. Leave out for the page he last pasted into.", Required: false),
                 new ToolParam("send", "boolean", "Press the site's Send button after typing (only if he said send).", Required: false),
             ], Risk.Change,
-            async (a, ct) => await TypeInPageAsync(a.Text("text") ?? "", a.Text("target"), SaidSend(a), ct).ConfigureAwait(false),
+            async (a, ct) => Jarvis.Core.Coding.TypeGuard.IsRequestEcho(a.Text("text") ?? "", _currentRequest)
+                ? ToolResult.Fail("That's what you asked me, not a message to type, so I typed nothing.")
+                : await TypeInPageAsync(a.Text("text") ?? "", a.Text("target"), SaidSend(a), ct).ConfigureAwait(false),
             QuickAction: true));
         r.Add(new ToolSpec("press_keys",
             "Press a key or shortcut in the app in front: enter (runs a PowerShell command, sends a line), tab, escape, backspace, space, " +

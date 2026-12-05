@@ -487,6 +487,37 @@ t.Test("release check: a portable copy compares with GitHub's newest release, an
     t.Equal(Jarvis.Core.Update.UpdateState.CantCheck, Jarvis.Core.Update.ReleaseCheck.Decide(true, null, "3.1.0").State);
 });
 
+t.Test("5 Dec log: the Minecraft directory in VS Code, \"I mean\", what's in front, his request never typed back", () =>
+{
+    // "In VS Code, open the Directly Minecraft." clicked a button called that; it's a folder to open in VS Code
+    foreach (var (said, folder) in new[]
+             {
+                 ("In VS Code, open the Directly Minecraft.", "minecraft"), ("Open the Minecraft directory in VS Code.", "minecraft"),
+                 ("Open my Jarvis project in Visual Studio Code.", "jarvis"), ("In VS Code open the folder called homework.", "homework"),
+             })
+    {
+        var q = QuickCommands.Match(said);
+        t.Equal("open_in_vscode", q?.Tool, said);
+        t.Equal(folder, q?.Args["folder"]?.GetValue<string>(), said);
+    }
+    t.False(QuickCommands.Match("Open the Downloads folder.")?.Tool == "open_in_vscode");  // no VS Code named: File Explorer, as before
+    t.Equal(@"C:\Users\s\AppData\Roaming\.minecraft", CodeFolders.Best([@"C:\Users\s\Desktop\Notes", @"C:\Users\s\AppData\Roaming\.minecraft"], "minecraft"));
+    t.Equal(@"C:\Users\s\Desktop\Jarvis", CodeFolders.Best([@"C:\Users\s\Desktop\Jarvis", @"C:\Users\s\Desktop\OLD JARVIS"], "Jarvis"));
+    t.Equal(@"C:\x\MinecraftMods", CodeFolders.Best([@"C:\x\MinecraftMods"], "minecraft"));
+    t.Null(CodeFolders.Best([@"C:\x\Notes"], "minecraft"));
+    // "Open YouTube. I mean, open WhatsApp." tried both
+    t.Equal("Open WhatsApp.", QuickCommands.SelfCorrected("Open YouTube. I mean, open WhatsApp."));
+    t.Equal("Open steam", QuickCommands.SelfCorrected("open brave no wait open steam"));
+    t.Equal("I mean it.", QuickCommands.SelfCorrected("I mean it."));                         // not a correction
+    // "What I'm focused on right now." was claimed twice without a tool
+    foreach (var said in new[] { "What I'm focused on right now.", "What am I focused on?", "What app am I using right now?", "What's in front?" })
+        t.Equal("front_window", QuickCommands.Match(said)?.Tool, said);
+    // "Paste their screenshot to ChatGPT and send it." also typed those very words into ChatGPT and sent them
+    t.True(TypeGuard.IsRequestEcho("Paste their screenshot to ChatGPT and send it.", "Paste their screenshot to ChatGPT and send it."));
+    t.False(TypeGuard.IsRequestEcho("what is a nucleosome", "type what is a nucleosome into ChatGPT and send it"));
+    t.False(TypeGuard.IsRequestEcho("hello", "hello"));                                        // too short to tell
+});
+
 t.Test("4 Dec: fix yourself: his logs read into problems, shown with the ways to fix them", () =>
 {
     var log = new[]
@@ -805,7 +836,8 @@ t.Test("whisper client: loading, errors and a stopped server", async () =>
 t.Test("speech server: stopped right away in gaming, after a while in normal, never in maximum AI", () =>
 {
     var warm = S(600);
-    t.True(SidecarPolicy.ShouldStop(ModelResidency.OnDemand, t0, t0, warm, busy: false));
+    t.False(SidecarPolicy.ShouldStop(ModelResidency.OnDemand, t0, t0, warm, busy: false));        // in a game: kept 90 s after he talks
+    t.True(SidecarPolicy.ShouldStop(ModelResidency.OnDemand, t0, t0 + S(90), warm, busy: false));
     t.False(SidecarPolicy.ShouldStop(ModelResidency.OnDemand, t0, t0, warm, busy: true));
     t.False(SidecarPolicy.ShouldStop(ModelResidency.KeepWarm, t0, t0 + S(599), warm, busy: false));
     t.True(SidecarPolicy.ShouldStop(ModelResidency.KeepWarm, t0, t0 + S(600), warm, busy: false));

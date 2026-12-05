@@ -58,6 +58,21 @@ internal sealed partial class JarvisApp
             [new ToolParam("cancel", "boolean", "True to throw the proposal away instead.", Required: false)], Risk.Change,
             (a, _) => Task.FromResult(a.Text("cancel") is "true" or "True" ? CancelProposal() : ApplyProposal()), QuickAction: true));
 
+        r.Add(new ToolSpec("open_in_vscode",
+            "Open a folder (a project, a directory) in VS Code: \"open the Minecraft directory in VS Code\". Finds it by name on the Desktop, in Documents, " +
+            "source\\repos, the home folder or AppData (\"Minecraft\" finds .minecraft), or takes a full path.",
+            [new ToolParam("folder", "string", "The folder's name as he said it, or a full path.")], Risk.Change,
+            (a, _) => Task.FromResult(OpenFolderInVsCode(a.Text("folder") ?? "")), QuickAction: true));
+
+        r.Add(new ToolSpec("front_window", "Say which app and window are in front (focused) right now: \"what am I focused on\", \"what app am I using\".",
+            [], Risk.Read, (_, _) =>
+            {
+                var front = _pc!.Desktop.Foreground();
+                if (front is null || front.Title == "JARVIS") return Task.FromResult(ToolResult.Done("Nothing is in front: the desktop has the focus.", "Nothing. The desktop has the focus."));
+                var title = front.Title.Length > 80 ? front.Title[..80] + "…" : front.Title;
+                return Task.FromResult(ToolResult.Done($"{front.App} is in front: \"{title}\" on monitor {front.Monitor}.", $"You're in {front.App}: {title}."));
+            }, QuickAction: true));
+
         r.Add(new ToolSpec("write_code",
             "Write code for Salem (a script, program, function, web page) with JARVIS's own model, save it as a new file and open it in VS Code. " +
             "In the folder he names, else the project open in VS Code, else Documents\\JARVIS Code. Never overwrites a file.",
@@ -698,6 +713,77 @@ internal sealed partial class JarvisApp
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// "Open the Minecraft directory in VS Code": the folder, found by name, opened as VS Code's folder (not just a new
+    /// empty window). With VS Code's command (bin\code.cmd) and -r it takes over a window that has no folder open yet.
+    /// </summary>
+    private ToolResult OpenFolderInVsCode(string spoken)
+    {
+        var name = spoken.Trim().Trim('"');
+        if (name.Length == 0) return ToolResult.Fail("Which folder should I open in VS Code?");
+        var folder = Directory.Exists(name) ? Path.GetFullPath(name) : FindProjectFolder(name);
+        if (folder is null)
+            return ToolResult.Fail($"I couldn't find a folder called \"{name}\" on your Desktop, in Documents, source\\repos, your home folder or AppData. Say its full path, or where it is.");
+        var programs = new[] { Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) };
+        var cli = programs.Select(p => Path.Combine(p, p.EndsWith("Local", StringComparison.OrdinalIgnoreCase) ? "Programs" : "", "Microsoft VS Code", "bin", "code.cmd")).FirstOrDefault(File.Exists);
+        var exe = programs.Select(p => Path.Combine(p, p.EndsWith("Local", StringComparison.OrdinalIgnoreCase) ? "Programs" : "", "Microsoft VS Code", "Code.exe")).FirstOrDefault(File.Exists);
+        // a VS Code window with nothing open ("Welcome") gets the folder; one with a project keeps it and a new window opens
+        var empty = _pc!.Desktop.Windows().Any(w => w.Title.EndsWith("Visual Studio Code", StringComparison.Ordinal)
+                                                  && (w.Title.StartsWith("Welcome", StringComparison.Ordinal) || w.Title == "Visual Studio Code"));
+        try
+        {
+            ProcessStartInfo info;
+            if (cli is not null)
+            {
+                info = new ProcessStartInfo(Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe")
+                {
+                    UseShellExecute = false, CreateNoWindow = true,
+                    Arguments = AgentCli.CmdLine(cli, empty ? ["-r", folder] : [folder]),
+                };
+            }
+            else if (exe is not null)
+            {
+                info = new ProcessStartInfo(exe) { UseShellExecute = false };
+                info.ArgumentList.Add(folder);
+            }
+            else return ToolResult.Fail("VS Code isn't installed where I can find it (Microsoft VS Code in your user or Program Files folder).");
+            Process.Start(info);
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            return ToolResult.Fail($"VS Code didn't start: {ex.Message}");
+        }
+        _pc.NoteApp("Visual Studio Code");
+        _log.Write($"Opened {folder} in VS Code ({(cli is not null ? "code.cmd" + (empty ? " -r" : "") : "Code.exe")}).");
+        var shown = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar));
+        return ToolResult.Done($"Opened {folder} in VS Code.", $"Opened the {shown} folder in VS Code.");
+    }
+
+    /// <summary>A folder by its spoken name: the Jarvis folder, or one on the Desktop, in Documents, source\repos, home, or AppData (one level down too).</summary>
+    private string? FindProjectFolder(string name)
+    {
+        if (CodeFolders.Key(name) == "jarvis") return _paths.Root;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var roots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Path.Combine(home, "source", "repos"),
+            home,
+            Path.Combine(home, "Downloads"),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        };
+        IEnumerable<string> Children(string root)
+        {
+            try { return Directory.Exists(root) ? Directory.EnumerateDirectories(root).ToList() : []; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+        }
+        var top = roots.SelectMany(Children).ToList();
+        return CodeFolders.Best(top, name)
+               ?? CodeFolders.Best(roots.Take(3).SelectMany(Children).SelectMany(Children), name); // Desktop\School\Minecraft
     }
 
     /// <summary>Opens a file in VS Code, else Notepad. Never "runs" it: a .bat or .py opened the normal way would run.</summary>
