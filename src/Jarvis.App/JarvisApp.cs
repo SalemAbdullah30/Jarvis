@@ -729,6 +729,13 @@ internal sealed partial class JarvisApp : IDisposable
 
         var now = DateTime.Now;
 
+        // A long stretch about someone else, heard while the conversation was open: not for him (7 Dec).
+        if (typed is null && _talkMode && Jarvis.Core.Chat.Overheard.Likely(speech.Text))
+        {
+            _log.Write("That sounded like talk to someone else (long, about someone, asks me nothing); not answering.");
+            return new TurnOutcome("", null, null);
+        }
+
         // A yes or no to a plugged-in tool that's waiting: also decided in code.
         if (await AnswerMcpPendingAsync(speech.Text, ct).ConfigureAwait(false) is { } mcpAnswer)
         {

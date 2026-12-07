@@ -1,5 +1,25 @@
 # Next steps
 
+## 2026-12-07 (11:20): pointing from the bubble, clicks in the right window, overheard talk
+
+From the log (09:42 to 11:17):
+- "In Brave, show me where it says Final Exam" (heard "Unbrave, …") failed with "point_at failed: '-182' cannot be
+  greater than -186": the arrow starts 30 px in from each end of the island, and the small bubble is narrower than
+  60 px. It now starts from the middle of a narrow island, and a drawing problem hides the arrow. "Unbrave" is heard
+  as "in Brave".
+- "Can you click the final exam for bye?": Brave (in front) had no "final exam for bye", so the model tried Claude,
+  which he never named. An app he didn't say, when another window is in front, is no longer trusted: the window in
+  front is looked in first. And "X for Y" (or "in Y", "on Y", "from Y") is also tried as just "X".
+- A 21-second stretch about someone else ("I've sent him a voice note. He responded…"), heard while the conversation
+  was open, got an answer. Thirty words or more about someone else that ask him nothing and don't say "Jarvis" are
+  now let go without a reply.
+- "Focused Cod." is "Focused Call of Duty." (cod.exe), and Logitech G HUB (lghub.exe) has its name.
+- "OpenLogitech GitHub." opened github.com/logitech: with the space back it is "Open Logitech G HUB".
+
+Verified (Linux sandbox): build 0 warnings; 299 C# tests passed.
+NOT RUN (needs the owner's PC): "show me where it says Final Exam" drawing its arrow from the bubble; "click the
+final exam" on the Canvas dashboard in Brave.
+
 ## 2026-12-07 (09:45): the Jarvis directory in PowerShell
 
 From the log (09:40):

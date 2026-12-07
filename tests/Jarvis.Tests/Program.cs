@@ -5623,6 +5623,37 @@ t.Test("7 Dec logs: the Jarvis directory in PowerShell, a glued \"OpenJarvis\", 
     t.True(TalkKind.AsksToDo("Open Jarvis directly in PowerShell."));
 });
 
+t.Test("7 Dec logs (11:16): pointing from the small bubble, a misheard \"for\", the app he never said, overheard talk", () =>
+{
+    // the bubble is 56 px wide: "30 px in from each end" crossed over and point_at threw
+    t.Equal(128.0, GuideArrow.StartX(500, 100, 156));
+    t.Equal(100.0, GuideArrow.StartX(500, 100, 100));
+    t.Equal(470.0, GuideArrow.StartX(900, 100, 500));
+    t.Equal(130.0, GuideArrow.StartX(0, 100, 500));
+
+    t.Equal("final exam", Positions.WithoutQualifier("final exam for bye"));
+    t.Equal("Final Exam", Positions.WithoutQualifier("Final Exam in Math 341"));
+    t.Equal(null, Positions.WithoutQualifier("Sign in"));
+    t.Equal(null, Positions.WithoutQualifier("Add to cart"));
+
+    t.False(AppNames.Mentioned("Can you click the final exam for bye?", "claude", "Claude"));
+    t.True(AppNames.Mentioned("Click the library in Steam.", "steam", "Steam"));
+    t.True(AppNames.Mentioned("Focus call of duty.", "Call of Duty"));
+    t.True(AppNames.Mentioned("click sign in on cloud", "claude"));
+    t.Equal("Call of Duty", AppNames.Friendly("cod.exe", "Call of Duty"));
+    t.Equal("Logitech G HUB", AppNames.Friendly("lghub.exe", "LGHUB"));
+    t.Equal(AppNames.Key("Logitech G HUB"), AppNames.Key("Logitech GitHub"));
+
+    var fixes = new JarvisConfig().Speech.Corrections;
+    t.Equal("Open Logitech G HUB.", Corrections.Apply(Corrections.Unglue("OpenLogitech GitHub."), fixes));
+    t.Equal("in Brave, show me where it says Final Exam.", Corrections.Apply("Unbrave, show me where it says Final Exam.", fixes));
+
+    t.True(Overheard.Likely("I have sent him a picture but the thing is he did not respond. I've sent him a voice note. He responded but we can help you purchase and ship items for international life. That's not what I..."));
+    t.False(Overheard.Likely("Jarvis, I have sent him a picture but the thing is he did not respond. I've sent him a voice note. He responded but we can help you purchase and ship items for international life. That's not what I..."));
+    t.False(Overheard.Likely("Open Brave, then go to my email and find the message from him about the meeting tomorrow, and then put it on the second monitor next to Claude so I can read it while I write my reply to them."));
+    t.False(Overheard.Likely("He did not respond."));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

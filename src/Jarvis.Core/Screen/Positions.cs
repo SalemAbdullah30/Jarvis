@@ -14,6 +14,19 @@ public sealed record NthPick(UiElement? Pick, IReadOnlyList<UiElement> Group, st
 /// </summary>
 public static partial class Positions
 {
+    /// <summary>
+    /// "final exam for bye" → "final exam": a thing said with what it's for ("for", "from", "in", "on" and a few
+    /// words). Null when there's nothing to drop.
+    /// </summary>
+    public static string? WithoutQualifier(string thing)
+    {
+        var m = Qualifier().Match(thing.Trim());
+        return m.Success && m.Groups["core"].Value.Trim().Length >= 3 ? m.Groups["core"].Value.Trim() : null;
+    }
+
+    [GeneratedRegex(@"^(?<core>.+?)\s+(?:for|from|in|on)\s+[\w.'-]+(?:\s+[\w.'-]+){0,2}$", RegexOptions.IgnoreCase)]
+    private static partial Regex Qualifier();
+
     /// <summary>The ordinal words, as a regex piece (longest first so "second to last" wins over "second").</summary>
     public const string Words =
         @"(?:(?:second|third|2nd|3rd)\s+(?:to\s+|from\s+(?:the\s+)?)?last|next\s+to\s+(?:the\s+)?last|penultimate|very\s+first|very\s+last|left\s*most|right\s*most|far\s+left|far\s+right" +

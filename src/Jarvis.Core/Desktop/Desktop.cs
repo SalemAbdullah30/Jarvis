@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Jarvis.Core.Desktop;
 
@@ -61,6 +62,9 @@ public static class AppNames
         ["notbird"] = "notepad", ["notebad"] = "notepad", ["notadd"] = "notepad", ["notepat"] = "notepad", ["notpad"] = "notepad", ["notebird"] = "notepad",
         // SteelSeries GG is just "GG" when he says it (6 Dec: "Open GG" came out "OpenGG")
         ["gg"] = "steelseriesgg", ["steelseries"] = "steelseriesgg", ["steelseriesengine"] = "steelseriesgg",
+        // Call of Duty runs as cod.exe; Logitech G HUB as lghub.exe (7 Dec: "Focused Cod.", "OpenLogitech GitHub")
+        ["cod"] = "callofduty", ["callofdutyhq"] = "callofduty", ["ghub"] = "logitechghub", ["lghub"] = "logitechghub",
+        ["logitechgithub"] = "logitechghub", ["logitechgehub"] = "logitechghub", ["gehub"] = "logitechghub",
         ["obsstudio"] = "obs", ["opsstudio"] = "obs", ["ops"] = "obs", ["obvious"] = "obs", ["ups"] = "obs", ["obvs"] = "obs", ["obs64"] = "obs",
     };
 
@@ -74,6 +78,7 @@ public static class AppNames
         ["notepad"] = "Notepad", ["winword"] = "Word", ["excel"] = "Excel", ["powerpnt"] = "PowerPoint",
         ["devenv"] = "Visual Studio", ["obs64"] = "OBS", ["whatsapp"] = "WhatsApp", ["vlc"] = "VLC",
         ["mobaxterm"] = "MobaXterm", ["steelseriesgg"] = "SteelSeries GG", ["steelseriesggclient"] = "SteelSeries GG",
+        ["cod"] = "Call of Duty", ["lghub"] = "Logitech G HUB",
     };
 
     public static string Normalize(string? text)
@@ -88,6 +93,18 @@ public static class AppNames
         foreach (var filler in new[] { "app", "window", "windows", "application", "exe" })
             if (n.Length > filler.Length + 2 && n.EndsWith(filler, StringComparison.Ordinal)) n = n[..^filler.Length];
         return n;
+    }
+
+    /// <summary>Whether what he said names this app (by what he called it, its window's name, or a way speech gets it wrong).</summary>
+    public static bool Mentioned(string said, params string?[] names)
+    {
+        var words = Regex.Matches(said.ToLowerInvariant(), @"[\w']+").Select(m => m.Value).ToList();
+        var keys = names.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => Key(n)).Where(k => k.Length > 0).ToHashSet();
+        // one to three words in a row, as one name ("call of duty", "vs code")
+        for (var i = 0; i < words.Count; i++)
+            for (var n = 1; n <= 3 && i + n <= words.Count; n++)
+                if (keys.Contains(Key(string.Concat(words.Skip(i).Take(n))))) return true;
+        return false;
     }
 
     /// <summary>A known way speech gets an app's name wrong ("note bad" is Notepad).</summary>

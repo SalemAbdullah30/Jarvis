@@ -79,7 +79,15 @@ internal sealed class GuideOverlay : IDisposable
         ShowWindow(_hwnd, SW_SHOWNA);
         SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
         SetTimer(_hwnd, FrameTimer, 33, IntPtr.Zero);
-        Render();
+        try
+        {
+            Render();
+        }
+        catch (Exception)
+        {
+            Hide(); // as in the timer: a drawing problem hides the arrow, it never fails the request
+            throw;
+        }
     }
 
     /// <summary>The target moved (window dragged, page scrolled): the arrow follows.</summary>
@@ -130,7 +138,7 @@ internal sealed class GuideOverlay : IDisposable
         var tcy = (t.Top + t.Bottom) / 2.0;
         if (island is { } r)
         {
-            sx = Math.Clamp(tcx, r.Left + 30, r.Right - 30);
+            sx = Jarvis.Core.Hud.GuideArrow.StartX(tcx, r.Left, r.Right);
             sy = tcy < r.Top ? r.Top - 2 : r.Bottom + 2;
         }
         else
@@ -216,10 +224,10 @@ internal sealed class GuideOverlay : IDisposable
     private unsafe void Caption(uint* px, int w, int h, double x, double y)
     {
         var text = _step!.Caption;
-        var cw = Math.Min(380, 40 + text.Length * 9);
-        var l = (int)Math.Clamp(x - cw / 2.0, 0, w - cw);
-        var tp = (int)Math.Clamp(y - 44, 0, h - 40);
-        for (var yy = tp; yy < tp + 40; yy++)
+        var cw = Math.Min(Math.Min(380, 40 + text.Length * 9), w);
+        var l = (int)Math.Clamp(x - cw / 2.0, 0, Math.Max(0, w - cw));
+        var tp = (int)Math.Clamp(y - 44, 0, Math.Max(0, h - 40));
+        for (var yy = tp; yy < Math.Min(tp + 40, h); yy++)
             for (var xx = l; xx < l + cw; xx++)
                 px[yy * _bufW + xx] = 0xF00A0E14;
         GdiFlush();

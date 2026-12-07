@@ -30,7 +30,8 @@
 - **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.
 - **Fixes:** scrolling Brave or Steam, centering a window, checkboxes near a thing, undo across monitors, buttons in
   an app's dialog ("Close all" in Brave), misheard Notepad and GG, notes for the model no longer read out, "close X, I mean Y", "paste to PowerShell",
-  "put them side by side", and more
+  "put them side by side", pointing from the small bubble, clicks staying in the window in front, Call of Duty
+  and Logitech G HUB by name, long talk to someone else left alone, and more
   (see `docs/NEXT_STEPS.md`).
 
 ## 3.1.0 (2026-11-30)

@@ -162,6 +162,8 @@ internal sealed partial class JarvisApp
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         bare = System.Text.RegularExpressions.Regex.Replace(bare, @"\s+", " ").Trim();
         if (bare.Length >= 2 && !bare.Equals(thing, StringComparison.OrdinalIgnoreCase)) list.Add(bare);
+        // "the final exam for bye" (7 Dec): what it's for may be misheard or not on the button: "final exam" too.
+        if ((Positions.WithoutQualifier(thing) ?? Positions.WithoutQualifier(bare)) is { } shorter) list.Add(shorter);
         var key = bare.ToLowerInvariant();
         string[] extra = key switch
         {
@@ -503,6 +505,14 @@ internal sealed partial class JarvisApp
         control = control.Trim().TrimEnd('.', '?', '!');
         if (control.Length == 0) return ToolResult.Fail("Tell me what to click.");
         if (NamedAppMissing(app) is { } missing) return ToolResult.Fail(missing);
+        if (app is not null && PickWindow(null) is { } front && PickWindow(app) is { } named && named.Handle != front.Handle
+            && !string.IsNullOrWhiteSpace(_currentRequest) && !Jarvis.Core.Desktop.AppNames.Mentioned(_currentRequest, app, named.App))
+        {
+            // He never said that app ("click the final exam" went to Claude while Brave was in front, 7 Dec):
+            // the window in front is looked in first, then the others.
+            _log.Write($"Click: \"{app}\" wasn't in what he said and isn't in front; looking in {front.App} first.");
+            app = null;
+        }
         if (app is not null && PickWindow(app) is null)
         {
             // "In recent, click Math 341": "recent" is a section of the page in front, not an app (7 Dec).
