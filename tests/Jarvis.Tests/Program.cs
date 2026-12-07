@@ -5462,6 +5462,33 @@ t.Test("6 Dec (later): corrected names, paste the copied text, side by side agai
     t.Equal("swap_windows", QuickCommands.Match("Switch position between them.")?.Tool);
 });
 
+t.Test("6 Dec (later): keys go into PowerShell without taking his focus", () =>
+{
+    var enter = ConsoleKeys.ForKeys("enter");
+    t.Equal(1, enter?.Count);
+    t.Equal((ushort)0x0D, enter![0].Vk);
+    t.Equal('\r', enter[0].Char);
+    t.True(ConsoleKeys.ForKeys("Control + C")![0].Ctrl);
+    t.Equal(3, ConsoleKeys.ForKeys("up up enter")?.Count);
+    t.Null(ConsoleKeys.ForKeys("ctrl+s"));                     // only the window knows what that does
+    var text = ConsoleKeys.ForText("dir\r\nls");
+    t.Equal(6, text.Count);
+    t.Equal('\r', text[3].Char);                               // a line break is Enter
+    t.True(ConsoleKeys.IsConsoleWindow("WindowsTerminal.exe", "CASCADIA_HOSTING_WINDOW_CLASS"));
+    t.True(ConsoleKeys.IsConsoleWindow("powershell.exe", "ConsoleWindowClass"));
+    t.False(ConsoleKeys.IsConsoleWindow("brave.exe", "Chrome_WidgetWin_1"));
+    t.True(ConsoleKeys.IsHost("OpenConsole.exe"));
+    t.False(ConsoleKeys.IsHost("pwsh.exe"));
+    t.True(ConsoleKeys.SameTitle("Windows PowerShell", "Windows PowerShell"));
+    t.True(ConsoleKeys.SameTitle("Administrator: Windows PowerShell", "Windows PowerShell"));
+    var hit = QuickCommands.Match("Hit enter to PowerShell.");
+    t.Equal("press_keys", hit?.Tool);
+    t.Equal("powershell", hit?.Args["app"]?.GetValue<string>());
+    var both = QuickCommands.Steps("Paste it in PowerShell and hit enter.");
+    t.Equal(2, both?.Count);
+    t.Equal("powershell", both![1].Args["app"]?.GetValue<string>()); // Enter goes to PowerShell, not the window he's in
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

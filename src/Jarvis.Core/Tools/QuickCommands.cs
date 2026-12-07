@@ -156,6 +156,10 @@ public static partial class QuickCommands
             if (i + 1 < parts.Count && Match(parts[i] + " " + parts[i + 1], explorerInFront) is { } joined) { steps.Add(joined); i++; continue; }
             return null;
         }
+        // "Paste it in PowerShell and hit enter": the Enter is for PowerShell too, not whatever window he's in.
+        for (var i = 1; i < steps.Count; i++)
+            if (steps[i].Tool == "press_keys" && steps[i].Args["app"] is null && TargetOf(steps[i - 1]) is { } previous)
+                steps[i].Args["app"] = previous;
         // Said twice ("Open Steam. Open Steam.", "Click it. Click it."): speech repeats, he doesn't mean it twice.
         // Things that move by a step (scrolling, volume, skipping) are left: twice there means twice.
         for (var i = steps.Count - 1; i > 0; i--)
@@ -178,6 +182,15 @@ public static partial class QuickCommands
         }
         return steps;
     }
+
+    /// <summary>The app a step typed, pasted or pressed keys into, if it named one.</summary>
+    private static string? TargetOf(QuickCommand step) => step.Tool switch
+    {
+        "press_keys" => step.Args["app"]?.GetValue<string>(),
+        "paste_screenshot" => step.Args["target"]?.GetValue<string>(),
+        "type_in_page" => step.Args["target"]?.GetValue<string>(),
+        _ => null,
+    };
 
     /// <summary>How many separate things one sentence asks for ("open X, then close Y, plus Z" → 3). 1 for a single request.</summary>
     public static int PartCount(string text)
@@ -972,7 +985,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?<verb>minimi[sz]e|maximi[sz]e|restore|close|focus|switch to|bring up|go to)\s+(?:on\s+)?(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+(?:window|app))?$")]
     private static partial Regex WindowVerb();
 
-    [GeneratedRegex(@"^(?:please\s+)?(?:press|hit|head)\s+(?<keys>enter|return|tab|escape|esc|backspace|delete|space|f\d{1,2}|(?:ctrl|control|shift|alt)(?:\s+(?:shift|alt|ctrl|control|[a-z0-9]|f\d{1,2}|enter|tab|space|escape|backspace|delete))+)(?:\s+in\s+(?:the\s+)?(?<app>[\w' .-]{1,30}?))?$")]
+    [GeneratedRegex(@"^(?:please\s+)?(?:press|hit|head)\s+(?<keys>enter|return|tab|escape|esc|backspace|delete|space|f\d{1,2}|(?:ctrl|control|shift|alt)(?:\s+(?:shift|alt|ctrl|control|[a-z0-9]|f\d{1,2}|enter|tab|space|escape|backspace|delete))+)(?:\s+(?:in|on|to|into)\s+(?:the\s+)?(?<app>[\w' .-]{1,30}?))?$")]
     private static partial Regex PressKeys();
 
     /// <summary>"minimize everything", "minimize every app you see", "minimize all windows": no single app named.</summary>

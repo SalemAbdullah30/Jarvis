@@ -36,9 +36,17 @@ Fixed: "<verb> X, I mean Y" is "<verb> Y"; "paste to X" pastes the copied text t
 copied or a screenshot is asked for; "put them side by side" and "side by side again" use the last pair (or the two
 windows in front); "switch positions" swaps them.
 
-Verified (Linux sandbox): build 0 warnings; 292 C# tests and the HUD checks passed. PowerShell checks not rerun
+Then (23:37), from the owner: "paste to PowerShell" and "hit enter in PowerShell" pulled PowerShell to the front and
+took his focus. Now keys and text for PowerShell, Command Prompt and Windows Terminal go straight into the shell's
+console input (AttachConsole + WriteConsoleInput; in Windows Terminal, the tab whose title the window shows). Nothing
+is brought forward and no keystroke or mouse move is made. Anything else (or an administrator console, which refuses
+it) is brought forward only for the keys, and the window he was in goes back in front. "Hit enter to PowerShell"
+names PowerShell; in "paste it in PowerShell and hit enter", the Enter goes to PowerShell too.
+
+Verified (Linux sandbox): build 0 warnings; 293 C# tests and the HUD checks passed. PowerShell checks not rerun
 (no script changed).
-NOT RUN (needs the owner's PC): MobaXterm side by side with Claude, focus MobaXterm, "in Brave, hit close all" on
+NOT RUN (needs the owner's PC): "paste to PowerShell" and "hit enter in PowerShell" while another app is in front
+(PowerShell in Windows Terminal and in a classic console), focus MobaXterm, "in Brave, hit close all" on
 Brave's close-all dialog, the silent-mic notice.
 
 ## 2026-12-05 (03:30): a folder in VS Code, and the rest of the 5 Dec log

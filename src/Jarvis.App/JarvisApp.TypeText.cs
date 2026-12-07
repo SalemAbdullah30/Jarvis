@@ -41,26 +41,67 @@ internal sealed partial class JarvisApp
         if (keys.Length == 0) return ToolResult.Fail("Tell me which key to press.");
         var window = PickWindow(string.IsNullOrWhiteSpace(app) ? null : app);
         if (window is null) return ToolResult.Fail(app is null ? "No app window is in front to press keys in." : $"I can't find {app} open to press keys in.");
-        if (_pc!.Desktop.Foreground()?.Handle != window.Handle)
+        var front = _pc!.Desktop.Foreground();
+        // PowerShell, Command Prompt, Windows Terminal: the keys go straight into the console, which stays where it
+        // is. What he's doing keeps the focus, the keyboard and the mouse (6 Dec: "paste to PowerShell" took his focus).
+        if (front?.Handle != window.Handle && Jarvis.App.Tools.ConsoleInput.IsConsole(window) && ConsoleKeysFor(keys) is { } consoleKeys)
+        {
+            var ok = await Task.Run(() => Jarvis.App.Tools.ConsoleInput.TryWrite(window, consoleKeys.Keys, out var why) ? null : why ?? "refused", ct).ConfigureAwait(false);
+            if (ok is null)
+            {
+                _actions.Write(consoleKeys.Typed ? "type_in_app" : "press_keys", new JsonObject { ["app"] = window.App, ["keys"] = keys, ["background"] = true }, true, "into the console");
+                _lastKeys = (window.App, DateTime.UtcNow);
+                return consoleKeys.Typed
+                    ? ToolResult.Done($"Typed it into {window.App}, without bringing it forward.", "Typed it.")
+                    : ToolResult.Done($"Pressed {keys} in {window.App}, without bringing it forward.", keys.Equals("ctrl+v", StringComparison.OrdinalIgnoreCase) ? "Pasted." : $"Pressed {keys}.");
+            }
+            _log.Write($"Console keys into {window.App} didn't go in ({ok}); bringing it forward for a moment instead.");
+        }
+        var brought = false;
+        if (front?.Handle != window.Handle)
         {
             _pc.Desktop.Focus(window);
             await Task.Delay(350, ct).ConfigureAwait(false);
+            brought = true;
         }
         if (_pc.Desktop.Foreground()?.Handle != window.Handle)
             return ToolResult.Fail($"Windows wouldn't put {window.App} in front, so I didn't press anything.");
-        var pressed = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.Press(keys), ct).ConfigureAwait(false);
-        if (!pressed && keys.Contains(' '))
+        try
         {
-            // Words, not a key ("go to the project directory"): type them into the window he named, exactly as given.
-            var typed = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.TypeText(keys), ct).ConfigureAwait(false);
-            _actions.Write("type_in_app", new JsonObject { ["app"] = window.App, ["text"] = keys }, typed, typed ? "typed" : "refused");
-            if (!typed) return ToolResult.Fail($"Windows refused the keystrokes in {window.App}.");
-            _lastKeys = (window.App, DateTime.UtcNow);
-            return ToolResult.Done($"Typed it into {window.App}.", "Typed it.");
+            var pressed = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.Press(keys), ct).ConfigureAwait(false);
+            if (!pressed && keys.Contains(' '))
+            {
+                // Words, not a key ("go to the project directory"): type them into the window he named, exactly as given.
+                var typed = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.TypeText(keys), ct).ConfigureAwait(false);
+                _actions.Write("type_in_app", new JsonObject { ["app"] = window.App, ["text"] = keys }, typed, typed ? "typed" : "refused");
+                if (!typed) return ToolResult.Fail($"Windows refused the keystrokes in {window.App}.");
+                _lastKeys = (window.App, DateTime.UtcNow);
+                return ToolResult.Done($"Typed it into {window.App}.", "Typed it.");
+            }
+            _actions.Write("press_keys", new JsonObject { ["app"] = window.App, ["keys"] = keys }, pressed, pressed ? "pressed" : "unknown key");
+            return pressed ? ToolResult.Done($"Pressed {keys} in {window.App}.", $"Pressed {keys}.")
+                : ToolResult.Fail($"I don't know the key \"{keys}\". Try enter, tab, escape, backspace, or ctrl plus a letter.");
         }
-        _actions.Write("press_keys", new JsonObject { ["app"] = window.App, ["keys"] = keys }, pressed, pressed ? "pressed" : "unknown key");
-        return pressed ? ToolResult.Done($"Pressed {keys} in {window.App}.", $"Pressed {keys}.")
-            : ToolResult.Fail($"I don't know the key \"{keys}\". Try enter, tab, escape, backspace, or ctrl plus a letter.");
+        finally
+        {
+            // Brought forward only for the keys: the window he was in goes back in front.
+            if (brought && front is not null && front.Handle != window.Handle)
+            {
+                await Task.Delay(120, CancellationToken.None).ConfigureAwait(false);
+                _pc.Desktop.Focus(front);
+            }
+        }
+    }
+
+    /// <summary>The keys for a console: a key he named, the copied text for Control V, or words to type. Null if none fits.</summary>
+    private static (IReadOnlyList<Jarvis.Core.Input.ConsoleKeyPress> Keys, bool Typed)? ConsoleKeysFor(string keys)
+    {
+        var said = keys.Trim().ToLowerInvariant().Replace(" ", "").Replace("control", "ctrl");
+        if (said is "ctrl+v")
+            return Jarvis.App.Guide.ScreenTools.ClipboardText() is { Length: > 0 } copied ? (Jarvis.Core.Input.ConsoleKeys.ForText(copied), false) : null;
+        if (Jarvis.Core.Input.ConsoleKeys.ForKeys(keys) is { } named) return (named, false);
+        if (said.Contains('+')) return null; // ctrl+s and the like: only the window itself knows what they do
+        return keys.Contains(' ') ? (Jarvis.Core.Input.ConsoleKeys.ForText(keys), true) : null;
     }
 
     private async Task<ToolResult> TypeInPageAsync(string text, string? target, bool send, CancellationToken ct)
