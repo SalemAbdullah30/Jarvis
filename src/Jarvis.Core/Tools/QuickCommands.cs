@@ -47,8 +47,20 @@ public static partial class QuickCommands
         var m = SelfCorrection().Matches(text);
         if (m.Count == 0) return text;
         var rest = text[(m[^1].Index + m[^1].Length)..].Trim();
-        return rest.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 2 ? char.ToUpperInvariant(rest[0]) + rest[1..] : text;
+        if (rest.Length == 0) return text;
+        var words = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+        // "Close Claude, I mean MobaXterm": only the name was corrected, so the verb stays (6 Dec: both were closed).
+        // Only for "verb + name" ("move it to monitor 1, I mean 2" is a different correction, left alone).
+        var before = text[..m[0].Index].Trim().TrimEnd(',', '.');
+        if (!CorrectionVerb().IsMatch(rest) && words <= 4 && before.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 4
+            && !Regex.IsMatch(before, @"\b(?:to|on|in|into|from|at|by|with)\b", RegexOptions.IgnoreCase)
+            && CorrectionVerb().Match(before) is { Success: true } verb)
+            return char.ToUpperInvariant(verb.Value[0]) + verb.Value[1..].ToLowerInvariant() + " " + rest;
+        return words >= 2 ? char.ToUpperInvariant(rest[0]) + rest[1..] : text;
     }
+
+    [GeneratedRegex(@"^(?:open|close|quit|exit|kill|minimi[sz]e|maximi[sz]e|restore|focus|launch|start|play|pause|mute|unmute|hide|show|switch to|go to|move|snap|center|centre|click|press|select|search for|search)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex CorrectionVerb();
 
     /// <summary>
     /// He stopped himself mid-sentence: "show me the, wait, just wait", "open, hold on". Nothing is done (on 4 Dec the
@@ -694,6 +706,8 @@ public static partial class QuickCommands
         if (NotchPageWords().Match(t) is { Success: true } np && NotchPageName(np.Groups["page"].Value) is { } pageName)
             return Q("notch_page", new JsonObject { ["page"] = pageName });
         if (SwapWords().IsMatch(t)) return Q("swap_windows");
+        // "Put them side by side": the two he had side by side (or the two in front), not an answer with nothing done.
+        if (SideBySideAgain().IsMatch(t)) return Q("side_by_side");
         if (ClearText().IsMatch(t)) return Q("clear_text");
         if (GoToSearch().IsMatch(t)) return Q("point_at", new JsonObject { ["thing"] = "search" });
         if (AppSearch().Match(t) is { Success: true } inApp && inApp.Groups["q"].Value.Trim() is { Length: >= 2 } query)
@@ -918,7 +932,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:take|grab|make|get|capture)?\s*(?:a|an|the)?\s*(?:screenshot|screen shot|screen capture|snip|snapshot)(?:\s+of\s+(?:the\s+|my\s+)?(?<what>screen|window|this window|area|part of the screen|monitor (?:1|2|one|two)|(?:first|second) monitor|[\w ]{2,20}?))?(?:\s+and\s+(?:paste|put|drop|send|share|post)\s+it\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}?))?(?:\s+and\s+(?<send>send|submit|enter)(?:\s+it)?)?$")]
     private static partial Regex Screenshot();
 
-    [GeneratedRegex(@"^(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip|a screenshot|a screen shot|a shot|the shot)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}?)(?:\s+and\s+(?<send>send|submit|enter)(?:\s+it)?)?$")]
+    [GeneratedRegex(@"^(?:(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip|a screenshot|a screen shot|a shot|the shot)|paste)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}?)(?:\s+and\s+(?<send>send|submit|enter)(?:\s+it)?)?$")]
     private static partial Regex PasteShot();
 
     [GeneratedRegex(@"^(?<verb>type|write|enter|input)[,:]?\s+(?<text>.+?)(?:\s+(?:in|into|on)\s+(?<target>[\w .'-]{2,30}?))?(?:,?\s+and\s+(?<send>send)(?:\s+it)?)?$", RegexOptions.IgnoreCase)]
@@ -927,7 +941,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:in|on|into)\s+(?<target>[\w .'-]{2,30}?)[,\s]+(?<verb>type|write|enter)[,:]?\s+(?<text>.+)$", RegexOptions.IgnoreCase)]
     private static partial Regex TypeBefore();
 
-    [GeneratedRegex(@"^(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip|a screenshot|a screen shot|a shot|the shot)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}?)[,\s]+(?:with|and)\s+(?:a\s+|the\s+)?(?:caption|message|text|note)[,:]?\s*(?<caption>.+)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:(?:paste|drop|send|share|post)\s+(?:it|that|this|the screenshot|the image|the picture|the snip|a screenshot|a screen shot|a shot|the shot)|paste)\s+(?:in|into|to|on)\s+(?:the\s+)?(?<target>[\w .'-]{2,30}?)[,\s]+(?:with|and)\s+(?:a\s+|the\s+)?(?:caption|message|text|note)[,:]?\s*(?<caption>.+)$", RegexOptions.IgnoreCase)]
     private static partial Regex PasteCaption();
 
     [GeneratedRegex(@"^(?:here|this|this page|this tab|the page|the tab|same|same chat|that chat|there|chat|the chat|this chat)$", RegexOptions.IgnoreCase)]
@@ -1141,8 +1155,11 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:(?:in|on|use)\s+(?:the\s+)?search\s+(?:bar|box|field)\s+(?:search|type|look)(?:\s+up)?(?:\s+for)?\s+(?<q>.+)|(?:search|look)(?:\s+up)?(?:\s+for)?\s+(?<q>.+?)\s+in\s+(?:the\s+)?(?:search\s+(?:bar|box)|my\s+library|library|this\s+app|the\s+app|(?<app>steam|discord|spotify)(?:\s+library)?))$")]
     private static partial Regex AppSearch();
 
-    [GeneratedRegex(@"^(?:swap them|swap|swap sides|switch sides|swap the windows|swap windows|flip them|flip it|flip the windows|switch them around|swap them around)$")]
+    [GeneratedRegex(@"^(?:swap them|swap|swap sides|switch sides|swap the windows|swap windows|flip them|flip it|flip the windows|switch them around|swap them around|(?:switch|swap|change) (?:the )?(?:positions?|places|spots)(?: between them| of them)?)$")]
     private static partial Regex SwapWords();
+
+    [GeneratedRegex(@"^(?:(?:put|make|place|set|bring|have)\s+(?:them|these|those|both|both of them|them both|the two|the two windows|the windows)\s+(?:back\s+)?side by side(?:\s+again)?|side by side(?:\s+again)?)$")]
+    private static partial Regex SideBySideAgain();
 
     [GeneratedRegex(@"^(?:type what i say|type what i'm saying|type what i tell you|type everything i say|write what i say|write down what i say|dictate|dictation|start dictation|dictation mode|take dictation|type for me|start typing for me|start typing|type after me)(?:\s+(?:here|in here|in this|into this|in there|in this box|in the box|in chatgpt|in steam|for me|now))*$")]
     private static partial Regex DictateWords();

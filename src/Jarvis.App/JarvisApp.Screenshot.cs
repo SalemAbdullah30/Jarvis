@@ -79,12 +79,32 @@ internal sealed partial class JarvisApp
             [target, message, send], Risk.Change,
             async (a, ct) =>
             {
-                var png = _lastShot?.Png ?? await OnUi(ScreenTools.ClipboardImagePng).ConfigureAwait(false);
+                // "Paste to PowerShell" with text copied: the text, pasted there (6 Dec: it looked for a screenshot instead).
+                var clipImage = await OnUi(ScreenTools.ClipboardImagePng).ConfigureAwait(false);
+                var wantsImage = System.Text.RegularExpressions.Regex.IsMatch(_currentRequest ?? "", @"\b(?:screen ?shots?|images?|pictures?|photos?|snips?|shots?)\b",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!wantsImage && clipImage is null && !string.IsNullOrWhiteSpace(ScreenTools.ClipboardText()))
+                    return await PasteTextAsync(a.Text("target"), SaidSend(a), ct).ConfigureAwait(false);
+                var png = _lastShot?.Png ?? clipImage;
                 if (png is null) return ToolResult.Fail("There's no screenshot yet. Say \"take a screenshot\" first.");
                 // "Paste." with no place named: the place he last pasted into, not a guess.
                 var where = string.IsNullOrWhiteSpace(a.Text("target")) && _lastPasteTab is { } last ? SpokenSite(last.Site) : a.Text("target");
                 return await DeliverAsync(png, where, a.Text("message"), SaidSend(a), ct).ConfigureAwait(false);
             }, QuickAction: true));
+    }
+
+    /// <summary>The copied text, pasted with Control V into the app he named (or the one in front), then Enter if he said send.</summary>
+    private async Task<ToolResult> PasteTextAsync(string? target, bool send, CancellationToken ct)
+    {
+        var app = string.IsNullOrWhiteSpace(target) || System.Text.RegularExpressions.Regex.IsMatch(target.Trim(),
+            @"^(?:here|there|this|it|that|the app|this app|this window|the window|in front)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? null : target;
+        var pasted = await PressKeysAsync("ctrl+v", app, ct).ConfigureAwait(false);
+        if (!pasted.Ok) return pasted;
+        var where = PickWindow(app)?.App ?? "the app in front";
+        if (!send) return ToolResult.Done($"Pasted the copied text into {where}.", "Pasted.");
+        await Task.Delay(150, ct).ConfigureAwait(false);
+        var sent = await PressKeysAsync("enter", app, ct).ConfigureAwait(false);
+        return sent.Ok ? ToolResult.Done($"Pasted the copied text into {where} and pressed Enter.", "Pasted and sent.") : sent;
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(@"^(?:(?:my|the)\s+)?(?:(?:first|second|third|main|other|left|right)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s*(?:1|2|3|one|two|three))$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]

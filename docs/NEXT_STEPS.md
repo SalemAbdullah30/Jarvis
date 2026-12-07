@@ -28,7 +28,15 @@ What changed:
 - "the second, first monitor" keeps the last pick.
 - Steam with no profile picker: says it's probably signed in already.
 
-Verified (Linux sandbox): build 0 warnings; 291 C# tests and the HUD checks passed. PowerShell checks not rerun
+Then, after the update (23:26–23:29): MobaXterm opened, moved, went side by side with Claude and swapped. Still wrong:
+- "Close Claude, I mean MobaXterm" closed both (a correction of just the name wasn't read as one).
+- "Paste to PowerShell" with text copied looked for a screenshot.
+- "Put them side by side" got an answer with nothing done.
+Fixed: "<verb> X, I mean Y" is "<verb> Y"; "paste to X" pastes the copied text there (Control V) unless an image is
+copied or a screenshot is asked for; "put them side by side" and "side by side again" use the last pair (or the two
+windows in front); "switch positions" swaps them.
+
+Verified (Linux sandbox): build 0 warnings; 292 C# tests and the HUD checks passed. PowerShell checks not rerun
 (no script changed).
 NOT RUN (needs the owner's PC): MobaXterm side by side with Claude, focus MobaXterm, "in Brave, hit close all" on
 Brave's close-all dialog, the silent-mic notice.

@@ -137,9 +137,10 @@ internal sealed partial class JarvisApp
 
         r.Add(new ToolSpec("side_by_side", "Put two open apps side by side on one monitor, left and right halves.",
             [
-                new ToolParam("left_app", "string", "The app for the left half."), new ToolParam("right_app", "string", "The app for the right half."),
+                new ToolParam("left_app", "string", "The app for the left half. Leave out for \"put them side by side\" (the last two).", Required: false),
+                new ToolParam("right_app", "string", "The app for the right half. Leave out for \"put them side by side\".", Required: false),
                 new ToolParam("monitor", "string", "Which monitor; default the left app's.", Required: false),
-            ], Risk.Change, (a, _) => Task.FromResult(SideBySide(a.Text("left_app")!, a.Text("right_app")!, a.Text("monitor"))), QuickAction: true));
+            ], Risk.Change, (a, _) => Task.FromResult(SideBySide(a.Text("left_app"), a.Text("right_app"), a.Text("monitor"))), QuickAction: true));
 
         r.Add(new ToolSpec("read_clipboard", "Read the text Salem copied (to summarize, explain, translate or check it).", [], Risk.Read,
             (_, _) =>
@@ -1246,9 +1247,21 @@ internal sealed partial class JarvisApp
 
     // ------------------------------------------------------------ layout and presets
 
-    private ToolResult SideBySide(string leftApp, string rightApp, string? monitorSpoken)
+    private ToolResult SideBySide(string? leftApp, string? rightApp, string? monitorSpoken)
     {
         var windows = _pc!.Desktop.Windows();
+        // "Put them side by side": the two he last had side by side, else the two windows in front (6 Dec: the model
+        // answered "MobaXterm on the left and Claude on the right" without doing anything).
+        if (string.IsNullOrWhiteSpace(leftApp) || string.IsNullOrWhiteSpace(rightApp))
+        {
+            var them = _lastPair is { } pair && windows.FirstOrDefault(w => w.Handle == pair.Left) is { } pl && windows.FirstOrDefault(w => w.Handle == pair.Right) is { } pr
+                ? (pl.App, pr.App)
+                : windows.Where(w => w.State != WindowState.Minimized && w.Title != "JARVIS").Select(w => w.App).Distinct().Take(2).ToList() is [var a, var b]
+                    ? (a, b) : ((string, string)?)null;
+            if (them is null) return ToolResult.Fail("Which two apps? Say \"put Claude and Brave side by side\".");
+            leftApp = string.IsNullOrWhiteSpace(leftApp) ? them.Value.Item1 : leftApp;
+            rightApp = string.IsNullOrWhiteSpace(rightApp) ? (them.Value.Item2.Equals(leftApp, StringComparison.OrdinalIgnoreCase) ? them.Value.Item1 : them.Value.Item2) : rightApp;
+        }
         var left = WindowFinder.Find(windows, leftApp, _pc.LastApp);
         var right = WindowFinder.Find(windows.Where(w => w.Handle != left?.Handle).ToList(), rightApp, _pc.LastApp);
         if (left is null || right is null) return ToolResult.Fail($"No open window matches \"{(left is null ? leftApp : rightApp)}\".");

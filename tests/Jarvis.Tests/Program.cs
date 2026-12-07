@@ -5449,6 +5449,19 @@ t.Test("6 Dec: a silent microphone is named, with the real one to pick", () =>
     t.False(notice.Contains("Voicemod", StringComparison.Ordinal), notice);
 });
 
+t.Test("6 Dec (later): corrected names, paste the copied text, side by side again", () =>
+{
+    t.Equal("Close MobaXterm.", QuickCommands.SelfCorrected("Close Claude, I mean MobaXterm."));
+    t.Equal("Open WhatsApp.", QuickCommands.SelfCorrected("Open YouTube. I mean, open WhatsApp."));
+    t.Equal("Move it to monitor 1, I mean 2.", QuickCommands.SelfCorrected("Move it to monitor 1, I mean 2.")); // not "Move 2"
+    var paste = QuickCommands.Match("Paste to PowerShell.");
+    t.Equal("paste_screenshot", paste?.Tool);
+    t.Equal("powershell", paste?.Args["target"]?.GetValue<string>());
+    t.Equal("side_by_side", QuickCommands.Match("Put them side by side.")?.Tool);
+    t.Equal("side_by_side", QuickCommands.Match("Side by side again.")?.Tool);
+    t.Equal("swap_windows", QuickCommands.Match("Switch position between them.")?.Tool);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests
