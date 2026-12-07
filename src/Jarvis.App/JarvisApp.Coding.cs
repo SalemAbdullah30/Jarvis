@@ -64,6 +64,16 @@ internal sealed partial class JarvisApp
             [new ToolParam("folder", "string", "The folder's name as he said it, or a full path.")], Risk.Change,
             (a, _) => Task.FromResult(OpenFolderInVsCode(a.Text("folder") ?? "")), QuickAction: true));
 
+        r.Add(new ToolSpec("open_terminal",
+            "Open a new PowerShell (or Windows Terminal, Command Prompt) window that starts in a folder: \"open the Jarvis directory in PowerShell\", " +
+            "\"open a terminal in my Minecraft folder\". Finds the folder by name like open_in_vscode (\"Jarvis\" is his own folder), or takes a full path. " +
+            "Use this, not focus_window, when no such window is open yet.",
+            [
+                new ToolParam("folder", "string", "The folder's name as he said it, or a full path."),
+                new ToolParam("shell", "string", "Which one he named.", Required: false, Choices: ["powershell", "pwsh", "cmd", "terminal"]),
+            ], Risk.Change,
+            (a, _) => Task.FromResult(OpenTerminal(a.Text("folder") ?? "", a.Text("shell"))), QuickAction: true));
+
         r.Add(new ToolSpec("front_window", "Say which app and window are in front (focused) right now: \"what am I focused on\", \"what app am I using\".",
             [], Risk.Read, (_, _) =>
             {
@@ -759,6 +769,34 @@ internal sealed partial class JarvisApp
         _log.Write($"Opened {folder} in VS Code ({(cli is not null ? "code.cmd" + (empty ? " -r" : "") : "Code.exe")}).");
         var shown = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar));
         return ToolResult.Done($"Opened {folder} in VS Code.", $"Opened the {shown} folder in VS Code.");
+    }
+
+    /// <summary>"Open the Jarvis directory in PowerShell": a new PowerShell (or Terminal, Command Prompt) window in that folder.</summary>
+    private ToolResult OpenTerminal(string spoken, string? shell)
+    {
+        var name = spoken.Trim().Trim('"');
+        var kind = Terminals.Kind(shell);
+        if (name.Length == 0) return ToolResult.Fail($"Which folder should I open {Terminals.Name(kind)} in?");
+        var folder = Directory.Exists(name) ? Path.GetFullPath(name) : FindProjectFolder(name);
+        if (folder is null)
+            return ToolResult.Fail($"I couldn't find a folder called \"{name}\" on your Desktop, in Documents, source\\repos, your home folder or AppData. Say its full path, or where it is.");
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var hasWt = File.Exists(Path.Combine(local, "Microsoft", "WindowsApps", "wt.exe"));
+        var hasPwsh = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7", "pwsh.exe"));
+        var (file, arguments, used) = Terminals.Launch(kind, folder, hasWt, hasPwsh);
+        try
+        {
+            // shell-execute: wt.exe is an app alias, and a console program gets a window of its own
+            Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true, WorkingDirectory = folder });
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            return ToolResult.Fail($"{Terminals.Name(used)} didn't start: {ex.Message}");
+        }
+        _log.Write($"Opened {Terminals.Name(used)} in {folder} ({file} {arguments}).");
+        var shown = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar));
+        var note = used != kind ? $" ({Terminals.Name(kind)} isn't installed)" : "";
+        return ToolResult.Done($"Opened {Terminals.Name(used)} in {folder}{note}.", $"Opened {Terminals.Name(used)} in the {shown} folder{note}.");
     }
 
     /// <summary>A folder by its spoken name: the Jarvis folder, or one on the Desktop, in Documents, source\repos, home, or AppData (one level down too).</summary>

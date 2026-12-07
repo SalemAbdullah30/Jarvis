@@ -1,5 +1,21 @@
 # Next steps
 
+## 2026-12-07 (09:45): the Jarvis directory in PowerShell
+
+From the log (09:40):
+- "OpenJarvis directly in PowerShell." got "Yes, sir." and nothing. Speech glued "Open" to the name, so no command
+  word was heard: a command word glued to a capitalised name ("OpenJarvis", "CloseSteam") gets its space back
+  ("OpenAI" and "PlayStation" stay). And a bare "Yes, sir." to something that asks for an action is now checked like
+  any other claim: the model is told to call a tool, and if it still doesn't, he says he didn't do it.
+- "Open Jarvis directory on PowerShell." tried to focus a PowerShell window that wasn't open. New tool
+  `open_terminal`: a new PowerShell window that starts in the folder, found by name like `open_in_vscode` ("Jarvis"
+  is his own folder). "Open a terminal in …" uses Windows Terminal (`wt -d`), "command prompt" uses cmd, "PowerShell 7"
+  uses pwsh; one that isn't installed falls back to Windows PowerShell. Said either way round: "open the Jarvis
+  directory in PowerShell", "open PowerShell in my homework folder".
+
+Verified (Linux sandbox): build 0 warnings; 298 C# tests passed.
+NOT RUN (needs the owner's PC): "open the Jarvis directory in PowerShell" opening a window in the Jarvis folder.
+
 ## 2026-12-07 (09:30): the island stays the dot, and the 7 Dec log fixes
 
 From the owner: saying his name made the island grow into a card ("Go ahead, I'm listening…"), shrink, grow and

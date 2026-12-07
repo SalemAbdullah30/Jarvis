@@ -5588,6 +5588,41 @@ t.Test("7 Dec logs: mumbles, promises, sections, echoes and questions", () =>
     t.Equal("Open Steam.", OwnWords.Strip("Open Steam.", "Opening Brave."));
 });
 
+t.Test("7 Dec logs: the Jarvis directory in PowerShell, a glued \"OpenJarvis\", and a bare \"Yes, sir.\"", () =>
+{
+    foreach (var (said, folder, shell) in new[]
+             {
+                 ("Open Jarvis directory on PowerShell.", "jarvis", "powershell"), ("Open Jarvis directly in PowerShell.", "jarvis", "powershell"),
+                 ("Open the Minecraft folder in a new terminal.", "minecraft", "terminal"), ("Open PowerShell in my homework folder.", "homework", "powershell"),
+                 ("Open a command prompt in the Jarvis directory.", "jarvis", "cmd"), ("In PowerShell, open the Jarvis project.", "jarvis", "powershell"),
+             })
+    {
+        var q = QuickCommands.Match(said);
+        t.Equal("open_terminal", q?.Tool, said);
+        t.Equal(folder, q?.Args["folder"]?.GetValue<string>(), said);
+        t.Equal(shell, q?.Args["shell"]?.GetValue<string>(), said);
+    }
+    t.False(QuickCommands.Match("Open PowerShell on monitor two.")?.Tool == "open_terminal");
+    t.False(QuickCommands.Match("Open PowerShell.")?.Tool == "open_terminal");
+    t.Equal("open_in_vscode", QuickCommands.Match("Open the Minecraft directory in VS Code.")?.Tool);
+
+    t.Equal(("wt.exe", "-d \"C:\\Jarvis\"", TerminalKind.Terminal), Terminals.Launch(TerminalKind.Terminal, @"C:\Jarvis", true, false));
+    t.Equal(TerminalKind.PowerShell, Terminals.Launch(TerminalKind.Terminal, @"C:\Jarvis", false, false).Used); // no Windows Terminal
+    t.Equal(TerminalKind.PowerShell, Terminals.Launch(TerminalKind.Pwsh, @"C:\Jarvis", true, false).Used);      // no PowerShell 7
+    t.Equal("\"C:\\.\"", Terminals.Quoted(@"C:\"));
+    t.Equal(TerminalKind.Cmd, Terminals.Kind("command prompt"));
+    t.Equal(TerminalKind.Pwsh, Terminals.Kind("powershell 7"));
+
+    t.Equal("Open Jarvis directly in PowerShell.", Corrections.Unglue("OpenJarvis directly in PowerShell."));
+    t.Equal("Open OpenAI and PlayStation.", Corrections.Unglue("Open OpenAI and PlayStation."));
+    t.Equal("Close Steam", Corrections.Unglue("CloseSteam"));
+
+    t.True(ClaimCheck.BareYes("Yes, sir."));
+    t.True(ClaimCheck.BareYes("Right away, sir!"));
+    t.False(ClaimCheck.BareYes("Yes, sir. It's 9:40."));
+    t.True(TalkKind.AsksToDo("Open Jarvis directly in PowerShell."));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

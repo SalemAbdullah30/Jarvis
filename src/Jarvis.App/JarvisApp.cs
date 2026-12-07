@@ -711,7 +711,7 @@ internal sealed partial class JarvisApp : IDisposable
         }
         var sttMs = (DateTime.UtcNow - started).TotalMilliseconds;
         if (!speech.Ok) return new TurnOutcome(null, null, $"Speech-to-text: {speech.Error}");
-        if (typed is null) speech = speech with { Text = Corrections.Apply(WakeWords.StripLeading(speech.Text), Fixes) }; // "Jarvis, open Steam" → "Open Steam"
+        if (typed is null) speech = speech with { Text = Corrections.Apply(Corrections.Unglue(WakeWords.StripLeading(speech.Text)), Fixes) }; // "Jarvis, open Steam" → "Open Steam"
         speech = speech with { Text = QuickCommands.SelfCorrected(speech.Text) }; // "Open YouTube. I mean, open WhatsApp." → "Open WhatsApp."
         if (typed is null && DateTime.UtcNow - _lastVoiceAt < TimeSpan.FromSeconds(10) && OwnWords.Strip(speech.Text, _lastReply) is var own && own != speech.Text)
         {

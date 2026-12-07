@@ -234,6 +234,22 @@ public static partial class QuickCommands
             if (Jarvis.Core.Screen.ScreenAnswer.Monitor(text) is { } answerMonitor) answerArgs["monitor"] = answerMonitor;
             return new QuickCommand("answer_on_screen", answerArgs);
         }
+        // "Open the Jarvis directory in PowerShell", "open a terminal in my Minecraft folder": a new window in that folder.
+        if (new[] { OpenTerminalIn().Match(Tidy(text)), OpenInTerminal().Match(Tidy(text)) }
+                .FirstOrDefault(m => m.Success && (m.Groups["t1"].Success || m.Groups["t2"].Success || m.Groups["t3"].Success)) is { } term
+            && !NotAFolder().IsMatch(term.Groups["name"].Value))
+        {
+            var shell = term.Groups["t1"].Success ? term.Groups["t1"].Value : term.Groups["t2"].Success ? term.Groups["t2"].Value : term.Groups["t3"].Value;
+            return new QuickCommand("open_terminal", new JsonObject
+            {
+                ["folder"] = term.Groups["name"].Value.Trim(),
+                ["shell"] = Jarvis.Core.Coding.Terminals.Kind(shell) switch
+                {
+                    Jarvis.Core.Coding.TerminalKind.Cmd => "cmd", Jarvis.Core.Coding.TerminalKind.Pwsh => "pwsh",
+                    Jarvis.Core.Coding.TerminalKind.Terminal => "terminal", _ => "powershell",
+                },
+            });
+        }
         // "In VS Code, open the Minecraft directory": that folder opened in VS Code (it heard "directory" as "directly").
         if (OpenInVsCode().Match(Tidy(text)) is { Success: true } vs && (vs.Groups["vs1"].Success || vs.Groups["vs2"].Success))
             return new QuickCommand("open_in_vscode", new JsonObject { ["folder"] = vs.Groups["name"].Value.Trim() });
@@ -1034,6 +1050,17 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:(?:in|on|with|inside)\s+(?<vs1>" + VsCode + @")\s+)?(?:open|load|show|bring up|pull up)\s+(?:up\s+)?(?:the\s+|my\s+)?(?:(?:directory|directly|direct|folder|project|repo|workspace)\s+(?:called\s+|named\s+|for\s+|of\s+)?(?<name>[\w .-]{2,40}?)|(?<name>[\w .-]{2,40}?)\s+(?:directory|directly|direct|folder|project|repo|workspace))(?:\s+(?:in|on|with|into|inside|using)\s+(?<vs2>" + VsCode + @"))?$")]
     private static partial Regex OpenInVsCode();
+
+    private const string Shell = @"(?:power ?shell(?: (?:7|seven|core))?|pwsh|windows terminal|terminal|command prompt|cmd|command line)";
+
+    [GeneratedRegex(@"^(?:(?:in|on|with|inside)\s+(?:a\s+|the\s+|new\s+)*(?<t1>" + Shell + @")\s+)?(?:open|load|show|bring up|pull up|go to|cd into|cd to)\s+(?:up\s+)?(?:the\s+|my\s+)?(?:(?:directory|directly|direct|folder|project|repo)\s+(?:called\s+|named\s+|for\s+|of\s+)?(?<name>[\w .-]{2,40}?)|(?<name>[\w .-]{2,40}?)\s+(?:directory|directly|direct|folder|project|repo))(?:\s+(?:in|on|with|into|inside|using|from)\s+(?:a\s+|the\s+|new\s+)*(?<t2>" + Shell + @")(?:\s+(?:window|tab))?)?$")]
+    private static partial Regex OpenInTerminal();
+
+    [GeneratedRegex(@"^(?:open|start|launch|bring up|pull up|run)\s+(?:up\s+)?(?:a\s+|the\s+|new\s+)*(?<t3>" + Shell + @")(?:\s+(?:window|tab))?\s+(?:in|at|for|on|inside|from|to)\s+(?:the\s+|my\s+)?(?<name>[\w .-]{2,40}?)(?:\s+(?:directory|directly|direct|folder|project|repo))?$")]
+    private static partial Regex OpenTerminalIn();
+
+    [GeneratedRegex(@"^(?:monitor|screen|display|left|right|top|bottom|first|second|third|other|main|this|that|background|admin|administrator)\b")]
+    private static partial Regex NotAFolder();
 
     [GeneratedRegex(@"^(?:what|which)\s+(?:app|application|window|program)\s+(?:am i|i'?m|i m|i am|is)\s+(?:using|focused on)(?:\s+right now)?$|^what\s+(?:am i|i'?m|i m|i am)\s+(?:focused|focusing)(?:\s+on)?(?:\s+right now)?(?:\s+on)?$|^what(?:'s|\s+is|\s+s)\s+(?:in front|focused)(?:\s+right now)?$")]
     private static partial Regex FrontQuestion();

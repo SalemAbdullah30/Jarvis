@@ -256,7 +256,8 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
                     continue;
                 }
                 // No tool ran this turn, yet the reply says something was done or quotes PC data: don't believe it.
-                if (steps.Count == 0 && ClaimCheck.LooksLikeClaim(answer.Text))
+                // "Yes, sir." to "open the Jarvis directory in PowerShell" did nothing either (7 Dec): a bare yes to a request is a claim.
+                if (steps.Count == 0 && (ClaimCheck.LooksLikeClaim(answer.Text) || ClaimCheck.BareYes(answer.Text) && Jarvis.Core.Chat.TalkKind.AsksToDo(request)))
                 {
                     if (nudged) return Reply(true, NotDone, steps, messages, start);
                     nudged = true;
@@ -369,6 +370,12 @@ public static partial class ClaimCheck
     private static partial System.Text.RegularExpressions.Regex Claim();
 
     /// <summary>A reply after the tools that tells him nothing ("No other actions needed, sir.", "Nothing else to do.").</summary>
+    /// <summary>A reply that only says yes ("Yes, sir.", "Right away.", "On it, sir."): fine for a chat, empty for a request.</summary>
+    public static bool BareYes(string? reply) =>
+        System.Text.RegularExpressions.Regex.IsMatch((reply ?? "").Trim(),
+            @"^(?:(?:yes|yeah|yep|sure|of course|certainly|right away|on it|will do|got it|understood|absolutely|very well|okay|ok|alright|all right|as you wish|at once|consider it done)(?:[,\s]+sir)?[.!,\s]*)+$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     public static bool SaysNothing(string? reply) =>
         System.Text.RegularExpressions.Regex.IsMatch((reply ?? "").Trim(),
             @"^(?:(?:sir|okay|ok|alright|all right)[,.!\s]+)*(?:no (?:other|further|more|additional) (?:actions?|steps?|tools?|changes?)(?: (?:are|is))? (?:needed|required|necessary)|nothing (?:else|more|further) (?:to do|needed|required)|(?:that's|that is) all(?: (?:that's|that is) needed)?|no action (?:needed|required))(?:[,\s]+sir)?[.!]*$",

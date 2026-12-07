@@ -25,6 +25,8 @@
   listens, violet while he thinks and bright while he talks (`mini_hud.show_words` brings the cards back).
 - **Keys without taking your focus:** "paste to PowerShell", "hit enter in PowerShell" go straight into the
   console; PowerShell, Command Prompt and Windows Terminal stay where they are and you keep typing where you were.
+- **A terminal in a folder:** "open the Jarvis directory in PowerShell" (or a terminal, or Command Prompt) opens a
+  new window already in that folder.
 - **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.
 - **Fixes:** scrolling Brave or Steam, centering a window, checkboxes near a thing, undo across monitors, buttons in
   an app's dialog ("Close all" in Brave), misheard Notepad and GG, notes for the model no longer read out, "close X, I mean Y", "paste to PowerShell",
