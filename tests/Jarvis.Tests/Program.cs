@@ -5489,6 +5489,56 @@ t.Test("6 Dec (later): keys go into PowerShell without taking his focus", () =>
     t.Equal("powershell", both![1].Args["app"]?.GetValue<string>()); // Enter goes to PowerShell, not the window he's in
 });
 
+t.Test("7 Dec: the corner bubble sits flush in the corner, never bent, and slides away from the pointer", () =>
+{
+    // shapes: a half circle on the top edge, a quarter circle filling a corner, a half circle on a side
+    t.Equal((60, 30), BubbleShape.Resting(IslandSpot.Top));
+    t.Equal((42, 42), BubbleShape.Resting(IslandSpot.TopLeft));
+    t.Equal((30, 60), BubbleShape.Resting(IslandSpot.Left));
+    t.True(BubbleShape.Distance(0.5, 0.5, 42, 42, IslandSpot.TopLeft, 42) < 0);     // the very corner is filled: no gap
+    t.True(BubbleShape.Distance(41.5, 41.5, 42, 42, IslandSpot.TopLeft, 42) > 0);   // the far corner is round
+    t.True(BubbleShape.Distance(41.5, 0.5, 42, 42, IslandSpot.TopLeft, 42) < 0);    // flush along the top edge
+    t.True(BubbleShape.Distance(0.5, 41.5, 42, 42, IslandSpot.TopLeft, 42) < 0);    // flush along the side
+    t.True(BubbleShape.Distance(0.5, 0.5, 60, 30, IslandSpot.Top, 60) < 0);         // half circle: flush at the top
+    t.True(BubbleShape.Distance(0.5, 29.5, 60, 30, IslandSpot.Top, 60) > 0);        // round underneath
+    t.True(BubbleShape.Distance(30, 29.5, 60, 30, IslandSpot.Top, 60) < 0);
+    t.Equal(0.0, BubbleShape.FromEdge(10, 0, 42, 42, IslandSpot.TopLeft));
+    // boxes: flush against the corner and the sides
+    var tl = BubbleShape.Box(IslandSpot.TopLeft, 0, 0, 2560, 1400, 0, 42, 42);
+    t.Equal(0.0, tl.Left); t.Equal(0.0, tl.Top);
+    var tr = BubbleShape.Box(IslandSpot.TopRight, 0, 0, 2560, 1400, 0, 42, 42);
+    t.Equal(2560.0, tr.Right);
+    var side = BubbleShape.Box(IslandSpot.Right, 0, 0, 2560, 1400, 700, 30, 60);
+    t.Equal(2560.0, side.Right); t.Equal(670.0, side.Top);
+    // the rail: where he is, and he stays in a corner when let go there
+    var rail = new IslandRail(0, 0, 2560, 1400);
+    t.Equal(IslandSpot.TopLeft, rail.SpotAt(rail.CornerS(true)));
+    t.Equal(IslandSpot.TopRight, rail.SpotAt(rail.CornerS(false)));
+    t.Equal(IslandSpot.Top, rail.SpotAt(rail.TopS(1280)));
+    t.Equal(IslandSpot.Left, rail.SpotAt(rail.SideS(true, 700)));
+    t.Equal(rail.CornerS(true), rail.SettleBubble(rail.CornerS(true) + 10));
+    var corner = rail.At(rail.CornerS(true));
+    t.Equal(rail.CornerS(true), rail.CornerAt(corner.X + corner.Nx, corner.Y));
+    t.Null(rail.CornerAt(1280, 0));
+    // the magnet: beside him along the top, he slides away; from below, you can reach him
+    var him = new ScreenRectD(1250, 0, 60, 30);
+    var pushed = BubbleShape.PushAway(IslandSpot.Top, him, 1220, 12, 0, 0, 2560, 1400);
+    t.NotNull(pushed);
+    t.True(pushed!.Value.Along > 1310, $"{pushed.Value.Along}");                     // pointer on his left: he goes right
+    var fromRight = BubbleShape.PushAway(IslandSpot.Top, him, 1340, 12, 0, 0, 2560, 1400);
+    t.True(fromRight!.Value.Along < 1250, $"{fromRight.Value.Along}");
+    t.Null(BubbleShape.PushAway(IslandSpot.Top, him, 1280, 60, 0, 0, 2560, 1400));   // straight up from below
+    t.Null(BubbleShape.PushAway(IslandSpot.Top, him, 1280, 10, 0, 0, 2560, 1400));   // on him
+    t.Null(BubbleShape.PushAway(IslandSpot.Top, him, 900, 12, 0, 0, 2560, 1400));    // far away
+    var nearEnd = new ScreenRectD(2440, 0, 60, 30);                                    // no room on the right: he goes left
+    t.True(BubbleShape.PushAway(IslandSpot.Top, nearEnd, 2420, 10, 0, 0, 2560, 1400)!.Value.Along < 2420);
+    var inCorner = BubbleShape.PushAway(IslandSpot.TopLeft, new ScreenRectD(0, 0, 42, 42), 70, 12, 0, 0, 2560, 1400);
+    t.Equal(IslandSpot.Left, inCorner!.Value.Spot);                                    // a tab beside him: down the side
+    t.Null(BubbleShape.PushAway(IslandSpot.TopLeft, new ScreenRectD(0, 0, 42, 42), 60, 60, 0, 0, 2560, 1400));
+    var onSide = BubbleShape.PushAway(IslandSpot.Left, new ScreenRectD(0, 670, 30, 60), 10, 650, 0, 0, 2560, 1400);
+    t.True(onSide!.Value.Along > 730);                                                 // pointer above him on the side: down
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

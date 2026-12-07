@@ -91,7 +91,7 @@ internal sealed partial class Island
     private bool NotchOpen(DateTime now, string state) =>
         state is "ready" or "listening" or "speaking" or "thinking" && (state != "ready" || (_view.Text is null && _view.Lines is null))
         && _guide is null && _done is null && _note is null
-        && (now < _pinnedUntil || _volumeDrag || (_notchMode == 2 && (_mouseX >= 0 || _dragging))); // open stays open while the pointer is on him, or while he's dragged (he bends open)
+        && (now < _pinnedUntil || _volumeDrag || (_notchMode == 2 && (_mouseX >= 0 || _dragging))); // open stays open while the pointer is on him, or while he's dragged
 
     /// <summary>
     /// A click on him opens the notch for a while, and a click with it open closes it. Hovering no longer makes him bigger.
@@ -132,7 +132,7 @@ internal sealed partial class Island
     private bool NotchInput(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (_notchSource is null) return false;
-        var (x, y) = FlatPoint((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF)); // bent along the rail: its flat spot
+        var (x, y) = FlatPoint((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF)); // the spot in the frame as drawn
         var now = DateTime.UtcNow;
         switch (msg)
         {

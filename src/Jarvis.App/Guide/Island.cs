@@ -43,9 +43,12 @@ internal sealed partial class Island : IDisposable
     private readonly Func<float> _micLevel, _voiceLevel;
     private readonly Action _talk, _hud;
     private readonly byte[] _shape = new byte[MaxW * CanvasH];
-    private uint[] _flat = [];   // the frame as drawn flat, before it's bent along the rail
-    private bool _warped;        // the frame on screen is bent along the rail
-    private (IslandRail Rail, double S, ScreenRect Box, int W)? _bent; // how the frame on screen was bent (for the pointer)
+    // The magnet: when he last slid away from the pointer, and how long he then stays put instead of going home.
+    private DateTime _magnetAt = DateTime.MinValue, _magnetHoldUntil = DateTime.MinValue;
+    private bool _settleSaves = true; // a settle he was let go into is his new place; a magnet push isn't
+
+    /// <summary>While idle he slides away from the pointer coming close beside him (on by default).</summary>
+    public bool Magnet { get; set; } = true;
     private readonly float[] _bars = new float[5];
     private readonly Random _random = new();
     private IslandView _view = new("ready", null);
@@ -235,6 +238,7 @@ internal sealed partial class Island : IDisposable
         // so closing him doesn't send him straight off somewhere else.
         if (_notchMode == 2 || now < _pinnedUntil || _mouseX >= 0 || _volumeDrag) _usedAt = now;
         if (now - _usedAt < TimeSpan.FromSeconds(4)) return;
+        if (now < _magnetHoldUntil) return; // he just slid away from the pointer: he stays there a while
         if (now < _lookAt) return;
         _lookAt = now.AddMilliseconds(1000);
         // Judged at his resting size (the pill), so growing to show something never makes him move.
@@ -260,7 +264,7 @@ internal sealed partial class Island : IDisposable
     private int _homeVotes;
 
     /// <summary>His size when nothing is open: the pill when it shows something, else the small core.</summary>
-    private (int W, int H) RestingSize() => _notchMode == 1 ? (PillWidth(), CompactH) : (CompactW, CompactH);
+    private (int W, int H) RestingSize() => _notchMode == 1 ? (PillWidth(), CompactH) : BubbleShape.Resting(IslandSpot.Top);
 
     /// <summary>The work area of the monitor an island of this size at this spot is on, if any.</summary>
     private ScreenRect? WorkAround(double x, double top, int w, int h) =>
@@ -348,9 +352,8 @@ internal sealed partial class Island : IDisposable
         var y = (short)(((long)lParam >> 16) & 0xFFFF) - r.Top;
         if (x < 0 || y < 0 || x >= _frameW || y >= _frameH) return false;
         if (_shape[y * MaxW + x] < 128) return false; // outside the pill
-        if (_warped) return true; // bent along the rail: all of him takes clicks
         // A card's body is read, not clicked: only the orb and label at the top, and the chips at the bottom, take clicks.
-        var card = _notchMode == 0 && _frameH > CompactH + 8;
+        var card = _notchMode == 0 && _frameH > CompactH + 8 && _frameW > 2 * BubbleShape.Radius + 8; // the bubble on a side is tall, not a card
         if (!card || y < TextTop) return true;
         return _cChips is not null && y >= _frameH - ChipsH - 2;
     }
@@ -481,8 +484,8 @@ internal sealed partial class Island : IDisposable
         text = _cText;
         dim = _view.Dim && _guide is null && _done is null && _note is null;
         var wide = text is not null || _cLines is not null || state is "listening" or "thinking";
-        var tw = wide ? WideWidth() : CompactW;
-        var th = wide ? WideHeight() : CompactH;
+        // Resting he's the corner bubble: a half circle on the top edge (turned for a side or a corner when drawn).
+        var (tw, th) = wide ? (WideWidth(), WideHeight()) : BubbleShape.Resting(IslandSpot.Top);
         var notch = Notch(now);
         // Idle, with nothing playing: the pill shows Bluetooth and Wi-Fi (unless Minimal, which keeps it just the eyes).
         var linkLine = state == "ready" && !Minimal && notch is not null && notch.Media is not { Playing: true } && notch.Live is null
@@ -493,7 +496,7 @@ internal sealed partial class Island : IDisposable
         _pillIsLink = _pillLine is not null && _pillLine == linkLine;
         if (_notchMode == 2) (tw, th) = (NotchLayout.Width, NotchLayout.Height);
         else if (_notchMode == 1) (tw, th) = (PillWidth(), CompactH);
-        else if (!wide && Minimal && state == "ready") (tw, th) = (68, 24);
+        else if (!wide && Minimal && state == "ready") (tw, th) = BubbleShape.Resting(IslandSpot.Top, 24);
         _tint = _notchMode != 0 && notch?.AlbumColor is { } albumColor ? albumColor : null;
         _w += (tw - _w) * 0.38;
         _h += (th - _h) * 0.38;
@@ -648,14 +651,21 @@ internal sealed partial class Island : IDisposable
         var w = (int)Math.Round(_w);
         var h = (int)Math.Round(_h);
         StepRail();
-        // On the rail (off the straight top edge) he's drawn exactly as on top, then bent along it (BendOntoRail).
-        var bend = RailBend(w, h);
         var px = (uint*)_bits;
         var radius = Math.Min(h / 2.0, 22);
-        // Docked (and not off beside the guide's target): a notch hanging from the screen's top edge.
-        var docked = Docked && _guide is null && (bend is not null || _stuckEdge is IslandEdge.Top or IslandEdge.Bottom);
-        var flip = bend is null && _stuckEdge == IslandEdge.Bottom; // on the bottom edge the notch rises from it
-        var bottomRadius = h <= CompactH + 2 ? Math.Min(h / 2.0, 14) : 22;
+        // Docked (and not off beside the guide's target): the corner bubble, flat against the edge or corner he's on.
+        // Nothing is bent: resting he's a half circle on an edge or a quarter circle in a corner, and anything bigger
+        // (the pill, a card, the open notch) hangs flat from that edge with its text level.
+        var onRail = !double.IsNaN(_railS) && _railOn is not null;
+        var spot = _guide is not null ? IslandSpot.Top : onRail ? new IslandRail(_railOn!).SpotAt(_railS) : _stuckEdge == IslandEdge.Bottom ? IslandSpot.Bottom : IslandSpot.Top;
+        var docked = Docked && _guide is null && (onRail || _stuckEdge is IslandEdge.Top or IslandEdge.Bottom);
+        var resting = _notchMode == 0 && h <= CompactH;
+        if (docked && resting)
+        {
+            var bubble = BubbleShape.Resting(spot, Minimal && _view.State == "ready" ? 24 : BubbleShape.Radius);
+            (w, h) = bubble;
+        }
+        var edgeRadius = resting ? Math.Max(w, h) : h <= CompactH + 2 ? h / 2.0 : 22;
 
         // background pill: opaque dark inside, a thin accent rim (bolder when it carries a meaning), smooth edges
         var toned = Toned;
@@ -668,14 +678,13 @@ internal sealed partial class Island : IDisposable
         {
             for (var x = 0; x < w; x++)
             {
-                var sy = flip ? h - y - 1 : y;
-                var d = docked ? NotchShape.Distance(x + 0.5, sy + 0.5, w, h, bottomRadius) : RoundRectDistance(x + 0.5, y + 0.5, w, h, radius);
+                var d = docked ? BubbleShape.Distance(x + 0.5, y + 0.5, w, h, spot, edgeRadius) : RoundRectDistance(x + 0.5, y + 0.5, w, h, radius);
                 var cover = Math.Clamp(0.5 - d, 0, 1);
                 var i = y * MaxW + x;
                 _shape[i] = (byte)(cover * 255);
                 if (cover <= 0) { px[i] = 0; continue; }
                 var rim = Math.Clamp(rimWidth - Math.Abs(d + 1.2), 0, 1) * rimStrength;
-                if (docked) rim *= Math.Clamp((sy - 2) / 8.0, 0, 1); // no glowing line where it meets the screen's edge
+                if (docked) rim *= Math.Clamp((BubbleShape.FromEdge(x + 0.5, y + 0.5, w, h, spot) - 2) / 8.0, 0, 1); // no glowing line where it meets the screen's edge
                 double baseR = Ice.Ground.R, baseG = Ice.Ground.G, baseB = Ice.Ground.B;
                 if (_tint is { } tint)
                 {
@@ -696,14 +705,16 @@ internal sealed partial class Island : IDisposable
         {
             if (_notchMode == 2 && h >= NotchLayout.Height - 3 && w >= NotchLayout.Width - 3) DrawNotch(px, w, h, accent);
             else if (_notchMode == 1 && h <= CompactH + 2) DrawPill(px, w, h, accent);
-            Finish(px, w, h, bend);
+            Finish(w, h, spot, docked);
             return;
         }
 
         // the core: centred when compact, on the left of a card
         var wide = h > CompactH + 8;
         var mode = CoreState(_view.State);
-        var (coreX, coreY, coreR) = wide ? (CoreLeft, Math.Min(h / 2.0, 46.0), 17.0) : (w / 2.0, h / 2.0, Math.Min(11.0, h / 2.0 - 5));
+        var (coreX, coreY, coreR) = wide ? (CoreLeft, Math.Min(h / 2.0, 46.0), 17.0)
+            : docked && resting ? (BubbleShape.Core(spot, w, h).X, BubbleShape.Core(spot, w, h).Y, Math.Min(10.0, Math.Min(w, h) * 0.32))
+            : (w / 2.0, h / 2.0, Math.Min(11.0, h / 2.0 - 5));
         DrawCore(px, w, h, coreX, coreY, coreR, mode, accent);
         if (mode is "done" or "alert")
         {
@@ -801,20 +812,58 @@ internal sealed partial class Island : IDisposable
             }
         }
 
-        Finish(px, w, h, bend);
+        Finish(w, h, spot, docked);
     }
 
-    /// <summary>Puts the drawn frame on screen: bent along the rail when he's on it, otherwise where he should be.</summary>
-    private unsafe void Finish(uint* px, int w, int h, (IslandRail Rail, double S, ScreenRect Box)? bend)
+    /// <summary>
+    /// Puts the drawn frame on screen: in a corner or on a side, flush against it (no glide: the rail moves him);
+    /// on the top edge, where he should be. First the magnet: idle, he slides away from the pointer coming close.
+    /// </summary>
+    private void Finish(int w, int h, IslandSpot spot, bool docked)
     {
-        if (bend is { } b)
+        if (docked && spot is not (IslandSpot.Top or IslandSpot.Bottom) && _railOn is { } on)
         {
-            BendOntoRail(px, w, h, b);
-            PresentRail(b.Box);
+            var rail = new IslandRail(on);
+            var (l, t, r, b) = rail.Edges;
+            var box = BubbleShape.Box(spot, l, t, r, b, rail.At(_railS).Y, w, h);
+            if (_shown) MagnetPush(spot, box);
+            PresentRail(new ScreenRect((int)Math.Round(box.Left), (int)Math.Round(box.Top), (int)Math.Round(box.Right), (int)Math.Round(box.Bottom)));
             return;
         }
-        (_warped, _bent) = (false, null);
+        if (_shown && !double.IsNaN(_drawX) && spot == IslandSpot.Top) MagnetPush(IslandSpot.Top, new ScreenRectD(_drawX - w / 2.0, _drawTop, w, h));
         Present(w, h);
+    }
+
+    /// <summary>
+    /// The magnet: while he's idle (nothing said, nothing open, not under the pointer), the pointer coming close beside
+    /// him along his edge (over your tabs or buttons) pushes him away along that edge, like two magnets. Coming at him
+    /// from inside the screen doesn't, so he can still be clicked. He stays where he was pushed for a while.
+    /// </summary>
+    private void MagnetPush(IslandSpot spot, ScreenRectD box)
+    {
+        if (!Magnet || _guide is not null || _pressed || _dragging || _glide.Moving || !double.IsNaN(_settleAt) || _popStage != 0 || _popRequest) return;
+        if (_notchMode == 2 || _view.State != "ready" || _cText is not null || _cLines is not null || _mouseX >= 0 || _volumeDrag) return;
+        var now = DateTime.UtcNow;
+        if (now - _magnetAt < TimeSpan.FromMilliseconds(700) || now < _pinnedUntil) return;
+        if (!GetCursorPos(out var p)) return;
+        var area = new ScreenRect((int)box.Left, (int)box.Top, (int)Math.Ceiling(box.Right), (int)Math.Ceiling(box.Bottom));
+        if (IslandLayout.MonitorOf(area, _monitors) is not { } on) return;
+        var rail = new IslandRail(on);
+        var (l, t, r, b) = rail.Edges;
+        if (BubbleShape.PushAway(spot, box, p.X, p.Y, l, t, r, b) is not { } to) return;
+        _magnetAt = now;
+        _magnetHoldUntil = now.AddSeconds(20);
+        if (to.Spot == IslandSpot.Top && spot == IslandSpot.Top && double.IsNaN(_railS))
+        {
+            _centerX = (int)Math.Round(to.Along);
+            _slideRequest = true;
+            return;
+        }
+        if (!Docked) return;
+        // Off the top edge (or onto it from a corner or side): eased along the rail, the way a let-go settles.
+        _railOn = on;
+        var from = double.IsNaN(_railS) ? rail.TopS(_centerX) : _railS;
+        (_settleFrom, _settleTo, _settleAt, _settleSaves) = (from, rail.Clamp(rail.SpotS(to.Spot, to.Along), (int)Math.Round(_w)), _clock.Elapsed.TotalMilliseconds, false);
     }
 
     /// <summary>Moves the island toward where it should be and puts this frame on screen.</summary>
@@ -825,8 +874,10 @@ internal sealed partial class Island : IDisposable
         // flight from wherever the island is drawn right now (so re-aiming mid-flight never jumps).
         double goalX, goalTop;
         if (_guide is not null) (goalX, goalTop) = (_guideCenterX, _guideTop);
-        else if (!double.IsNaN(_railS) && _railOn is not null) (goalX, goalTop) = RailCardSpot(w, h);
         else (goalX, goalTop) = (_centerX, _top);
+        // On the top edge a wide card stays on his monitor (it used to bend round the corner instead).
+        if (Docked && _guide is null && WorkAround(goalX, goalTop, w, h) is { } work)
+            goalX = Math.Clamp(goalX, work.Left + w / 2.0, Math.Max(work.Left + w / 2.0, work.Right - w / 2.0));
         var now = _clock.Elapsed.TotalMilliseconds;
         if (double.IsNaN(_drawX)) (_drawX, _drawTop) = (goalX, goalTop);
         else if (_popStage == 0 && _popRequest && _guide is null)
@@ -913,7 +964,7 @@ internal sealed partial class Island : IDisposable
     private void PlaceOnRail(IslandRail rail, double s, int length)
     {
         var p = rail.At(s);
-        if (rail.OnTop(s, length))
+        if (rail.SpotAt(s) == IslandSpot.Top)
         {
             _railS = double.NaN;
             (_centerX, _top) = ((int)Math.Round(p.X), (int)Math.Round(p.Y));
@@ -932,9 +983,9 @@ internal sealed partial class Island : IDisposable
     private bool SettleOnRail()
     {
         if (double.IsNaN(_railS) || _railOn is null) return false;
-        var to = new IslandRail(_railOn).Settle(_railS, (int)Math.Round(_w));
+        var to = new IslandRail(_railOn).SettleBubble(_railS);
         if (Math.Abs(to - _railS) < 0.5) return false;
-        (_settleFrom, _settleTo, _settleAt) = (_railS, to, _clock.Elapsed.TotalMilliseconds);
+        (_settleFrom, _settleTo, _settleAt, _settleSaves) = (_railS, to, _clock.Elapsed.TotalMilliseconds, true);
         return true;
     }
 
@@ -945,7 +996,7 @@ internal sealed partial class Island : IDisposable
         {
             _railChecked = true;
             if (IslandLayout.MonitorOf(new ScreenRect(_centerX, _top, _centerX + 1, _top + 1), _monitors) is { } on
-                && new IslandRail(on).SideAt(_centerX, _top) is { } saved)
+                && (new IslandRail(on).SideAt(_centerX, _top) ?? new IslandRail(on).CornerAt(_centerX, _top)) is { } saved)
             {
                 _railOn = on;
                 var rail = new IslandRail(on);
@@ -968,7 +1019,8 @@ internal sealed partial class Island : IDisposable
         if (double.IsNaN(_railS)) (_drawX, _drawTop) = (_centerX, _top);
         if (t < 1) return;
         _settleAt = double.NaN;
-        SavePosition();
+        if (_settleSaves) SavePosition();
+        _settleSaves = true;
     }
 
     /// <summary>Back to the top edge (moving to another monitor, or his monitor went away).</summary>
@@ -981,97 +1033,8 @@ internal sealed partial class Island : IDisposable
         (_drawX, _drawTop) = (double.NaN, double.NaN);
     }
 
-    /// <summary>
-    /// When he should be drawn bent along the rail: the rail to bend along, his spot on it and the screen box he takes.
-    /// Whatever he's showing bends with him (the orb, the pill, a card while he listens, thinks or speaks, the open notch),
-    /// so he's bent the moment he's moved, at any size. That's when he's on a side or in a corner, or when he's on the top
-    /// edge but has grown so wide that he reaches into a corner (then he bends round it instead of spilling onto the
-    /// next monitor). Null while guiding, or when he's simply on the top edge.
-    /// </summary>
-    private (IslandRail Rail, double S, ScreenRect Box)? RailBend(int w, int h)
-    {
-        if (!Docked || _guide is not null || _monitors.Count == 0) return null;
-        MonitorInfo on;
-        double s;
-        if (!double.IsNaN(_railS) && _railOn is not null) (on, s) = (_railOn, _railS);
-        else
-        {
-            // on the top edge: only when he has grown into a corner, and not while he's tucking away or gliding somewhere
-            if (_centerX == int.MinValue || _edge != IslandEdge.Top || _stuckEdge != IslandEdge.Top || _popStage != 0 || _popRequest || _glide.Moving) return null;
-            if (IslandLayout.MonitorOf(new ScreenRect(_centerX, _top, _centerX + 1, _top + 1), _monitors) is not { } top) return null;
-            (on, s) = (top, new IslandRail(top).TopS(_centerX));
-        }
-        var rail = IslandRail.For(on, h);
-        var at = rail.Clamp(rail.From(new IslandRail(on), s), w);
-        if (double.IsNaN(_railS) && rail.OnTop(at, w)) return null;
-        var box = rail.Box(at, w, h);
-        return box.Width is > 0 and <= MaxW && box.Height is > 0 and <= CanvasH ? (rail, at, box) : null;
-    }
-
-    /// <summary>A point in the window, in the flat frame's terms when it's bent along the rail (so the notch's buttons still work).</summary>
-    private (int X, int Y) FlatPoint(int x, int y)
-    {
-        if (!_warped || _bent is not { } b) return (x, y);
-        var (u, v) = b.Rail.Local(b.Box.Left + x + 0.5, b.Box.Top + y + 0.5);
-        return ((int)Math.Floor(u - (b.S - b.W / 2.0)), (int)Math.Floor(v));
-    }
-
-    /// <summary>
-    /// Bends the frame just drawn (flat, as it hangs from the top edge) along the rail: each screen pixel in his box is
-    /// looked up where it lies along the rail and how far in from the edge, and takes the flat frame's colour there,
-    /// blended between neighbours so curves and text stay smooth. Round a corner the side against the edge keeps its
-    /// length and the inner side bunches up, like a strip bent round it.
-    /// </summary>
-    private unsafe void BendOntoRail(uint* px, int w, int h, (IslandRail Rail, double S, ScreenRect Box) b)
-    {
-        if (_flat.Length < w * h) _flat = new uint[w * h];
-        for (var y = 0; y < h; y++)
-            for (var x = 0; x < w; x++)
-                _flat[y * w + x] = px[y * MaxW + x];
-        var start = b.S - w / 2.0;
-        for (var y = 0; y < b.Box.Height; y++)
-            for (var x = 0; x < b.Box.Width; x++)
-            {
-                var (u, v) = b.Rail.Local(b.Box.Left + x + 0.5, b.Box.Top + y + 0.5);
-                var c = v < 0 ? 0u : FlatAt(u - start - 0.5, v - 0.5, w, h); // nothing outside the rail
-                var i = y * MaxW + x;
-                px[i] = c;
-                _shape[i] = (byte)(c >> 24);
-            }
-        _warped = true;
-        _bent = (b.Rail, b.S, b.Box, w);
-    }
-
-    /// <summary>The flat frame's colour at a point between pixels (bilinear, on its premultiplied colours).</summary>
-    private uint FlatAt(double fx, double fy, int w, int h)
-    {
-        var x0 = (int)Math.Floor(fx);
-        var y0 = (int)Math.Floor(fy);
-        if (x0 < -1 || y0 < -1 || x0 >= w || y0 >= h) return 0;
-        var tx = fx - x0;
-        var ty = fy - y0;
-        uint P(int x, int y) => x < 0 || y < 0 || x >= w || y >= h ? 0u : _flat[y * w + x];
-        var (p00, p10, p01, p11) = (P(x0, y0), P(x0 + 1, y0), P(x0, y0 + 1), P(x0 + 1, y0 + 1));
-        uint result = 0;
-        for (var shift = 0; shift <= 24; shift += 8)
-        {
-            double C(uint p) => (p >> shift) & 0xFF;
-            var top = C(p00) + (C(p10) - C(p00)) * tx;
-            var bottom = C(p01) + (C(p11) - C(p01)) * tx;
-            result |= (uint)Math.Clamp(Math.Round(top + (bottom - top) * ty), 0, 255) << shift;
-        }
-        return result;
-    }
-
-    /// <summary>Opened up (talking, a card, the notch) while he's on a side: flush against that side, level with him.</summary>
-    private (double X, double Top) RailCardSpot(int w, int h)
-    {
-        var p = new IslandRail(_railOn!).At(_railS);
-        var work = _railOn!.Work;
-        var x = p.X < (work.Left + work.Right) / 2.0 ? work.Left + w / 2.0 + 4 : work.Right - w / 2.0 - 4;
-        var top = Math.Clamp(p.Y - h / 2.0, work.Top + 4, Math.Max(work.Top + 4, work.Bottom - h - 4));
-        return (x, top);
-    }
+    /// <summary>A point in the window as the frame was drawn (nothing is bent any more, so it's the same point).</summary>
+    private static (int X, int Y) FlatPoint(int x, int y) => (x, y);
 
     /// <summary>Puts a frame drawn along the rail on screen (no glide: the rail itself is the animation).</summary>
     private void PresentRail(ScreenRect box)

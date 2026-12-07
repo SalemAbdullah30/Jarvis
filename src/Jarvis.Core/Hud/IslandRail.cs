@@ -158,6 +158,50 @@ public sealed class IslandRail
         return Clamp(spots.OrderBy(c => Math.Abs(c - s)).First(), length);
     }
 
+    /// <summary>The monitor's edges the rail runs along: its top, the work area's sides and bottom.</summary>
+    public (double Left, double Top, double Right, double Bottom) Edges => (_l, _t, _r, _b);
+
+    /// <summary>
+    /// Where s is for the corner bubble: on a side, round a top corner (the whole bend is the corner: he sits in it
+    /// as a quarter circle), or along the top.
+    /// </summary>
+    public IslandSpot SpotAt(double s) =>
+        s < _side ? IslandSpot.Left : s < TopStart ? IslandSpot.TopLeft : s <= TopEnd ? IslandSpot.Top
+        : s < TopEnd + _arc ? IslandSpot.TopRight : IslandSpot.Right;
+
+    /// <summary>The middle of a top corner's bend: where he rests in that corner.</summary>
+    public double CornerS(bool left) => left ? _side + _arc / 2 : TopEnd + _arc / 2;
+
+    /// <summary>The spot on a side for a screen y (his centre there).</summary>
+    public double SideS(bool left, double y) => left ? _b - y : TopEnd + _arc + (y - (_t + _rad));
+
+    /// <summary>The spot for where a magnet push or a saved place puts him: a corner, a side at y, or the top at x.</summary>
+    public double SpotS(IslandSpot spot, double along) => spot switch
+    {
+        IslandSpot.TopLeft => CornerS(true),
+        IslandSpot.TopRight => CornerS(false),
+        IslandSpot.Left => SideS(true, along),
+        IslandSpot.Right => SideS(false, along),
+        _ => TopS(along),
+    };
+
+    /// <summary>A saved point in a top corner (as he's saved there), as that corner's spot; null when it isn't one.</summary>
+    public double? CornerAt(double x, double y)
+    {
+        if (y <= _t + 1.5 || y >= _t + _rad) return null;
+        if (x < _l + _rad) return CornerS(true);
+        if (x > _r - _rad) return CornerS(false);
+        return null;
+    }
+
+    /// <summary>Where he settles when let go as the corner bubble: in a corner he stays in it; elsewhere where he is.</summary>
+    public double SettleBubble(double s) => SpotAt(s) switch
+    {
+        IslandSpot.TopLeft => CornerS(true),
+        IslandSpot.TopRight => CornerS(false),
+        _ => s,
+    };
+
     /// <summary>The edge he's mostly against at s.</summary>
     public IslandEdge EdgeAt(double s) => s < _side + _arc / 2 ? IslandEdge.Left : s > TopEnd + _arc / 2 ? IslandEdge.Right : IslandEdge.Top;
 

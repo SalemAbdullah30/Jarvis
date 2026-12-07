@@ -1,5 +1,25 @@
 # Next steps
 
+## 2026-12-07 (00:10): the corner bubble, and the magnet
+
+From the owner (with a photo): the mini HUD bent round the top-right corner left a gap between him and the screen's
+edge, and the bent text looked wrong. He also stopped moving out of the way while the owner worked (he had been put in
+the corner, and "move aside" was off for a side or corner). Five designs went on a design canvas; the owner picked the
+corner bubble, and asked that he push away from the pointer like a magnet.
+
+What changed:
+- Nothing is bent any more. Resting he's a half circle on the top edge or a side, and a quarter circle that fills a
+  top corner, flush against both edges. The pill, a card and the open notch hang flat from the edge or corner he's on,
+  square where they meet it and round elsewhere, text level. Let go in a corner, he stays in it (and comes back there).
+- The magnet: idle (nothing said, nothing open, not under the pointer), the pointer coming close beside him along his
+  edge pushes him along it, away from the pointer (or the other way when there's no room); from a corner, down the side
+  or along the top. Coming at him from inside the screen doesn't push him, so he can still be clicked. He stays where
+  he was pushed for 20 s before "move aside" may take him home. `Island.Magnet` turns it off.
+
+Verified (Linux sandbox): build 0 warnings; 294 C# tests and the HUD checks passed.
+NOT RUN (needs the owner's PC): how the bubble looks on the top edge, in both top corners and on the sides of both
+monitors; the magnet beside Brave's tabs; clicking him from below.
+
 ## 2026-12-06 (23:30): MobaXterm, a silent mic, and the rest of the 5 and 6 Dec logs
 
 From the log:
