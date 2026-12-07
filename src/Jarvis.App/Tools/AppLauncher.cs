@@ -53,7 +53,15 @@ internal sealed class AppLauncher(Action<string> log)
             : (false, $"Windows wouldn't start {name} (error {code}).", null);
     }
 
+    private readonly Lock _gate = new();
+
+    // Two asks at once (startup and the HUD) read Start once, not twice.
     private List<(string Name, string Target)> Apps()
+    {
+        lock (_gate) return LoadApps();
+    }
+
+    private List<(string Name, string Target)> LoadApps()
     {
         if (_apps is not null && DateTime.UtcNow - _loaded < TimeSpan.FromMinutes(10)) return _apps;
         var apps = FromAppsFolder();

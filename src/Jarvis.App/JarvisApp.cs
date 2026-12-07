@@ -522,10 +522,33 @@ internal sealed partial class JarvisApp : IDisposable
         if (!stopped.HeardSpeech || stopped.Duration.TotalSeconds < _config.PushToTalk.MinSpeechSeconds)
         {
             _log.Write($"Stopped ({why}) after {seconds:0.0} s; nothing loud enough to count as speech ({levels}).{saved}");
+            NoteSilentTurn(stopped, mic.Peak, mic.DeviceName);
             return;
         }
+        _silentTurns = 0;
         _log.Write($"Heard {seconds:0.0} s ({why}; {levels}).{saved}");
         StartTurnIfSalem(pcm, live);
+    }
+
+    private int _silentTurns;
+    private DateTime _silentToldAt = DateTime.MinValue;
+
+    /// <summary>
+    /// Turns he started himself (the key, not talk mode waiting for him) that brought in practically nothing. Two in a
+    /// row and he's told, once in ten minutes, which mic is silent and what to pick, instead of a quiet error sound.
+    /// </summary>
+    private void NoteSilentTurn(ListeningStopped stopped, float peak, string micName)
+    {
+        var his = stopped.Reason == StopReason.Key || !_talkMode;
+        if (!his || !MicDiagnosis.NearSilent(peak)) { if (his) _silentTurns = 0; return; }
+        if (++_silentTurns < MicDiagnosis.SilentTurnsBeforeNotice || DateTime.UtcNow - _silentToldAt < TimeSpan.FromMinutes(10)) return;
+        _silentToldAt = DateTime.UtcNow;
+        _silentTurns = 0;
+        var notice = MicDiagnosis.SilentNotice(micName, Microphone.DeviceNames());
+        _log.Write($"Mic check: {MicDiagnosis.SilentTurnsBeforeNotice} turns in a row from {_key.DisplayName} and \"{micName}\" sent practically nothing. Told him: {notice}");
+        _lastProblem = notice;
+        _lastFailed = true;
+        SpeakAside(notice, chime: false);
     }
 
     /// <summary>

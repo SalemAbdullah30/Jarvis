@@ -5379,6 +5379,76 @@ t.Test("quick: play the video X is a file on the PC, never a game or a website",
     t.Equal("launch_game", QuickCommands.Match("Play Call of Duty.")?.Tool);
 });
 
+t.Test("6 Dec: MobaXterm is heard, found and said right", () =>
+{
+    var config = new JarvisConfig();
+    t.Equal("Make MobaXterm side by side with Claude.", Corrections.Apply("Make MOBA extern side by side with Claude.", config.Speech.Corrections));
+    t.Equal("Open MobaXterm.", Corrections.Apply("Open mobilex term.", config.Speech.Corrections));
+    t.Equal("Open MobaXterm.", Corrections.Apply("Open MOBA XTERM.", config.Speech.Corrections));
+    foreach (var heard in new[] { "MOBA extern", "mobilex term", "moba xterm", "Moba X Term" })
+        t.Equal("mobaxterm", AppNames.Key(heard), heard);
+    // the portable copy runs as MobaXterm_Personal_24.2.exe
+    var windows = new List<WindowInfo> { new(1, "5. server", "MobaXterm_Personal_24.2.exe", 1, WindowState.Normal), new(2, "Claude", "claude.exe", 1, WindowState.Normal) };
+    t.Equal(1L, WindowFinder.Find(windows, "MOBA extern")?.Handle);
+    t.Equal("MobaXterm", windows[0].App);
+    // Delphi programs hang the main window under a hidden helper: still an app window
+    t.True(WindowRules.Listed(owned: true, ownerHidden: true, style: WindowRules.WS_CAPTION, exStyle: 0, width: 1200, height: 800, minimized: false));
+    t.False(WindowRules.Listed(owned: true, ownerHidden: false, style: WindowRules.WS_CAPTION, exStyle: 0, width: 400, height: 300, minimized: false)); // a dialog
+    t.False(WindowRules.Listed(owned: false, ownerHidden: false, style: WindowRules.WS_CAPTION, exStyle: 0, width: 0, height: 0, minimized: false)); // TApplication
+    t.True(WindowRules.Listed(owned: false, ownerHidden: false, style: 0, exStyle: 0, width: 160, height: 28, minimized: true));
+    t.False(WindowRules.Listed(owned: false, ownerHidden: false, style: 0, exStyle: WindowRules.WS_EX_TOOLWINDOW, width: 300, height: 300, minimized: false));
+    t.True(WindowRules.IsHiddenOwner(true, 0, 0, "TApplication"));
+    t.False(WindowRules.IsHiddenOwner(true, 800, 600, "Chrome_WidgetWin_1"));
+    // said "mo ba ex term", not "mob ax term" or M-O-B-A
+    var said = KokoroText.Prepare("Opening MobaXterm. MOBA XTERM is open.", w => w is "opening" or "is" or "open" or "mo" or "ba" or "ex" or "term").Text;
+    t.Equal("opening mo ba ex term. mo ba ex term is open.", said);
+});
+
+t.Test("6 Dec: misheard app names and Brave buttons", () =>
+{
+    foreach (var heard in new[] { "note bad", "Notbird", "Not Add" }) t.Equal("notepad", AppNames.Key(heard), heard);
+    t.Equal("open_app", QuickCommands.Match("Open note bad.")?.Tool);
+    t.Equal("steelseriesgg", AppNames.Key("GG"));
+    t.Equal("open GG.", Corrections.Apply("OpenGG.", new JarvisConfig().Speech.Corrections));
+    var scroll = QuickCommands.Match("In Braves, scroll down.");
+    t.Equal("page_scroll", scroll?.Tool);
+    t.Equal("Brave", scroll?.Args["app"]?.GetValue<string>());
+    var hit = QuickCommands.Match("And Brave hit close all.");
+    t.Equal("click_control", hit?.Tool);
+    t.Equal("close all", hit?.Args["control"]?.GetValue<string>());
+    t.Equal("Brave", hit?.Args["app"]?.GetValue<string>());
+    var where = QuickCommands.Match("In Brave, show me where it says close all.");
+    t.Equal("point_at", where?.Tool);
+    t.Equal("close all", where?.Args["thing"]?.GetValue<string>());
+    t.Equal("press_keys", QuickCommands.Match("Hit enter.")?.Tool);
+    t.Equal("Move it to the first monitor.", QuickCommands.SelfCorrected("Move it to the second, first monitor."));
+    t.Equal("Open the first tab.", QuickCommands.SelfCorrected("Open the second, no, first tab."));
+    t.Equal("Put it on the left side.", QuickCommands.SelfCorrected("Put it on the left side."));
+});
+
+t.Test("6 Dec: notes for the model are never read out", () =>
+{
+    var site = SpokenFailure.ForOwner("Not opened in the browser: Sir didn't ask for the web and \"opengg.com\" isn't a site he named. I can't see \"opengg\" in ChatGPT. Don't open a website or any other app for this; tell him what you can see.");
+    t.False(site.Contains("Don't", StringComparison.Ordinal), site);
+    t.Contains("you didn't ask for the web", site);
+    t.Contains("a site you named", site);
+    var window = ToolResult.Fail("No open window matches \"moba xterm\". Open apps: Brave, Claude. If it isn't open, use open_app.").Spoken;
+    t.Equal("No open window matches \"moba xterm\". Open apps: Brave, Claude.", window);
+    t.Equal("Short line.", ToolResult.Fail("Long note for the model. Call click_control.", "Short line.").Spoken);
+});
+
+t.Test("6 Dec: a silent microphone is named, with the real one to pick", () =>
+{
+    t.True(MicDiagnosis.NearSilent(0.0000f));
+    t.True(MicDiagnosis.NearSilent(0.0001f));
+    t.False(MicDiagnosis.NearSilent(0.0127f));
+    var notice = MicDiagnosis.SilentNotice("Windows default microphone",
+        ["Microphone (Voicemod)", "Microphone (Steam Streaming Mic", "SteelSeries Sonar - Microphone ", "Microphone (Arctis Nova 7)", "Microphone (e2eSoft iVCam)"]);
+    t.Contains("Windows default microphone", notice);
+    t.Contains("\"Arctis Nova 7\"", notice);
+    t.False(notice.Contains("Voicemod", StringComparison.Ordinal), notice);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

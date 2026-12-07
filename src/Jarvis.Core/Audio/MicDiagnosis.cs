@@ -11,6 +11,34 @@ public static class MicDiagnosis
                   "(Voicemod, Sonar, Steam) that isn't passing sound. Set audio.microphone_name to your real mic, e.g. \"Example Headset 7\"."
                 : null;
 
+    /// <summary>
+    /// Practically nothing came in (peak under 0.0005: about -66 dB). A headset's noise gate gets this low while he's quiet,
+    /// so one turn proves nothing; several turns he started himself in a row do.
+    /// </summary>
+    public static bool NearSilent(float peak) => peak < 0.0005f;
+
+    /// <summary>After that many silent turns he started himself, he's told once (6 Dec: Mouse 5 pressed eight times into a silent mic).</summary>
+    public const int SilentTurnsBeforeNotice = 2;
+
+    private static readonly string[] Virtual = ["voicemod", "sonar", "steam streaming", "ivcam", "virtual", "cable", "nvidia broadcast", "vb-audio"];
+
+    /// <summary>What to tell him: the mic sends silence, and which real mic to pick instead, if there is one.</summary>
+    public static string SilentNotice(string micName, IReadOnlyList<string> deviceNames)
+    {
+        var real = deviceNames.FirstOrDefault(d => !Virtual.Any(v => d.Contains(v, StringComparison.OrdinalIgnoreCase))
+                                                   && !d.Equals(micName, StringComparison.OrdinalIgnoreCase));
+        var pick = real is null ? "pick your real mic" : $"pick \"{Plain(real)}\"";
+        return $"I can't hear anything from {Plain(micName)}. If you're talking, it's muted or it's the wrong mic: {pick} in HUD, Settings, Audio.";
+    }
+
+    // "Microphone (Arctis Nova 7)" → "Arctis Nova 7"; "Windows default microphone" stays.
+    private static string Plain(string name)
+    {
+        var open = name.IndexOf('(');
+        var close = name.LastIndexOf(')');
+        return open >= 0 && close > open + 1 ? name[(open + 1)..close].Trim() : name.Trim();
+    }
+
     /// <summary>Picks the first device whose name contains <paramref name="namePart"/>; -1 means the Windows default.</summary>
     public static int Choose(IReadOnlyList<string> deviceNames, string? namePart)
     {

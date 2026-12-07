@@ -17,6 +17,7 @@ public static partial class KokoroText
     public static Result Prepare(string reply, Func<string, bool> isKnown)
     {
         var text = SpokenText.Prepare(reply);
+        text = SayAs().Replace(text, m => SaidAs[Key(m.Value)]);
         text = Markdown().Replace(text, " ");
         text = text.Replace("&", " and ").Replace("%", " percent").Replace("+", " plus ").Replace("@", " at ")
             .Replace("°C", " degrees Celsius").Replace("°F", " degrees Fahrenheit").Replace("°", " degrees")
@@ -96,6 +97,17 @@ public static partial class KokoroText
         for (var end = word.Length; end > 0; end = from[end]) parts.Insert(0, word[from[end]..end]);
         return string.Join(" ", parts);
     }
+
+    // Names Kokoro gets wrong on its own: "MobaXterm" came out as "mob ax term", and "MOBA XTERM" spelled letter by letter.
+    private static readonly Dictionary<string, string> SaidAs = new()
+    {
+        ["mobaxterm"] = "mo ba ex term",
+    };
+
+    private static string Key(string name) => new(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
+    [GeneratedRegex(@"(?<![\w])moba[\s-]?x[\s-]?term(?![\w])", RegexOptions.IgnoreCase)]
+    private static partial Regex SayAs();
 
     private static int Int(string s) => int.Parse(s, CultureInfo.InvariantCulture);
 

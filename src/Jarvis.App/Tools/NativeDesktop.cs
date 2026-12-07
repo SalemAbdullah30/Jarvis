@@ -6,7 +6,7 @@ namespace Jarvis.App;
 /// <summary>Window, monitor and system calls for the PC tools. Read state, place windows; never synthetic input.</summary>
 internal static partial class Native
 {
-    public const int GWL_EXSTYLE = -20;
+    public const int GWL_EXSTYLE = -20, GWL_STYLE = -16;
     public const uint GW_OWNER = 4;
     public const long WS_EX_APPWINDOW = 0x00040000;
     public const int DWMWA_CLOAKED = 14;

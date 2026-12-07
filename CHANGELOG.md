@@ -16,7 +16,11 @@
 - **Drag and drop:** labels are dragged onto the right targets, and each is checked.
 - **Island:** bends round the corner instead of crossing monitors; slides right out of the way on every monitor.
 - **Interrupt:** talking while he works stops the work and listens.
-- **Fixes:** scrolling Brave or Steam, centering a window, checkboxes near a thing, undo across monitors, and more
+- **MobaXterm:** JARVIS now sees its window (it hangs under a hidden helper window, like other Delphi apps), hears
+  "MOBA extern" and "mobilex term" as MobaXterm, and says it right.
+- **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.
+- **Fixes:** scrolling Brave or Steam, centering a window, checkboxes near a thing, undo across monitors, buttons in
+  an app's dialog ("Close all" in Brave), misheard Notepad and GG, notes for the model no longer read out, and more
   (see `docs/NEXT_STEPS.md`).
 
 ## 3.1.0 (2026-11-30)

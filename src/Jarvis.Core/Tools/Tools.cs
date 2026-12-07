@@ -15,6 +15,40 @@ public sealed record ToolResult(bool Ok, string Message, string? Say = null)
 {
     public static ToolResult Done(string message, string? say = null) => new(true, Config.Owner.Fill(message), say is null ? null : Config.Owner.Fill(say));
     public static ToolResult Fail(string message) => new(false, Config.Owner.Fill(message));
+
+    /// <summary>A failure with its own words for Salem, when the message carries notes meant for the model.</summary>
+    public static ToolResult Fail(string message, string say) => new(false, Config.Owner.Fill(message), Config.Owner.Fill(say));
+
+    /// <summary>
+    /// What Salem hears when it failed: its own line, or the message without the notes written for the model
+    /// ("Don't open a website…", "If it isn't open, use open_app."). 6 Dec: those notes were read out to him.
+    /// </summary>
+    public string Spoken => Ok ? Say ?? Message : Say ?? SpokenFailure.ForOwner(Message);
+}
+
+public static partial class SpokenFailure
+{
+    public static string ForOwner(string message)
+    {
+        var sentences = Sentence().Split(message.Trim()).Where(x => x.Trim().Length > 0).ToList();
+        var kept = sentences.Where(x => !ForModel().IsMatch(x.Trim())).ToList();
+        if (kept.Count == 0) return sentences.FirstOrDefault()?.Trim() ?? message;
+        var text = string.Join(" ", kept.Select(x => x.Trim()));
+        // "Sir didn't ask for the web… a site he named": said to him, it's "you".
+        var names = string.Join("|", new[] { Config.Owner.Name, "Sir", "Salem" }.Where(n => n.Length > 0).Distinct().Select(System.Text.RegularExpressions.Regex.Escape));
+        text = System.Text.RegularExpressions.Regex.Replace(text, $@"\b(?:{names})\b(?=\s+(?:didn't|did not|asked|said|named|wants|has)\b)", "you");
+        return HeNamed().Replace(text, "you");
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<=[.!?])\s+(?=[A-Z""])")]
+    private static partial System.Text.RegularExpressions.Regex Sentence();
+
+    // Notes to the model: orders ("Don't…", "Tell him…", "Call…"), and anything naming a tool (open_app).
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?:don't|do not|never|tell (?:him|salem|sir)|ask (?:him|salem|sir)|say |call |use |try |instead|reply|answer|if (?:it|that|he)\b[^.]*\buse\b)|\b[a-z]+_[a-z_]+\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex ForModel();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\bhe\b(?=\s+(?:named|asked for|said|wanted|didn't)\b)")]
+    private static partial System.Text.RegularExpressions.Regex HeNamed();
 }
 
 public sealed record ToolParam(string Name, string Type, string Description, bool Required = true, IReadOnlyList<string>? Choices = null);
@@ -255,7 +289,7 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
                 // Quick actions answer with the tool's own words: its Say when done, its reason when it failed.
                 var quick = tools.Get(call.Name)?.QuickAction == true && (!result.Ok || result.Say is not null);
                 // a repeated call isn't run, and isn't said either ("Already done…" is for the model, not for Salem)
-                if (quick && !repeat) says.Add(result.Ok ? result.Say! : result.Message);
+                if (quick && !repeat) says.Add(result.Spoken);
                 allQuick &= quick;
             }
             quickSays.AddRange(says);

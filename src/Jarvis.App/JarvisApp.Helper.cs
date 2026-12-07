@@ -370,7 +370,7 @@ internal sealed partial class JarvisApp
             trace.Add(new ChatMessage("tool", (result.Ok ? "" : "FAILED: ") + result.Message, ToolName: step.Tool));
             // A failed "bring it up" that a later step recovers from ("focus File Explorer", then open it) isn't worth saying.
             if (result.Ok || step.Tool != "focus_window" || i == steps.Count - 1)
-                says.Add(result.Ok ? result.Say ?? Short(result.Message) : result.Message);
+                says.Add(result.Ok ? result.Say ?? Short(result.Message) : result.Spoken);
             // A failed part doesn't cancel the others: he asked for all of them, so each one is tried and reported.
             if (!result.Ok) failed = true;
         }

@@ -53,6 +53,14 @@ public static class AppNames
         // OBS as Whisper hears it
         // HandBrake as Whisper hears it: "Open Hand Break" came out "handbraking", "and break"
         ["handbraking"] = "handbrake", ["handbreak"] = "handbrake", ["handbrakes"] = "handbrake", ["andbreak"] = "handbrake", ["andbrake"] = "handbrake",
+        // MobaXterm as Whisper hears it (6 Dec: "MOBA extern", "mobilex term")
+        ["mobaextern"] = "mobaxterm", ["mobaexterm"] = "mobaxterm", ["mobaxtern"] = "mobaxterm", ["mobilexterm"] = "mobaxterm",
+        ["mobilextern"] = "mobaxterm", ["mobileexterm"] = "mobaxterm", ["mobaterm"] = "mobaxterm", ["mobbaxterm"] = "mobaxterm",
+        ["moba"] = "mobaxterm", ["mobilexterminal"] = "mobaxterm",
+        // Notepad as Whisper hears it (5 Dec: "Notbird", "note bad", "Not Add")
+        ["notbird"] = "notepad", ["notebad"] = "notepad", ["notadd"] = "notepad", ["notepat"] = "notepad", ["notpad"] = "notepad", ["notebird"] = "notepad",
+        // SteelSeries GG is just "GG" when he says it (6 Dec: "Open GG" came out "OpenGG")
+        ["gg"] = "steelseriesgg", ["steelseries"] = "steelseriesgg", ["steelseriesengine"] = "steelseriesgg",
         ["obsstudio"] = "obs", ["opsstudio"] = "obs", ["ops"] = "obs", ["obvious"] = "obs", ["ups"] = "obs", ["obvs"] = "obs", ["obs64"] = "obs",
     };
 
@@ -65,6 +73,7 @@ public static class AppNames
         ["taskmgr"] = "Task Manager", ["systemsettings"] = "Settings", ["calculatorapp"] = "Calculator",
         ["notepad"] = "Notepad", ["winword"] = "Word", ["excel"] = "Excel", ["powerpnt"] = "PowerPoint",
         ["devenv"] = "Visual Studio", ["obs64"] = "OBS", ["whatsapp"] = "WhatsApp", ["vlc"] = "VLC",
+        ["mobaxterm"] = "MobaXterm", ["steelseriesgg"] = "SteelSeries GG", ["steelseriesggclient"] = "SteelSeries GG",
     };
 
     public static string Normalize(string? text)
@@ -81,6 +90,9 @@ public static class AppNames
         return n;
     }
 
+    /// <summary>A known way speech gets an app's name wrong ("note bad" is Notepad).</summary>
+    public static bool IsAlias(string? spoken) => Aliases.ContainsKey(Normalize(spoken));
+
     /// <summary>The canonical key for a spoken name, after aliases ("explore" → "fileexplorer").</summary>
     public static string Key(string? spoken)
     {
@@ -92,6 +104,8 @@ public static class AppNames
     {
         var p = Path.GetFileNameWithoutExtension(process);
         if (ProcessFriendly.TryGetValue(p, out var friendly)) return friendly;
+        // The portable MobaXterm runs as "MobaXterm_Personal_24.2.exe": still MobaXterm.
+        if (p.StartsWith("MobaXterm", StringComparison.OrdinalIgnoreCase)) return "MobaXterm";
         if (p.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)) return title;
         return p.Length > 0 ? char.ToUpperInvariant(p[0]) + p[1..] : title;
     }

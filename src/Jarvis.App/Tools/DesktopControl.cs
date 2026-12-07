@@ -39,9 +39,12 @@ internal sealed class DesktopControl(string monitorOrder)
         EnumWindows((hwnd, _) =>
         {
             if (!IsWindowVisible(hwnd)) return true;
-            if (GetWindow(hwnd, GW_OWNER) != IntPtr.Zero) return true;
+            var owner = GetWindow(hwnd, GW_OWNER);
             var ex = (long)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            if ((ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0) return true;
+            var style = (long)GetWindowLongPtrW(hwnd, GWL_STYLE);
+            GetWindowRect(hwnd, out var r);
+            var ownerHidden = owner != IntPtr.Zero && HiddenOwner(owner, cls);
+            if (!WindowRules.Listed(owner != IntPtr.Zero, ownerHidden, style, ex, r.Right - r.Left, r.Bottom - r.Top, IsIconic(hwnd))) return true;
             if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
             title.Clear();
             GetWindowTextW(hwnd, title, title.Capacity);
@@ -52,10 +55,30 @@ internal sealed class DesktopControl(string monitorOrder)
             GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == _ownPid) return true;
             var process = ProcessPath(pid);
-            GetWindowRect(hwnd, out var r);
             var state = IsIconic(hwnd) ? WindowState.Minimized : IsZoomed(hwnd) ? WindowState.Maximized : WindowState.Normal;
             var monitor = Jarvis.Core.Desktop.Monitors.NumberAt(monitors, (r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
             result.Add(new WindowInfo(hwnd, title.ToString(), Path.GetFileName(process ?? "unknown"), monitor, state));
+            return true;
+        }, IntPtr.Zero);
+        return result;
+    }
+
+    /// <summary>
+    /// The dialogs a window has open right now ("Close all tabs?" in Brave), front first. Windows() skips them, so a
+    /// button in one couldn't be found (6 Dec: "in Brave, hit Close all" found nothing).
+    /// </summary>
+    public IReadOnlyList<WindowInfo> DialogsOf(WindowInfo owner)
+    {
+        var result = new List<WindowInfo>();
+        var title = new StringBuilder(512);
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != (IntPtr)owner.Handle) return true;
+            GetWindowRect(hwnd, out var r);
+            if (r.Right - r.Left < 80 || r.Bottom - r.Top < 40) return true; // tooltips and menus' shadows
+            title.Clear();
+            GetWindowTextW(hwnd, title, title.Capacity);
+            result.Add(owner with { Handle = hwnd, Title = title.Length > 0 ? title.ToString() : owner.Title, State = WindowState.Normal });
             return true;
         }, IntPtr.Zero);
         return result;
@@ -241,6 +264,17 @@ internal sealed class DesktopControl(string monitorOrder)
 
     /// <summary>The window's program, read from Windows' process list: no program (a game least of all) is opened to read it.</summary>
     private static string? ProcessPath(uint pid) => ProcessNames.PathOf(pid);
+
+    // MobaXterm and other Delphi programs hang their main window under a hidden or zero-size helper window.
+    private static bool HiddenOwner(IntPtr owner, StringBuilder cls)
+    {
+        GetWindowRect(owner, out var o);
+        cls.Clear();
+        GetClassNameW(owner, cls, cls.Capacity);
+        var hidden = WindowRules.IsHiddenOwner(IsWindowVisible(owner), o.Right - o.Left, o.Bottom - o.Top, cls.ToString());
+        cls.Clear();
+        return hidden;
+    }
 
     private static bool Overlaps(ScreenRect a, ScreenRect b) =>
         a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;

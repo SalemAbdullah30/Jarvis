@@ -9,8 +9,15 @@ internal sealed class GameLauncher(Action<string> log)
 {
     private List<InstalledGame>? _games;
     private DateTime _loaded;
+    private readonly Lock _gate = new();
 
+    // Two asks at once (startup and the HUD) read the list once, not twice.
     public IReadOnlyList<InstalledGame> Games()
+    {
+        lock (_gate) return LoadGames();
+    }
+
+    private IReadOnlyList<InstalledGame> LoadGames()
     {
         if (_games is not null && DateTime.UtcNow - _loaded < TimeSpan.FromMinutes(10)) return _games;
         var games = new List<InstalledGame>();

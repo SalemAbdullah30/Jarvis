@@ -42,6 +42,8 @@ public static partial class QuickCommands
     /// </summary>
     public static string SelfCorrected(string text)
     {
+        // "Move it to the second, first monitor": he picked again before the noun; the last one counts.
+        text = PickedAgain().Replace(text, "${b} ${noun}");
         var m = SelfCorrection().Matches(text);
         if (m.Count == 0) return text;
         var rest = text[(m[^1].Index + m[^1].Length)..].Trim();
@@ -315,7 +317,12 @@ public static partial class QuickCommands
         if (Assistant(t) is { } assistant) return assistant;
         if (ProfilePick(t) is { } profile) return profile;
         if (PlayFile(t, text) is { } file) return file;
-        if (AppControl(t) is { } inApp) return inApp;
+        if (AppControl(t) is { } inApp)
+        {
+            // "In Brave, click Close all": Brave was named first (and tidied away), so it's Brave's button.
+            if (inApp.Args["app"] is null && NamesBrave().IsMatch(text.ToLowerInvariant())) inApp.Args["app"] = "Brave";
+            return inApp;
+        }
 
         if (ShowMeHow().Match(t) is { Success: true } showHow)
             return new QuickCommand("guide", new JsonObject { ["goal"] = showHow.Groups["goal"].Value });
@@ -489,7 +496,11 @@ public static partial class QuickCommands
         }
 
         if (PlainClick().Match(t) is { Success: true } plain && ThingOk(plain.Groups["thing"].Value))
-            return new QuickCommand("click_control", new JsonObject { ["control"] = plain.Groups["thing"].Value }, ModelIfFails: true);
+        {
+            var plainArgs = new JsonObject { ["control"] = plain.Groups["thing"].Value };
+            if (NamesBrave().IsMatch(text.ToLowerInvariant())) plainArgs["app"] = "Brave"; // "And Brave, hit close all"
+            return new QuickCommand("click_control", plainArgs, ModelIfFails: true);
+        }
 
         if (explorerInFront) return null; // page commands are for Brave
 
@@ -579,17 +590,19 @@ public static partial class QuickCommands
         else if (PointOnly().Match(t) is { Success: true } point)
             (verb, thing) = (point.Groups["verb"].Value, point.Groups["thing"].Value);
         else return null;
+        // "Show me where it says Close all": the words on screen are "Close all", not "it says Close all".
+        thing = SaysPrefix().Replace(thing, "");
         if (!ThingOk(thing)) return null;
         var args = new JsonObject();
         if (app is not null) args["app"] = app;
         // "press space" in an app is a key, not a button called Space in the browser.
-        if (verb == "press" && thing.Trim().ToLowerInvariant() is "enter" or "return" or "tab" or "space" or "escape" or "esc" or "backspace" or "delete")
+        if (verb is "press" or "hit" && thing.Trim().ToLowerInvariant() is "enter" or "return" or "tab" or "space" or "escape" or "esc" or "backspace" or "delete")
         {
             var keyArgs = new JsonObject { ["keys"] = thing.Trim().ToLowerInvariant() };
             if (app is not null) keyArgs["app"] = app;
             return new QuickCommand("press_keys", keyArgs);
         }
-        if (verb is "click" or "press" or "tap" or "select" or "open")
+        if (verb is "click" or "press" or "hit" or "tap" or "select" or "open")
         {
             args["control"] = thing;
             // With the app named, a miss is reported plainly; the model only guessed wrong tools here before.
@@ -832,7 +845,7 @@ public static partial class QuickCommands
 
     /// <summary>An app name worth trying: a few words, not a tab, page, video, timer or file.</summary>
     private static bool AppOk(string app) =>
-        app.Length is > 0 and < 30 && app.Split(' ').Length <= 3 && !NotAnApp().IsMatch(app);
+        app.Length is > 0 and < 30 && app.Split(' ').Length <= 3 && (!NotAnApp().IsMatch(app) || Jarvis.Core.Desktop.AppNames.IsAlias(app)); // "note bad" is Notepad misheard
 
     private static int Position(string word)
     {
@@ -974,7 +987,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
 
-    [GeneratedRegex(@"^(?:(?:and|ok|okay|hey|jarvis|brave|in brave|on brave|please|now|so|then|can you|could you|would you|will you|i want you to|go ahead and|just|actually|no|nope|wait|sorry|oh|alright|all right)\s+)+")]
+    [GeneratedRegex(@"^(?:(?:and|ok|okay|hey|jarvis|brave|braves|in braves?|on braves?|please|now|so|then|can you|could you|would you|will you|i want you to|go ahead and|just|actually|no|nope|wait|sorry|oh|alright|all right)\s+)+")]
     private static partial Regex Lead();
 
     [GeneratedRegex(@"(?:\s+(?:please|for me|now|right now|there|over there|jarvis|in brave|on brave|in the browser|on the page|on youtube|in youtube|on screen|on the screen))+$")]
@@ -1021,7 +1034,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?(?:\s+(?:of|in|on|through|under|by|with|where)\s+(?:the\s+)?[\w ]{2,30}?)?\s+)?(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?(?:\s+(?:on|in)\s+(?:the\s+)?(?:(?<area>left|right)(?:\s+(?:side|panel|sidebar))?|(?<side>sidebar|side bar|chats|chat list|history|menu)))?(?:\s+(?:i want|i'd like|i wanna|so i can|to see|show me|i need)\b.*)?$")]
     private static partial Regex Scroll();
 
-    [GeneratedRegex(@"\b(?:in|on)\s+(?:the\s+)?brave\b|^brave\b|\bbrave'?s\b")]
+    [GeneratedRegex(@"\b(?:in|on)\s+(?:the\s+)?braves?\b|^(?:and\s+)?braves?\b|\bbrave'?s\b")]
     private static partial Regex NamesBrave();
 
     [GeneratedRegex(@"^(?:scroll|go|jump)\s+(?:back\s+)?(?:up\s+)?to\s+the\s+(?<dir>top|bottom)(?:\s+of\s+the\s+page)?$")]
@@ -1056,17 +1069,25 @@ public static partial class QuickCommands
 
     private const string PointVerb = @"show me where(?: is| are)?|show me where's|where is|where's|where are|highlight|point at|point to|point me to";
 
-    [GeneratedRegex(@"^(?<in>in |on )?(?<app>[a-z0-9][a-z0-9' .-]{1,23}?) (?<verb>" + PointVerb + @"|click|press|tap|select|open)\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:is|are))?$")]
+    [GeneratedRegex(@"^(?<in>in |on )?(?<app>[a-z0-9][a-z0-9' .-]{1,23}?) (?<verb>" + PointVerb + @"|click|press|hit|tap|select|open)\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:is|are))?$")]
     private static partial Regex AppFirst();
 
-    [GeneratedRegex(@"^(?<verb>" + PointVerb + @"|click|press|tap|select)\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:is|are))?\s+(?:in|on)\s+(?<app>[a-z0-9][a-z0-9' .-]{1,23})$")]
+    [GeneratedRegex(@"^(?<verb>" + PointVerb + @"|click|press|hit|tap|select)\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:is|are))?\s+(?:in|on)\s+(?<app>[a-z0-9][a-z0-9' .-]{1,23})$")]
     private static partial Regex AppLast();
 
     [GeneratedRegex(@"^(?<verb>show me where(?: is| are)?|show me where's|highlight|point at|point to|point me to)\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:is|are))?$")]
     private static partial Regex PointOnly();
 
-    [GeneratedRegex(@"^(?:click|press|tap)(?: on)?\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:button|tab|link))?$")]
+    private const string PickWord = "first|second|third|fourth|1st|2nd|3rd|4th|one|two|three|four|left|right|main|other";
+
+    [GeneratedRegex(@"\b(?:" + PickWord + @")\s*,\s*(?:(?:no|i mean|sorry|wait)\s*,?\s*)?(?<b>" + PickWord + @")\s+(?<noun>monitors?|screens?|displays?|tabs?|ones?)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex PickedAgain();
+
+    [GeneratedRegex(@"^(?:click|press|hit|tap)(?: on)?\s+(?:the\s+)?(?<thing>.{2,40}?)(?:\s+(?:button|tab|link))?$")]
     private static partial Regex PlainClick();
+
+    [GeneratedRegex(@"^(?:(?:it|that|where it)\s+says|the\s+(?:words?|text)|(?:button|link)\s+(?:that\s+)?says)\s+")]
+    private static partial Regex SaysPrefix();
 
     [GeneratedRegex(@"^(?:remember[,:]?\s+)?(?:whenever|when|if)\s+i\s+say\s+(?<heard>.{2,40}?)[,\s]+(?:that is|that's|it is|it's|i mean|i'm saying|it means|that means|means|is)\s+(?<meant>.{2,40})$", RegexOptions.IgnoreCase)]
     private static partial Regex TeachWord();

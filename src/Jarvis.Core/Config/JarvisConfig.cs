@@ -224,7 +224,7 @@ public sealed class SpeechSettings
         Threads > 0 ? Threads : Math.Clamp(processorCount - 2, 2, 8);
     public string Language { get; set; } = "en";
     /// <summary>Words Whisper should expect, so names come out spelled right.</summary>
-    public string Vocabulary { get; set; } = "Jarvis, ChatGPT, Claude, Steam, Brave, File Explorer.";
+    public string Vocabulary { get; set; } = "Jarvis, ChatGPT, Claude, Steam, Brave, File Explorer, MobaXterm, Notepad, SteelSeries GG.";
     /// <summary>Fixes for words speech-to-text keeps getting wrong: heard → meant (whole words, any case).</summary>
     public Dictionary<string, string> Corrections { get; set; } = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -232,6 +232,8 @@ public sealed class SpeechSettings
         ["venomize"] = "minimize", ["minimise"] = "minimize", ["base it"] = "paste it", ["based it"] = "paste it",
         ["your gpt"] = "ChatGPT", ["jarvisgbt"] = "ChatGPT", ["jarvis gbt"] = "ChatGPT", ["jarvis gpt"] = "ChatGPT", ["chair gbt"] = "ChatGPT", ["chirgpt"] = "ChatGPT", ["chat gbt"] = "ChatGPT", ["chat gpt"] = "ChatGPT",
         ["jgpt"] = "ChatGPT", ["j gpt"] = "ChatGPT", ["chatgpc"] = "ChatGPT", ["chat gpc"] = "ChatGPT", ["chagivity"] = "ChatGPT", ["chagpt"] = "ChatGPT",
+        ["moba extern"] = "MobaXterm", ["moba xterm"] = "MobaXterm", ["moba x term"] = "MobaXterm", ["moba exterm"] = "MobaXterm", ["moba term"] = "MobaXterm",
+        ["mobilex term"] = "MobaXterm", ["mobile x term"] = "MobaXterm", ["mobile xterm"] = "MobaXterm", ["mobile extern"] = "MobaXterm", ["mobaxterm"] = "MobaXterm", ["opengg"] = "open GG",
     };
 }
 

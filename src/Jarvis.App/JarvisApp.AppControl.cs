@@ -111,14 +111,16 @@ internal sealed partial class JarvisApp
         }
         if (front is null || front.App is "File Explorer" or "Desktop" or "Explorer")
             return ToolResult.Fail($"Not opened in the browser: Salem didn't ask for the web and \"{site}\" isn't a site he named. " +
-                                   "Nothing on the PC has that name either. Tell him that; don't open a website or another app for this.");
+                                   "Nothing on the PC has that name either. Tell him that; don't open a website or another app for this.",
+                                   $"I didn't open \"{site}\" as a website, and nothing on the PC has that name.");
         _log.Write($"Site guard: \"{site}\" isn't a site and the web wasn't asked for; looking in {front.App} instead.");
         // "Open Ryan_Abbot profile": the model passed the name alone; the word profile says what kind of thing it is.
         var control = Positions.IsAccountWord(request) && !Positions.IsAccountWord(bare) ? $"{bare} profile" : bare;
         var inApp = await ClickNamedAsync(control, front.App, null, ct).ConfigureAwait(false);
         if (inApp.Ok) return inApp;
         return ToolResult.Fail($"Not opened in the browser: Salem didn't ask for the web and \"{site}\" isn't a site he named. {inApp.Message} " +
-            "Don't open a website or any other app for this; tell him what you can see.");
+            "Don't open a website or any other app for this; tell him what you can see.",
+            $"I didn't open \"{site}\" as a website. {inApp.Spoken}");
     }
 
     /// <summary>
@@ -189,6 +191,8 @@ internal sealed partial class JarvisApp
         WindowInfo? first = app is not null ? PickWindow(app) : PickWindow(null);
         if (app is null && SiteIn(thing) is { } site && await BringSiteTabAsync(site, ct).ConfigureAwait(false) is { } brave) first = brave;
         var windows = app is not null && first is not null ? [first] : SearchOrder(first);
+        // A dialog the app has open ("Close all tabs?") is where its buttons are now: looked at first.
+        if (first is not null) windows = [.. _pc!.Desktop.DialogsOf(first), .. windows];
         foreach (var (variant, min) in Variants(thing))
             foreach (var w in windows)
                 if (await LocateAsync(w, variant, ct, min).ConfigureAwait(false) is { } found)
@@ -374,6 +378,9 @@ internal sealed partial class JarvisApp
             if (best is { Group.Count: > 0 }) break; // the row is there, the position just isn't in it
         }
         var where = bestWindow?.App ?? app ?? "the window in front";
+        // 6 Dec: "open Steam and click the first profile" with Steam already signed in: there's no "Who's playing?" screen.
+        if ((best is null || best.Group.Count == 0) && Positions.IsAccountWord(kind) && best?.Note.Contains("add-account", StringComparison.Ordinal) == true)
+            return (null, null, null, $"I don't see a profile picker in {where}. It's probably signed in already: use Switch accounts there first, or tell me the name on the profile.");
         if (best is null || best.Group.Count == 0)
             return (null, null, null, $"I can't tell which things are {kind}s in {where}. Say the name as it's written instead.");
         return (null, bestWindow, best, $"There are only {best.Group.Count} {kind}s in {where} ({string.Join(", ", best.Group.Select(e => e.Name))}), so there's no {Positions.Say(position)} one past that.");

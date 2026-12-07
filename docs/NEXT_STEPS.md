@@ -1,5 +1,38 @@
 # Next steps
 
+## 2026-12-06 (23:30): MobaXterm, a silent mic, and the rest of the 5 and 6 Dec logs
+
+From the log:
+- MobaXterm opened, but no tool could find its window ("No open window matches MOBA XTERM", and the open-apps list
+  left it out). Speech heard it as "MOBA extern" and "mobilex term"; the voice read it as "mob ax term" or M-O-B-A.
+- Mouse 5 pressed eight times in a row into a mic sending nothing (Windows default microphone); only an error sound.
+- "Open Notbird", "open note bad", "open Not Add" (Notepad), "OpenGG" (SteelSeries GG) all failed; "OpenGG" went to
+  the model, which read its own note out loud ("Don't open a website or any other app for this…").
+- After "close everything", "And Brave hit close all" and "in Brave, show me where it says close all" found nothing
+  (it looked for "it says close all", and only in Brave's main window, not the dialog).
+- "In Braves, scroll down" took 27 s through the model.
+- "Move it to the second, first monitor" did both.
+- "Open Steam and click the first profile" with Steam signed in: no profile picker, and an unclear answer.
+- The app and game lists were read twice at startup.
+
+What changed:
+- Windows owned by a hidden or zero-size helper (Delphi's TApplication, as in MobaXterm) count as app windows; the
+  zero-size helper itself doesn't. Portable MobaXterm (MobaXterm_Personal_xx.exe) is "MobaXterm".
+- Speech fixes and Whisper's vocabulary have MobaXterm, Notepad and SteelSeries GG; app-name aliases cover the
+  mishearings; Kokoro says MobaXterm as "mo ba ex term".
+- Two silent turns in a row that he started himself: he's told which mic is silent and which real mic to pick
+  (once in ten minutes).
+- A failure read out to him drops the notes meant for the model, and "he/Sir" becomes "you".
+- "Hit" works like "click"; "in Brave(s), …" sets Brave; "where it says X" looks for X; an app's open dialog is
+  searched first.
+- "the second, first monitor" keeps the last pick.
+- Steam with no profile picker: says it's probably signed in already.
+
+Verified (Linux sandbox): build 0 warnings; 291 C# tests and the HUD checks passed. PowerShell checks not rerun
+(no script changed).
+NOT RUN (needs the owner's PC): MobaXterm side by side with Claude, focus MobaXterm, "in Brave, hit close all" on
+Brave's close-all dialog, the silent-mic notice.
+
 ## 2026-12-05 (03:30): a folder in VS Code, and the rest of the 5 Dec log
 
 From the log:
