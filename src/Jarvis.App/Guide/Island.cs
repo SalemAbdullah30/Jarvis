@@ -43,12 +43,36 @@ internal sealed partial class Island : IDisposable
     private readonly Func<float> _micLevel, _voiceLevel;
     private readonly Action _talk, _hud;
     private readonly byte[] _shape = new byte[MaxW * CanvasH];
-    // The magnet: when he last slid away from the pointer, and how long he then stays put instead of going home.
-    private DateTime _magnetAt = DateTime.MinValue, _magnetHoldUntil = DateTime.MinValue;
-    private bool _settleSaves = true; // a settle he was let go into is his new place; a magnet push isn't
+    private bool _settleSaves = true; // a settle he was let go into is his new place; a trip to a hiding place isn't
 
-    /// <summary>While idle he slides away from the pointer coming close beside him (on by default).</summary>
-    public bool Magnet { get; set; } = true;
+    // Ghost: idle, with the pointer near him, he fades to almost nothing and clicks go through him to what's under him.
+    // Resting the pointer on him for a moment wakes him (solid and clickable again).
+    private double _ghost = 1;                      // how solid he's drawn, 0 to 1
+    private bool _awake;                            // the pointer rested on him: solid while it stays close
+    private DateTime _dwellSince = DateTime.MinValue;
+    private (int X, int Y) _dwellAt;
+    private (int L, int T, int R, int B) _onScreen; // where the last frame went, in screen pixels
+    private const double GhostAlpha = 0.12;
+    private static readonly TimeSpan WakeAfter = TimeSpan.FromMilliseconds(450);
+
+    // Hide and seek: once in a while he hides, and pops out sassy when he's hunted for.
+    private readonly Random _seekRandom = new();
+    private DateTime _nextHide = DateTime.UtcNow + HideAndSeek.NextGame(new Random());
+    private bool _hiding;               // fading out at home, about to slip away
+    private bool _hidden;               // in his hiding place, invisible
+    private DateTime _hiddenAt, _goHomeAt = DateTime.MaxValue, _pointerMovedAt = DateTime.MinValue, _showOffUntil = DateTime.MinValue;
+    private (int CenterX, int Top, double RailS, MonitorInfo? On)? _home;
+    private readonly PointerTrail _trail = new();
+    private (int X, int Y) _lastPointer;
+
+    /// <summary>Allowed to play hide and seek (sassy, not muted or quiet, not gaming). Set by JARVIS.</summary>
+    public bool Playful { get; set; }
+
+    /// <summary>The game ended and he's popped out: JARVIS says the line (he stays the small dot while he does).</summary>
+    public Action<SeekEnd>? Found { get; set; }
+
+    /// <summary>He's hiding right now (so a call for him brings him straight back).</summary>
+    public bool Hiding => _hiding || _hidden;
     private readonly float[] _bars = new float[5];
     private readonly Random _random = new();
     private IslandView _view = new("ready", null);
@@ -238,7 +262,7 @@ internal sealed partial class Island : IDisposable
         // so closing him doesn't send him straight off somewhere else.
         if (_notchMode == 2 || now < _pinnedUntil || _mouseX >= 0 || _volumeDrag) _usedAt = now;
         if (now - _usedAt < TimeSpan.FromSeconds(4)) return;
-        if (now < _magnetHoldUntil) return; // he just slid away from the pointer: he stays there a while
+        if (_hiding || _hidden || _home is not null) return; // playing hide and seek
         if (now < _lookAt) return;
         _lookAt = now.AddMilliseconds(1000);
         // Judged at his resting size (the pill), so growing to show something never makes him move.
@@ -259,7 +283,7 @@ internal sealed partial class Island : IDisposable
 
     private const int SmCxSize = 30; // the width of a window's caption button
     private bool _slideRequest;      // the next move is a slide along the edge (KeepClear), not a glide
-    private bool _dodgeRequest;      // the next move is a quick dodge out of the pointer's way (the magnet)
+    private bool _dodgeRequest;      // the next move is one quick smooth glide (home from a hiding place)
 
     private DateTime _usedAt = DateTime.MinValue;
     private int _homeVotes;
@@ -352,6 +376,7 @@ internal sealed partial class Island : IDisposable
         var x = (short)((long)lParam & 0xFFFF) - r.Left;
         var y = (short)(((long)lParam >> 16) & 0xFFFF) - r.Top;
         if (x < 0 || y < 0 || x >= _frameW || y >= _frameH) return false;
+        if (_hidden || _ghost < 0.6) return false; // faded out of the way: clicks go to what's under him
         if (_shape[y * MaxW + x] < 128) return false; // outside the pill
         // A card's body is read, not clicked: only the orb and label at the top, and the chips at the bottom, take clicks.
         var card = _notchMode == 0 && _frameH > CompactH + 8 && _frameW > 2 * BubbleShape.Radius + 8; // the bubble on a side is tall, not a card
@@ -653,6 +678,7 @@ internal sealed partial class Island : IDisposable
     {
         if (!_shown && !_dragging) return;
         Animate(out var accent, out var text, out var dim);
+        WatchPointer();
         var w = (int)Math.Round(_w);
         var h = (int)Math.Round(_h);
         StepRail();
@@ -719,7 +745,7 @@ internal sealed partial class Island : IDisposable
         var mode = CoreState(_view.State);
         if (mode == "ready" && resting && _musicPlaying) mode = "music"; // the song as small bars inside the bubble
         var (coreX, coreY, coreR) = wide ? (CoreLeft, Math.Min(h / 2.0, 46.0), 17.0)
-            : docked && resting ? (BubbleShape.Core(spot, w, h).X, BubbleShape.Core(spot, w, h).Y, Math.Min(10.0, Math.Min(w, h) * 0.32))
+            : docked && resting ? (BubbleShape.Core(spot, w, h).X, BubbleShape.Core(spot, w, h).Y, Math.Min(11.0, Math.Min(w, h) * 0.36))
             : (w / 2.0, h / 2.0, Math.Min(11.0, h / 2.0 - 5));
         DrawCore(px, w, h, coreX, coreY, coreR, mode, accent);
         if (mode is "done" or "alert")
@@ -823,7 +849,7 @@ internal sealed partial class Island : IDisposable
 
     /// <summary>
     /// Puts the drawn frame on screen: in a corner or on a side, flush against it (no glide: the rail moves him);
-    /// on the top edge, where he should be. First the magnet: idle, he slides away from the pointer coming close.
+    /// on the top edge, where he should be.
     /// </summary>
     private void Finish(int w, int h, IslandSpot spot, bool docked)
     {
@@ -832,46 +858,151 @@ internal sealed partial class Island : IDisposable
             var rail = new IslandRail(on);
             var (l, t, r, b) = rail.Edges;
             var box = BubbleShape.Box(spot, l, t, r, b, rail.At(_railS).Y, w, h);
-            if (_shown) MagnetPush(spot, box);
             PresentRail(new ScreenRect((int)Math.Round(box.Left), (int)Math.Round(box.Top), (int)Math.Round(box.Right), (int)Math.Round(box.Bottom)));
             return;
         }
-        if (_shown && !double.IsNaN(_drawX) && spot == IslandSpot.Top) MagnetPush(IslandSpot.Top, new ScreenRectD(_drawX - w / 2.0, _drawTop, w, h));
         Present(w, h);
     }
 
     /// <summary>
-    /// The magnet: while he's idle (nothing said, nothing open, not under the pointer), the pointer coming close beside
-    /// him along his edge (over your tabs or buttons) pushes him away along that edge, like two magnets. Coming at him
-    /// from inside the screen doesn't, so he can still be clicked. He stays where he was pushed for a while.
+    /// Each frame, from where the pointer is (read straight from Windows, so it works while clicks go through him):
+    /// the ghost and the game. Idle with the pointer near him, he fades to almost nothing and lets clicks through to the
+    /// tab or button under him; rest the pointer on him for a moment and he wakes, solid and clickable, until it leaves.
     /// </summary>
-    private void MagnetPush(IslandSpot spot, ScreenRectD box)
+    private void WatchPointer()
     {
-        if (!Magnet || _guide is not null || _pressed || _dragging || !double.IsNaN(_settleAt) || _popStage != 0 || _popRequest) return;
-        if (_notchMode == 2 || _view.State != "ready" || _cText is not null || _cLines is not null || _mouseX >= 0 || _volumeDrag) return;
+        if (!_shown || !GetCursorPos(out var p)) return;
         var now = DateTime.UtcNow;
-        if (now - _magnetAt < TimeSpan.FromMilliseconds(150) || now < _pinnedUntil) return;
-        if (!GetCursorPos(out var p)) return;
-        var area = new ScreenRect((int)box.Left, (int)box.Top, (int)Math.Ceiling(box.Right), (int)Math.Ceiling(box.Bottom));
-        if (IslandLayout.MonitorOf(area, _monitors) is not { } on) return;
-        var rail = new IslandRail(on);
-        var (l, t, r, b) = rail.Edges;
-        // Judged where he's going, not where he's drawn mid-move, so a dodge already under way isn't pushed again.
-        if (spot == IslandSpot.Top && double.IsNaN(_railS) && _glide.Moving) box = box with { Left = _centerX - box.Width / 2 };
-        if (BubbleShape.PushAway(spot, box, p.X, p.Y, l, t, r, b) is not { } to) return;
-        _magnetAt = now;
-        _magnetHoldUntil = now.AddSeconds(20);
-        if (to.Spot == IslandSpot.Top && spot == IslandSpot.Top && double.IsNaN(_railS))
+        if (p.X != _lastPointer.X || p.Y != _lastPointer.Y) (_pointerMovedAt, _lastPointer) = (now, (p.X, p.Y));
+        var idle = _view.State == "ready" && _notchMode != 2 && _guide is null && _cText is null && _cLines is null && !_pressed && !_dragging && !_volumeDrag;
+        HideAndSeekStep(p, now, idle);
+        if (_hidden || _hiding)
         {
-            _centerX = (int)Math.Round(to.Along);
-            _dodgeRequest = true;
+            _ghost += (0 - _ghost) * 0.3;
+            if (_ghost < 0.02) _ghost = 0;
             return;
         }
-        if (!Docked) return;
-        // Off the top edge (or onto it from a corner or side): eased along the rail, the way a let-go settles.
+        var (l, t, r, b) = _onScreen;
+        var inside = p.X >= l - 4 && p.X < r + 4 && p.Y >= t - 4 && p.Y < b + 4;
+        var near = p.X >= l - 36 && p.X < r + 36 && p.Y >= t - 36 && p.Y < b + 36;
+        if (!near || !idle) (_awake, _dwellSince) = (false, DateTime.MinValue);
+        else if (inside && !_awake)
+        {
+            if (_dwellSince == DateTime.MinValue || Math.Abs(p.X - _dwellAt.X) + Math.Abs(p.Y - _dwellAt.Y) > 40) (_dwellSince, _dwellAt) = (now, (p.X, p.Y));
+            else if (now - _dwellSince >= WakeAfter) _awake = true;
+        }
+        else if (!inside && !_awake) _dwellSince = DateTime.MinValue;
+        var target = idle && near && !_awake && now >= _showOffUntil ? GhostAlpha : 1.0; // just found: he shows himself
+        _ghost += (target - _ghost) * (target < _ghost ? 0.45 : 0.3);
+        if (Math.Abs(target - _ghost) < 0.01) _ghost = target;
+    }
+
+    /// <summary>
+    /// Hide and seek. Now and then (idle, sassy, the owner busy at the PC) he fades out and slips to another edge or
+    /// corner. The pointer coming near his hiding place, or darting all over the screen, finds him: he pops out there
+    /// and JARVIS says something sassy while he stays the small dot; a few seconds later he goes home. Called for while
+    /// hidden (a key, his name), he's straight back home without a word.
+    /// </summary>
+    private void HideAndSeekStep(POINT p, DateTime now, bool idle)
+    {
+        if (_hidden)
+        {
+            _trail.Add(p.X, p.Y, _clock.Elapsed.TotalMilliseconds, HideAndSeek.SearchWindow.TotalMilliseconds);
+            if (_view.State != "ready" || _guide is not null) { EndHide(null, now); return; }
+            var (l, t, r, b) = _onScreen;
+            var dx = Math.Max(0, Math.Max(l - p.X, p.X - r));
+            var dy = Math.Max(0, Math.Max(t - p.Y, p.Y - b));
+            var hiddenFor = now - _hiddenAt;
+            SeekEnd? end = Math.Sqrt(dx * dx + dy * dy) < HideAndSeek.FoundWithin ? SeekEnd.Found
+                : hiddenFor > TimeSpan.FromSeconds(8) && _trail.Distance > HideAndSeek.SearchDistance ? SeekEnd.Searching
+                : hiddenFor > HideAndSeek.GiveUp ? SeekEnd.NeverLooked : null;
+            if (end is { } e) EndHide(e, now);
+            return;
+        }
+        if (_hiding)
+        {
+            if (!idle) _hiding = false; // called for before he got away: he just fades back in
+            else if (_ghost <= 0.02) GoHide(now);
+            return;
+        }
+        if (_home is not null)
+        {
+            if (now >= _goHomeAt && idle && !_awake) ReturnHome(now, glide: true);
+            return;
+        }
+        if (!Playful || !Docked || !idle || now < _nextHide || _monitors.Count == 0 || _awake) return;
+        // Only while he's busy at the PC (else nobody would look), and not right after using him.
+        if (now - _pointerMovedAt > TimeSpan.FromSeconds(60) || now - _usedAt < TimeSpan.FromMinutes(2))
+        {
+            _nextHide = now.AddMinutes(5);
+            return;
+        }
+        _hiding = true;
+    }
+
+    private void GoHide(DateTime now)
+    {
+        var (l, t, r, b) = _onScreen;
+        if (IslandLayout.MonitorOf(new ScreenRect(l, t, Math.Max(l + 1, r), Math.Max(t + 1, b)), _monitors) is not { } on)
+        {
+            (_hiding, _nextHide) = (false, now + HideAndSeek.NextGame(_seekRandom));
+            return;
+        }
+        var rail = new IslandRail(on);
+        var homeS = double.IsNaN(_railS) ? rail.TopS(_centerX) : _railS;
+        _home = (_centerX, _top, _railS, _railOn);
+        Jump(on, rail.Clamp(HideAndSeek.Spot(rail, homeS, _seekRandom), (int)Math.Round(_w)));
+        (_hiding, _hidden, _hiddenAt) = (false, true, now);
+        _trail.Clear();
+    }
+
+    /// <summary>Puts him at s on a monitor's rail at once (he's invisible while it happens).</summary>
+    private void Jump(MonitorInfo on, double s)
+    {
+        _settleAt = double.NaN;
         _railOn = on;
-        var from = double.IsNaN(_railS) ? rail.TopS(_centerX) : _railS;
-        (_settleFrom, _settleTo, _settleAt, _settleSaves) = (from, rail.Clamp(rail.SpotS(to.Spot, to.Along), (int)Math.Round(_w)), _clock.Elapsed.TotalMilliseconds, false);
+        PlaceOnRail(new IslandRail(on), s, (int)Math.Round(_w));
+        if (!double.IsNaN(_railS)) return;
+        (_drawX, _drawTop) = (double.NaN, double.NaN);
+        _glide.Aim(_centerX, _top, _centerX, _top, _clock.Elapsed.TotalMilliseconds, crossesMonitor: false); // stops any glide
+    }
+
+    private void EndHide(SeekEnd? end, DateTime now)
+    {
+        _hidden = false;
+        _trail.Clear();
+        if (end is not { } e)
+        {
+            ReturnHome(now, glide: false);
+            return;
+        }
+        _goHomeAt = now.AddSeconds(5); // the line first, from where he was found
+        _showOffUntil = now.AddSeconds(6);
+        Found?.Invoke(e);
+    }
+
+    private void ReturnHome(DateTime now, bool glide)
+    {
+        if (_home is not { } home) return;
+        (_home, _goHomeAt, _nextHide) = (null, DateTime.MaxValue, now + HideAndSeek.NextGame(_seekRandom));
+        if (!double.IsNaN(home.RailS) && home.On is { } railOn)
+        {
+            if (!glide)
+            {
+                Jump(railOn, home.RailS);
+                return;
+            }
+            var rail = new IslandRail(railOn);
+            var from = double.IsNaN(_railS) ? rail.TopS(_centerX) : _railS;
+            _railOn = railOn;
+            (_settleFrom, _settleTo, _settleAt, _settleSaves) = (from, home.RailS, _clock.Elapsed.TotalMilliseconds, false);
+            return;
+        }
+        _settleAt = double.NaN;
+        (_railS, _edge, _stuckEdge) = (double.NaN, IslandEdge.Top, IslandEdge.Top);
+        (_centerX, _top) = (home.CenterX, home.Top);
+        if (!glide) (_drawX, _drawTop) = (double.NaN, double.NaN); // back in his place at once
+        else _dodgeRequest = true;                                  // from a hiding place: one quick smooth glide home
     }
 
     /// <summary>Moves the island toward where it should be and puts this frame on screen.</summary>
@@ -950,7 +1081,8 @@ internal sealed partial class Island : IDisposable
         var size = new SIZE { CX = w, CY = h };
         (_frameW, _frameH) = (w, h);
         var src = new POINT { X = 0, Y = 0 };
-        var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = 245, AlphaFormat = AC_SRC_ALPHA };
+        _onScreen = (left, top, left + w, top + h);
+        var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = (byte)Math.Round(245 * Math.Clamp(_ghost, 0, 1)), AlphaFormat = AC_SRC_ALPHA };
         UpdateLayeredWindow(_hwnd, IntPtr.Zero, ref dst, ref size, _memDc, ref src, 0, ref blend, ULW_ALPHA);
     }
 

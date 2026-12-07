@@ -5489,12 +5489,12 @@ t.Test("6 Dec (later): keys go into PowerShell without taking his focus", () =>
     t.Equal("powershell", both![1].Args["app"]?.GetValue<string>()); // Enter goes to PowerShell, not the window he's in
 });
 
-t.Test("7 Dec: the corner bubble sits flush in the corner, never bent, and slides away from the pointer", () =>
+t.Test("7 Dec: the corner bubble sits flush in the corner, never bent", () =>
 {
     // shapes: a half circle on the top edge, a quarter circle filling a corner, a half circle on a side
-    t.Equal((44, 22), BubbleShape.Resting(IslandSpot.Top));                          // a small dot of a half circle
-    t.Equal((32, 32), BubbleShape.Resting(IslandSpot.TopLeft));
-    t.Equal((22, 44), BubbleShape.Resting(IslandSpot.Left));
+    t.Equal((56, 28), BubbleShape.Resting(IslandSpot.Top));                          // easy to spot, still small
+    t.Equal((40, 40), BubbleShape.Resting(IslandSpot.TopLeft));
+    t.Equal((28, 56), BubbleShape.Resting(IslandSpot.Left));
     t.True(BubbleShape.Distance(0.5, 0.5, 42, 42, IslandSpot.TopLeft, 42) < 0);     // the very corner is filled: no gap
     t.True(BubbleShape.Distance(41.5, 41.5, 42, 42, IslandSpot.TopLeft, 42) > 0);   // the far corner is round
     t.True(BubbleShape.Distance(41.5, 0.5, 42, 42, IslandSpot.TopLeft, 42) < 0);    // flush along the top edge
@@ -5520,23 +5520,6 @@ t.Test("7 Dec: the corner bubble sits flush in the corner, never bent, and slide
     var corner = rail.At(rail.CornerS(true));
     t.Equal(rail.CornerS(true), rail.CornerAt(corner.X + corner.Nx, corner.Y));
     t.Null(rail.CornerAt(1280, 0));
-    // the magnet: beside him along the top, he slides away; from below, you can reach him
-    var him = new ScreenRectD(1250, 0, 60, 30);
-    var pushed = BubbleShape.PushAway(IslandSpot.Top, him, 1220, 12, 0, 0, 2560, 1400);
-    t.NotNull(pushed);
-    t.True(pushed!.Value.Along > 1310, $"{pushed.Value.Along}");                     // pointer on his left: he goes right
-    var fromRight = BubbleShape.PushAway(IslandSpot.Top, him, 1340, 12, 0, 0, 2560, 1400);
-    t.True(fromRight!.Value.Along < 1250, $"{fromRight.Value.Along}");
-    t.Null(BubbleShape.PushAway(IslandSpot.Top, him, 1280, 60, 0, 0, 2560, 1400));   // straight up from below
-    t.Null(BubbleShape.PushAway(IslandSpot.Top, him, 1280, 10, 0, 0, 2560, 1400));   // on him
-    t.Null(BubbleShape.PushAway(IslandSpot.Top, him, 900, 12, 0, 0, 2560, 1400));    // far away
-    var nearEnd = new ScreenRectD(2440, 0, 60, 30);                                    // no room on the right: he goes left
-    t.True(BubbleShape.PushAway(IslandSpot.Top, nearEnd, 2420, 10, 0, 0, 2560, 1400)!.Value.Along < 2420);
-    var inCorner = BubbleShape.PushAway(IslandSpot.TopLeft, new ScreenRectD(0, 0, 42, 42), 70, 12, 0, 0, 2560, 1400);
-    t.Equal(IslandSpot.Left, inCorner!.Value.Spot);                                    // a tab beside him: down the side
-    t.Null(BubbleShape.PushAway(IslandSpot.TopLeft, new ScreenRectD(0, 0, 42, 42), 60, 60, 0, 0, 2560, 1400));
-    var onSide = BubbleShape.PushAway(IslandSpot.Left, new ScreenRectD(0, 670, 30, 60), 10, 650, 0, 0, 2560, 1400);
-    t.True(onSide!.Value.Along > 730);                                                 // pointer above him on the side: down
 });
 
 t.Test("7 Dec: dodging the pointer is one quick smooth move, not steps", () =>
@@ -5555,6 +5538,31 @@ t.Test("7 Dec: dodging the pointer is one quick smooth move, not steps", () =>
     var early = new IslandGlide();
     early.Dodge(1000, 0, 1400, 0, 0);
     t.True(early.Step(50).X > 1100, "fast off the mark");
+});
+
+t.Test("7 Dec: hide and seek: where he hides, when he's found, and what he says", () =>
+{
+    var rail = new IslandRail(0, 0, 2560, 1400);
+    var home = rail.TopS(1280);
+    var random = new Random(7);
+    for (var i = 0; i < 30; i++)
+        t.True(Math.Abs(HideAndSeek.Spot(rail, home, random) - home) > 300, "a real hiding place, away from home");
+    var corner = HideAndSeek.Spot(new IslandRail(0, 0, 2560, 1400), rail.CornerS(true), new Random(1));
+    t.True(Math.Abs(corner - rail.CornerS(true)) > 300);
+    foreach (var end in new[] { SeekEnd.Found, SeekEnd.Searching, SeekEnd.NeverLooked })
+        t.True(HideAndSeek.Line(end, new Random(3)).Length > 10, end.ToString());
+    var wait = HideAndSeek.NextGame(new Random(5));
+    t.True(wait >= TimeSpan.FromMinutes(25) && wait <= TimeSpan.FromMinutes(60));
+    // hunting for him: lots of pointer movement in a few seconds; reading a page: little
+    var trail = new PointerTrail();
+    for (var i = 0; i <= 50; i++) trail.Add(i % 2 == 0 ? 100 : 1500, 500, i * 100, HideAndSeek.SearchWindow.TotalMilliseconds);
+    t.True(trail.Distance > HideAndSeek.SearchDistance, $"{trail.Distance}");
+    var calm = new PointerTrail();
+    for (var i = 0; i <= 50; i++) calm.Add(800 + i * 3, 500, i * 100, HideAndSeek.SearchWindow.TotalMilliseconds);
+    t.True(calm.Distance < HideAndSeek.SearchDistance, $"{calm.Distance}");
+    var old = new PointerTrail();
+    old.Add(0, 0, 0, 6000); old.Add(5000, 0, 100, 6000); old.Add(5000, 0, 9000, 6000);
+    t.Equal(0.0, old.Distance);                                                    // only the last few seconds count
 });
 
 return await t.Finish();

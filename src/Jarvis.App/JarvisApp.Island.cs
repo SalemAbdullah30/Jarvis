@@ -92,6 +92,8 @@ internal sealed partial class JarvisApp
             view = new IslandView(state, _lastHeard is { Length: > 0 } lh ? $"“{lh}”" : "…", Dim: true,
                 Label: _deepThinking ? "Thinking it through" : "Thinking", Tone: "thinking");
         else if (state == "paused") view = new IslandView(state, null);
+        // A hide-and-seek line: he talks, but stays the small dot (no card with the words).
+        else if (now < _dotOnlyUntil && state is "speaking" or "ready") view = new IslandView(state, null);
         else if (list is not null) view = new IslandView(state, null, Label: list.Title, Lines: list.Lines, Plain: list.Plain);
         else if (card is not null)
             view = new IslandView(state, card.Card.Line, Label: card.Card.Title, Tone: card.Card.Tone is "warn" or "done" or "guide" or "sleep" or "wake" ? card.Card.Tone : null,
@@ -104,8 +106,22 @@ internal sealed partial class JarvisApp
         else if (now < _holdUntil && _lastReply is { Length: > 0 } reply)
             view = new IslandView(state, reply, Label: _lastQuick ? "Done · instant" : "JARVIS", Tone: _lastQuick ? "instant" : null, Small: _lastQuick ? heard : null);
         else view = new IslandView(state, null);
+        _companion.Playful = !away && !_modes.Muted && !_modes.EffectivelyQuiet && _modes.Sass > 0;
         _companion.Update(view);
         _companion.Refresh(away, _pc.ListMonitors()); // hidden: he doesn't look at the windows (KeepClear) either
+    }
+
+    private DateTime _dotOnlyUntil = DateTime.MinValue;
+
+    /// <summary>Hide and seek is over: he says his sassy line, staying the small dot. Never over a game, a call or quiet.</summary>
+    private void OnHideAndSeek(Jarvis.Core.Hud.SeekEnd end)
+    {
+        var line = Jarvis.Core.Hud.HideAndSeek.Line(end, Random.Shared);
+        _log.Write($"Hide and seek: {(end == Jarvis.Core.Hud.SeekEnd.Found ? "found near his hiding place" : end == Jarvis.Core.Hud.SeekEnd.Searching ? "found while you searched all over" : "nobody looked")}; \"{line}\"");
+        _dotOnlyUntil = DateTime.UtcNow.AddSeconds(7);
+        if (_modes.Muted || _modes.EffectivelyQuiet || _mode == PerformanceMode.Gaming || _handsOffFor is not null) return;
+        if (_ptt.State != PttState.Idle || _busy || _voice.IsSpeaking) return;
+        _voice.Speak(line);
     }
 
     /// <summary>After a turn: a list or card from before this turn has had its moment.</summary>

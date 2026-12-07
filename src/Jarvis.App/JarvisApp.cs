@@ -177,7 +177,7 @@ internal sealed partial class JarvisApp : IDisposable
                 micLevel: () => _ptt.State == PttState.Listening && !_workListen ? _micLevel : 0,
                 voiceLevel: () => _voice.Level,
                 talk: IslandClick,
-                hud: OpenHud) { FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor, Docked = _config.MiniHud.Docked };
+                hud: OpenHud) { FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor, Docked = _config.MiniHud.Docked, Found = OnHideAndSeek };
         // He looks at the windows on his screen and keeps off them (he's not drawn over what Salem is reading).
         _companion!.WindowRects = () => _pc is null ? [] : _pc.Desktop.Windows()
             .Where(w => w.Title != "JARVIS" && w.State != WindowState.Minimized)

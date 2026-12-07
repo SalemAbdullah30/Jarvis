@@ -19,8 +19,8 @@
 - **MobaXterm:** JARVIS now sees its window (it hangs under a hidden helper window, like other Delphi apps), hears
   "MOBA extern" and "mobilex term" as MobaXterm, and says it right.
 - **New mini HUD, the corner bubble:** a half circle on the edge and a quarter circle that fills a corner, flush
-  against it (no more bending round the corner and no gap). Idle, he slides away when your pointer comes near him,
-  like a magnet; come at him from below to click him.
+  against it (no more bending round the corner and no gap). Idle, he fades almost away when your pointer comes near
+  and clicks go through him; rest the pointer on him for half a second to use him. Now and then he plays hide and seek.
 - **Keys without taking your focus:** "paste to PowerShell", "hit enter in PowerShell" go straight into the
   console; PowerShell, Command Prompt and Windows Terminal stay where they are and you keep typing where you were.
 - **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.

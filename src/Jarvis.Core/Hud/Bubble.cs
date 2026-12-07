@@ -11,11 +11,11 @@ public enum IslandSpot { Top, TopLeft, TopRight, Left, Right, Bottom }
 /// </summary>
 public static class BubbleShape
 {
-    /// <summary>The resting bubble's radius on the top edge or a side: a small dot of a half circle.</summary>
-    public const int Radius = 22;
+    /// <summary>The resting bubble's radius on the top edge or a side: big enough to spot at a glance, small enough to stay out of the way.</summary>
+    public const int Radius = 28;
 
     /// <summary>The quarter circle's radius in a corner.</summary>
-    public const int CornerRadius = 32;
+    public const int CornerRadius = 40;
 
     public static bool IsCorner(IslandSpot spot) => spot is IslandSpot.TopLeft or IslandSpot.TopRight;
 
@@ -99,67 +99,6 @@ public static class BubbleShape
             IslandSpot.Right => new(right - w, y, w, h),
             _ => new(Math.Clamp(along - w / 2.0, left, Math.Max(left, right - w)), top, w, h),
         };
-    }
-
-    /// <summary>
-    /// The magnet: while he's idle and the pointer comes close beside him (along his edge, where your tabs and
-    /// buttons are), he slides away from it, like two magnets pushing apart. Coming at him straight from inside the
-    /// screen (from below on the top edge) doesn't push him, so he can still be clicked. Returns where he goes: the spot
-    /// and his new centre along it (x on the top edge, y on a side), or null to stay.
-    /// </summary>
-    public static (IslandSpot Spot, double Along)? PushAway(IslandSpot spot, ScreenRectD box, double px, double py,
-        double left, double top, double right, double bottom, double reach = 64, double gap = 200)
-    {
-        if (px >= box.Left && px < box.Right && py >= box.Top && py < box.Bottom) return null; // on him: he's being used
-        switch (spot)
-        {
-            case IslandSpot.Top:
-            {
-                if (py > box.Bottom + 24 || px < box.Left - reach || px > box.Right + reach) return null;
-                if (px >= box.Left && px < box.Right) return null; // from below: reaching for him
-                var cx = (box.Left + box.Right) / 2;
-                var lo = left + CornerRadius + box.Width / 2 + 6;
-                var hi = right - CornerRadius - box.Width / 2 - 6;
-                var away = px < cx ? px + gap + box.Width / 2 : px - gap - box.Width / 2;
-                var other = px < cx ? px - gap - box.Width / 2 : px + gap + box.Width / 2;
-                if (away >= lo && away <= hi) return (IslandSpot.Top, away);
-                if (other >= lo && other <= hi) return (IslandSpot.Top, other);
-                return null;
-            }
-            case IslandSpot.Left or IslandSpot.Right:
-            {
-                var inner = spot == IslandSpot.Left ? box.Right : box.Left;
-                var outside = spot == IslandSpot.Left ? px > inner + 24 : px < inner - 24;
-                if (outside || py < box.Top - reach || py > box.Bottom + reach) return null;
-                if (py >= box.Top && py < box.Bottom) return null; // from inside the screen: reaching for him
-                var cy = (box.Top + box.Bottom) / 2;
-                var lo = top + CornerRadius + box.Height / 2 + 6;
-                var hi = bottom - box.Height / 2 - 6;
-                var away = py < cy ? py + gap + box.Height / 2 : py - gap - box.Height / 2;
-                var other = py < cy ? py - gap - box.Height / 2 : py + gap + box.Height / 2;
-                if (away >= lo && away <= hi) return (spot, away);
-                if (other >= lo && other <= hi) return (spot, other);
-                return null;
-            }
-            case IslandSpot.TopLeft or IslandSpot.TopRight:
-            {
-                if (px < box.Left - reach || px > box.Right + reach || py > box.Bottom + reach) return null;
-                var beside = spot == IslandSpot.TopLeft ? px > box.Right : px < box.Left;
-                var under = py > box.Bottom;
-                if (beside && under) return null; // straight in from the screen: reaching for him
-                if (beside)
-                {
-                    // along the top toward him (a tab, a menu): down the side out of the way
-                    var side = spot == IslandSpot.TopLeft ? IslandSpot.Left : IslandSpot.Right;
-                    return (side, top + CornerRadius + gap + Radius);
-                }
-                // down the side toward him: along the top out of the way
-                var x = spot == IslandSpot.TopLeft ? left + CornerRadius + gap + Radius : right - CornerRadius - gap - Radius;
-                return (IslandSpot.Top, x);
-            }
-            default:
-                return null;
-        }
     }
 }
 

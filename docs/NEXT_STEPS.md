@@ -1,5 +1,27 @@
 # Next steps
 
+## 2026-12-07 (00:30): ghost instead of the magnet, a bigger dot, and hide and seek
+
+From the owner: pushing him aside wasn't right (he ended up in corners and on the sides and still covered things, and
+nobody would know to click him from below). Of four ideas (ghost, tuck into the edge, hover delay, park on empty
+space) he picked the ghost with the hover delay. The dot was too small to find on the right side. And a trick: now
+and then he hides, and when he's hunted for he pops out and says something sassy, staying the small dot.
+
+What changed:
+- The magnet push is gone. The ghost: idle, with the pointer within 36 px of him, he fades to 12 % and clicks go
+  through him to the tab or button underneath. Resting the pointer on him for 0.45 s wakes him: solid and clickable
+  until the pointer leaves. He never moves for the pointer. The pointer is read from Windows each frame, so there's no
+  flicker from mouse-enter and mouse-leave messages.
+- The dot is bigger: a 56 x 28 half circle, 40 px in a corner, with a bigger ring.
+- Hide and seek (only when sassy, not muted or quiet, not gaming): every 25 to 60 minutes, while he's idle and the
+  owner is using the PC, he fades out and slips to another corner, side or end of the top edge of his monitor. The
+  pointer coming within 130 px of him, or darting over 4500 px in 6 s, finds him; after 3 minutes he comes out on his
+  own. He fades in there and says a line ("Relax, sir. I'm not playing hide and seek. Okay, I was."), the island
+  staying the dot, then glides home. Called for while hidden, he's straight back home without a word.
+
+Verified (Linux sandbox): build 0 warnings; 296 C# tests and the HUD checks passed.
+NOT RUN (needs the owner's PC): the ghost over Brave's tabs and waking him with a rest; a game of hide and seek.
+
 ## 2026-12-07 (00:10): the corner bubble, and the magnet
 
 From the owner (with a photo): the mini HUD bent round the top-right corner left a gap between him and the screen's
