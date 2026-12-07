@@ -106,6 +106,10 @@ internal sealed partial class JarvisApp
         else if (now < _holdUntil && _lastReply is { Length: > 0 } reply)
             view = new IslandView(state, reply, Label: _lastQuick ? "Done · instant" : "JARVIS", Tone: _lastQuick ? "instant" : null, Small: _lastQuick ? heard : null);
         else view = new IslandView(state, null);
+        // The small dot the whole time (colour says listening, thinking, talking); a list or a card still opens.
+        if (!_config.MiniHud.ShowWords && view.Lines is null && !(card is not null && view.Text == card.Card.Line))
+            view = new IslandView(view.State, null, Alert: view.Alert);
+        _companion.Compact = !_config.MiniHud.ShowWords;
         _companion.Playful = !away && !_modes.Muted && !_modes.EffectivelyQuiet && _modes.Sass > 0;
         _companion.Update(view);
         _companion.Refresh(away, _pc.ListMonitors()); // hidden: he doesn't look at the windows (KeepClear) either

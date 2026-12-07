@@ -1,5 +1,34 @@
 # Next steps
 
+## 2026-12-07 (09:30): the island stays the dot, and the 7 Dec log fixes
+
+From the owner: saying his name made the island grow into a card ("Go ahead, I'm listening…"), shrink, grow and
+shrink again on every turn. He wants it to stay small and show listening another way than the blue.
+
+What changed:
+- The island stays the small dot while he listens, thinks and talks (`mini_hud.show_words`, default off, brings the
+  cards back). The dot fills with colour: green while he listens (brighter as you speak), violet breathing while he
+  thinks, bright with his voice while he talks, red for a moment when something failed. Lists and guide cards still open.
+- From the log:
+  - "Like, he's not." (half a sentence) was answered "Done, sir. Brave is open." and handed to the tools, which
+    tried to close a tab twice: words that ask for nothing now get "Sorry, I didn't catch that."
+  - The same failure said twice in one reply is said once.
+  - "Delete the notes that I have." got "I'll delete your notes, sir. One moment." and nothing: promises to delete,
+    clear, remove, rename, create, add, install or update count as claims, and there's a note_delete tool (Recycle
+    Bin after a yes; all notes is the folder, so a second yes).
+  - "In recent, click Math 341…": a name that's neither an app nor an open window is a section of the page in front.
+  - "…open Brave and make it on the second monitor…" stopped after the first step: "make/keep/have X on the second
+    monitor" is a move.
+  - "Done, sir. Go to YouTube tab on Brave.": his own words caught at the start are dropped.
+  - "Minimize all everything." minimized one window: now everything.
+  - "On the left side for games, scroll up." moved Steam to the other monitor: "for X" is allowed in the side scroll.
+  - "What should I play on Steam?" ended with "Sorry, I didn't actually do that": a question the tools path keeps
+    claiming actions for is answered as conversation.
+  - "Launch Call of Duty" opened a Start entry and no game: an installed game's name goes through its launcher first.
+
+Verified (Linux sandbox): build 0 warnings; 297 C# tests and the HUD checks passed.
+NOT RUN (needs the owner's PC): the coloured dot through a talk-mode conversation; deleting notes with two yeses.
+
 ## 2026-12-07 (00:30): ghost instead of the magnet, a bigger dot, and hide and seek
 
 From the owner: pushing him aside wasn't right (he ended up in corners and on the sides and still covered things, and

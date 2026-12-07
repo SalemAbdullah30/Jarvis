@@ -65,6 +65,16 @@ internal sealed partial class Island : IDisposable
     private readonly PointerTrail _trail = new();
     private (int X, int Y) _lastPointer;
 
+    /// <summary>
+    /// Stays the small dot while he listens, thinks and talks, and shows it by colour (7 Dec: growing into a card and
+    /// back on every turn was too jumpy). False: the words show in a card as before.
+    /// </summary>
+    public bool Compact { get; set; } = true;
+
+    // The dot's colour fill for what he's doing (green listening, violet thinking, bright talking, red failed).
+    private (byte R, byte G, byte B) _glowColor = (127, 219, 255);
+    private double _glow;
+
     /// <summary>Allowed to play hide and seek (sassy, not muted or quiet, not gaming). Set by JARVIS.</summary>
     public bool Playful { get; set; }
 
@@ -509,7 +519,7 @@ internal sealed partial class Island : IDisposable
                 _view.Lines is { Count: > 0 } l ? l.Take(MaxLines).ToList() : null, _view.Chips is { Count: > 0 } c ? c : null, _view.Tone);
         text = _cText;
         dim = _view.Dim && _guide is null && _done is null && _note is null;
-        var wide = text is not null || _cLines is not null || state is "listening" or "thinking";
+        var wide = text is not null || _cLines is not null || !Compact && state is "listening" or "thinking";
         // Resting he's the corner bubble: a half circle on the top edge (turned for a side or a corner when drawn).
         var (tw, th) = wide ? (WideWidth(), WideHeight()) : BubbleShape.Resting(IslandSpot.Top);
         var notch = Notch(now);
@@ -535,7 +545,7 @@ internal sealed partial class Island : IDisposable
         accent = _view.Alert && _guide is null && _done is null ? Ice.Coral
             : Tone(_cTone) ?? state switch
             {
-                "listening" => Ice.Cyan,
+                "listening" => Ice.Mint,
                 "thinking" => Ice.Violet,
                 "speaking" => Ice.White,
                 "paused" => Ice.Muted,
@@ -550,6 +560,19 @@ internal sealed partial class Island : IDisposable
         var voice = Math.Clamp(_voiceLevel(), 0, 1);
         var level = state == "listening" ? mic : state == "speaking" ? voice : 0;
         _level += (level - _level) * (level > _level ? 0.6 : 0.25);
+
+        // The dot says what he's doing by its colour: filled green while he listens (brighter as you speak), violet
+        // breathing while he thinks, bright with his voice while he talks, red for a moment when something failed.
+        var glowTarget = wide ? 0 : _view.Alert ? 0.55 : state switch
+        {
+            "listening" => 0.55 + 0.35 * _level,
+            "thinking" => 0.35 + 0.15 * Math.Sin(_frame * 0.2),
+            "speaking" => 0.2 + 0.45 * _level,
+            _ => 0.0,
+        };
+        if (glowTarget > 0) _glowColor = _view.Alert ? Ice.Coral : state switch { "listening" => Ice.Mint, "thinking" => Ice.Violet, _ => Ice.White };
+        _glow += (glowTarget - _glow) * 0.3;
+        if (_glow < 0.005) _glow = 0;
 
         double blinkTarget = 1;
         switch (state)
@@ -724,6 +747,11 @@ internal sealed partial class Island : IDisposable
                     var f = (double)y / h;
                     f *= f;
                     baseR += (deep.R - baseR) * f; baseG += (deep.G - baseG) * f; baseB += (deep.B - baseB) * f;
+                }
+                if (_glow > 0)
+                {
+                    var gc = Scale(_glowColor, 0.42);
+                    baseR += (gc.R - baseR) * _glow; baseG += (gc.G - baseG) * _glow; baseB += (gc.B - baseB) * _glow;
                 }
                 var r = baseR + (rimColor.R - baseR) * rim;
                 var g = baseG + (rimColor.G - baseG) * rim;

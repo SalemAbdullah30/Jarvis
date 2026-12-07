@@ -423,6 +423,9 @@ public static partial class QuickCommands
         }
         if (OpenSite().Match(loose) is { Success: true } siteFirst) // "go to example.com" is a site, not a window
             return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = siteFirst.Groups["host"].Value }, ModelIfFails: true);
+        // "delete the notes that I have": his notes, to the Recycle Bin after a yes (8 Dec: promised, nothing happened)
+        if (DeleteNotes().Match(t) is { Success: true } notes)
+            return new QuickCommand("note_delete", new JsonObject { ["note"] = notes.Groups["n"].Success ? notes.Groups["n"].Value : "all" });
         if (MoveApp().Match(t) is { Success: true } move && AppOk(move.Groups["app"].Value))
         {
             var monitor = move.Groups["mon"].Value switch
@@ -924,6 +927,7 @@ public static partial class QuickCommands
     {
         var t = Punctuation().Replace(text.ToLowerInvariant(), " ");
         t = Spaces().Replace(t, " ").Trim();
+        t = t.Replace("all everything", "everything").Replace("everything all", "everything"); // "minimize all everything"
         t = Lead().Replace(t, "");
         t = Trail().Replace(t, "");
         return t.Trim();
@@ -996,7 +1000,10 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:please\s+|jarvis[\s,]+)*(?:close|quit|exit)\s+(?:all(?:\s+(?:of\s+)?(?:the\s+|my\s+)?(?:apps?|applications?|windows?|programs?))?|everything|every\s+(?:app|application|window|program)s?)(?:\s+(?:that\s+are|that'?s|which\s+are|you\s+see|open|opened|running|on\s+(?:the\s+)?screen|right\s+now|now))*[.!?]?$", RegexOptions.IgnoreCase)]
     private static partial Regex CloseAllWords();
 
-    [GeneratedRegex(@"^(?:move|put|send|throw|drag)\s+(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+window)?\s+(?:back\s+)?(?:to|on|onto)\s+(?:the\s+)?(?:(?<mon>first|second|third|main|other|left|right|1|2|3)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>1|2|3|one|two|three))$")]
+    [GeneratedRegex(@"^(?:delete|clear|erase|remove|wipe|get rid of)\s+(?:all\s+(?:of\s+)?)?(?:my|the)\s+(?:(?<n>[\w' -]{2,30}?)\s+note|notes?)(?:\s+(?:that\s+)?i\s+(?:have|made|wrote))?$")]
+    private static partial Regex DeleteNotes();
+
+    [GeneratedRegex(@"^(?:move|put|send|throw|drag|make|keep|have)\s+(?:the\s+)?(?<app>[\w' .-]+?)(?:\s+window)?\s+(?:back\s+)?(?:to|on|onto)\s+(?:the\s+)?(?:(?<mon>first|second|third|main|other|left|right|1|2|3)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>1|2|3|one|two|three))$")]
     private static partial Regex MoveApp();
 
     [GeneratedRegex(@"^(?:(?<pause>pause|stop(?=\s))|(?:play|resume|continue|unpause))(?:\s+(?:it|(?:the |this |that |my )?(?:youtube )?(?:video|vid)|(?:the )?youtube(?: video)?))?$")]
@@ -1058,7 +1065,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^close\s+(?:the\s+)?(?<which>" + Ordinal + @"|this|current|the current)\s+tab$|^close\s+tab\s+(?:number\s+)?(?<which>\d{1,2})$")]
     private static partial Regex TabClose();
 
-    [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?(?:\s+(?:of|in|on|through|under|by|with|where)\s+(?:the\s+)?[\w ]{2,30}?)?\s+)?(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?(?:\s+(?:on|in)\s+(?:the\s+)?(?:(?<area>left|right)(?:\s+(?:side|panel|sidebar))?|(?<side>sidebar|side bar|chats|chat list|history|menu)))?(?:\s+(?:i want|i'd like|i wanna|so i can|to see|show me|i need)\b.*)?$")]
+    [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?(?:\s+(?:of|in|on|through|under|by|with|where|for)\s+(?:the\s+)?[\w ]{2,30}?)?\s+)?(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?(?:\s+(?:on|in)\s+(?:the\s+)?(?:(?<area>left|right)(?:\s+(?:side|panel|sidebar))?|(?<side>sidebar|side bar|chats|chat list|history|menu)))?(?:\s+(?:i want|i'd like|i wanna|so i can|to see|show me|i need)\b.*)?$")]
     private static partial Regex Scroll();
 
     [GeneratedRegex(@"\b(?:in|on)\s+(?:the\s+)?braves?\b|^(?:and\s+)?braves?\b|\bbrave'?s\b")]

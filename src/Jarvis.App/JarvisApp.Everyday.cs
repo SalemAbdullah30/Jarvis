@@ -197,6 +197,22 @@ internal sealed partial class JarvisApp
                 return Task.FromResult(ToolResult.Done($"Opened {target}.", "Opening it."));
             }, QuickAction: true));
 
+        r.Add(new ToolSpec("note_delete",
+            "Delete one of Salem's notes, or all of them (note \"all\"): sent to the Recycle Bin after he says yes, never deleted for good.",
+            [new ToolParam("note", "string", "Which note, e.g. \"shopping list\"; \"all\" for every note; leave out for Notes.", Required: false)], Risk.Change,
+            (a, _) =>
+            {
+                var which = a.Text("note");
+                if (which is "all" or "every note" or "everything" or "notes")
+                {
+                    if (_notes!.All().Count == 0) return Task.FromResult(ToolResult.Done("No notes to delete.", "You don't have any notes."));
+                    return Task.FromResult(Propose("recycle", a.Values, _notes.Folder, null)); // the folder: a second yes
+                }
+                var path = _notes!.PathOf(which);
+                if (!File.Exists(path)) return Task.FromResult(ToolResult.Fail($"There's no note called {NoteBook.Name(which)}."));
+                return Task.FromResult(Propose("recycle", a.Values, path, null));
+            }, QuickAction: true));
+
         r.Add(new ToolSpec("keep_awake", "Keep the PC and screen awake (no sleep, no screen off), for a while or until turned off; or let it sleep again.",
             [
                 new ToolParam("minutes", "number", "How long; leave out for until he says stop.", Required: false),

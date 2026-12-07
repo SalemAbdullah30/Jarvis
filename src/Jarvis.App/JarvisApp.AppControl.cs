@@ -503,7 +503,12 @@ internal sealed partial class JarvisApp
         control = control.Trim().TrimEnd('.', '?', '!');
         if (control.Length == 0) return ToolResult.Fail("Tell me what to click.");
         if (NamedAppMissing(app) is { } missing) return ToolResult.Fail(missing);
-        if (app is not null && PickWindow(app) is null) return ToolResult.Fail($"No open window matches \"{app}\".");
+        if (app is not null && PickWindow(app) is null)
+        {
+            // "In recent, click Math 341": "recent" is a section of the page in front, not an app (7 Dec).
+            _log.Write($"Click: \"{app}\" isn't an app or an open window; looking in the windows in front instead.");
+            app = null;
+        }
         Uia.Found found;
         WindowInfo window;
         var place = PositionOf(control, position);

@@ -32,6 +32,26 @@ public static partial class TalkKind
         return true;
     }
 
+    /// <summary>
+    /// Whether the words ask for anything to be done at all: an action word anywhere, or a PC thing named. "Like, he's
+    /// not." (half a sentence caught from the room) doesn't, so a reply that claims it did something is wrong, not a request.
+    /// </summary>
+    public static bool AsksToDo(string text)
+    {
+        var t = Regex.Replace(Regex.Replace(text.ToLowerInvariant(), @"[^\w\s']", " "), @"\s+", " ").Trim();
+        return AnyAction().IsMatch(t) || PcWords().IsMatch(t);
+    }
+
+    /// <summary>A question to him that wants an answer, not an action ("what should I play on Steam?").</summary>
+    public static bool IsQuestion(string text)
+    {
+        var t = text.Trim().ToLowerInvariant();
+        return t.EndsWith('?') || Regex.IsMatch(t, @"^(?:what|which|who|why|how|when|where|should i|do you|would you recommend|can you recommend|any ideas)\b");
+    }
+
+    [GeneratedRegex(@"\b(?:open|close|minimi[sz]e|maximi[sz]e|restore|focus|switch|move|put|bring|launch|start|run|play|pause|resume|stop|skip|mute|unmute|scroll|click|press|hit|tap|type|write|paste|send|search|find|google|show|take|make|set|turn|go|delete|clear|erase|remove|undo|swap|copy|reload|refresh|lock|restart|kill|check|read|remind|add|create|rename|install|download|save|update)\b")]
+    private static partial Regex AnyAction();
+
     /// <summary>Whether the model said this was really an action ("ACTION", maybe with a full stop).</summary>
     public static bool SaysAction(string reply) => reply.Trim().TrimEnd('.', '!').Equals(ActionMarker, StringComparison.OrdinalIgnoreCase)
                                                    || reply.TrimStart().StartsWith(ActionMarker + ":", StringComparison.OrdinalIgnoreCase);

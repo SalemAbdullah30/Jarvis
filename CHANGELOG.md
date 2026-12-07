@@ -21,6 +21,8 @@
 - **New mini HUD, the corner bubble:** a half circle on the edge and a quarter circle that fills a corner, flush
   against it (no more bending round the corner and no gap). Idle, he fades almost away when your pointer comes near
   and clicks go through him; rest the pointer on him for half a second to use him. Now and then he plays hide and seek.
+- **The island stays small:** no more growing into a card and back on every turn; the dot turns green while he
+  listens, violet while he thinks and bright while he talks (`mini_hud.show_words` brings the cards back).
 - **Keys without taking your focus:** "paste to PowerShell", "hit enter in PowerShell" go straight into the
   console; PowerShell, Command Prompt and Windows Terminal stay where they are and you keep typing where you were.
 - **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.

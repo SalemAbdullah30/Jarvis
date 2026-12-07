@@ -315,6 +315,13 @@ public sealed class MiniHudSettings
 
     /// <summary>Hangs from the very top edge of the screen like a notch (flat top, curved shoulders). False: a floating pill.</summary>
     public bool Docked { get; set; } = true;
+
+    /// <summary>
+    /// Show the words (what you're saying, "Thinking", his reply) in a card that grows out of the island. Off (the
+    /// default since 7 Dec): he stays the small dot the whole time and changes colour instead: green while he listens,
+    /// violet while he thinks, bright while he talks, red when something failed. Lists and guide cards still open.
+    /// </summary>
+    public bool ShowWords { get; set; }
 }
 
 /// <summary>The morning briefing: said once a day when the owner is at the PC, or when he asks ("brief me").</summary>

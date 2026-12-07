@@ -54,7 +54,7 @@ public static partial class ToolSelector
         (G(@"\b(remember|forget|recall|you know|my \w+ (is|are)|what do you know)\b"),
             ["remember", "recall", "forget", "recall_conversation"]),
         (G(@"\b(notes?|note that|jot|write (this |that )?down|lists?|memos?|voice notes?|recording)\b"),
-            ["note_add", "note_read", "note_open", "voice_memo"]),
+            ["note_add", "note_read", "note_open", "note_delete", "voice_memo"]),
         (G(@"\b(clipboard|copied|copy|paste|pasted)\b"),
             ["clipboard_history", "clipboard_copy", "clipboard_clear", "copy_screen_text", "read_clipboard"]),
         (G(@"\b(awake|sleep|caffeine|coffee|stopwatch|lap|dark mode|light mode|dark theme|brightness|brighter|dimmer|wi-?fi|bluetooth|headset|headphones|speakers?|audio (output|device)|sound output|microphone|mic)\b"),

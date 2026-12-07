@@ -5565,6 +5565,29 @@ t.Test("7 Dec: hide and seek: where he hides, when he's found, and what he says"
     t.Equal(0.0, old.Distance);                                                    // only the last few seconds count
 });
 
+t.Test("7 Dec logs: mumbles, promises, sections, echoes and questions", () =>
+{
+    t.False(TalkKind.AsksToDo("Like, he's not."));                                   // nothing asked: no tools
+    t.True(TalkKind.AsksToDo("Delete the notes that I have."));
+    t.True(TalkKind.AsksToDo("What should I play on Steam?"));
+    t.True(TalkKind.IsQuestion("What should I play on Steam?"));
+    t.False(TalkKind.IsQuestion("Open Steam."));
+    t.True(ClaimCheck.LooksLikeClaim("I'll delete your notes, sir. One moment."));   // a promise with nothing done
+    var del = QuickCommands.Match("Delete the notes that I have.");
+    t.Equal("note_delete", del?.Tool);
+    t.Equal("all", del?.Args["note"]?.GetValue<string>());
+    t.Equal("shopping list", QuickCommands.Match("Delete my shopping list note.")?.Args["note"]?.GetValue<string>());
+    t.Equal(QuickCommands.Match("Minimize everything.")?.Tool, QuickCommands.Match("Minimize all everything.")?.Tool);
+    var scroll = QuickCommands.Match("On the left side for games, scroll up.");
+    t.Equal("page_scroll", scroll?.Tool);                                            // scroll the left panel, don't move the window
+    var make = QuickCommands.Match("Make it on the second monitor.");
+    t.Equal("move_window", make?.Tool);
+    t.Equal("2", make?.Args["monitor"]?.GetValue<string>());
+    t.Equal("Go to YouTube tab on Brave.", OwnWords.Strip("Done, sir. Go to YouTube tab on Brave.", "Done, sir."));
+    t.Equal("Done.", OwnWords.Strip("Done.", "Done, sir."));                         // never strips everything
+    t.Equal("Open Steam.", OwnWords.Strip("Open Steam.", "Opening Brave."));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

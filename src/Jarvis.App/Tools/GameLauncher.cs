@@ -42,6 +42,9 @@ internal sealed class GameLauncher(Action<string> log)
         return _games;
     }
 
+    /// <summary>The installed game he means, if any.</summary>
+    public InstalledGame? Find(string spoken) => GameLibrary.Find(Games(), spoken, null);
+
     public (bool Ok, string Message, string? Say) Launch(string spoken, string? store)
     {
         var game = GameLibrary.Find(Games(), spoken, store);

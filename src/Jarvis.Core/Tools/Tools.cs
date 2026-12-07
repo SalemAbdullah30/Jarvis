@@ -289,10 +289,10 @@ public sealed class Agent(IChatModel model, ToolRegistry tools, int maxRounds = 
                 // Quick actions answer with the tool's own words: its Say when done, its reason when it failed.
                 var quick = tools.Get(call.Name)?.QuickAction == true && (!result.Ok || result.Say is not null);
                 // a repeated call isn't run, and isn't said either ("Already done…" is for the model, not for Salem)
-                if (quick && !repeat) says.Add(result.Spoken);
+                if (quick && !repeat && !says.Contains(result.Spoken)) says.Add(result.Spoken); // the same line twice is said once
                 allQuick &= quick;
             }
-            quickSays.AddRange(says);
+            quickSays.AddRange(says.Where(x => !quickSays.Contains(x))); // a failure met again next round is said once (7 Dec)
             var unfinished = parts > 1 && steps.Count < parts;
             if (allQuick && quickSays.Count > 0 && !unfinished) return Reply(true, string.Join(" ", quickSays), steps, messages, start);
             if (unfinished && round + 1 < maxRounds)
@@ -364,7 +364,7 @@ public static partial class ClaimCheck
         // describing a page, file or window it never read: "I see a script file", "the page shows a login screen"
         @"i (can )?see (a|an|the|some|that|your)\b|(this|the|that|your) (file|page|code|script|window|screen|document|tab) (is|has|shows|contains|looks|appears|seems)|it (shows|contains) (a|an|the|some)\b|" +
         // promises are claims too: "I'll minimize it for you" with no tool call means nothing happened
-        @"(i'll|i will|i'm going to|let me|i can do that|sure,? i'll)\s+(now\s+)?(\w+\s+)?(open|close|move|minimi[sz]e|maximi[sz]e|restore|focus|bring|launch|start|pause|play|resume|mute|unmute|skip|switch|scroll|click|set|turn|search|find|remember|put|show|look|check|take|paste|type|send|save|click|press|scroll|write|copy|share|post|resize))(?!\w)",
+        @"(i'll|i will|i'm going to|let me|i can do that|sure,? i'll)\s+(now\s+)?(\w+\s+)?(open|close|move|minimi[sz]e|maximi[sz]e|restore|focus|bring|launch|start|pause|play|resume|mute|unmute|skip|switch|scroll|click|set|turn|search|find|remember|put|show|look|check|take|paste|type|send|save|click|press|scroll|write|copy|share|post|resize|delete|clear|erase|remove|rename|create|add|install|download|update|empty))(?!\w)",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex Claim();
 

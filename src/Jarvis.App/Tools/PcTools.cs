@@ -64,6 +64,9 @@ internal sealed class PcTools
     /// <summary>Opens an app; if no app has that name, an installed game with it.</summary>
     public (bool Ok, string Message, string? Say) OpenAppOrGame(string name)
     {
+        // An installed game goes through its launcher first (7 Dec: "launch Call of Duty" opened a Start entry and no
+        // game came up; "play Call of Duty on Steam" then worked).
+        if (_games.Find(name) is not null && _games.Launch(name, null) is { Ok: true } launched) return launched;
         var (ok, message, opened) = _apps.Open(name);
         if (ok)
         {

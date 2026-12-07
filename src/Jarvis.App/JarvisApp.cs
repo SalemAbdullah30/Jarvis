@@ -713,6 +713,11 @@ internal sealed partial class JarvisApp : IDisposable
         if (!speech.Ok) return new TurnOutcome(null, null, $"Speech-to-text: {speech.Error}");
         if (typed is null) speech = speech with { Text = Corrections.Apply(WakeWords.StripLeading(speech.Text), Fixes) }; // "Jarvis, open Steam" → "Open Steam"
         speech = speech with { Text = QuickCommands.SelfCorrected(speech.Text) }; // "Open YouTube. I mean, open WhatsApp." → "Open WhatsApp."
+        if (typed is null && DateTime.UtcNow - _lastVoiceAt < TimeSpan.FromSeconds(10) && OwnWords.Strip(speech.Text, _lastReply) is var own && own != speech.Text)
+        {
+            _log.Write($"Heard my own words at the start (\"{speech.Text}\"); acting on \"{own}\".");
+            speech = speech with { Text = own };
+        }
         if (speech.Text.Length == 0)
         {
             _log.Write($"Speech-to-text found no words ({sttMs:0} ms).");
@@ -811,6 +816,13 @@ internal sealed partial class JarvisApp : IDisposable
         if (!reply.Ok) return new TurnOutcome(speech.Text, null, $"Model: {reply.Error}");
         ct.ThrowIfCancellationRequested();
         _conversation.Record(speech.Text, reply.Text, now, reply.Trace);
+        if (reply.Steps.Count == 0 && reply.Text == Agent.NotDone && TalkKind.IsQuestion(speech.Text)
+            && await ChatAsync(speech.Text, now, started, keepAlive, situation, ct).ConfigureAwait(false) is { } answeredInWords)
+        {
+            // "What should I play on Steam?" is a question: answered in words (7 Dec: "Sorry, I didn't actually do that").
+            _log.Write("The tools path kept claiming actions for a question; answered it as conversation instead.");
+            return answeredInWords;
+        }
         if (reply.Steps.Count == 0 && reply.Text == Agent.NotDone) _log.Write("The model claimed an action without calling a tool twice; told Salem it wasn't done.");
         _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model and tools, {reply.Steps.Count} tool call(s), {effort.ToString().ToLowerInvariant()}, {totalMs:0} ms so far)");
 
@@ -852,6 +864,15 @@ internal sealed partial class JarvisApp : IDisposable
             return null;
         }
         var reply = OllamaChat.CleanReply(answer.Text);
+        if (ClaimCheck.LooksLikeClaim(reply) && !TalkKind.AsksToDo(text))
+        {
+            // "Like, he's not." (half a sentence from the room) answered "Done, sir. Brave is open.": nothing was asked
+            // for, so nothing is handed to the tools (7 Dec: it tried to close tabs twice).
+            _log.Write($"Conversation reply claimed an action (\"{reply}\") for words that ask for nothing; said I didn't catch it.");
+            const string missed = "Sorry, I didn't catch that. Say it again?";
+            _conversation.Record(text, missed, now, chat: true);
+            return new TurnOutcome(text, missed, null);
+        }
         if (ClaimCheck.LooksLikeClaim(reply))
         {
             // "Opening Brave. Opening Claude." with no tools: it was a request after all

@@ -114,12 +114,14 @@
   },
 
   "mini_hud": {
-    // The island at the top of the main screen: two dot eyes that react while you talk and while he
-    // speaks; it widens to show your words live, then his answer. Click = talk / stop, double-click =
-    // HUD, drag to move, right-click hides it (tray menu > Mini HUD brings it back).
+    // The island: a small dot on the top edge (a quarter circle in a corner). It stays small while you
+    // talk: green = listening, violet = thinking, bright = talking, red = something failed. Rest the
+    // pointer on it to use it (it fades and lets clicks through otherwise). Click = talk / stop,
+    // double-click = HUD, drag to move, right-click hides it (tray menu > Mini HUD brings it back).
     // Hidden during games and full-screen video.
     "enabled": true,
-    "live_words": true,         // show your words while you're still talking
+    "show_words": false,        // true: your words and his answer show in a card that grows from the dot
+    "live_words": true,         // show your words while you're still talking (with show_words)
     // Moves to the monitor you're working on, keeping the spot you dragged it to on each screen.
     // Edge colors: green = done instantly (no model), purple = thinking, blue = guiding, amber = alert.
     "follow_active_monitor": true
