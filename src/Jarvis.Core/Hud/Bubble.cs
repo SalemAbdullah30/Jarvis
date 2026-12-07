@@ -11,11 +11,11 @@ public enum IslandSpot { Top, TopLeft, TopRight, Left, Right, Bottom }
 /// </summary>
 public static class BubbleShape
 {
-    /// <summary>The resting bubble's radius on the top edge or a side.</summary>
-    public const int Radius = 30;
+    /// <summary>The resting bubble's radius on the top edge or a side: a small dot of a half circle.</summary>
+    public const int Radius = 22;
 
     /// <summary>The quarter circle's radius in a corner.</summary>
-    public const int CornerRadius = 42;
+    public const int CornerRadius = 32;
 
     public static bool IsCorner(IslandSpot spot) => spot is IslandSpot.TopLeft or IslandSpot.TopRight;
 
@@ -108,7 +108,7 @@ public static class BubbleShape
     /// and his new centre along it (x on the top edge, y on a side), or null to stay.
     /// </summary>
     public static (IslandSpot Spot, double Along)? PushAway(IslandSpot spot, ScreenRectD box, double px, double py,
-        double left, double top, double right, double bottom, double reach = 56, double gap = 80)
+        double left, double top, double right, double bottom, double reach = 64, double gap = 200)
     {
         if (px >= box.Left && px < box.Right && py >= box.Top && py < box.Bottom) return null; // on him: he's being used
         switch (spot)

@@ -259,6 +259,7 @@ internal sealed partial class Island : IDisposable
 
     private const int SmCxSize = 30; // the width of a window's caption button
     private bool _slideRequest;      // the next move is a slide along the edge (KeepClear), not a glide
+    private bool _dodgeRequest;      // the next move is a quick dodge out of the pointer's way (the magnet)
 
     private DateTime _usedAt = DateTime.MinValue;
     private int _homeVotes;
@@ -490,7 +491,10 @@ internal sealed partial class Island : IDisposable
         // Idle, with nothing playing: the pill shows Bluetooth and Wi-Fi (unless Minimal, which keeps it just the eyes).
         var linkLine = state == "ready" && !Minimal && notch is not null && notch.Media is not { Playing: true } && notch.Live is null
             ? notch.Links?.PillText : null;
-        _notchMode = notch is null ? 0 : NotchOpen(now, state) ? 2 : wide ? 0 : state == "ready" && (notch.Media is { Playing: true } || notch.Live is not null) || linkLine is not null ? 1 : 0;
+        // Resting he's the small bubble, whatever is playing (7 Dec: the Wi-Fi and music pill made him a wide bar, not
+        // the dot): music shows as moving bars inside it. Only something urgent (a memo being recorded) widens him.
+        _notchMode = notch is null ? 0 : NotchOpen(now, state) ? 2 : wide ? 0 : state == "ready" && notch.LiveUrgent && notch.Live is not null ? 1 : 0;
+        _musicPlaying = notch?.Media is { Playing: true };
         // A memo being recorded comes first, then the song's line, then a timer, stopwatch or "awake", then the connections.
         _pillLine = _notchMode == 1 ? (notch!.LiveUrgent ? notch.Live : null) ?? LyricLine(notch!, now) ?? notch.Live ?? linkLine : null;
         _pillIsLink = _pillLine is not null && _pillLine == linkLine;
@@ -574,6 +578,7 @@ internal sealed partial class Island : IDisposable
     }
 
     private double _blinkNow = 1;
+    private bool _musicPlaying;
 
     /// <summary>The edge color for a tone; null = the state's own color.</summary>
     private static (byte R, byte G, byte B)? Tone(string? tone) => tone switch
@@ -712,6 +717,7 @@ internal sealed partial class Island : IDisposable
         // the core: centred when compact, on the left of a card
         var wide = h > CompactH + 8;
         var mode = CoreState(_view.State);
+        if (mode == "ready" && resting && _musicPlaying) mode = "music"; // the song as small bars inside the bubble
         var (coreX, coreY, coreR) = wide ? (CoreLeft, Math.Min(h / 2.0, 46.0), 17.0)
             : docked && resting ? (BubbleShape.Core(spot, w, h).X, BubbleShape.Core(spot, w, h).Y, Math.Min(10.0, Math.Min(w, h) * 0.32))
             : (w / 2.0, h / 2.0, Math.Min(11.0, h / 2.0 - 5));
@@ -841,22 +847,24 @@ internal sealed partial class Island : IDisposable
     /// </summary>
     private void MagnetPush(IslandSpot spot, ScreenRectD box)
     {
-        if (!Magnet || _guide is not null || _pressed || _dragging || _glide.Moving || !double.IsNaN(_settleAt) || _popStage != 0 || _popRequest) return;
+        if (!Magnet || _guide is not null || _pressed || _dragging || !double.IsNaN(_settleAt) || _popStage != 0 || _popRequest) return;
         if (_notchMode == 2 || _view.State != "ready" || _cText is not null || _cLines is not null || _mouseX >= 0 || _volumeDrag) return;
         var now = DateTime.UtcNow;
-        if (now - _magnetAt < TimeSpan.FromMilliseconds(700) || now < _pinnedUntil) return;
+        if (now - _magnetAt < TimeSpan.FromMilliseconds(150) || now < _pinnedUntil) return;
         if (!GetCursorPos(out var p)) return;
         var area = new ScreenRect((int)box.Left, (int)box.Top, (int)Math.Ceiling(box.Right), (int)Math.Ceiling(box.Bottom));
         if (IslandLayout.MonitorOf(area, _monitors) is not { } on) return;
         var rail = new IslandRail(on);
         var (l, t, r, b) = rail.Edges;
+        // Judged where he's going, not where he's drawn mid-move, so a dodge already under way isn't pushed again.
+        if (spot == IslandSpot.Top && double.IsNaN(_railS) && _glide.Moving) box = box with { Left = _centerX - box.Width / 2 };
         if (BubbleShape.PushAway(spot, box, p.X, p.Y, l, t, r, b) is not { } to) return;
         _magnetAt = now;
         _magnetHoldUntil = now.AddSeconds(20);
         if (to.Spot == IslandSpot.Top && spot == IslandSpot.Top && double.IsNaN(_railS))
         {
             _centerX = (int)Math.Round(to.Along);
-            _slideRequest = true;
+            _dodgeRequest = true;
             return;
         }
         if (!Docked) return;
@@ -909,7 +917,9 @@ internal sealed partial class Island : IDisposable
         {
             if (Math.Abs(goalX - _aimX) > 0.5 || Math.Abs(goalTop - _aimTop) > 0.5)
             {
-                if (_slideRequest && _guide is null && MonitorTops(_drawX, _drawTop, goalX, goalTop) is null)
+                if (_dodgeRequest && _guide is null && MonitorTops(_drawX, _drawTop, goalX, goalTop) is null)
+                    _glide.Dodge(_drawX, _drawTop, goalX, goalTop, now);
+                else if (_slideRequest && _guide is null && MonitorTops(_drawX, _drawTop, goalX, goalTop) is null)
                     _glide.Slide(_drawX, _drawTop, goalX, goalTop, now);
                 else if (MonitorTops(_drawX, _drawTop, goalX, goalTop) is { } tops)
                     _glide.AimAcross(_drawX, _drawTop, goalX, goalTop, now, tops.Leave, tops.Arrive, _h);
@@ -918,6 +928,7 @@ internal sealed partial class Island : IDisposable
             }
             (_aimX, _aimTop) = (goalX, goalTop);
             _slideRequest = false;
+            _dodgeRequest = false;
         }
         if (_glide.Moving)
         {

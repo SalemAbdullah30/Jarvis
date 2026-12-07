@@ -85,6 +85,9 @@ internal sealed partial class Island
                     case "speaking" or "done" or "alert":
                         alpha = ring * 0.95;
                         break;
+                    case "music":
+                        alpha = ring * 0.55;
+                        break;
                     case "paused":
                         alpha = ring * 0.45;
                         break;
@@ -102,14 +105,15 @@ internal sealed partial class Island
                 var (pr, pg, pb) = Unpack(px[i]);
                 px[i] = Pack(pr + (c.R - pr) * alpha, pg + (c.G - pg) * alpha, pb + (c.B - pb) * alpha, 255);
             }
-        if (mode == "speaking")
+        if (mode is "speaking" or "music")
         {
             // his voice as five bars inside the ring
             var span = r * 1.05;
             for (var k = 0; k < 5; k++)
             {
                 var wave = 0.35 + 0.65 * (0.5 + 0.5 * Math.Sin(_frame * 0.35 + k * 1.3));
-                var bh = Math.Max(2, r * 0.9 * (0.25 + _level * 0.75) * wave + 2);
+                var level = mode == "music" ? 0.5 + 0.3 * Math.Sin(_frame * 0.21 + k * 2.1) : _level;
+                var bh = Math.Max(2, r * 0.9 * (0.25 + level * 0.75) * wave + 2);
                 var bx = cx - span / 2 + k * span / 4;
                 FillRound(px, (int)Math.Round(bx - 1), (int)Math.Round(cy - bh / 2), 2, (int)Math.Round(bh), 1, c, w, h);
             }

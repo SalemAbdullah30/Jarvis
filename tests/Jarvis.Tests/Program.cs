@@ -5104,7 +5104,7 @@ t.Test("3 Dec: he slides to the right out of the way, on every monitor, even ove
     var glide = new IslandGlide();
     glide.Slide(1000, 0, 1600, 0, 0);
     t.True(glide.Moving);
-    var (mx, my) = glide.Step(400);
+    var (mx, my) = glide.Step(200);
     t.True(mx > 1000 && mx < 1600 && my == 0, $"mid-slide {mx},{my}");
     t.Equal((1600.0, 0.0), glide.Step(5000));
     t.False(glide.Moving);
@@ -5492,9 +5492,9 @@ t.Test("6 Dec (later): keys go into PowerShell without taking his focus", () =>
 t.Test("7 Dec: the corner bubble sits flush in the corner, never bent, and slides away from the pointer", () =>
 {
     // shapes: a half circle on the top edge, a quarter circle filling a corner, a half circle on a side
-    t.Equal((60, 30), BubbleShape.Resting(IslandSpot.Top));
-    t.Equal((42, 42), BubbleShape.Resting(IslandSpot.TopLeft));
-    t.Equal((30, 60), BubbleShape.Resting(IslandSpot.Left));
+    t.Equal((44, 22), BubbleShape.Resting(IslandSpot.Top));                          // a small dot of a half circle
+    t.Equal((32, 32), BubbleShape.Resting(IslandSpot.TopLeft));
+    t.Equal((22, 44), BubbleShape.Resting(IslandSpot.Left));
     t.True(BubbleShape.Distance(0.5, 0.5, 42, 42, IslandSpot.TopLeft, 42) < 0);     // the very corner is filled: no gap
     t.True(BubbleShape.Distance(41.5, 41.5, 42, 42, IslandSpot.TopLeft, 42) > 0);   // the far corner is round
     t.True(BubbleShape.Distance(41.5, 0.5, 42, 42, IslandSpot.TopLeft, 42) < 0);    // flush along the top edge
@@ -5537,6 +5537,24 @@ t.Test("7 Dec: the corner bubble sits flush in the corner, never bent, and slide
     t.Null(BubbleShape.PushAway(IslandSpot.TopLeft, new ScreenRectD(0, 0, 42, 42), 60, 60, 0, 0, 2560, 1400));
     var onSide = BubbleShape.PushAway(IslandSpot.Left, new ScreenRectD(0, 670, 30, 60), 10, 650, 0, 0, 2560, 1400);
     t.True(onSide!.Value.Along > 730);                                                 // pointer above him on the side: down
+});
+
+t.Test("7 Dec: dodging the pointer is one quick smooth move, not steps", () =>
+{
+    var glide = new IslandGlide();
+    glide.Dodge(1000, 0, 1400, 0, 0);
+    var last = 1000.0;
+    for (var ms = 0; ms <= 400; ms += 16)
+    {
+        var (x, _) = glide.Step(ms);
+        t.True(x >= last - 0.01, $"went back at {ms} ms: {x}");                    // never leans back
+        t.True(x <= 1400.01, $"ran past at {ms} ms: {x}");
+        last = x;
+    }
+    t.False(glide.Moving);                                                         // there in under a third of a second
+    var early = new IslandGlide();
+    early.Dodge(1000, 0, 1400, 0, 0);
+    t.True(early.Step(50).X > 1100, "fast off the mark");
 });
 
 return await t.Finish();

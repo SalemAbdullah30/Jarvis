@@ -21,6 +21,9 @@ public sealed class IslandGlide
     // Sliding aside: a lively move along the edge (a small lean back, the slide, a little past and back).
     private bool _lively;
 
+    // Dodging the pointer: off at once, fast, landing softly (7 Dec: the slide was slow and looked like steps).
+    private bool _dodge;
+
     /// <summary>The most he leans back before a slide, or runs past the spot before settling, in pixels.</summary>
     public const double Overshoot = 16;
 
@@ -45,6 +48,7 @@ public sealed class IslandGlide
         _lift = crossesMonitor ? Math.Clamp(distance * 0.12, 24, 70) : 0;
         _across = false;
         _lively = false;
+        _dodge = false;
         _moving = true;
     }
 
@@ -61,8 +65,25 @@ public sealed class IslandGlide
             return;
         }
         (_fromX, _fromY, _toX, _toY, _startMs) = (fromX, fromY, toX, toY, nowMs);
-        _durationMs = Math.Clamp(420 + distance * 0.45, 480, 1100);
-        (_lift, _across, _lively, _moving) = (0, false, true, true);
+        _durationMs = Math.Clamp(300 + distance * 0.3, 320, 760);
+        (_lift, _across, _lively, _dodge, _moving) = (0, false, true, false, true);
+    }
+
+    /// <summary>
+    /// Gets out of the pointer's way: one quick, smooth move along the edge that starts at full speed and lands softly
+    /// (a fifth of a second or so), never a lean back or a series of little steps.
+    /// </summary>
+    public void Dodge(double fromX, double fromY, double toX, double toY, double nowMs)
+    {
+        var distance = Math.Sqrt((toX - fromX) * (toX - fromX) + (toY - fromY) * (toY - fromY));
+        if (distance < 0.5)
+        {
+            _moving = false;
+            return;
+        }
+        (_fromX, _fromY, _toX, _toY, _startMs) = (fromX, fromY, toX, toY, nowMs);
+        _durationMs = Math.Clamp(170 + distance * 0.12, 180, 320);
+        (_lift, _across, _lively, _dodge, _moving) = (0, false, false, true, true);
     }
 
     /// <summary>
@@ -77,6 +98,7 @@ public sealed class IslandGlide
         _arriveY = arriveTop - height - 6; // just above the other screen's top edge
         _durationMs = LeaveMs + ArriveMs;
         _lift = 0;
+        _dodge = false;
         _across = true;
         _moving = true;
     }
@@ -112,7 +134,7 @@ public sealed class IslandGlide
             }
             return (Along(_fromX, _toX, t), Along(_fromY, _toY, t));
         }
-        var e = EaseInOutCubic(t);
+        var e = _dodge ? EaseOutCubic(t) : EaseInOutCubic(t);
         var x = _fromX + (_toX - _fromX) * e;
         var y = _fromY + (_toY - _fromY) * e - _lift * Math.Sin(Math.PI * e); // up (smaller y) in the middle of a crossing
         if (t >= 1)
@@ -154,6 +176,9 @@ public sealed class IslandGlide
             ? Math.Pow(2 * t, 2) * ((c2 + 1) * 2 * t - c2) / 2
             : (Math.Pow(2 * t - 2, 2) * ((c2 + 1) * (t * 2 - 2) + c2) + 2) / 2;
     }
+
+    /// <summary>Full speed at once, then a soft landing.</summary>
+    public static double EaseOutCubic(double t) => 1 - Math.Pow(1 - Math.Clamp(t, 0, 1), 3);
 
     /// <summary>Slow start, steady middle, soft landing.</summary>
     public static double EaseInOutCubic(double t) => t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;

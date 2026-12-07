@@ -16,7 +16,14 @@ What changed:
   or along the top. Coming at him from inside the screen doesn't push him, so he can still be clicked. He stays where
   he was pushed for 20 s before "move aside" may take him home. `Island.Magnet` turns it off.
 
-Verified (Linux sandbox): build 0 warnings; 294 C# tests and the HUD checks passed.
+Then (00:07), after the update: he still looked like a wide bar, not the dot (resting, he showed the Wi-Fi and
+Bluetooth line, or the song, as a pill), and his moves aside were slow and came in little steps (a slow lively slide,
+80 px a push, one push every 0.7 s). Now he rests as the small bubble (a 44 x 22 half circle; 32 px in a corner) with
+music as moving bars inside it; only a memo being recorded widens him. The magnet sends him 200 px clear of the
+pointer in one quick move (about a fifth of a second, fast off the mark, soft landing, no lean back), and re-aims
+smoothly if the pointer follows. The slide aside for windows is quicker too (0.3 to 0.76 s).
+
+Verified (Linux sandbox): build 0 warnings; 295 C# tests and the HUD checks passed.
 NOT RUN (needs the owner's PC): how the bubble looks on the top edge, in both top corners and on the sides of both
 monitors; the magnet beside Brave's tabs; clicking him from below.
 
