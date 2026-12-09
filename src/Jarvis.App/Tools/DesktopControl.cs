@@ -262,6 +262,15 @@ internal sealed class DesktopControl(string monitorOrder)
         }
     }
 
+    /// <summary>Asks a window to close, the way its X button does, without waiting (an app with unsaved work still asks).</summary>
+    public static void AskToClose(WindowInfo window) => PostMessageW((IntPtr)window.Handle, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+
+    /// <summary>The window still exists.</summary>
+    public static bool IsOpen(WindowInfo window) => IsWindow((IntPtr)window.Handle);
+
+    /// <summary>Why a window couldn't be changed (it runs as administrator), or null when that isn't it.</summary>
+    public string? WhyNot(WindowInfo window, string action) => AdminReason(window, action);
+
     /// <summary>The window's program, read from Windows' process list: no program (a game least of all) is opened to read it.</summary>
     private static string? ProcessPath(uint pid) => ProcessNames.PathOf(pid);
 

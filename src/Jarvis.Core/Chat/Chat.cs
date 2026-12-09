@@ -97,6 +97,14 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
             var text = CleanReply(message?["content"]?.GetValue<string>() ?? "");
             var calls = ParseToolCalls(message?["tool_calls"] as JsonArray);
             if (calls.Count > 0) return new ChatResult(true, text, null, calls);
+            if (tools is { Count: > 0 } && ToolCallText.Extract(text) is { Calls.Count: > 0 } written)
+            {
+                // A call written out as text (9 Dec: spoken aloud as JSON): made for real when it's one he was offered.
+                var offered = tools.Select(t => t?["function"]?["name"]?.GetValue<string>()).Where(n => n is not null).ToHashSet(StringComparer.Ordinal);
+                var real = written.Calls.Where(c => offered.Contains(c.Name)).ToList();
+                if (real.Count > 0) return new ChatResult(true, written.Words, null, real);
+                text = written.Words; // a tool he wasn't offered: the words only, never the JSON
+            }
             if (text.Length == 0)
             {
                 var thinking = message?["thinking"]?.GetValue<string>() ?? "";

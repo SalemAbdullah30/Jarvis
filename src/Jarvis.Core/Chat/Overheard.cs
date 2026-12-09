@@ -21,6 +21,18 @@ public static partial class Overheard
         return SomeoneElse().IsMatch(t);
     }
 
+    /// <summary>
+    /// In a game, Mouse 5 picks up what he says to his team (9 Dec, Call of Duty: "Where the fuck is he?", "Oh, what a
+    /// fucking camper you are.", each answered "Sir, I'm afraid I don't follow"). Words that ask for nothing on the PC
+    /// and don't name him are game chat: no reply. Plain commands ("volume down", "next song") are matched before this.
+    /// </summary>
+    public static bool GameChat(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (Regex.IsMatch(text.ToLowerInvariant(), @"\bjarvis\b")) return false;
+        return !TalkKind.AsksToDo(text);
+    }
+
     [GeneratedRegex(@"[\w']+")]
     private static partial Regex Words();
 

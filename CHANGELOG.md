@@ -33,6 +33,11 @@
   undercover as a thin line in the edge that clicks go through. Push the pointer into the edge at his line, look
   around the screen for him, talk to him or ask "where are you?" and he pops out, says he's here, and offers the big
   HUD, staying small, or hiding again. `mini_hud.size`, `mini_hud.smart`, `mini_hud.undercover`.
+- **9 Dec log fixes:** a tool call the model writes out as text is made, never read aloud; "smaller", "again" and
+  "make yourself tiny" do what they say; "no" closes what he showed instead of starting something new; the time and
+  date come from the clock; "open Brave" opens Brave (not an Epic game); "close it" closes the app just opened;
+  "close everything" takes seconds, not 30; game chat in a game isn't answered; a quiet conversation ends after a
+  minute.
 - **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.
 - **Fixes:** scrolling Brave or Steam, centering a window, checkboxes near a thing, undo across monitors, buttons in
   an app's dialog ("Close all" in Brave), misheard Notepad and GG, notes for the model no longer read out, "close X, I mean Y", "paste to PowerShell",

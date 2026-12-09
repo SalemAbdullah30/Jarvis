@@ -1,5 +1,46 @@
 # Next steps
 
+## 2026-12-09 (15:05): the 9 Dec log fixes
+
+From the log (13:03 to 15:02):
+- **A tool call read aloud:** "Smaller." was answered out loud with `{"name": "island_size", "arguments": {"step":-1}}
+  </tool_call>`. qwen wrote the call as text with only the closing tag, which slipped past the `<tool_call>` check.
+  `ToolCallText` finds such calls with or without tags: with tools offered, Ollama's reply becomes a real call to an
+  offered tool; a conversation reply that holds one goes to the tools path; JSON is never spoken.
+- **"Smaller." / "Again." / "Make yourself tiny.":** a bare "smaller", "even bigger", "a bit bigger" right after a size
+  change does that change again; "again" now repeats what the model just did too (it repeated an older "make yourself
+  bigger" after the model made him tiny). "Make yourself tiny / huge / normal size" are plain commands (smallest,
+  biggest, default); a big step from the model (-10) means smallest; at the limit he says "That's as small as I get."
+  instead of "Smaller it is." ("make the island tiny" is now the size, not the minimal style; "minimal island" still is.)
+- **"No." started a guide:** the model turned "No." into a guide to "it is not" and showed "Create new project", twice.
+  A plain no ("no", "nope, that's wrong", "not that one") is never a new request: it closes what he was shown ("My
+  mistake. What should I show you?") or says "Alright." (nothing in a game).
+- **"Show me where it is."** guided to "it is" and pointed at a Close button. A goal that is only "it", "that", "there"
+  is left to the model, which has the conversation.
+- **"What term is it?"** (time) got the time plus a line about summoning a ghost; "Show me the time" went to the model.
+  The time and the date are read from the clock, no model ("what term is it" included, and in the corrections).
+- **"Open Brave." launched an Epic game "through Epic", twice:** since 7 Dec an installed game went first, and an Epic
+  title containing "brave" scored as a match. Now an app called exactly that wins unless the game's title is what he
+  said (Call of Duty still launches the game). "Opening LGHUB." says "Logitech G HUB".
+- **"Close it." after "Open Logitech Hub"** went to the model (10 s): "close it" right after opening an app closes it.
+- **"Close everything." took 30 s:** each window was waited for 1.5 s in turn. All are asked at once and waited for
+  together (2.5 s at most).
+- **In Call of Duty, game chat was answered:** "Where the fuck is he?", "How the fuck we're not?", "Oh, what a fucking
+  camper you are." each got "Sir, I'm afraid I don't follow" (the last one the reply to the turn before, word for
+  word). In a game, words that ask for nothing on the PC and don't say "Jarvis" aren't answered (plain commands still
+  work); "thank you", "no" and remarks get no reply in a game. A conversation reply that repeats his last answer word
+  for word is tried once more, then "Sorry, I didn't catch that." Note: if Mouse 5 is also his push-to-talk in the
+  game, JARVIS hears every callout.
+- **"I can't hear anything from Arctis Nova 7"** in the game after two taps of Mouse 5 (1.8 s and 0.2 s): a turn he
+  stops himself within 2.5 s is a tap, not a try, and doesn't count toward the silent-mic notice.
+- **The mic opened 40 times in six minutes** after "Thank you." in a conversation. A conversation now ends by itself
+  after a minute with nobody talking (`wake_word.conversation_quiet_seconds`, 60; 0 = only "stand by").
+
+Verified (Linux sandbox): build 0 warnings; 311 C# tests passed (4 new, from the phrases in this log).
+NOT RUN (needs the owner's PC): "Open Brave" opening Brave; "close everything" speed; "Smaller." after "make yourself
+smaller"; a game of Call of Duty with Mouse 5 (game chat ignored, commands still answered); a conversation ending
+after a quiet minute.
+
 ## 2026-12-09: the smart bubble (bigger, sees the screen, undercover, pops up when you look for him)
 
 Asked for: the mini HUD was too small, didn't move, and sat right next to things. He should see the screen and cover

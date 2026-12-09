@@ -104,6 +104,41 @@ public static partial class QuickCommands
     /// <summary>"Thank you", "thanks Jarvis", "perfect, thank you": the owner's "that's it". Closes a guide and sends the island home.</summary>
     public static bool IsThanks(string text) => Thanks().IsMatch(Tidy(text));
 
+    /// <summary>
+    /// A bare "no", "wrong one", "that's not it": what he was just shown or given was wrong. Never a new request (9 Dec:
+    /// "No." went to the model, which started a guide to "it is not" and showed "Create new project", twice).
+    /// </summary>
+    public static bool IsNo(string text) => NoWords().IsMatch(Bare(text));
+
+    /// <summary>"What time is it?" (and "what term is it", as speech hears it), "show me the time": read from the clock.</summary>
+    public static bool AsksTime(string text) => TimeWords().IsMatch(Tidy(text));
+
+    /// <summary>"What's the date?", "what day is it?": read from the clock.</summary>
+    public static bool AsksDate(string text) => DateWords().IsMatch(Tidy(text));
+
+    /// <summary>A bare "smaller", "even bigger", "a bit more": the last size change again, this way (+1) or that (-1).</summary>
+    public static int? Comparative(string text) => Tidy(text) switch
+    {
+        var t when Bigger().IsMatch(t) => 1,
+        var t when Smaller().IsMatch(t) => -1,
+        _ => null,
+    };
+
+    [GeneratedRegex(@"^(?:(?:no+|nope|nah)(?:\s+(?:no+|nope))*(?:\s+(?:that's wrong|that is wrong|wrong|wrong one|not that(?: one)?|not this one|that's not it|that is not it|not it|it's not|it is not|that's not right|that is not right|not right|that's not what i (?:meant|said|wanted)))?|wrong|wrong one|that's wrong|that is wrong|not that(?: one)?|not this one|that's not it|that is not it|not it|that's not right|that is not right|that's not what i (?:meant|said|wanted))$")]
+    private static partial Regex NoWords();
+
+    [GeneratedRegex(@"^(?:what(?:'s| is)? (?:the )?(?:time|term)(?: is it)?(?: now| right now)?|what (?:time|term) is it(?: now| right now)?|what time do you have|show me the time|tell me the time|time please|the time|do you know what time it is|what's the time now|check the time|what time it is)$")]
+    private static partial Regex TimeWords();
+
+    [GeneratedRegex(@"^(?:what(?:'s| is)? (?:the |today's )?date(?: today)?|what day is (?:it|today)(?: today)?|what's today|what is today|today's date|what date is it(?: today)?)$")]
+    private static partial Regex DateWords();
+
+    [GeneratedRegex(@"^(?:(?:even|a (?:little|bit|little bit)|little|bit|slightly|much|way|a lot)\s+)?(?:bigger|larger|more|grow)(?:\s+(?:still|again|please))?$")]
+    private static partial Regex Bigger();
+
+    [GeneratedRegex(@"^(?:(?:even|a (?:little|bit|little bit)|little|bit|slightly|much|way|a lot)\s+)?(?:smaller|less|tinier|shrink)(?:\s+(?:still|again|please))?$")]
+    private static partial Regex Smaller();
+
     /// <summary>"Undo", "undo that", "put it back", "actually no": put back what the last change did.</summary>
     public static bool IsUndo(string text) => UndoWords().IsMatch(Bare(text));
 
@@ -365,7 +400,9 @@ public static partial class QuickCommands
             return inApp;
         }
 
-        if (ShowMeHow().Match(t) is { Success: true } showHow)
+        // "Show me where it is": "it" is whatever was just talked about, which the model knows and this rule doesn't
+        // (9 Dec: after "show me the time" it guided to "it is" and pointed at a Close button).
+        if (ShowMeHow().Match(t) is { Success: true } showHow && !PronounGoal().IsMatch(showHow.Groups["goal"].Value))
             return new QuickCommand("guide", new JsonObject { ["goal"] = showHow.Groups["goal"].Value });
 
         if (ModeChange().Match(t) is { Success: true } mode)
@@ -735,6 +772,8 @@ public static partial class QuickCommands
         if (IslandLocate().IsMatch(t)) return Q("island_locate");
         if (IslandUndercover().IsMatch(t)) return Q("island_undercover");
         // "Make yourself bigger": the bubble's size, a step at a time ("minimal" and "normal" are the style below).
+        if (IslandSizeTo().Match(t) is { Success: true } sizeTo)
+            return Q("island_size", new JsonObject { ["step"] = sizeTo.Groups["max"].Success ? 9 : sizeTo.Groups["min"].Success ? -9 : 0 });
         if (IslandSize().Match(t) is { Success: true } size) return Q("island_size", new JsonObject { ["step"] = size.Groups["up"].Success ? 1 : -1 });
         if (IslandStyle().Match(t) is { Success: true } style) return Q("island_style", new JsonObject { ["minimal"] = !style.Groups["normal"].Success });
         if (LyricsWords().Match(t) is { Success: true } ly)
@@ -988,6 +1027,9 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:show me how|teach me how|walk me through(?: how)?|guide me(?: through)?(?: how)?|show me where(?: is| are)?|point me to)\s+(?:to\s+|i can\s+|i\s+)?(?<goal>.{3,})$")]
     private static partial Regex ShowMeHow();
 
+    [GeneratedRegex(@"^(?:it|it is|it's|that|that is|that's|this|this is|them|they|they are|they're|those|these|those are|these are|there|he|she|he is|she is|one|the one|that one|this one)$")]
+    private static partial Regex PronounGoal();
+
     [GeneratedRegex(@"^(?:(?:let's |lets |let me |i want to |i need to |time to )?(?:start |begin )?(?:a |my )?(?:focus|pomodoro|deep work)(?: session| timer| mode| time)?(?: for (?<n>\d{1,3}) ?(?:minutes?|mins?))?|(?:let's |lets |let me |i need to |time to )?(?:focus|concentrate|lock in) for (?<n>\d{1,3}) ?(?:minutes?|mins?))$")]
     private static partial Regex FocusSession();
 
@@ -1173,13 +1215,16 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:what(?:'s| is)? (?:this|the) (?:song|track|music)(?: called)?|what song is (?:this|playing|that)|what(?:'s| is) playing(?: right now| now)?|what am i listening to|who sings this|who(?:'s| is) singing|name (?:this|that) song|what song is on)$")]
     private static partial Regex WhatsPlaying();
 
-    [GeneratedRegex(@"^(?:(?<normal>normal (?:island|notch)|make (?:the |your )?(?:island|notch) (?:normal|normal size)|(?:island|notch) back to normal|minimal (?:mode )?off)|minimal (?:island|notch)|minimal mode|minimal (?:mode )?on|make (?:the |your )?(?:island|notch) (?:minimal|tiny))$")]
+    [GeneratedRegex(@"^(?:(?<normal>normal (?:island|notch)|make (?:the |your )?(?:island|notch) (?:normal|normal size)|(?:island|notch) back to normal|minimal (?:mode )?off)|minimal (?:island|notch)|minimal mode|minimal (?:mode )?on|make (?:the |your )?(?:island|notch) minimal)$")]
     private static partial Regex IslandStyle();
 
     private const string BubbleNoun = @"(?:yourself|the island|your island|the notch|the bubble|your bubble|the mini hud|your mini hud|the little guy|the small guy|the dot|the small bubble)";
 
     [GeneratedRegex(@"^(?:make\s+" + BubbleNoun + @"\s+(?:a\s+(?:little\s+|bit\s+|little\s+bit\s+)?)?(?:(?<up>bigger|larger|more visible)|smaller|less big)|(?:(?<up>bigger)|smaller)\s+(?:island|bubble|notch|mini hud)|grow|shrink|" + BubbleNoun + @"\s+(?:is\s+)?(?:too\s+(?:small|tiny)(?<up>)|too\s+big))$")]
     private static partial Regex IslandSize();
+
+    [GeneratedRegex(@"^(?:make\s+" + BubbleNoun + @"\s+(?:(?<min>tiny|really small|super small|as small as (?:you can|possible)|the smallest)|(?<max>huge|really big|super big|as big as (?:you can|possible)|the biggest)|(?:normal|regular|default)(?: size)?)|" + BubbleNoun + @"\s+(?:back\s+)?to\s+(?:normal|default|regular)\s+size|(?:normal|default)\s+(?:bubble|island)\s+size)$")]
+    private static partial Regex IslandSizeTo();
 
     [GeneratedRegex(@"^(?:where\s+(?:are|r)\s+you(?:\s+at)?|where\s+(?:did|have)\s+you\s+go(?:ne)?|where'd\s+you\s+go|where(?:\s+is|'s)\s+(?:the\s+)?(?:island|notch|bubble|mini hud|little guy|small bubble)|wheres\s+(?:the\s+)?(?:island|notch|bubble|mini hud)|show\s+yourself|come\s+out(?:\s+come\s+out)?(?:\s+wherever\s+you\s+are)?|come\s+back(?:\s+out)?|pop\s+(?:up|out)|i\s+can't\s+find\s+you|i\s+can\s+not\s+find\s+you|i\s+lost\s+you|i\s+miss\s+you)$")]
     private static partial Regex IslandLocate();

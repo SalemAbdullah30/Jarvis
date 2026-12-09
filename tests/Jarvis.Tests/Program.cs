@@ -4035,7 +4035,7 @@ t.Test("notch by voice: what's playing, lyrics, shelf, pages", () =>
     t.Equal("timers", QuickCommands.Match("open the notch on timers")!.Args["page"]!.ToString());
     t.Equal("today", QuickCommands.Match("show me today")!.Args["page"]!.ToString());
     t.Equal("clear_text", QuickCommands.Match("clear it")?.Tool, "clearing a box still works");
-    t.Equal("true", QuickCommands.Match("make the island tiny")!.Args["minimal"]!.ToJsonString());
+    t.Equal("true", QuickCommands.Match("make the island minimal")!.Args["minimal"]!.ToJsonString());
     t.Equal("false", QuickCommands.Match("normal island")!.Args["minimal"]!.ToJsonString());
     t.True(ToolSelector.For("move these files to my Project files folder", [], ["shelf", "move_file", "now_playing"]).Contains("shelf"));
 });
@@ -5751,6 +5751,100 @@ t.Test("9 Dec: \"where are you?\", \"go undercover\", \"make yourself bigger\"",
     t.Equal(1, QuickCommands.Match("the bubble is too small")!.Args["step"]!.GetValue<int>());
     t.Equal("island_style", QuickCommands.Match("minimal island")?.Tool);
     t.True(ToolSelector.For("where are you", [], ["island_locate", "open_hud", "media"]).Contains("island_locate"));
+});
+
+t.Test("9 Dec logs: a tool call written out as text is made, never read aloud", async () =>
+{
+    // "Smaller." was answered out loud with: {"name": "island_size", "arguments": {"step":-1}} </tool_call>
+    var (calls, words) = ToolCallText.Extract("""{"name": "island_size", "arguments": {"step":-1}} </tool_call>""");
+    t.Equal(1, calls.Count);
+    t.Equal("island_size", calls[0].Name);
+    t.Equal(-1, calls[0].Arguments["step"]!.GetValue<int>());
+    t.Equal("", words);
+    var tagged = ToolCallText.Extract("""On it. <tool_call>{"name":"volume","arguments":"{\"action\":\"down\"}"}</tool_call>""");
+    t.Equal("volume", tagged.Calls.Single().Name);
+    t.Equal("down", tagged.Calls[0].Arguments["action"]!.GetValue<string>());
+    t.Equal("On it.", tagged.Words);
+    t.True(ToolCallText.Looks("""{"name": "island_size", "arguments": {"step":-1}} </tool_call>"""));
+    t.True(ToolCallText.Looks("</tool_call>"));
+    t.False(ToolCallText.Looks("It's 2:45 PM, sir."));
+    t.False(ToolCallText.Looks("""Your settings say {"volume": 50} right now."""));                  // JSON that isn't a call
+    // Ollama hands back such text with tools offered: it becomes a real call to the offered tool
+    var handler = new FakeHandler(_ => """{"message":{"role":"assistant","content":"{\"name\": \"island_size\", \"arguments\": {\"step\":-1}} </tool_call>"},"done":true}""");
+    var chat = new OllamaChat(new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1:11434/") }, "qwen3:8b");
+    var offered = new JsonArray(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "island_size" } });
+    var made = await chat.AskAsync([new ChatMessage("user", "Smaller.")], JsonValue.Create(0), 100, tools: offered);
+    t.Equal("island_size", made.ToolCalls?.Single().Name);
+    t.Equal("", made.Text);
+    var other = new JsonArray(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "volume" } });
+    var notOffered = await chat.AskAsync([new ChatMessage("user", "Smaller.")], JsonValue.Create(0), 100, tools: other);
+    t.True(notOffered.ToolCalls is null or { Count: 0 });
+    t.False(notOffered.Text.Contains("island_size", StringComparison.Ordinal));                    // never spoken
+});
+
+t.Test("9 Dec logs: \"No.\", the time, \"smaller\", \"show me where it is\"", () =>
+{
+    foreach (var no in new[] { "No.", "Nope, that's wrong.", "No, not that one.", "Wrong one.", "No, that's not what I meant." })
+        t.True(QuickCommands.IsNo(no), no);
+    foreach (var notNo in new[] { "No, open Steam.", "Not now, Jarvis, open Brave", "Know your place" })
+        t.False(QuickCommands.IsNo(notNo), notNo);
+    t.True(QuickCommands.AsksTime("What term is it?"));                                          // how speech heard "time"
+    t.True(QuickCommands.AsksTime("Show me the time."));
+    t.True(QuickCommands.AsksTime("Jarvis, what time is it?"));
+    t.True(QuickCommands.AsksDate("What's the date?"));
+    t.False(QuickCommands.AsksTime("Set a timer for ten minutes"));
+    t.Equal("It's 2:45 PM.", ClockWords.Time(new DateTime(2026, 12, 9, 14, 45, 30)));
+    t.Equal("It's Wednesday, December 9.", ClockWords.Date(new DateTime(2026, 12, 9, 14, 45, 30)));
+    t.Equal("what time is it", new JarvisConfig().Speech.Corrections["what term is it"]);
+    t.Equal(-1, QuickCommands.Comparative("Smaller."));
+    t.Equal(-1, QuickCommands.Comparative("even smaller"));
+    t.Equal(1, QuickCommands.Comparative("a bit bigger"));
+    t.Null(QuickCommands.Comparative("Make it bigger on monitor two"));
+    t.Null(QuickCommands.Match("Show me where it is."));                                          // "it" is for the model, from the talk so far
+    t.Equal("point_at", QuickCommands.Match("Show me where the settings are")?.Tool);
+    t.Equal(-9, QuickCommands.Match("Make yourself tiny.")!.Args["step"]!.GetValue<int>());
+    t.Equal(0, QuickCommands.Match("make yourself normal size")!.Args["step"]!.GetValue<int>());
+    t.Equal(BubbleShape.MinSize, IslandSizes.Next(40, -9, 40));
+    t.Equal(BubbleShape.MinSize, IslandSizes.Next(40, -10, 40));                                 // the model's -10 is "tiny" too
+    t.Equal(48, IslandSizes.Next(40, 1, 40));
+    t.Equal(40, IslandSizes.Next(64, 0, 40));
+    t.Equal("That's as small as I get.", IslandSizes.Say(24, 24, -1));                           // not "Smaller it is." at the limit
+    t.Equal("Tiny it is.", IslandSizes.Say(40, 24, -9));
+});
+
+t.Test("9 Dec logs: \"Open Brave\" opens Brave, not an Epic game with the word in it", () =>
+{
+    var games = new List<InstalledGame>
+    {
+        new("Brave Fencer Saga", "Epic", "com.epicgames.launcher://apps/x?action=launch"),
+        new("Call of Duty®", "Steam", "steam://rungameid/1938090"),
+    };
+    var (brave, braveScore) = GameLibrary.Best(games, "brave");
+    t.Equal("Brave Fencer Saga", brave?.Name);
+    t.False(GameLibrary.GameBeforeApp(braveScore, appCalledThat: true));                         // the Brave app wins
+    t.True(GameLibrary.GameBeforeApp(braveScore, appCalledThat: false));                         // no app called that: the game
+    var (cod, codScore) = GameLibrary.Best(games, "call of duty");
+    t.Equal("Call of Duty®", cod?.Name);
+    t.True(GameLibrary.GameBeforeApp(codScore, appCalledThat: true));                            // 7 Dec: the game, not the Start entry
+    t.Equal("Logitech G HUB", AppNames.Display("LGHUB"));                                         // "Opening LGHUB." said its real name
+    t.Equal("Brave", AppNames.Display("Brave"));
+});
+
+t.Test("9 Dec logs: game chat isn't answered, a tap isn't a silent mic, a quiet conversation ends", () =>
+{
+    foreach (var chat in new[] { "Where the fuck is he?", "How the fuck we're not?", "What? What?", "Oh, what a fucking camper you are." })
+        t.True(Overheard.GameChat(chat), chat);
+    foreach (var forHim in new[] { "Jarvis, how's my RAM?", "Turn the volume down", "Open Discord", "Take a screenshot" })
+        t.False(Overheard.GameChat(forHim), forHim);
+    t.False(MicDiagnosis.RealTry(stoppedByKey: true, seconds: 0.2));                               // tapped Mouse 5 by mistake
+    t.False(MicDiagnosis.RealTry(stoppedByKey: true, seconds: 1.8));
+    t.True(MicDiagnosis.RealTry(stoppedByKey: true, seconds: 4));
+    t.True(MicDiagnosis.RealTry(stoppedByKey: false, seconds: 8));
+    t.Equal(60, new JarvisConfig().WakeWord.ConversationQuietSeconds);
+    t.True(new JarvisConfig { WakeWord = { ConversationQuietSeconds = -1 } }.Validate().Any(p => p.Contains("conversation_quiet_seconds", StringComparison.Ordinal)));
+    t.True(Repeats.Same("Sir, I'm afraid I don't follow. Would you like me to look up the meaning?", "Sir, I’m afraid I don’t follow. Would you like me to look up the meaning?"));
+    t.False(Repeats.Same("Done.", "Done."));                                                       // short replies repeat for good reason
+    t.False(Repeats.Same("It's 2:45 PM, sir.", "It's 2:46 PM, sir."));
 });
 
 t.Test("7 Dec logs: mumbles, promises, sections, echoes and questions", () =>

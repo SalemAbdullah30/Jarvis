@@ -227,7 +227,8 @@ internal sealed partial class JarvisApp
             // "Thank you" means "that's it": close whatever he was shown and send the island home. No model needed.
             var showing = GuideActive;
             var done = QuickCommands.IsThanksAndDone(text); // "thank you, that's it": the conversation is over too
-            var welcome = Say(Moment.Thanks);
+            // In a game, "thank you" is mostly for his team: nothing said unless he was being shown something.
+            var welcome = _mode == PerformanceMode.Gaming && !showing ? "" : Say(Moment.Thanks);
             _ = OnUi(() =>
             {
                 if (showing) FinishGuide();
@@ -240,10 +241,32 @@ internal sealed partial class JarvisApp
             _log.Write($"JARVIS: \"{welcome}\"{(showing ? " (guide closed)" : "")}");
             return new TurnOutcome(text, welcome, null);
         }
+        if (QuickCommands.IsNo(text))
+        {
+            // "No." right after he was shown or given something: it was wrong. Close what's up and ask; never a new
+            // request (9 Dec: the model turned "No." into a guide to "it is not" and showed "Create new project", twice).
+            var shown = GuideActive || _pointedAt is not null;
+            var sorry = shown ? "My mistake. What should I show you?"
+                : _mode == PerformanceMode.Gaming ? "" // in a game, a "no" is for his team
+                : _lastReply?.TrimEnd().EndsWith('?') == true ? "Alright, I'll leave it." : "Alright.";
+            _pointedAt = null;
+            _ = OnUi(() => { if (GuideActive) EndGuide(); _islandList = null; return true; });
+            _conversation.Record(text, sorry, now);
+            _log.Write($"JARVIS: \"{sorry}\" (a plain no: nothing new done)");
+            return new TurnOutcome(text, sorry, null);
+        }
+        if (QuickCommands.AsksTime(text) || QuickCommands.AsksDate(text))
+        {
+            // Read from the clock, never guessed (9 Dec: "What term is it?" got the time and a line about a ghost).
+            var clock = QuickCommands.AsksTime(text) ? Jarvis.Core.Chat.ClockWords.Time(DateTime.Now) : Jarvis.Core.Chat.ClockWords.Date(DateTime.Now);
+            _conversation.Record(text, clock, now);
+            _log.Write($"JARVIS: \"{clock}\" (from the clock, no model needed)");
+            return new TurnOutcome(text, clock, null); // words, not a chime: in quiet mode he still says the time
+        }
         if (QuickCommands.IsRemark(text))
         {
             // "Close, not bad." is Salem judging the last result, not a window command.
-            const string glad = "Glad to hear it, sir.";
+            var glad = _mode == PerformanceMode.Gaming ? "" : "Glad to hear it, sir."; // in a game it's for his team
             _conversation.Record(text, glad, now);
             _log.Write($"JARVIS: \"{glad}\"");
             return new TurnOutcome(text, glad, null);
@@ -291,6 +314,11 @@ internal sealed partial class JarvisApp
                        && _pc.Registry.Get("fill_answers_on_screen") is not null; // before any other reading of "paste it"
         var again = QuickCommands.AgainCount(text) is { } times && _lastCommand is { Count: > 0 } last && last.All(Repeatable)
             ? Enumerable.Repeat(last, times).SelectMany(s => s).ToList() : null;
+        // "Smaller." / "even bigger" right after a size change: the same change, that way (9 Dec: "Smaller." was read
+        // aloud as a tool call written out by the model).
+        var comparative = again is null && QuickCommands.Comparative(text) is { } way && _lastCommand is [{ Tool: "island_size" }]
+            ? new List<QuickCommand> { new("island_size", new JsonObject { ["step"] = way }) } : null;
+        again ??= comparative;
         var filling = fillTold && _lastScreenAnswer is { } answerToFill
             ? new List<QuickCommand> { new("fill_answers_on_screen", new JsonObject { ["answers"] = answerToFill.Answer }) } : null;
         var steps = filling ?? again ?? MacroSteps(text, explorer)
@@ -299,7 +327,7 @@ internal sealed partial class JarvisApp
             : QuickCommands.Match(text, explorer) is { } one ? [one] : null);
         if (steps is null) return null;
         steps = steps.Select(PreferInstalledApp).ToList();
-        if (again is null) _lastCommand = [.. steps];
+        if (again is null || comparative is not null) _lastCommand = [.. steps];
         _understood = Jarvis.Core.Hud.IslandWords.Steps(steps);
         _lane = "instant"; // a plain command: the island's edge turns green
         _ = OnUi(() => { RefreshCompanion(); return true; });
@@ -325,6 +353,12 @@ internal sealed partial class JarvisApp
                 if (pointed.Args["app"] is { } pointedApp) target["app"] = pointedApp.DeepClone();
                 if (pointed.Args["position"] is { } pointedPosition) target["position"] = pointedPosition.DeepClone();
                 step = new QuickCommand("click_control", target);
+            }
+            if (step.Tool == QuickCommand.FollowUp && step.Args["it"]?.GetValue<bool>() == true && step.Args["action"]?.GetValue<string>() == "close"
+                && _results.Current(DateTime.UtcNow) is null && _justOpened is { } opened && DateTime.UtcNow - opened.At < TimeSpan.FromMinutes(10))
+            {
+                // "Open Logitech Hub", then "close it": the app he just opened (9 Dec: it went to the model and took 10 s).
+                step = new QuickCommand("window_action", new JsonObject { ["app"] = opened.App, ["action"] = "close" });
             }
             if (step.Tool == QuickCommand.FollowUp)
             {

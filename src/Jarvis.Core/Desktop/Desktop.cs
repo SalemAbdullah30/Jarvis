@@ -117,6 +117,16 @@ public static class AppNames
         return Aliases.GetValueOrDefault(n, n);
     }
 
+    /// <summary>
+    /// A name fit to say: a Start-menu or program name that's really a short code ("LGHUB", 9 Dec: "Opening LGHUB.")
+    /// becomes the app's real name ("Logitech G HUB"); anything else stays as it is.
+    /// </summary>
+    public static string Display(string name)
+    {
+        var key = new string([.. (name ?? "").Where(char.IsLetterOrDigit)]);
+        return key.Length > 0 && ProcessFriendly.TryGetValue(key, out var friendly) ? friendly : name ?? "";
+    }
+
     public static string Friendly(string process, string title)
     {
         var p = Path.GetFileNameWithoutExtension(process);

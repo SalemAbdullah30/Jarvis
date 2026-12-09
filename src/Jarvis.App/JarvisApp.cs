@@ -528,15 +528,30 @@ internal sealed partial class JarvisApp : IDisposable
         {
             _log.Write($"Stopped ({why}) after {seconds:0.0} s; nothing loud enough to count as speech ({levels}).{saved}");
             NoteSilentTurn(stopped, mic.Peak, mic.DeviceName);
+            EndQuietConversation(stopped);
             return;
         }
         _silentTurns = 0;
+        _talkHeardAt = DateTime.UtcNow;
         _log.Write($"Heard {seconds:0.0} s ({why}; {levels}).{saved}");
         StartTurnIfSalem(pcm, live);
     }
 
     private int _silentTurns;
     private DateTime _silentToldAt = DateTime.MinValue;
+    private DateTime _talkHeardAt = DateTime.MinValue; // in a conversation: when he last said something
+
+    /// <summary>
+    /// A conversation where nobody has said anything for a while (wake_word.conversation_quiet_seconds) ends by itself,
+    /// quietly (9 Dec: after "thank you" the mic opened 40 times in a row over six minutes).
+    /// </summary>
+    private void EndQuietConversation(ListeningStopped stopped)
+    {
+        var quiet = _config.WakeWord.ConversationQuietSeconds;
+        if (!_talkMode || quiet <= 0 || stopped.Reason != StopReason.NoSpeech) return;
+        if (DateTime.UtcNow - _talkHeardAt < TimeSpan.FromSeconds(quiet)) return;
+        EndTalkMode($"nobody said anything for {quiet} s");
+    }
 
     /// <summary>
     /// Turns he started himself (the key, not talk mode waiting for him) that brought in practically nothing. Two in a
@@ -546,6 +561,7 @@ internal sealed partial class JarvisApp : IDisposable
     {
         var his = stopped.Reason == StopReason.Key || !_talkMode;
         if (!his || !MicDiagnosis.NearSilent(peak)) { if (his) _silentTurns = 0; return; }
+        if (!MicDiagnosis.RealTry(stopped.Reason == StopReason.Key, stopped.Duration.TotalSeconds)) return; // a tap by mistake, not a try
         if (++_silentTurns < MicDiagnosis.SilentTurnsBeforeNotice || DateTime.UtcNow - _silentToldAt < TimeSpan.FromMinutes(10)) return;
         _silentToldAt = DateTime.UtcNow;
         _silentTurns = 0;
@@ -775,6 +791,12 @@ internal sealed partial class JarvisApp : IDisposable
         _currentRequest = speech.Text; // what he actually said: tools check it (e.g. "send" only when he said send)
         _personality.Heard(speech.Text, now); // notices "still not working" (no jokes for a while) and repeats
         if (await TryQuickAsync(speech.Text, now, started, ct).ConfigureAwait(false) is { } quickOutcome) return quickOutcome;
+        // In a game, words that ask for nothing are him talking to his team, not to JARVIS (9 Dec, Call of Duty).
+        if (typed is null && _mode == PerformanceMode.Gaming && Jarvis.Core.Chat.Overheard.GameChat(speech.Text))
+        {
+            _log.Write("In a game, and that asked me for nothing: game chat, not answered.");
+            return new TurnOutcome("", null, null);
+        }
         _lane = "thinking"; // the model has it: the island's edge turns purple
         _understood = null;
 
@@ -830,6 +852,9 @@ internal sealed partial class JarvisApp : IDisposable
             _deepThinking = false;
         }
         NoteTools(reply.Steps.Select(st => st.Tool));
+        // One thing done by the model ("make yourself tiny"): "again" and "smaller" mean that, not an older plain command.
+        if (reply.Steps is [{ Result.Ok: true } only] && Repeatable(new QuickCommand(only.Tool, only.Arguments)))
+            _lastCommand = [new QuickCommand(only.Tool, (System.Text.Json.Nodes.JsonObject)only.Arguments.DeepClone())];
         if (_chat.LastPromptTokens > _chat.ContextTokens * 0.9)
             _log.Write($"Warning: the prompt used {_chat.LastPromptTokens} of {_chat.ContextTokens} context tokens; older parts may be cut off.");
         var totalMs = (DateTime.UtcNow - started).TotalMilliseconds;
@@ -877,13 +902,29 @@ internal sealed partial class JarvisApp : IDisposable
             return null; // the tools path gets its own try instead of failing the turn
         }
         if (!answer.Ok) return new TurnOutcome(text, null, $"Model: {answer.Error}");
-        // A tool call written out as plain text ("<tool_call> {...}") is a request too: never speak it.
-        if (TalkKind.SaysAction(answer.Text) || answer.Text.Trim().Length == 0 || answer.Text.Contains("<tool_call>", StringComparison.OrdinalIgnoreCase))
+        // A tool call written out as plain text ("<tool_call> {...}", or the JSON with only "</tool_call>" after it, 9 Dec)
+        // is a request too: never speak it.
+        if (TalkKind.SaysAction(answer.Text) || answer.Text.Trim().Length == 0 || ToolCallText.Looks(answer.Text))
         {
             _log.Write("Conversation turned out to be a request: handing it to the tools.");
             return null;
         }
         var reply = OllamaChat.CleanReply(answer.Text);
+        if (Jarvis.Core.Chat.Repeats.Same(reply, _lastReply))
+        {
+            // The same words as his last answer, to something new (9 Dec: "what a camper you are" got the answer to the
+            // turn before): one more try, warmer; then he says he didn't catch it rather than repeat himself.
+            var again = await _chat.AskAsync(messages, keepAlive, ReplyTokens(text), ct, tools: null, think: false, temperature: 0.95).ConfigureAwait(false);
+            var second = again.Ok ? OllamaChat.CleanReply(again.Text) : "";
+            if (second.Length == 0 || ToolCallText.Looks(second) || Jarvis.Core.Chat.Repeats.Same(second, _lastReply))
+            {
+                _log.Write("The conversation reply repeated my last answer word for word; said I didn't catch it.");
+                const string notCaught = "Sorry, I didn't catch that. Say it again?";
+                _conversation.Record(text, notCaught, now, chat: true);
+                return new TurnOutcome(text, notCaught, null);
+            }
+            reply = second;
+        }
         if (ClaimCheck.LooksLikeClaim(reply) && !TalkKind.AsksToDo(text))
         {
             // "Like, he's not." (half a sentence from the room) answered "Done, sir. Brave is open.": nothing was asked
@@ -1395,6 +1436,7 @@ internal sealed partial class JarvisApp : IDisposable
     {
         if (_talkMode) return;
         _talkMode = true;
+        _talkHeardAt = DateTime.UtcNow;
         _rearmAfter = DateTime.UtcNow.AddSeconds(1);
         SetTimer(_window, TalkTimer, 200, IntPtr.Zero);
     }

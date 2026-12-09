@@ -65,7 +65,7 @@
     "threads": 0,                  // 0 = automatic: this PC's processor count minus two, from 2 to 8
     "language": "en",
     // Words Whisper keeps getting wrong: heard → meant.
-    "corrections": { "screw shot": "screenshot", "screen shot": "screenshot", "chatgbt": "ChatGPT", "chirgbt": "ChatGPT", "button field": "Battlefield", "venomize": "minimize", "base it": "paste it", "based it": "paste it", "your gpt": "ChatGPT", "jarvisgbt": "ChatGPT", "jarvis gbt": "ChatGPT", "jarvis gpt": "ChatGPT", "chair gbt": "ChatGPT", "chirgpt": "ChatGPT", "chat gbt": "ChatGPT", "chat gpt": "ChatGPT", "moba extern": "MobaXterm", "moba xterm": "MobaXterm", "moba x term": "MobaXterm", "moba exterm": "MobaXterm", "moba term": "MobaXterm", "mobilex term": "MobaXterm", "mobile x term": "MobaXterm", "mobile xterm": "MobaXterm", "mobile extern": "MobaXterm", "mobaxterm": "MobaXterm", "opengg": "open GG", "logitech github": "Logitech G HUB", "logitech g hub": "Logitech G HUB", "unbrave": "in Brave", "call of duty hq": "Call of Duty" },
+    "corrections": { "screw shot": "screenshot", "screen shot": "screenshot", "chatgbt": "ChatGPT", "chirgbt": "ChatGPT", "button field": "Battlefield", "venomize": "minimize", "base it": "paste it", "based it": "paste it", "your gpt": "ChatGPT", "jarvisgbt": "ChatGPT", "jarvis gbt": "ChatGPT", "jarvis gpt": "ChatGPT", "chair gbt": "ChatGPT", "chirgpt": "ChatGPT", "chat gbt": "ChatGPT", "chat gpt": "ChatGPT", "moba extern": "MobaXterm", "moba xterm": "MobaXterm", "moba x term": "MobaXterm", "moba exterm": "MobaXterm", "moba term": "MobaXterm", "mobilex term": "MobaXterm", "mobile x term": "MobaXterm", "mobile xterm": "MobaXterm", "mobile extern": "MobaXterm", "mobaxterm": "MobaXterm", "opengg": "open GG", "logitech github": "Logitech G HUB", "logitech g hub": "Logitech G HUB", "unbrave": "in Brave", "call of duty hq": "Call of Duty", "what term is it": "what time is it" },
     // Names and words Whisper should expect, so they come out spelled right.
     "vocabulary": "Jarvis, ChatGPT, Claude, Steam, Brave, File Explorer, PowerShell, MobaXterm, Notepad, SteelSeries GG, VS Code, YouTube, minimize, maximize, pause, monitor, tab."
   },
@@ -145,7 +145,8 @@
     "keywords_file": "config\\wake-words.txt",
     "threshold": 0.25,          // 0.05-0.6: lower = hears "Jarvis" more easily, more false wakes
     "interrupt": true,          // in a conversation, talk over him to stop him (best with a headset)
-    "acknowledge": true         // say "Yes, sir?" when "Jarvis" starts a conversation
+    "acknowledge": true,        // say "Yes, sir?" when "Jarvis" starts a conversation
+    "conversation_quiet_seconds": 60 // the conversation ends by itself after this long with nobody talking (0 = only "stand by")
   },
 
   "calls": {

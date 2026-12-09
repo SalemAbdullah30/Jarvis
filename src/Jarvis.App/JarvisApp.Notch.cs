@@ -393,23 +393,23 @@ internal sealed partial class JarvisApp
                 return ToolResult.Done("Undercover for two minutes (a thin line in the edge; clicks go through it).", Located.Reply(LocatedAnswer.Hide));
             }, QuickAction: true));
 
-        r.Add(new ToolSpec("island_size", "Make the small bubble (the island) bigger or smaller, a step at a time.",
-            [new ToolParam("step", "number", "1 for bigger, -1 for smaller.")], Risk.Change,
+        r.Add(new ToolSpec("island_size", "Make the small bubble (the island) bigger or smaller: 1 a step bigger, -1 a step smaller, 9 as big as he gets, -9 as small (\"tiny\"), 0 back to normal size.",
+            [new ToolParam("step", "number", "1 bigger, -1 smaller, 9 biggest, -9 smallest, 0 normal.")], Risk.Change,
             async (a, _) =>
             {
-                var up = (a.Number("step") ?? 1) > 0;
+                var step = (int)Math.Round(a.Number("step") ?? 1);
+                var before = 0;
                 var (size, minimal) = await OnUi(() =>
                 {
                     if (_companion is null) return (0, false);
-                    if (up && _companion.Minimal) _companion.Minimal = false;      // bigger: out of minimal first
-                    else _companion.Size += up ? 8 : -8;
+                    before = _companion.Size;
+                    if (step > 0 && _companion.Minimal) _companion.Minimal = false;   // bigger: out of minimal first
+                    _companion.Size = IslandSizes.Next(_companion.Size, step, _config.MiniHud.Size);
                     return (_companion.Size, _companion.Minimal);
                 }).ConfigureAwait(false);
                 if (size == 0) return ToolResult.Fail("The mini HUD is off (mini_hud.enabled).", "The mini HUD is off, sir.");
                 SaveNotch();
-                var limit = up ? size >= BubbleShape.MaxSize : size <= BubbleShape.MinSize;
-                return ToolResult.Done($"Bubble size {size} (at 100% scaling){(minimal ? ", minimal" : "")}.",
-                    limit ? (up ? "That's as big as I get, sir." : "That's as small as I get.") : up ? "Bigger it is." : "Smaller it is.");
+                return ToolResult.Done($"Bubble size {size} (at 100% scaling, was {before}){(minimal ? ", minimal" : "")}.", IslandSizes.Say(before, size, step));
             }, QuickAction: true));
 
         r.Add(new ToolSpec("island_style", "Make the island (notch) a small minimal pill when idle, or back to normal.",

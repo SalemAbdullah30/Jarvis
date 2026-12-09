@@ -60,6 +60,7 @@ internal sealed partial class JarvisApp
         var closed = new List<string>();
         var kept = new List<string>();
         var stuck = new List<string>();
+        var asked = new List<WindowInfo>();
         foreach (var window in windows)
         {
             var monitor = monitors.FirstOrDefault(m => m.Number == window.Monitor);
@@ -68,9 +69,17 @@ internal sealed partial class JarvisApp
                 kept.Add(window.App);
                 continue;
             }
-            var (ok, message) = _pc.Desktop.SetState(window, "close");
-            if (ok) closed.Add(window.App);
-            else stuck.Add(message);
+            // Every window is asked at once, then they're all waited for together (9 Dec: one by one, 1.5 s each, took 30 s).
+            DesktopControl.AskToClose(window);
+            asked.Add(window);
+        }
+        var until = DateTime.UtcNow.AddSeconds(2.5);
+        while (DateTime.UtcNow < until && asked.Any(DesktopControl.IsOpen)) Thread.Sleep(100);
+        foreach (var window in asked)
+        {
+            if (!DesktopControl.IsOpen(window)) closed.Add(window.App);
+            else if (_pc.Desktop.WhyNot(window, "close") is { } why) stuck.Add(why);
+            else closed.Add(window.App); // asked to close; it may be asking to save something first
         }
         var names = closed.Distinct().ToList();
         var parts = new List<string> { names.Count == 0 ? "Nothing was closed." : $"Closed {string.Join(", ", names)}." };

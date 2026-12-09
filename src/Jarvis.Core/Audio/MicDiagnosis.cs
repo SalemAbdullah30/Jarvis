@@ -20,6 +20,12 @@ public static class MicDiagnosis
     /// <summary>After that many silent turns he started himself, he's told once (6 Dec: Mouse 5 pressed eight times into a silent mic).</summary>
     public const int SilentTurnsBeforeNotice = 2;
 
+    /// <summary>
+    /// Whether a silent turn is a real try: one he stopped himself within a couple of seconds was a tap by mistake or a
+    /// change of mind (9 Dec, in a game: Mouse 5 tapped twice, 1.8 s and 0.2 s, and he was told his mic was silent).
+    /// </summary>
+    public static bool RealTry(bool stoppedByKey, double seconds) => !stoppedByKey || seconds >= 2.5;
+
     private static readonly string[] Virtual = ["voicemod", "sonar", "steam streaming", "ivcam", "virtual", "cable", "nvidia broadcast", "vb-audio"];
 
     /// <summary>What to tell him: the mic sends silence, and which real mic to pick instead, if there is one.</summary>

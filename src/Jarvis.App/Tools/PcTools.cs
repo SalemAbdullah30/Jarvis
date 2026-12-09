@@ -1,3 +1,4 @@
+using Jarvis.Core.Gaming;
 using System.Text;
 using System.Text.Json.Nodes;
 using Jarvis.Core.Browser;
@@ -65,13 +66,16 @@ internal sealed class PcTools
     public (bool Ok, string Message, string? Say) OpenAppOrGame(string name)
     {
         // An installed game goes through its launcher first (7 Dec: "launch Call of Duty" opened a Start entry and no
-        // game came up; "play Call of Duty on Steam" then worked).
-        if (_games.Find(name) is not null && _games.Launch(name, null) is { Ok: true } launched) return launched;
+        // game came up; "play Call of Duty on Steam" then worked), unless an app has exactly that name and the game
+        // only contains the word (9 Dec: "Open Brave." launched an Epic game "through Epic").
+        var (best, score) = _games.Best(name);
+        if (best is not null && GameLibrary.GameBeforeApp(score, InstalledApp(name) is not null)
+            && _games.Launch(name, null) is { Ok: true } launched) return launched;
         var (ok, message, opened) = _apps.Open(name);
         if (ok)
         {
             LastApp = opened;
-            return (true, message, $"Opening {opened}.");
+            return (true, message, $"Opening {AppNames.Display(opened ?? name)}.");
         }
         var game = _games.Launch(name, null);
         return game.Ok ? game : (false, message, null);

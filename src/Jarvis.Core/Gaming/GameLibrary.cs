@@ -49,7 +49,10 @@ public static partial class GameLibrary
     }
 
     /// <summary>The game the owner means ("call of duty", "black ops", "forza"), or null.</summary>
-    public static InstalledGame? Find(IReadOnlyList<InstalledGame> games, string spoken, string? store = null)
+    public static InstalledGame? Find(IReadOnlyList<InstalledGame> games, string spoken, string? store = null) => Best(games, spoken, store).Game;
+
+    /// <summary>The installed game that fits best, and how well (70-100; 100 = the title exactly).</summary>
+    public static (InstalledGame? Game, int Score) Best(IReadOnlyList<InstalledGame> games, string spoken, string? store = null)
     {
         var key = AppNames.Key(Strip(spoken));
         var storeKey = AppNames.Normalize(store);
@@ -59,8 +62,15 @@ public static partial class GameLibrary
             .Where(x => x.Score >= 70)
             .OrderByDescending(x => x.Score).ThenBy(x => x.Game.Name.Length)
             .FirstOrDefault();
-        return best.Game;
+        return best.Game is null ? (null, 0) : (best.Game, best.Score);
     }
+
+    /// <summary>
+    /// "Open X" with both an installed game and an app in mind: the game goes first when its title is what he said
+    /// ("Call of Duty", 7 Dec), or when no app has that exact name. An app called exactly that wins over a game that only
+    /// contains the word (9 Dec: "Open Brave." launched an Epic game "through Epic", twice).
+    /// </summary>
+    public static bool GameBeforeApp(int gameScore, bool appCalledThat) => !appCalledThat || gameScore >= 95;
 
     /// <summary>"call of duty from steam" → "call of duty".</summary>
     public static string Strip(string spoken) =>

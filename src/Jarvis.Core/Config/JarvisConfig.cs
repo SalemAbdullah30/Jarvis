@@ -126,6 +126,8 @@ public sealed class JarvisConfig
             problems.Add("gaming.routine volume_percent must be 0-100.");
         if (WakeWord.Threshold is < 0.05 or > 0.6)
             problems.Add("wake_word.threshold must be between 0.05 and 0.6.");
+        if (WakeWord.ConversationQuietSeconds is < 0 or > 3600)
+            problems.Add("wake_word.conversation_quiet_seconds must be between 0 (only \"stand by\" ends it) and 3600.");
         if (MiniHud.Size is < Jarvis.Core.Hud.BubbleShape.MinSize or > Jarvis.Core.Hud.BubbleShape.MaxSize)
             problems.Add($"mini_hud.size must be between {Jarvis.Core.Hud.BubbleShape.MinSize} and {Jarvis.Core.Hud.BubbleShape.MaxSize} (pixels at 100% scaling; 40 is the default).");
         if (!Jarvis.Core.Desktop.Monitors.IsValidOrder(Desktop.MonitorOrder))
@@ -237,6 +239,7 @@ public sealed class SpeechSettings
         ["moba extern"] = "MobaXterm", ["moba xterm"] = "MobaXterm", ["moba x term"] = "MobaXterm", ["moba exterm"] = "MobaXterm", ["moba term"] = "MobaXterm",
         ["mobilex term"] = "MobaXterm", ["mobile x term"] = "MobaXterm", ["mobile xterm"] = "MobaXterm", ["mobile extern"] = "MobaXterm", ["mobaxterm"] = "MobaXterm", ["opengg"] = "open GG",
         ["logitech github"] = "Logitech G HUB", ["logitech g hub"] = "Logitech G HUB", ["unbrave"] = "in Brave", ["call of duty hq"] = "Call of Duty",
+        ["what term is it"] = "what time is it",
     };
 }
 
@@ -290,6 +293,12 @@ public sealed class WakeWordSettings
     public bool Interrupt { get; set; } = true;
     /// <summary>Say "Yes, sir?" (or similar) when "Jarvis" starts a conversation.</summary>
     public bool Acknowledge { get; set; } = true;
+
+    /// <summary>
+    /// A conversation ends by itself after this many seconds with nobody saying anything (9 Dec: after "thank you" the
+    /// mic opened 40 times in a row over six minutes). 0 = only "stand by" ends it.
+    /// </summary>
+    public int ConversationQuietSeconds { get; set; } = 60;
 }
 
 public sealed class DesktopSettings

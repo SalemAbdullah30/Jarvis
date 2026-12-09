@@ -120,3 +120,31 @@ public readonly record struct ScreenRectD(double Left, double Top, double Width,
     public double Right => Left + Width;
     public double Bottom => Top + Height;
 }
+
+/// <summary>"Make yourself bigger / smaller / tiny / normal size": the bubble's next size, and what he says about it.</summary>
+public static class IslandSizes
+{
+    /// <summary>How much one "bigger" or "smaller" changes the radius (at 100% scaling).</summary>
+    public const int Step = 8;
+
+    /// <summary>The size after a step: ±1 or ±2 a step each way, ±3 and beyond all the way, 0 back to the default.</summary>
+    public static int Next(int size, int step, int normal) => step switch
+    {
+        0 => Math.Clamp(normal, BubbleShape.MinSize, BubbleShape.MaxSize),
+        >= 3 => BubbleShape.MaxSize,
+        <= -3 => BubbleShape.MinSize,
+        _ => Math.Clamp(size + step * Step, BubbleShape.MinSize, BubbleShape.MaxSize),
+    };
+
+    /// <summary>What he says: done, or that he's already as big or as small as he gets (9 Dec: "Smaller it is." at the limit).</summary>
+    public static string Say(int before, int after, int step) => step switch
+    {
+        0 => "Back to my normal size.",
+        > 0 when after == before => "That's as big as I get, sir.",
+        < 0 when after == before => "That's as small as I get.",
+        >= 3 => "As big as I get.",
+        <= -3 => "Tiny it is.",
+        > 0 => "Bigger it is.",
+        _ => "Smaller it is.",
+    };
+}
