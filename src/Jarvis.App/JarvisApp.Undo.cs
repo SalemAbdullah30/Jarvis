@@ -24,6 +24,9 @@ internal sealed partial class JarvisApp
     {
         public string What { get; set; } = "";
         public DateTime At { get; set; }
+
+        /// <summary>The turn it was done in: "undo" puts back everything one request did (9 Dec: a move and a resize, only the resize went back).</summary>
+        public DateTime Turn { get; set; }
     }
 
     private static readonly HashSet<string> WindowTools =
@@ -85,6 +88,7 @@ internal sealed partial class JarvisApp
         if (snapshot is not UndoEntry entry || !result.Ok) return;
         entry.What = result.Say ?? result.Message;
         entry.At = DateTime.UtcNow;
+        entry.Turn = _turnStartedAt;
         lock (_undoLock)
         {
             _undo.Add(entry);
@@ -109,14 +113,33 @@ internal sealed partial class JarvisApp
             lock (_undoLock) newest = _undo.Count > 0 ? _undo[^1].At : DateTime.MinValue;
             if (typed.At > newest) return await ClearTextAsync(ct).ConfigureAwait(false); // the last thing he saw was typing
         }
+        var sameTurn = new List<UndoEntry>();
         lock (_undoLock)
         {
             _undo.RemoveAll(e => DateTime.UtcNow - e.At > TimeSpan.FromMinutes(15));
             entry = _undo.Count > 0 ? _undo[^1] : null;
             if (entry is not null) _undo.RemoveAt(_undo.Count - 1);
+            // Everything else that one request did ("move Steam and put it on the left half"), newest first.
+            while (entry is not null && _undo.Count > 0 && _undo[^1].Turn == entry.Turn && entry.Turn != default)
+            {
+                sameTurn.Add(_undo[^1]);
+                _undo.RemoveAt(_undo.Count - 1);
+            }
         }
         if (entry is null) return ToolResult.Fail("There's nothing to undo. I can undo window moves, layouts, minimizing, and tab changes from the last few minutes.");
 
+        var changed = await PutBackAsync(entry, ct).ConfigureAwait(false);
+        foreach (var earlier in sameTurn) changed += await PutBackAsync(earlier, ct).ConfigureAwait(false);
+        var what = string.Join(" ", sameTurn.AsEnumerable().Reverse().Select(e => e.What).Append(entry.What));
+        _log.Write($"Undo: {string.Join(", ", sameTurn.AsEnumerable().Reverse().Select(e => e.Tool).Append(entry.Tool))} ({what}); {changed} change(s) put back.");
+        return changed == 0
+            ? ToolResult.Done($"Undo of {entry.Tool}: nothing had changed.", "It was already like that.")
+            : ToolResult.Done($"Undid: {what}", "Put back.");
+    }
+
+    /// <summary>Puts one change back: each window's placement as it was, the window that was in front, the tabs.</summary>
+    private async Task<int> PutBackAsync(UndoEntry entry, CancellationToken ct)
+    {
         var changed = 0;
         foreach (var w in entry.Windows)
         {
@@ -136,11 +159,7 @@ internal sealed partial class JarvisApp
         }
         if (entry.Tabs is { } before && _browser is { Connected: true })
             changed += await UndoTabsAsync(entry.Tool, before, ct).ConfigureAwait(false);
-
-        _log.Write($"Undo: {entry.Tool} ({entry.What}); {changed} change(s) put back.");
-        return changed == 0
-            ? ToolResult.Done($"Undo of {entry.Tool}: nothing had changed.", "It was already like that.")
-            : ToolResult.Done($"Undid: {entry.What}", "Put back.");
+        return changed;
     }
 
     private async Task<int> UndoTabsAsync(string tool, IReadOnlyList<TabSnap> before, CancellationToken ct)

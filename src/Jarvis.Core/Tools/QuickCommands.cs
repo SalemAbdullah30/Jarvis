@@ -606,7 +606,8 @@ public static partial class QuickCommands
         // "Steam on the left side, scroll up", "in Steam, scroll up", "scroll up in Steam" (heard "scroll up and Steam"):
         // the scroll, in that app (9 Dec: the model moved Steam to the left monitor instead).
         string? scrollApp = null;
-        if (!Scroll().IsMatch(t) && ScrollApp().Match(t) is { Success: true } scrollIn && Scroll().IsMatch(scrollIn.Groups["rest"].Value)
+        if (!Scroll().IsMatch(t) && !ScrollEnd().IsMatch(t) && ScrollApp().Match(t) is { Success: true } scrollIn
+            && (Scroll().IsMatch(scrollIn.Groups["rest"].Value) || ScrollEnd().IsMatch(scrollIn.Groups["rest"].Value))
             && !NotScrollApp().IsMatch(scrollIn.Groups["app"].Value))
             (scrollApp, t) = (scrollIn.Groups["app"].Value, scrollIn.Groups["rest"].Value);
         if (Scroll().Match(t) is { Success: true } scroll)
@@ -625,7 +626,9 @@ public static partial class QuickCommands
         if (ScrollEnd().Match(t) is { Success: true } end)
         {
             var endArgs = new JsonObject { ["direction"] = end.Groups["dir"].Value };
+            if (end.Groups["area"].Success) endArgs["area"] = end.Groups["area"].Value; // "scroll up to the top on the left side" (9 Dec)
             if (NamesBrave().IsMatch(text.ToLowerInvariant())) endArgs["app"] = "Brave";
+            else if (scrollApp is not null) endArgs["app"] = scrollApp;
             return new QuickCommand("page_scroll", endArgs);
         }
         if (ClickNth().Match(t) is { Success: true } click)
@@ -662,6 +665,11 @@ public static partial class QuickCommands
         }
         if (OpenSite().Match(loose) is { Success: true } site)
             return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = site.Groups["host"].Value }, ModelIfFails: true);
+        // "Open Battlefield 6 from Epic", "play Fortnite from another launcher": that game, from that launcher. With no
+        // launcher named, a game comes from Steam (9 Dec: he plays Steam games).
+        if (GameFromStore().Match(t) is { Success: true } fromStore && NameOk(fromStore.Groups["name"].Value)
+            && Jarvis.Core.Gaming.GameLibrary.StoreNamed(fromStore.Groups["store"].Value) is { } storeName)
+            return new QuickCommand("launch_game", new JsonObject { ["game"] = fromStore.Groups["name"].Value, ["store"] = storeName });
         if (PlayGame().Match(t) is { Success: true } play && NameOk(play.Groups["name"].Value))
             return new QuickCommand("launch_game", new JsonObject { ["game"] = play.Groups["name"].Value }, ModelIfFails: true);
         if (OpenThing().Match(t) is { Success: true } open)
@@ -796,6 +804,9 @@ public static partial class QuickCommands
         // "Where are you?", "show yourself": the small bubble pops out of hiding and says he's here.
         if (IslandLocate().IsMatch(t)) return Q("island_locate");
         if (IslandUndercover().IsMatch(t)) return Q("island_undercover");
+        // "Move yourself somewhere else, you're covering the area": the bubble moves off that spot and keeps off it a while
+        // (9 Dec: the model moved Steam to the other monitor instead).
+        if (IslandMove().IsMatch(t)) return Q("island_move");
         // "Make yourself bigger": the bubble's size, a step at a time ("minimal" and "normal" are the style below).
         if (IslandSizeTo().Match(t) is { Success: true } sizeTo)
             return Q("island_size", new JsonObject { ["step"] = sizeTo.Groups["max"].Success ? 9 : sizeTo.Groups["min"].Success ? -9 : 0 });
@@ -1179,7 +1190,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"\b(?:in|on)\s+(?:the\s+)?braves?\b|^(?:and\s+)?braves?\b|\bbrave'?s\b")]
     private static partial Regex NamesBrave();
 
-    [GeneratedRegex(@"^(?:scroll|go|jump)\s+(?:back\s+)?(?:up\s+)?to\s+the\s+(?<dir>top|bottom)(?:\s+of\s+the\s+page)?$")]
+    [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?\s+)?(?:scroll|go|jump)\s+(?:back\s+)?(?:up\s+|down\s+|all the way\s+)?(?:up\s+|down\s+)?to\s+the\s+(?<dir>top|bottom)(?:\s+of\s+the\s+(?:page|list))?(?:\s+(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?)?$")]
     private static partial Regex ScrollEnd();
 
     [GeneratedRegex(@"^(?:click|click on|open|play|watch|tap|press|select|go to|pick)\s+(?:on\s+)?(?:the\s+)?(?<which>" + Ordinal + @")\s+(?<kind>video|videos|result|results|search result|search results|link|links|button|buttons)$")]
@@ -1202,6 +1213,9 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:play|launch the game|start the game)\s+(?:the\s+game\s+)?(?<name>[\w' -]{2,30}?)$")]
     private static partial Regex PlayGame();
+
+    [GeneratedRegex(@"^(?:open|launch|start|run|play)\s+(?:the\s+game\s+)?(?<name>[\w' -]{2,30}?)\s+(?:from|on|in|through|via|using|with)\s+(?:the\s+)?(?<store>steam|epic(?: games)?(?: launcher| store)?|xbox(?: app)?|game pass|battle ?net|ea app|origin|ubisoft(?: connect)?|(?:an)?other launcher|a different launcher)$")]
+    private static partial Regex GameFromStore();
 
     [GeneratedRegex(@"\b(files?|folders?|downloads|documents|desktop|pictures|photos|videos?|music|songs?|pdf|docs?|document|recent|newest|latest|last|screenshot|clipboard|hud|dashboard|settings|preset|layout|work|mode|new)\b")]
     private static partial Regex FileWords();
@@ -1265,6 +1279,11 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:go\s+undercover|undercover(?:\s+mode)?|hide\s+yourself|go\s+hide|tuck\s+(?:yourself\s+)?(?:in|away)|get\s+out\s+of\s+my\s+way|move\s+out\s+of\s+my\s+way)$")]
     private static partial Regex IslandUndercover();
+
+    private const string MoveSelf = @"(?:move yourself(?: somewhere else| away| out of the way| over| a bit| from there| from here)?|move (?:the |your )?(?:island|bubble|mini hud|dot|little guy)(?: somewhere else| away| out of the way)?|move (?:out of the way|away|over)|(?:you're|you are) (?:covering|blocking|hiding|in front of|on top of|over) (?:something|the area|it|that|this|my (?:stuff|work|screen|tabs?)|the (?:button|tab|tabs|thing|text|screen|menu|area)|everything)|(?:you're|you are) in (?:my|the) way(?: there)?|get off (?:it|that|my screen|the tabs?)|go somewhere else|find (?:a|another) (?:spot|place))";
+
+    [GeneratedRegex(@"^" + MoveSelf + @"(?:\s+" + MoveSelf + @")*$")]
+    private static partial Regex IslandMove();
 
     [GeneratedRegex(@"^(?:(?<on>turn on (?:the )?lyrics|lyrics on|enable lyrics)|(?<off>turn off (?:the )?lyrics|lyrics off|hide (?:the )?lyrics|disable lyrics|no lyrics)|show (?:me )?(?:the )?lyrics|(?:open|pull up) (?:the )?lyrics|what are the lyrics|sing along)$")]
     private static partial Regex LyricsWords();

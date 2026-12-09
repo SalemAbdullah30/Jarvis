@@ -35,6 +35,32 @@ internal sealed partial class Island
     /// <summary>Tucked into the edge right now.</summary>
     public bool IsUndercover => _undercover;
 
+    /// <summary>Where his own moves are written down (so a bad spot can be traced in the log).</summary>
+    public Action<string>? Log { get; set; }
+
+    /// <summary>Places he was told he covers something ("move yourself, you're covering the area"), avoided for a while.</summary>
+    private readonly List<(ScreenRect Area, DateTime Until)> _avoid = [];
+    private bool _moveNow;
+
+    /// <summary>
+    /// "Move yourself somewhere else": he's covering something here. This spot (and the air round it) is kept clear for
+    /// ten minutes, and he moves at once to the clearest other spot, or tucks into the edge when there's none.
+    /// </summary>
+    public void MoveAway()
+    {
+        var (l, t, r, b) = _onScreen;
+        if (r > l && b > t)
+        {
+            var reach = Math.Max(40, R);
+            _avoid.Add((new ScreenRect(l - reach, t - reach, r + reach, b + reach), DateTime.UtcNow.AddMinutes(10)));
+        }
+        _avoid.RemoveAll(a => a.Until < DateTime.UtcNow);
+        if (_avoid.Count > 8) _avoid.RemoveAt(0);
+        (_moveNow, _undercover, _coverUntil, _stayOutUntil) = (true, false, DateTime.MinValue, DateTime.MinValue);
+        (_usedAt, _draggedAt, _lookMs, _votes) = (DateTime.MinValue, DateTime.MinValue, double.NegativeInfinity, 0);
+        _seek.Reset();
+    }
+
     private int _size = BubbleShape.Radius;
     private readonly ScreenEyes _eyes = new();
     private readonly EdgeInk _ink = new();
@@ -145,23 +171,23 @@ internal sealed partial class Island
             _coverUntil = DateTime.MinValue;
             if (!Smart || !UndercoverAllowed) _undercover = false; // only smart undercover stays tucked in on its own
         }
-        if (!Smart || !Docked || !_shown || _guide is not null || _pressed || _dragging || _monitors.Count == 0 || _centerX == int.MinValue) return;
+        if (!(Smart || _moveNow) || !Docked || !_shown || _guide is not null || _pressed || _dragging || _monitors.Count == 0 || _centerX == int.MinValue) return;
         if (_hiding || _hidden || _home is not null) return;
         if (!double.IsNaN(_settleAt) || _popStage != 0 || _popRequest || _glide.Moving) return;
-        if (!Idle() || now < _pinnedUntil || _mouseX >= 0 || _volumeDrag || _awake)
+        if (!_moveNow && (!Idle() || now < _pinnedUntil || _mouseX >= 0 || _volumeDrag || _awake))
         {
             _usedAt = now;
             return;
         }
-        if (now - _usedAt < TimeSpan.FromSeconds(4) || now - _draggedAt < TimeSpan.FromSeconds(15)) return;
+        if (!_moveNow && (now - _usedAt < TimeSpan.FromSeconds(4) || now - _draggedAt < TimeSpan.FromSeconds(15))) return;
         if (_undercover && now < _coverUntil) return; // told to hide: he stays tucked in
         var ms = _clock.Elapsed.TotalMilliseconds;
-        if (ms - _lookMs < 400 || ms - _settledMs < 1200) return;
+        if (!_moveNow && (ms - _lookMs < 400 || ms - _settledMs < 1200)) return;
         _lookMs = ms;
         var (l, t, r, b) = _onScreen;
         if (IslandLayout.MonitorOf(new ScreenRect(l, t, Math.Max(l + 1, r), Math.Max(t + 1, b)), _monitors) is not { } on) return;
         var radius = R;
-        if (_ink.Device != on.Device || double.IsNaN(_ink.ReadAt) || ms - _ink.ReadAt > 1200)
+        if (_ink.Device != on.Device || double.IsNaN(_ink.ReadAt) || ms - _ink.ReadAt > 1200 || _moveNow)
         {
             if (!_eyes.Look(on, EdgeInk.Depth(radius), _ink)) return;
             (_ink.ReadAt, _ink.Device) = (ms, on.Device);
@@ -171,6 +197,17 @@ internal sealed partial class Island
         var here = double.IsNaN(_railS) ? rail.TopS(_centerX) : _railS;
         var scene = new SpotScene(rail, radius, _ink.Percent, _windows, KeepClearAreas(on, radius), _heat, ms, HomeS(rail, on), here, _undercover);
         var choice = SmartSpot.Choose(scene);
+        if (_moveNow)
+        {
+            // Told to move: wherever is clearest that isn't here (here is now kept clear), or tucked in when nothing is.
+            _moveNow = false;
+            if (choice.Move == SpotMove.Stay) choice = choice with { Move = SpotMove.Undercover };
+            if (choice.Move == SpotMove.Undercover && !UndercoverAllowed) choice = choice with { Move = SpotMove.Move };
+            Log?.Invoke($"Island: told to move ({(choice.Move == SpotMove.Undercover ? "nowhere clear: tucked into the edge" : $"to {Describe(rail, choice.S)}")}; here cost {choice.Here:0.0}, there {choice.Cost:0.0}).");
+            _undercover = choice.Move == SpotMove.Undercover;
+            GlideTo(on, here, rail.Clamp(choice.S, 2 * radius));
+            return;
+        }
         // Told to stay out ("stay small", just found), or undercover turned off: the best spot he can see, but no line.
         if (choice.Move == SpotMove.Undercover && !_undercover && (!UndercoverAllowed || now < _stayOutUntil))
             choice = Math.Abs(choice.S - here) > 0.5 && choice.Cost <= choice.Here - SmartSpot.Better
@@ -186,9 +223,26 @@ internal sealed partial class Island
         else (_vote, _votes) = ((choice.Move, choice.S), 1);
         if (_votes < 2) return;
         _votes = 0;
+        if (choice.Move == SpotMove.Undercover != _undercover || Math.Abs(choice.S - here) > 40)
+            Log?.Invoke($"Island: {(choice.Move == SpotMove.Undercover ? (_undercover ? "moved his line" : "went undercover") : _undercover ? "came out" : "moved")} " +
+                        $"to {Describe(rail, choice.S)} (covered {choice.Here:0.0} where he was, {choice.Cost:0.0} there).");
         _undercover = choice.Move == SpotMove.Undercover;
         _seek.Reset();
         GlideTo(on, here, rail.Clamp(choice.S, 2 * radius));
+    }
+
+    /// <summary>A spot on the rail in words, for the log: "the top-right corner", "the top edge at x 1650", "the left side at y 700".</summary>
+    private static string Describe(IslandRail rail, double s)
+    {
+        var p = rail.At(s);
+        return rail.SpotAt(s) switch
+        {
+            IslandSpot.TopLeft => "the top-left corner",
+            IslandSpot.TopRight => "the top-right corner",
+            IslandSpot.Left => $"the left side at y {p.Y:0}",
+            IslandSpot.Right => $"the right side at y {p.Y:0}",
+            _ => $"the top edge at x {p.X:0}",
+        };
     }
 
     /// <summary>Nothing to show and nothing going on: the moments he may move or tuck away.</summary>
@@ -218,7 +272,8 @@ internal sealed partial class Island
     /// <summary>The window in front's minimize, maximize and close buttons, when its title bar runs along his monitor's top.</summary>
     private List<ScreenRect> KeepClearAreas(MonitorInfo on, int radius)
     {
-        var list = new List<ScreenRect>();
+        _avoid.RemoveAll(a => a.Until < DateTime.UtcNow);
+        var list = _avoid.Select(a => a.Area).ToList(); // where he was told he covers something
         var fg = GetForegroundWindow();
         if (fg == IntPtr.Zero || fg == _hwnd || !GetWindowRect(fg, out var w)) return list;
         var reserve = (int)Math.Max(150 * _dpi, 3 * GetSystemMetrics(SmCxSize) + 24);

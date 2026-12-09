@@ -43,6 +43,9 @@ internal sealed class PcTools
     }
 
     public IReadOnlyList<Jarvis.Core.Gaming.InstalledGame> Games() => _games.Games();
+
+    /// <summary>Where a game goes when he names no launcher (gaming.default_launcher).</summary>
+    public string DefaultGameStore { get => _games.DefaultStore; set => _games.DefaultStore = value; }
     public IReadOnlyList<string> AppNamesList() => _apps.Names();
     public DesktopControl Desktop => _desktop;
     public SystemTools System => _system;
@@ -60,7 +63,8 @@ internal sealed class PcTools
     public BrowserBridge? Browser => _browser;
     public TimerBook Timers => _timers;
     public FileTools Files => _files;
-    public (bool Ok, string Message, string? Say) LaunchGame(string name) => _games.Launch(name, null);
+    /// <summary>Starts a game: from Steam unless a launcher is named ("any" for a game picked from the HUD's list, wherever it is).</summary>
+    public (bool Ok, string Message, string? Say) LaunchGame(string name, string? store = null) => _games.Launch(name, store);
 
     /// <summary>Opens an app; if no app has that name, an installed game with it.</summary>
     public (bool Ok, string Message, string? Say) OpenAppOrGame(string name)
@@ -247,10 +251,10 @@ internal sealed class PcTools
             }, QuickAction: true));
 
         r.Add(new ToolSpec("launch_game",
-            "Start an installed game through its launcher (Steam or Epic). Use for \"play X\", \"launch X\", \"start X from Steam\". Give the GAME's name, never \"Steam\".",
+            "Start an installed game through its launcher: Steam unless Salem names another (\"from Epic\"). Use for \"play X\", \"launch X\", \"open X\" when X is a game. Give the GAME's name, never \"Steam\".",
             [
                 new ToolParam("game", "string", "The game's name as Salem said it, e.g. \"Call of Duty\", \"Forza Horizon\"."),
-                new ToolParam("store", "string", "Only if Salem named one.", Required: false, Choices: ["steam", "epic"]),
+                new ToolParam("store", "string", "Only if Salem named a launcher (\"from Epic\"; \"another launcher\" = any). Left out, it's Steam.", Required: false, Choices: ["steam", "epic", "any"]),
             ], Risk.Change,
             (a, _) =>
             {

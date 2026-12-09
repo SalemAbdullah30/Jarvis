@@ -7,6 +7,9 @@ namespace Jarvis.App.Tools;
 /// <summary>Finds installed Steam and Epic games and starts them through their launcher.</summary>
 internal sealed class GameLauncher(Action<string> log)
 {
+    /// <summary>Where a game goes when he names no launcher (gaming.default_launcher): "steam", "epic" or "any".</summary>
+    public string DefaultStore { get; set; } = "steam";
+
     private List<InstalledGame>? _games;
     private DateTime _loaded;
     private readonly Lock _gate = new();
@@ -43,15 +46,31 @@ internal sealed class GameLauncher(Action<string> log)
     }
 
     /// <summary>The installed game he means, if any.</summary>
-    public InstalledGame? Find(string spoken) => GameLibrary.Find(Games(), spoken, null);
+    public InstalledGame? Find(string spoken) => Best(spoken).Game;
 
-    /// <summary>The installed game that fits best, and how well (100 = its title exactly).</summary>
-    public (InstalledGame? Game, int Score) Best(string spoken) => GameLibrary.Best(Games(), spoken, null);
+    /// <summary>The installed game that fits best in the launcher he means (Steam unless he names another), and how well.</summary>
+    public (InstalledGame? Game, int Score) Best(string spoken) => GameLibrary.Best(Games(), spoken, StoreFor(spoken, null));
+
+    private string StoreFor(string spoken, string? asked)
+    {
+        var store = GameLibrary.Store(spoken, asked, DefaultStore);
+        return store == "any" ? "" : store;
+    }
 
     public (bool Ok, string Message, string? Say) Launch(string spoken, string? store)
     {
-        var game = GameLibrary.Find(Games(), spoken, store);
-        if (game is null) return (false, $"I couldn't find an installed game called \"{GameLibrary.Strip(spoken)}\".", null);
+        var where = StoreFor(spoken, store);
+        var game = GameLibrary.Find(Games(), spoken, where);
+        if (game is null)
+        {
+            var name = GameLibrary.Strip(spoken);
+            var shop = where.Length == 0 ? "" : where switch { "steam" => "Steam", "epic" => "Epic", _ => where };
+            // Not in the launcher he means: say so, and where it is if it's somewhere else (never started from there unasked).
+            if (where.Length > 0 && GameLibrary.Find(Games(), spoken, "") is { } elsewhere)
+                return (false, $"\"{name}\" isn't in your {shop} library; {elsewhere.Name} is on {elsewhere.Store}. Say \"from {elsewhere.Store}\" to start it there.",
+                    $"That's not in your {shop} library. It's on {elsewhere.Store}: say from {elsewhere.Store} if you want it.");
+            return (false, where.Length == 0 ? $"I couldn't find an installed game called \"{name}\"." : $"I couldn't find \"{name}\" in your {shop} library.", null);
+        }
         var code = (long)ShellExecuteW(IntPtr.Zero, "open", game.LaunchUri, null, null, SW_SHOWNORMAL);
         return code > 32
             ? (true, $"Asked {game.Store} to start {game.Name}.", $"Launching {Clean(game.Name)} through {game.Store}.")

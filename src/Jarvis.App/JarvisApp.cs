@@ -181,7 +181,7 @@ internal sealed partial class JarvisApp : IDisposable
             {
                 FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor, Docked = _config.MiniHud.Docked, Found = OnHideAndSeek,
                 Smart = _config.MiniHud.Smart, UndercoverAllowed = _config.MiniHud.Undercover, Size = _config.MiniHud.Size,
-                Reached = OnIslandReached, ChipClicked = OnIslandChip,
+                Reached = OnIslandReached, ChipClicked = OnIslandChip, Log = _log.Write,
             };
         // He looks at the windows on his screen and keeps off them (he's not drawn over what Salem is reading).
         _companion!.WindowRects = () => _pc is null ? [] : _pc.Desktop.Windows()
@@ -220,6 +220,7 @@ internal sealed partial class JarvisApp : IDisposable
 
         _log.Write(ProcessNames.SelfCheck());
         _pc.GameLaunched = OnGameLaunched;
+        _pc.DefaultGameStore = _config.Gaming.DefaultLauncher;
         _pc.LaunchNote = words => IsHandsOffGame(words) ? Jarvis.Core.Gaming.HandsOff.LaunchNote(GameName(words), _key.DisplayName) : null;
         if (_config.Gaming.Detect)
         {

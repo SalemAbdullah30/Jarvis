@@ -75,11 +75,11 @@ public sealed record SpotScene(
 /// </summary>
 public static class SmartSpot
 {
-    /// <summary>Under this, where he is counts as clear: he stays.</summary>
-    public const double ClearBelow = 2.5;
+    /// <summary>Under this, where he is counts as clear: he stays (9 Dec: 2.5 let him sit over Steam's menu; "you're covering the area").</summary>
+    public const double ClearBelow = 1.5;
 
     /// <summary>A spot has to be this much cheaper than where he is before he bothers to move.</summary>
-    public const double Better = 1.5;
+    public const double Better = 1.0;
 
     /// <summary>When even the best spot costs more than this, he goes undercover.</summary>
     public const double UndercoverAbove = 7;

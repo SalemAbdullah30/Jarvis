@@ -1,5 +1,26 @@
 # Next steps
 
+## 2026-12-09 (15:45): Steam by default, "move yourself", undo a whole request
+
+- **Games come from Steam** unless he names a launcher (he said so, 15:39: "I don't play Epic games… if I didn't say
+  the name of the launcher, it goes directly to Steam"). `gaming.default_launcher` ("steam"; "epic" or "any" for other
+  people). "From Epic", "on Battle.net", "from the Xbox app", "from another launcher" (any) still work, also as plain
+  commands ("open Battlefield 6 from Epic"). A game that isn't in his Steam library isn't started from Epic unasked; he
+  is told where it is. A game clicked in the HUD's list starts from wherever it is.
+- **"Move yourself somewhere else. You're covering the area."** went to the model, which moved Steam to monitor 2 and
+  resized it. It's a plain command now (`island_move`): the bubble leaves that spot for the clearest other one (or
+  tucks into the edge), and keeps off it for ten minutes. "You're in my way", "you're covering the tabs" too. He sits
+  less readily over faint text now (clear means under 1.5% ink, was 2.5%), and every move he makes on his own is in
+  the log ("Island: moved to the top-right corner (covered 4.2 where he was, 0.3 there)").
+- **"Bring it back." put back only the resize**, leaving Steam on monitor 2. Undo now puts back everything one request
+  changed (the move and the resize), newest first.
+- **"Scroll up to the top on the left side."** went to the model (3.6 s): to the top or bottom, on the left or right
+  side, in a named app, is a plain command.
+
+Verified (Linux sandbox): build 0 warnings; 314 C# tests passed.
+NOT RUN (needs the owner's PC): "play <a Steam game>" and "<game> from Epic"; "move yourself" over Steam's menu; undo
+after a move plus resize.
+
 ## 2026-12-09 (15:30): the 15:24-15:27 log
 
 - **"Open Discoveral group or discovered group I mean."** searched Google for "discoveral group": a correction at the

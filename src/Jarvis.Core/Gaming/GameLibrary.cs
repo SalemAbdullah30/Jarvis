@@ -66,6 +66,28 @@ public static partial class GameLibrary
     }
 
     /// <summary>
+    /// Which launcher he named, if any: "from Epic" → "epic", "on Battle.net" → "battlenet", "from another launcher" →
+    /// "any". Null when he named none: then the default launcher (Steam, 9 Dec: "whatever game I say, it is from Steam,
+    /// unless I say Epic or another launcher").
+    /// </summary>
+    public static string? StoreNamed(string spoken)
+    {
+        var t = spoken.ToLowerInvariant();
+        if (Regex.IsMatch(t, @"\b(?:another|other|a different|different) (?:launcher|store|app|place)\b|\bwherever\b|\bany launcher\b")) return "any";
+        if (Regex.IsMatch(t, @"\bepic(?: games)?(?: launcher| store)?\b")) return "epic";
+        if (Regex.IsMatch(t, @"\bsteam\b")) return "steam";
+        if (Regex.IsMatch(t, @"\bxbox(?: app)?\b|\bgame pass\b|\bmicrosoft store\b")) return "xbox";
+        if (Regex.IsMatch(t, @"\bbattle ?\.? ?net\b|\bblizzard\b")) return "battlenet";
+        if (Regex.IsMatch(t, @"\bea app\b|\bea desktop\b|\borigin\b")) return "ea";
+        if (Regex.IsMatch(t, @"\bubisoft(?: connect)?\b|\buplay\b")) return "ubisoft";
+        return null;
+    }
+
+    /// <summary>The launcher to look in: the one he named, else the default ("steam"; "any" looks everywhere).</summary>
+    public static string Store(string spoken, string? asked, string defaultStore) =>
+        asked is { Length: > 0 } ? asked.ToLowerInvariant() : StoreNamed(spoken) ?? (string.IsNullOrWhiteSpace(defaultStore) ? "any" : defaultStore.ToLowerInvariant());
+
+    /// <summary>
     /// "Open X" with both an installed game and an app in mind: the game goes first when its title is what he said
     /// ("Call of Duty", 7 Dec), or when no app has that exact name. An app called exactly that wins over a game that only
     /// contains the word (9 Dec: "Open Brave." launched an Epic game "through Epic", twice).
@@ -108,6 +130,6 @@ public static partial class GameLibrary
         return m.Success ? m.Groups[1].Value : null;
     }
 
-    [GeneratedRegex(@"\s+(on|from|in|through|via|using)\s+(steam|epic( games)?|xbox|the launcher)\s*$|^(launch|play|start|run|open)\s+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\s+(on|from|in|through|via|using|with)\s+(the\s+)?(steam|epic( games)?( launcher| store)?|xbox( app)?|game pass|battle ?\.? ?net|ea app|origin|ubisoft( connect)?|(an)?other launcher|a different launcher|the launcher)\s*$|^(launch|play|start|run|open)\s+", RegexOptions.IgnoreCase)]
     private static partial Regex StorePhrase();
 }

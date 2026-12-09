@@ -201,6 +201,9 @@
 
   "gaming": {
     "detect": true,
+    // A game you name starts from this launcher unless you name another ("from Epic", "from another launcher"):
+    // "steam", "epic" or "any".
+    "default_launcher": "steam",
     "auto_find_steam_libraries": true,
     "check_seconds": 5,
     // A program running from inside one of these folders counts as a game. Folders that don't exist are skipped.

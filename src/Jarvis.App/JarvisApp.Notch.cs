@@ -385,6 +385,15 @@ internal sealed partial class JarvisApp
                 return ToolResult.Done(hidden ? "He was undercover; he's out now and showing." : "He was already showing; he flashed.", line);
             }, QuickAction: true));
 
+        r.Add(new ToolSpec("island_move", "The small bubble (the island, \"yourself\") is covering something: move it off that spot to the clearest other place on the screen's edge and keep it off there for a while. Never moves any app window.",
+            [], Risk.Change,
+            async (_, _) =>
+            {
+                var moved = await OnUi(() => { _companion?.MoveAway(); _islandCard = null; return _companion is not null; }).ConfigureAwait(false);
+                return moved ? ToolResult.Done("Moved off that spot; it's kept clear for ten minutes.", "Moving. I'll keep off that spot.")
+                    : ToolResult.Fail("The mini HUD is off (mini_hud.enabled).", "The mini HUD is off, sir.");
+            }, QuickAction: true));
+
         r.Add(new ToolSpec("island_undercover", "Tuck the small bubble (the island) into the screen's edge as a thin line for a while, out of the way.",
             [], Risk.Change,
             async (_, _) =>

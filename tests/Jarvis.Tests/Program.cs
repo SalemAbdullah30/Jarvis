@@ -5880,6 +5880,60 @@ t.Test("9 Dec logs (15:24-15:27): \"I mean\", \"I didn't say that\", \"I didn't 
     t.Equal(100 + 1920 - 240, ScrollSpot.X(100, 1920, "right"));
 });
 
+t.Test("9 Dec (15:39): games come from Steam unless he names a launcher", () =>
+{
+    var games = new List<InstalledGame>
+    {
+        new("Battlefield™ 6", "Steam", "steam://rungameid/2807960"),
+        new("Fortnite", "Epic", "com.epicgames.launcher://apps/fn"),
+        new("Rocket League", "Epic", "com.epicgames.launcher://apps/rl"),
+        new("Rocket League Sideswipe", "Steam", "steam://rungameid/1"),
+    };
+    t.Equal("steam", GameLibrary.Store("play Fortnite", null, "steam"));                          // nothing named: Steam
+    t.Equal("epic", GameLibrary.Store("play Fortnite from Epic", null, "steam"));
+    t.Equal("epic", GameLibrary.Store("open fortnite on epic games", null, "steam"));
+    t.Equal("any", GameLibrary.Store("play Fortnite from another launcher", null, "steam"));
+    t.Equal("xbox", GameLibrary.Store("launch Forza from the Xbox app", null, "steam"));
+    t.Equal("epic", GameLibrary.Store("Fortnite", "epic", "steam"));                              // the model's store wins
+    t.Null(GameLibrary.Best(games, "fortnite", "steam").Game);                                     // not on Steam: not started
+    t.Equal("Fortnite", GameLibrary.Best(games, "fortnite", "epic").Game?.Name);
+    t.Equal("Rocket League Sideswipe", GameLibrary.Best(games, "rocket league", "steam").Game?.Name); // Steam's, not Epic's
+    t.Equal("Battlefield 6", GameLibrary.Strip("Battlefield 6 from the Epic Games launcher"));
+    t.Equal("Fortnite", GameLibrary.Strip("Fortnite from another launcher"));
+    var fromEpic = QuickCommands.Match("Open Battlefield 6 from Epic");
+    t.Equal("launch_game", fromEpic?.Tool);
+    t.Equal("epic", fromEpic!.Args["store"]!.GetValue<string>());
+    t.Equal("battlefield 6", fromEpic.Args["game"]!.GetValue<string>());
+    t.Equal("any", QuickCommands.Match("Play Fortnite from another launcher")!.Args["store"]!.GetValue<string>());
+    t.Null(QuickCommands.Match("Play Call of Duty")!.Args["store"]);                               // no launcher said: Steam, by default
+    t.Equal("steam", new JarvisConfig().Gaming.DefaultLauncher);
+    t.True(new JarvisConfig { Gaming = { DefaultLauncher = "gog" } }.Validate().Any(p => p.Contains("default_launcher", StringComparison.Ordinal)));
+});
+
+t.Test("9 Dec (15:39): \"move yourself, you're covering the area\" moves the bubble, not Steam; scroll to the top on the left", () =>
+{
+    t.Equal("island_move", QuickCommands.Match("Move yourself somewhere else. You're covering the area.")?.Tool);
+    t.Equal("island_move", QuickCommands.Match("You're in my way.")?.Tool);
+    t.Equal("island_move", QuickCommands.Match("You're covering the tabs")?.Tool);
+    t.Equal("island_undercover", QuickCommands.Match("Get out of my way")?.Tool);                  // still: tuck in for a while
+    t.Null(QuickCommands.Match("Move Steam somewhere else"));                                       // a window: not the bubble
+    t.True(ToolSelector.For("move yourself, you're covering it", [], ["island_move", "move_window"]).Contains("island_move"));
+    var top = QuickCommands.Match("Scroll up to the top on the left side.");
+    t.Equal("top", top!.Args["direction"]!.GetValue<string>());
+    t.Equal("left", top.Args["area"]!.GetValue<string>());
+    t.Equal("steam", QuickCommands.Match("In Steam, scroll to the top")!.Args["app"]!.GetValue<string>());
+    // where he's been told he covers something is kept clear: he leaves it for the clearest other spot
+    var rail = new IslandRail(0, 0, 2560, 1400);
+    var here = rail.TopS(1280);
+    var spot = SmartSpot.Footprint(rail, here, 40);
+    var told = new ScreenRect(spot.Left - 40, spot.Top - 40, spot.Right + 40, spot.Bottom + 40);
+    var scene = new SpotScene(rail, 40, _ => 0.5, [new ScreenRect(0, 0, 2560, 1400)], [told], new PointerHeat(), 0, here, here, false);
+    var away = SmartSpot.Choose(scene);
+    t.Equal(SpotMove.Move, away.Move);
+    var now = SmartSpot.Footprint(rail, away.S, 40);
+    t.True(now.Left >= told.Right || now.Right <= told.Left || now.Top >= told.Bottom, $"off the spot: {now}");
+});
+
 t.Test("7 Dec logs: mumbles, promises, sections, echoes and questions", () =>
 {
     t.False(TalkKind.AsksToDo("Like, he's not."));                                   // nothing asked: no tools

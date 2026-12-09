@@ -196,7 +196,7 @@ internal sealed partial class JarvisApp
             case ("POST", "/api/launch"):
                 var name = S("name");
                 if (string.IsNullOrWhiteSpace(name)) return Result(false, "Which app or game?");
-                var (lOk, lMsg, _) = b["game"]?.GetValue<bool>() == true ? _pc!.LaunchGame(name) : _pc!.OpenAppOrGame(name);
+                var (lOk, lMsg, _) = b["game"]?.GetValue<bool>() == true ? _pc!.LaunchGame(name, "any") : _pc!.OpenAppOrGame(name);
                 Audit("hud_launch", b, lOk, lMsg);
                 return Result(lOk, lMsg);
             case ("POST", "/api/timer"):

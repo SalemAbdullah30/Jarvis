@@ -126,6 +126,8 @@ public sealed class JarvisConfig
             problems.Add("gaming.routine volume_percent must be 0-100.");
         if (WakeWord.Threshold is < 0.05 or > 0.6)
             problems.Add("wake_word.threshold must be between 0.05 and 0.6.");
+        if (Gaming.DefaultLauncher is not ("steam" or "epic" or "any"))
+            problems.Add($"gaming.default_launcher \"{Gaming.DefaultLauncher}\" must be steam, epic or any.");
         if (WakeWord.ConversationQuietSeconds is < 0 or > 3600)
             problems.Add("wake_word.conversation_quiet_seconds must be between 0 (only \"stand by\" ends it) and 3600.");
         if (MiniHud.Size is < Jarvis.Core.Hud.BubbleShape.MinSize or > Jarvis.Core.Hud.BubbleShape.MaxSize)
@@ -409,6 +411,12 @@ public sealed class AlertSettings
 public sealed class GamingSettings
 {
     public bool Detect { get; set; } = true;
+
+    /// <summary>
+    /// Where a game he names is started when he doesn't say a launcher: "steam" (the owner plays Steam games), "epic", or
+    /// "any" (every launcher). "From Epic", "on Battle.net", "from another launcher" still go there.
+    /// </summary>
+    public string DefaultLauncher { get; set; } = "steam";
     public bool AutoFindSteamLibraries { get; set; } = true;
     public int CheckSeconds { get; set; } = 5;
     public List<string> GameFolders { get; set; } =
