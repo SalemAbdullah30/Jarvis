@@ -1,5 +1,52 @@
 # Next steps
 
+## 2026-12-09: the smart bubble (bigger, sees the screen, undercover, pops up when you look for him)
+
+Asked for: the mini HUD was too small, didn't move, and sat right next to things. He should see the screen and cover
+nothing, stay light on RAM, go undercover when he has to, and pop up saying he's here when he's looked for.
+Ideas taken from GitHub: Android's picture-in-picture keep-clear algorithm (stay put while clear, else the nearest
+clear spot, else stash at the edge and come back when a spot frees up), the Windows Dynamic Island projects (native,
+low footprint), and Emil Kowalski's motion rules (ease-in-out for moving on screen, quick ease-out for in and out,
+under ~300 ms for small moves, nothing appears from nothing).
+- **Bigger:** resting 80 x 40 on an edge, 56 x 56 in a corner (was 56 x 28 and 40 x 40), times the monitor's DPI
+  scaling. `mini_hud.size` (24-72, default 40) and "make yourself bigger / smaller" (8 px a step, kept in
+  data\notch.json). "Minimal" is 0.7 of the size.
+- **He sees the screen (`mini_hud.smart`, on):** while idle, about once a second, `ScreenEyes` reads three strips of
+  his monitor at half size (the top edge and both sides, 70 px deep at 100%) with StretchBlt. His own window is
+  excluded from capture, so it's what is under him. `InkMap` turns them into ink (sharp brightness steps: text, icons,
+  buttons, lines). `SmartSpot` prices every spot on the rail (both top corners, along the top, down both sides): ink
+  under him and in the air round him, +50 on the window in front's minimize/maximize/close buttons, the heat of recent
+  clicks within 80 px, a little for distance from home and from where he is; wallpaper with no window counts a quarter.
+  He stays while his spot is clear, otherwise glides along the edge (ease-in-out, 240-620 ms) to the cheapest spot,
+  and goes home once home is clear. Two looks in a row must agree; never within 4 s of being used, 1.2 s of a move,
+  or 15 s of being dragged somewhere. Clicks next to him move him; the pointer passing by or resting on him doesn't
+  (the ghost fade still lets clicks through as it passes). `false` keeps the old slide-right-on-the-top-edge.
+- **Undercover (`mini_hud.undercover`, on):** when every spot costs more than 7 he shrinks into the edge as a short
+  ice-blue line (a small quarter circle in a corner), 75% opaque, click-through, and comes out where a spot drops
+  under 4. He comes out while he listens, thinks or talks, and tucks back 3 s after.
+- **Found:** pushing the pointer into the edge at his line for 0.45 s, or hunting round the edges (4000 px of pointer
+  travel touching 3 edges/corners in 6 s), brings him out with an ice-blue pulse. He says the owner's line ("Don't
+  worry, I'm here. What do you want from me? The bigger HUD, the smaller version of me, or were you just looking for
+  me? …") the first time in 30 minutes, a short take on it after that, at most every 90 s, never in a game, call, quiet
+  or mute. A card shows Open the HUD / Stay small / Hide again (the chips are clickable now), and the mic opens once,
+  without a chime, for a spoken answer ("the bigger one", "stay small", "just looking", "go hide"), read in code for a
+  minute. "Where are you?", "show yourself", "I can't find you" do the same from anywhere; "go undercover" tucks him in
+  for 2 minutes.
+- **Light:** no new packages; two reused bitmaps and three ink maps, under 1 MB together; a look takes a few ms and
+  only happens while he's idle and shown (never in a game). The frame timer drops from 30 to 15 fps when he's idle and
+  still, and to 10 fps tucked in.
+- Not done: cards (lists, the found card) still open from where he is; they aren't moved to a clear stretch.
+
+Verified (Linux sandbox): build 0 warnings; 307 C# tests passed (8 new: sizes and DPI, ink from pixels, the spot off
+the tabs and off the close button, home again and undercover and back out, clicks vs passing by, pushed and hunted,
+the line and the answers, the voice commands).
+NOT RUN (needs the owner's PC): everything on screen. To check: (1) the bubble's size on both monitors; (2) with a
+maximized Brave, he leaves the tabs for the empty part of the tab strip or a side, never the close button; (3) click
+a tab right beside him: he moves off within a second; (4) a page full of text to the edges: he becomes the line;
+push the pointer into the top edge at the line and hold: he pops out, says the line, the card's chips work, and
+"stay small" by voice is understood; (5) "where are you?" from anywhere; (6) Task Manager: CPU near 0% when idle and
+memory about the same as before.
+
 ## 2026-12-07 (11:20): pointing from the bubble, clicks in the right window, overheard talk
 
 From the log (09:42 to 11:17):

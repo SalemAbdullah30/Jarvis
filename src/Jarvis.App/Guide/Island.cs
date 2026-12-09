@@ -237,6 +237,7 @@ internal sealed partial class Island : IDisposable
     public void Refresh(bool gaming, IReadOnlyList<MonitorInfo> monitors)
     {
         _monitors = monitors;
+        UpdateScale();
         var show = _wanted && !gaming && monitors.Count > 0 && !FullScreenInFront(monitors);
         if (show && _follow) FollowMonitor(monitors);
         if (show == _shown) return;
@@ -264,7 +265,7 @@ internal sealed partial class Island : IDisposable
     /// </summary>
     private void KeepClear(IReadOnlyList<MonitorInfo> monitors)
     {
-        if (WindowRects is null || _guide is not null || _pressed || _dragging || _centerX == int.MinValue) return;
+        if (Smart || WindowRects is null || _guide is not null || _pressed || _dragging || _centerX == int.MinValue) return; // smart: SmartStep chooses
         if (!double.IsNaN(_railS) || !double.IsNaN(_settleAt)) return; // put on a side by hand: he stays there
         if (_popStage != 0 || _popRequest) return;                       // still arriving from another monitor
         var now = DateTime.UtcNow;
@@ -299,7 +300,7 @@ internal sealed partial class Island : IDisposable
     private int _homeVotes;
 
     /// <summary>His size when nothing is open: the pill when it shows something, else the small core.</summary>
-    private (int W, int H) RestingSize() => _notchMode == 1 ? (PillWidth(), CompactH) : BubbleShape.Resting(IslandSpot.Top);
+    private (int W, int H) RestingSize() => _notchMode == 1 ? (PillWidth(), CompactH) : BubbleShape.Resting(IslandSpot.Top, R);
 
     /// <summary>The work area of the monitor an island of this size at this spot is on, if any.</summary>
     private ScreenRect? WorkAround(double x, double top, int w, int h) =>
@@ -386,10 +387,10 @@ internal sealed partial class Island : IDisposable
         var x = (short)((long)lParam & 0xFFFF) - r.Left;
         var y = (short)(((long)lParam >> 16) & 0xFFFF) - r.Top;
         if (x < 0 || y < 0 || x >= _frameW || y >= _frameH) return false;
-        if (_hidden || _ghost < 0.6) return false; // faded out of the way: clicks go to what's under him
+        if (_hidden || _ghost < 0.6 || _cover > 0.4) return false; // faded or tucked away: clicks go to what's under him
         if (_shape[y * MaxW + x] < 128) return false; // outside the pill
         // A card's body is read, not clicked: only the orb and label at the top, and the chips at the bottom, take clicks.
-        var card = _notchMode == 0 && _frameH > CompactH + 8 && _frameW > 2 * BubbleShape.Radius + 8; // the bubble on a side is tall, not a card
+        var card = _notchMode == 0 && _frameH > RestH + 8 && _frameW > 2 * R + 8; // the bubble on a side is tall, not a card
         if (!card || y < TextTop) return true;
         return _cChips is not null && y >= _frameH - ChipsH - 2;
     }
@@ -453,7 +454,8 @@ internal sealed partial class Island : IDisposable
                 else if (!wasDrag)
                 {
                     var (fx, fy) = FlatPoint((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF));
-                    if (!NotchClick(fx, fy) && !NotchTap()) (_guideTap ?? _talk)();
+                    if (ChipAt(fx, fy) is { } chip && ChipClicked is { } chipClicked) chipClicked(chip);
+                    else if (!NotchClick(fx, fy) && !NotchTap()) (_guideTap ?? _talk)();
                 }
                 return IntPtr.Zero;
             case WM_CAPTURECHANGED:
@@ -494,6 +496,7 @@ internal sealed partial class Island : IDisposable
             Directory.CreateDirectory(Path.GetDirectoryName(_positionFile)!);
             File.WriteAllText(_positionFile, JsonSerializer.Serialize(new[] { _centerX, _top }));
             (_saved, _savedRead, _homeDevice) = ((_centerX, _top), true, null);
+            _draggedAt = DateTime.UtcNow; // where he was put: he stays a while before he minds what's under him
         }
         catch (IOException)
         {
@@ -521,7 +524,7 @@ internal sealed partial class Island : IDisposable
         dim = _view.Dim && _guide is null && _done is null && _note is null;
         var wide = text is not null || _cLines is not null || !Compact && state is "listening" or "thinking";
         // Resting he's the corner bubble: a half circle on the top edge (turned for a side or a corner when drawn).
-        var (tw, th) = wide ? (WideWidth(), WideHeight()) : BubbleShape.Resting(IslandSpot.Top);
+        var (tw, th) = wide ? (WideWidth(), WideHeight()) : BubbleShape.Resting(IslandSpot.Top, R);
         var notch = Notch(now);
         // Idle, with nothing playing: the pill shows Bluetooth and Wi-Fi (unless Minimal, which keeps it just the eyes).
         var linkLine = state == "ready" && !Minimal && notch is not null && notch.Media is not { Playing: true } && notch.Live is null
@@ -535,7 +538,6 @@ internal sealed partial class Island : IDisposable
         _pillIsLink = _pillLine is not null && _pillLine == linkLine;
         if (_notchMode == 2) (tw, th) = (NotchLayout.Width, NotchLayout.Height);
         else if (_notchMode == 1) (tw, th) = (PillWidth(), CompactH);
-        else if (!wide && Minimal && state == "ready") (tw, th) = BubbleShape.Resting(IslandSpot.Top, 24);
         _tint = _notchMode != 0 && notch?.AlbumColor is { } albumColor ? albumColor : null;
         _w += (tw - _w) * 0.38;
         _h += (th - _h) * 0.38;
@@ -571,6 +573,12 @@ internal sealed partial class Island : IDisposable
             _ => 0.0,
         };
         if (glowTarget > 0) _glowColor = _view.Alert ? Ice.Coral : state switch { "listening" => Ice.Mint, "thinking" => Ice.Violet, _ => Ice.White };
+        else if (now < _flashUntil && !wide)
+        {
+            // Just found: a soft ice-blue pulse, so the eye lands on him.
+            glowTarget = 0.35 + 0.3 * Math.Sin((_flashUntil - now).TotalMilliseconds / 1400.0 * Math.PI * 3);
+            _glowColor = Ice.Cyan;
+        }
         _glow += (glowTarget - _glow) * 0.3;
         if (_glow < 0.005) _glow = 0;
 
@@ -702,6 +710,9 @@ internal sealed partial class Island : IDisposable
         if (!_shown && !_dragging) return;
         Animate(out var accent, out var text, out var dim);
         WatchPointer();
+        SmartStep();
+        StepCover(DateTime.UtcNow);
+        _chipHits.Clear();
         var w = (int)Math.Round(_w);
         var h = (int)Math.Round(_h);
         StepRail();
@@ -713,12 +724,8 @@ internal sealed partial class Island : IDisposable
         var onRail = !double.IsNaN(_railS) && _railOn is not null;
         var spot = _guide is not null ? IslandSpot.Top : onRail ? new IslandRail(_railOn!).SpotAt(_railS) : _stuckEdge == IslandEdge.Bottom ? IslandSpot.Bottom : IslandSpot.Top;
         var docked = Docked && _guide is null && (onRail || _stuckEdge is IslandEdge.Top or IslandEdge.Bottom);
-        var resting = _notchMode == 0 && h <= CompactH;
-        if (docked && resting)
-        {
-            var bubble = BubbleShape.Resting(spot, Minimal && _view.State == "ready" ? 24 : BubbleShape.Radius);
-            (w, h) = bubble;
-        }
+        var resting = _notchMode == 0 && h <= RestH + 2;
+        if (docked && resting) (w, h) = Tucked(spot, BubbleShape.Resting(spot, R).W, BubbleShape.Resting(spot, R).H);
         var edgeRadius = resting ? Math.Max(w, h) : h <= CompactH + 2 ? h / 2.0 : 22;
 
         // background pill: opaque dark inside, a thin accent rim (bolder when it carries a meaning), smooth edges
@@ -728,6 +735,8 @@ internal sealed partial class Island : IDisposable
         var rimColor = quiet ? Ice.Border : accent;
         var rimWidth = toned ? 2.0 : 1.4;
         var rimStrength = quiet ? 1.0 : toned ? 0.8 : _view.State == "speaking" ? 0.35 : 0.55;
+        // Undercover he's a thin line of ice blue in the edge: easy to find, nothing to read, clicks go through it.
+        var line = docked && resting ? _cover : 0;
         for (var y = 0; y < h; y++)
         {
             for (var x = 0; x < w; x++)
@@ -753,6 +762,11 @@ internal sealed partial class Island : IDisposable
                     var gc = Scale(_glowColor, 0.42);
                     baseR += (gc.R - baseR) * _glow; baseG += (gc.G - baseG) * _glow; baseB += (gc.B - baseB) * _glow;
                 }
+                if (line > 0)
+                {
+                    var lc = Scale(Ice.Cyan, 0.62);
+                    baseR += (lc.R - baseR) * line * 0.85; baseG += (lc.G - baseG) * line * 0.85; baseB += (lc.B - baseB) * line * 0.85;
+                }
                 var r = baseR + (rimColor.R - baseR) * rim;
                 var g = baseG + (rimColor.G - baseG) * rim;
                 var b = baseB + (rimColor.B - baseB) * rim;
@@ -769,13 +783,13 @@ internal sealed partial class Island : IDisposable
         }
 
         // the core: centred when compact, on the left of a card
-        var wide = h > CompactH + 8;
+        var wide = h > RestH + 8;
         var mode = CoreState(_view.State);
         if (mode == "ready" && resting && _musicPlaying) mode = "music"; // the song as small bars inside the bubble
         var (coreX, coreY, coreR) = wide ? (CoreLeft, Math.Min(h / 2.0, 46.0), 17.0)
-            : docked && resting ? (BubbleShape.Core(spot, w, h).X, BubbleShape.Core(spot, w, h).Y, Math.Min(11.0, Math.Min(w, h) * 0.36))
+            : docked && resting ? (BubbleShape.Core(spot, w, h).X, BubbleShape.Core(spot, w, h).Y, Math.Min(R * 0.4, Math.Min(w, h) * 0.36))
             : (w / 2.0, h / 2.0, Math.Min(11.0, h / 2.0 - 5));
-        DrawCore(px, w, h, coreX, coreY, coreR, mode, accent);
+        if (line < 0.45) DrawCore(px, w, h, coreX, coreY, coreR, mode, accent); // tucked in, the line is all there is
         if (mode is "done" or "alert")
         {
             GdiFlush();
@@ -800,6 +814,7 @@ internal sealed partial class Island : IDisposable
                     if (cr - x0 < 24) break;
                     FillRound(px, x0, cy0 + 3, cr - x0, 18, 9, (Ice.Chip.R, Ice.Chip.G, Ice.Chip.B), w, h);
                     chipRects.Add((x0, cr, chips[k]));
+                    _chipHits.Add((x0, cy0 + 3, cr, cy0 + 21, chips[k]));
                     x0 = cr + 6;
                 }
             }
@@ -885,7 +900,7 @@ internal sealed partial class Island : IDisposable
         {
             var rail = new IslandRail(on);
             var (l, t, r, b) = rail.Edges;
-            var box = BubbleShape.Box(spot, l, t, r, b, rail.At(_railS).Y, w, h);
+            var box = BubbleShape.Box(spot, l, t, r, b, rail.At(_railS).Y, w, h, BubbleShape.CornerFor(R));
             PresentRail(new ScreenRect((int)Math.Round(box.Left), (int)Math.Round(box.Top), (int)Math.Round(box.Right), (int)Math.Round(box.Bottom)));
             return;
         }
@@ -901,7 +916,9 @@ internal sealed partial class Island : IDisposable
     {
         if (!_shown || !GetCursorPos(out var p)) return;
         var now = DateTime.UtcNow;
-        if (p.X != _lastPointer.X || p.Y != _lastPointer.Y) (_pointerMovedAt, _lastPointer) = (now, (p.X, p.Y));
+        var moved = p.X != _lastPointer.X || p.Y != _lastPointer.Y;
+        if (moved) (_pointerMovedAt, _lastPointer) = (now, (p.X, p.Y));
+        WatchWork(p, moved);
         var idle = _view.State == "ready" && _notchMode != 2 && _guide is null && _cText is null && _cLines is null && !_pressed && !_dragging && !_volumeDrag;
         HideAndSeekStep(p, now, idle);
         if (_hidden || _hiding)
@@ -920,7 +937,7 @@ internal sealed partial class Island : IDisposable
             else if (now - _dwellSince >= WakeAfter) _awake = true;
         }
         else if (!inside && !_awake) _dwellSince = DateTime.MinValue;
-        var target = idle && near && !_awake && now >= _showOffUntil ? GhostAlpha : 1.0; // just found: he shows himself
+        var target = idle && near && !_awake && now >= _showOffUntil && now >= _flashUntil && _cover < 0.5 ? GhostAlpha : 1.0; // just found: he shows himself
         _ghost += (target - _ghost) * (target < _ghost ? 0.45 : 0.3);
         if (Math.Abs(target - _ghost) < 0.01) _ghost = target;
     }
@@ -958,7 +975,7 @@ internal sealed partial class Island : IDisposable
             if (now >= _goHomeAt && idle && !_awake) ReturnHome(now, glide: true);
             return;
         }
-        if (!Playful || !Docked || !idle || now < _nextHide || _monitors.Count == 0 || _awake) return;
+        if (!Playful || !Docked || !idle || now < _nextHide || _monitors.Count == 0 || _awake || _undercover) return;
         // Only while he's busy at the PC (else nobody would look), and not right after using him.
         if (now - _pointerMovedAt > TimeSpan.FromSeconds(60) || now - _usedAt < TimeSpan.FromMinutes(2))
         {
@@ -1097,7 +1114,7 @@ internal sealed partial class Island : IDisposable
         else if (_popStage == 0)
         {
             (_drawX, _drawTop) = (goalX, goalTop);
-            SetFrameMs(double.IsNaN(_settleAt) ? 33u : 16u);
+            SetFrameMs(FrameMsNow(DateTime.UtcNow));
         }
         Blit((int)Math.Round(_drawX - w / 2.0), (int)Math.Round(_drawTop), w, h);
     }
@@ -1110,7 +1127,7 @@ internal sealed partial class Island : IDisposable
         (_frameW, _frameH) = (w, h);
         var src = new POINT { X = 0, Y = 0 };
         _onScreen = (left, top, left + w, top + h);
-        var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = (byte)Math.Round(245 * Math.Clamp(_ghost, 0, 1)), AlphaFormat = AC_SRC_ALPHA };
+        var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = (byte)Math.Round(245 * Math.Clamp(_ghost, 0, 1) * (1 - 0.25 * _cover)), AlphaFormat = AC_SRC_ALPHA };
         UpdateLayeredWindow(_hwnd, IntPtr.Zero, ref dst, ref size, _memDc, ref src, 0, ref blend, ULW_ALPHA);
     }
 
@@ -1185,11 +1202,13 @@ internal sealed partial class Island : IDisposable
             }
         }
         if (double.IsNaN(_settleAt) || _railOn is null) return;
-        var t = Math.Clamp((_clock.Elapsed.TotalMilliseconds - _settleAt) / SettleMs, 0, 1);
+        var t = Math.Clamp((_clock.Elapsed.TotalMilliseconds - _settleAt) / _settleLength, 0, 1);
         PlaceOnRail(new IslandRail(_railOn), _settleFrom + (_settleTo - _settleFrom) * IslandGlide.EaseInOutCubic(t), (int)Math.Round(_w));
         if (double.IsNaN(_railS)) (_drawX, _drawTop) = (_centerX, _top);
         if (t < 1) return;
         _settleAt = double.NaN;
+        _settleLength = SettleMs;
+        _settledMs = _clock.Elapsed.TotalMilliseconds;
         if (_settleSaves) SavePosition();
         _settleSaves = true;
     }
@@ -1216,7 +1235,7 @@ internal sealed partial class Island : IDisposable
         (_aimX, _aimTop) = (_drawX, _drawTop);
         _popStage = 0;
         _popRequest = false;
-        SetFrameMs(_dragging || !double.IsNaN(_settleAt) ? 16u : 33u);
+        SetFrameMs(FrameMsNow(DateTime.UtcNow));
         Blit(box.Left, box.Top, box.Width, box.Height);
     }
 
@@ -1329,5 +1348,6 @@ internal sealed partial class Island : IDisposable
         DeleteObject(_font);
         DeleteObject(_labelFont);
         DisposeNotch();
+        _eyes.Dispose();
     }
 }

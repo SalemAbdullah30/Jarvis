@@ -27,6 +27,12 @@
   console; PowerShell, Command Prompt and Windows Terminal stay where they are and you keep typing where you were.
 - **A terminal in a folder:** "open the Jarvis directory in PowerShell" (or a terminal, or Command Prompt) opens a
   new window already in that folder.
+- **The smart bubble (9 Dec):** bigger (80 x 40, scaled for each monitor; "make yourself bigger / smaller"). He
+  looks along the screen's edges and sits where he covers nothing: no text, icons or buttons under him, never a
+  window's close button, away from where you click; home again once it's clear. When nowhere is clear he goes
+  undercover as a thin line in the edge that clicks go through. Push the pointer into the edge at his line, look
+  around the screen for him, talk to him or ask "where are you?" and he pops out, says he's here, and offers the big
+  HUD, staying small, or hiding again. `mini_hud.size`, `mini_hud.smart`, `mini_hud.undercover`.
 - **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.
 - **Fixes:** scrolling Brave or Steam, centering a window, checkboxes near a thing, undo across monitors, buttons in
   an app's dialog ("Close all" in Brave), misheard Notepad and GG, notes for the model no longer read out, "close X, I mean Y", "paste to PowerShell",

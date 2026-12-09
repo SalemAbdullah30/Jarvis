@@ -731,6 +731,11 @@ public static partial class QuickCommands
         static QuickCommand Q(string tool, JsonObject? args = null) => new(tool, args ?? []);
         if (BriefMe().IsMatch(t)) return Q("briefing");
         if (WhatsPlaying().IsMatch(t)) return Q("now_playing");
+        // "Where are you?", "show yourself": the small bubble pops out of hiding and says he's here.
+        if (IslandLocate().IsMatch(t)) return Q("island_locate");
+        if (IslandUndercover().IsMatch(t)) return Q("island_undercover");
+        // "Make yourself bigger": the bubble's size, a step at a time ("minimal" and "normal" are the style below).
+        if (IslandSize().Match(t) is { Success: true } size) return Q("island_size", new JsonObject { ["step"] = size.Groups["up"].Success ? 1 : -1 });
         if (IslandStyle().Match(t) is { Success: true } style) return Q("island_style", new JsonObject { ["minimal"] = !style.Groups["normal"].Success });
         if (LyricsWords().Match(t) is { Success: true } ly)
             return Q("lyrics", new JsonObject { ["action"] = ly.Groups["off"].Success ? "off" : ly.Groups["on"].Success ? "on" : "show" });
@@ -1168,8 +1173,19 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:what(?:'s| is)? (?:this|the) (?:song|track|music)(?: called)?|what song is (?:this|playing|that)|what(?:'s| is) playing(?: right now| now)?|what am i listening to|who sings this|who(?:'s| is) singing|name (?:this|that) song|what song is on)$")]
     private static partial Regex WhatsPlaying();
 
-    [GeneratedRegex(@"^(?:(?<normal>normal (?:island|notch)|make (?:the |your )?(?:island|notch) (?:normal|bigger|normal size)|(?:island|notch) back to normal|minimal (?:mode )?off)|minimal (?:island|notch)|minimal mode|minimal (?:mode )?on|make (?:the |your )?(?:island|notch) (?:smaller|minimal|tiny))$")]
+    [GeneratedRegex(@"^(?:(?<normal>normal (?:island|notch)|make (?:the |your )?(?:island|notch) (?:normal|normal size)|(?:island|notch) back to normal|minimal (?:mode )?off)|minimal (?:island|notch)|minimal mode|minimal (?:mode )?on|make (?:the |your )?(?:island|notch) (?:minimal|tiny))$")]
     private static partial Regex IslandStyle();
+
+    private const string BubbleNoun = @"(?:yourself|the island|your island|the notch|the bubble|your bubble|the mini hud|your mini hud|the little guy|the small guy|the dot|the small bubble)";
+
+    [GeneratedRegex(@"^(?:make\s+" + BubbleNoun + @"\s+(?:a\s+(?:little\s+|bit\s+|little\s+bit\s+)?)?(?:(?<up>bigger|larger|more visible)|smaller|less big)|(?:(?<up>bigger)|smaller)\s+(?:island|bubble|notch|mini hud)|grow|shrink|" + BubbleNoun + @"\s+(?:is\s+)?(?:too\s+(?:small|tiny)(?<up>)|too\s+big))$")]
+    private static partial Regex IslandSize();
+
+    [GeneratedRegex(@"^(?:where\s+(?:are|r)\s+you(?:\s+at)?|where\s+(?:did|have)\s+you\s+go(?:ne)?|where'd\s+you\s+go|where(?:\s+is|'s)\s+(?:the\s+)?(?:island|notch|bubble|mini hud|little guy|small bubble)|wheres\s+(?:the\s+)?(?:island|notch|bubble|mini hud)|show\s+yourself|come\s+out(?:\s+come\s+out)?(?:\s+wherever\s+you\s+are)?|come\s+back(?:\s+out)?|pop\s+(?:up|out)|i\s+can't\s+find\s+you|i\s+can\s+not\s+find\s+you|i\s+lost\s+you|i\s+miss\s+you)$")]
+    private static partial Regex IslandLocate();
+
+    [GeneratedRegex(@"^(?:go\s+undercover|undercover(?:\s+mode)?|hide\s+yourself|go\s+hide|tuck\s+(?:yourself\s+)?(?:in|away)|get\s+out\s+of\s+my\s+way|move\s+out\s+of\s+my\s+way)$")]
+    private static partial Regex IslandUndercover();
 
     [GeneratedRegex(@"^(?:(?<on>turn on (?:the )?lyrics|lyrics on|enable lyrics)|(?<off>turn off (?:the )?lyrics|lyrics off|hide (?:the )?lyrics|disable lyrics|no lyrics)|show (?:me )?(?:the )?lyrics|(?:open|pull up) (?:the )?lyrics|what are the lyrics|sing along)$")]
     private static partial Regex LyricsWords();

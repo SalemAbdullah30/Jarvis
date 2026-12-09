@@ -11,11 +11,23 @@ public enum IslandSpot { Top, TopLeft, TopRight, Left, Right, Bottom }
 /// </summary>
 public static class BubbleShape
 {
-    /// <summary>The resting bubble's radius on the top edge or a side: big enough to spot at a glance, small enough to stay out of the way.</summary>
-    public const int Radius = 28;
+    /// <summary>
+    /// The resting bubble's radius on the top edge or a side, at 100% display scaling (9 Dec: 28 was too small to find;
+    /// 40 reads at a glance on a 1440p screen). Scaled by the monitor's DPI and by mini_hud.size.
+    /// </summary>
+    public const int Radius = 40;
 
-    /// <summary>The quarter circle's radius in a corner.</summary>
-    public const int CornerRadius = 40;
+    /// <summary>The quarter circle's radius in a corner (1.4 times the edge bubble's, so it looks the same size).</summary>
+    public const int CornerRadius = 56;
+
+    /// <summary>The smallest and largest bubble the owner can pick (mini_hud.size, "make yourself bigger").</summary>
+    public const int MinSize = 24, MaxSize = 72;
+
+    /// <summary>The bubble's radius on a monitor: the chosen size (at 100%) times the monitor's scaling.</summary>
+    public static int Scaled(int size, double scale) => (int)Math.Round(Math.Clamp(size, MinSize, MaxSize) * Math.Clamp(scale, 0.5, 4));
+
+    /// <summary>The corner's quarter circle for an edge bubble of this radius.</summary>
+    public static int CornerFor(int radius) => (int)Math.Round(radius * (double)CornerRadius / Radius);
 
     public static bool IsCorner(IslandSpot spot) => spot is IslandSpot.TopLeft or IslandSpot.TopRight;
 
@@ -24,7 +36,7 @@ public static class BubbleShape
     /// <summary>The resting bubble's frame: a half circle on an edge, a quarter circle in a corner.</summary>
     public static (int W, int H) Resting(IslandSpot spot, int radius = Radius) => spot switch
     {
-        IslandSpot.TopLeft or IslandSpot.TopRight => (CornerRadius * radius / Radius, CornerRadius * radius / Radius),
+        IslandSpot.TopLeft or IslandSpot.TopRight => (CornerFor(radius), CornerFor(radius)),
         IslandSpot.Left or IslandSpot.Right => (radius, 2 * radius),
         _ => (2 * radius, radius),
     };
@@ -88,9 +100,9 @@ public static class BubbleShape
     /// The screen box for a frame this size at this spot of a monitor (its top edge, the work area's sides and bottom):
     /// flush against the edge or the corner. <paramref name="along"/> is his centre along a side (y); unused elsewhere.
     /// </summary>
-    public static ScreenRectD Box(IslandSpot spot, double left, double top, double right, double bottom, double along, int w, int h)
+    public static ScreenRectD Box(IslandSpot spot, double left, double top, double right, double bottom, double along, int w, int h, int corner = CornerRadius)
     {
-        var y = Math.Clamp(along - h / 2.0, top + CornerRadius, Math.Max(top + CornerRadius, bottom - h - 6));
+        var y = Math.Clamp(along - h / 2.0, top + corner, Math.Max(top + corner, bottom - h - 6));
         return spot switch
         {
             IslandSpot.TopLeft => new(left, top, w, h),

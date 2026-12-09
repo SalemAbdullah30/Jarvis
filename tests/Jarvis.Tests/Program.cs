@@ -4035,7 +4035,7 @@ t.Test("notch by voice: what's playing, lyrics, shelf, pages", () =>
     t.Equal("timers", QuickCommands.Match("open the notch on timers")!.Args["page"]!.ToString());
     t.Equal("today", QuickCommands.Match("show me today")!.Args["page"]!.ToString());
     t.Equal("clear_text", QuickCommands.Match("clear it")?.Tool, "clearing a box still works");
-    t.Equal("true", QuickCommands.Match("make the island smaller")!.Args["minimal"]!.ToJsonString());
+    t.Equal("true", QuickCommands.Match("make the island tiny")!.Args["minimal"]!.ToJsonString());
     t.Equal("false", QuickCommands.Match("normal island")!.Args["minimal"]!.ToJsonString());
     t.True(ToolSelector.For("move these files to my Project files folder", [], ["shelf", "move_file", "now_playing"]).Contains("shelf"));
 });
@@ -5492,9 +5492,9 @@ t.Test("6 Dec (later): keys go into PowerShell without taking his focus", () =>
 t.Test("7 Dec: the corner bubble sits flush in the corner, never bent", () =>
 {
     // shapes: a half circle on the top edge, a quarter circle filling a corner, a half circle on a side
-    t.Equal((56, 28), BubbleShape.Resting(IslandSpot.Top));                          // easy to spot, still small
-    t.Equal((40, 40), BubbleShape.Resting(IslandSpot.TopLeft));
-    t.Equal((28, 56), BubbleShape.Resting(IslandSpot.Left));
+    t.Equal((80, 40), BubbleShape.Resting(IslandSpot.Top));                          // 9 Dec: bigger, easy to spot
+    t.Equal((56, 56), BubbleShape.Resting(IslandSpot.TopLeft));
+    t.Equal((40, 80), BubbleShape.Resting(IslandSpot.Left));
     t.True(BubbleShape.Distance(0.5, 0.5, 42, 42, IslandSpot.TopLeft, 42) < 0);     // the very corner is filled: no gap
     t.True(BubbleShape.Distance(41.5, 41.5, 42, 42, IslandSpot.TopLeft, 42) > 0);   // the far corner is round
     t.True(BubbleShape.Distance(41.5, 0.5, 42, 42, IslandSpot.TopLeft, 42) < 0);    // flush along the top edge
@@ -5563,6 +5563,194 @@ t.Test("7 Dec: hide and seek: where he hides, when he's found, and what he says"
     var old = new PointerTrail();
     old.Add(0, 0, 0, 6000); old.Add(5000, 0, 100, 6000); old.Add(5000, 0, 9000, 6000);
     t.Equal(0.0, old.Distance);                                                    // only the last few seconds count
+});
+
+t.Test("9 Dec: the bubble is bigger, and scales with the monitor", () =>
+{
+    t.Equal(40, BubbleShape.Scaled(40, 1.0));
+    t.Equal(50, BubbleShape.Scaled(40, 1.25));                                      // 125% display scaling
+    t.Equal(BubbleShape.MaxSize, BubbleShape.Scaled(500, 1.0));                     // the size is kept sensible
+    t.Equal(BubbleShape.MinSize, BubbleShape.Scaled(1, 1.0));
+    t.Equal(70, BubbleShape.CornerFor(50));
+    t.Equal((100, 50), BubbleShape.Resting(IslandSpot.Top, 50));
+    var box = BubbleShape.Box(IslandSpot.Left, 0, 0, 2560, 1400, 10, 50, 100, BubbleShape.CornerFor(50));
+    t.Equal(70.0, box.Top);                                                         // below the bigger corner
+    t.True(new JarvisConfig().Validate().All(p => !p.StartsWith("mini_hud.size", StringComparison.Ordinal)));
+    t.True(new JarvisConfig { MiniHud = { Size = 200 } }.Validate().Any(p => p.StartsWith("mini_hud.size", StringComparison.Ordinal)));
+});
+
+t.Test("9 Dec: he sees ink (text, icons, buttons) along the edge, and flat colour as clear", () =>
+{
+    // a strip 200 x 20: text-like stripes on the left half, a flat grey bar on the right half
+    var px = new uint[200 * 20];
+    for (var y = 0; y < 20; y++)
+        for (var x = 0; x < 200; x++)
+            px[y * 200 + x] = x < 100 ? (x % 4 < 2 ? 0x00101010u : 0x00F0F0F0u) : 0x00808080u;
+    var map = new InkMap();
+    map.Load(px, 200, 20, 200, left: 1000, top: 0, scale: 2);
+    t.True(map.Percent(new ScreenRect(1000, 0, 1200, 40)) > 30, "the stripes are ink");
+    t.Equal(0.0, map.Percent(new ScreenRect(1220, 0, 1380, 40)));                   // the flat bar is clear
+    t.True(map.Covers(new ScreenRect(1000, 0, 1400, 40)));
+    t.False(map.Covers(new ScreenRect(900, 0, 1100, 40)));
+    t.Equal(0.0, map.Percent(new ScreenRect(0, 0, 500, 40)));                       // off the map: nothing known
+    map.Load(px, 200, 20, 200, 0, 0, 1);                                            // looking again reuses the memory
+    t.True(map.Percent(new ScreenRect(0, 0, 100, 20)) > 30);
+    var edges = new EdgeInk();
+    edges.Top.Load(px, 200, 20, 200, 0, 0, 1);
+    t.True(edges.Percent(new ScreenRect(0, 0, 100, 20)) > 30);
+    t.True(EdgeInk.Depth(40) >= BubbleShape.CornerFor(40) + SmartSpot.Air(40));     // deep enough for the corner and his air
+});
+
+// A 2560 x 1400 screen with a maximized browser: tabs along the top left, an empty title bar to the right of them,
+// the minimize, maximize and close buttons in the top right corner, a busy left side and a calm right side.
+static Func<ScreenRect, double> Painted(params (ScreenRect Area, double Ink)[] areas) => box =>
+{
+    var l = Math.Max(0, box.Left); var t0 = Math.Max(0, box.Top); var r = Math.Min(2560, box.Right); var b = Math.Min(1400, box.Bottom);
+    var whole = (double)Math.Max(1, (r - l) * (b - t0));
+    var ink = 0.0;
+    foreach (var (a, p) in areas)
+    {
+        var w = Math.Min(r, a.Right) - Math.Max(l, a.Left);
+        var h = Math.Min(b, a.Bottom) - Math.Max(t0, a.Top);
+        if (w > 0 && h > 0) ink += p * w * h / whole;
+    }
+    return ink;
+};
+
+t.Test("9 Dec: smart spot: off the tabs, onto the empty title bar, never on the close button", () =>
+{
+    var rail = new IslandRail(0, 0, 2560, 1400);
+    var browser = new ScreenRect(0, 0, 2560, 1400);
+    var caption = SmartSpot.CaptionButtons(browser, browser, 150, 60)!;
+    t.Equal(new ScreenRect(2410, 0, 2560, 60), caption);
+    var ink = Painted((new ScreenRect(0, 0, 1600, 70), 12), (new ScreenRect(2410, 0, 2560, 70), 20),
+        (new ScreenRect(0, 70, 70, 1400), 10), (new ScreenRect(2490, 70, 2560, 1400), 3));
+    var home = rail.TopS(1280);
+    var scene = new SpotScene(rail, 40, ink, [browser], [caption], new PointerHeat(), 10_000, home, home, false);
+    var choice = SmartSpot.Choose(scene);
+    t.Equal(SpotMove.Move, choice.Move);
+    t.Equal(IslandSpot.Top, rail.SpotAt(choice.S));
+    var spot = SmartSpot.Footprint(rail, choice.S, 40);
+    t.True(spot.Left >= 1600 + SmartSpot.Air(40) && spot.Right <= 2410 - SmartSpot.Air(40), $"on the empty bar: {spot}");
+    t.True(spot.Left - 1600 < 200, "the clear spot nearest home, not the far end");
+    // there, he stays
+    var there = scene with { HereS = choice.S };
+    t.Equal(SpotMove.Stay, SmartSpot.Choose(there).Move);
+});
+
+t.Test("9 Dec: smart spot: home again once it's clear, undercover when nowhere is", () =>
+{
+    var rail = new IslandRail(0, 0, 2560, 1400);
+    var screen = new ScreenRect(0, 0, 2560, 1400);
+    var home = rail.TopS(1280);
+    var away = rail.TopS(2000);
+    // home is clear again: back he goes
+    var clear = new SpotScene(rail, 40, Painted(), [screen], [], new PointerHeat(), 0, home, away, false);
+    var back = SmartSpot.Choose(clear);
+    t.Equal(SpotMove.Move, back.Move);
+    t.Equal(home, back.S);
+    // everything busy (a full page of text right to the edges): he tucks into the edge
+    var busy = clear with { InkPercent = Painted((screen, 14)), HereS = home };
+    var hide = SmartSpot.Choose(busy);
+    t.Equal(SpotMove.Undercover, hide.Move);
+    // undercover, he stays tucked in while it's still busy...
+    t.Equal(SpotMove.Stay, SmartSpot.Choose(busy with { HereS = hide.S, Undercover = true }).Move);
+    // ...and comes out where it has cleared (here the right side)
+    var cleared = busy with { InkPercent = Painted((new ScreenRect(0, 0, 2480, 1400), 14)), HereS = hide.S, Undercover = true };
+    var outAgain = SmartSpot.Choose(cleared);
+    t.Equal(SpotMove.Move, outAgain.Move);
+    t.True(rail.SpotAt(outAgain.S) is IslandSpot.Right or IslandSpot.TopRight, rail.SpotAt(outAgain.S).ToString());
+    // wallpaper behind no window counts for little: a busy photo isn't work
+    var desktop = clear with { InkPercent = Painted((screen, 14)), Windows = [], HereS = home };
+    t.Equal(SpotMove.Stay, SmartSpot.Choose(desktop).Move);
+});
+
+t.Test("9 Dec: smart spot: clicking next to him moves him, the pointer passing by doesn't", () =>
+{
+    var rail = new IslandRail(0, 0, 2560, 1400);
+    var screen = new ScreenRect(0, 0, 2560, 1400);
+    var home = rail.TopS(1280);
+    var heat = new PointerHeat();
+    for (var i = 0; i < 6; i++) heat.Add(1280 + 60, 20, 9000 + i * 100, PointerHeat.Pass); // passing by
+    var scene = new SpotScene(rail, 40, Painted((new ScreenRect(0, 0, 2560, 70), 1)), [screen], [], heat, 10_000, home, home, false);
+    t.Equal(SpotMove.Stay, SmartSpot.Choose(scene).Move);
+    heat.Add(1280 + 70, 20, 9800, PointerHeat.Click);                               // working right beside him
+    var moved = SmartSpot.Choose(scene);
+    t.Equal(SpotMove.Move, moved.Move);
+    var now = SmartSpot.Footprint(rail, moved.S, 40);
+    var gap = Math.Max(now.Left - 1350, 1350 - now.Right);
+    t.True(gap >= SmartSpot.HeatReach, $"clear of where he's working ({gap} px)");
+    t.True(heat.In(new ScreenRect(1300, 0, 1400, 60), 10_000 + PointerHeat.FadeMs * 5) < 0.01, "and it fades");
+    t.True(SmartSpot.GlideMs(10) >= 240 && SmartSpot.GlideMs(5000) <= 620);        // a hop is quick, a long trip isn't a crawl
+});
+
+t.Test("9 Dec: reaching for him while he's undercover: pushed into the edge, or hunting round it", () =>
+{
+    var screen = new ScreenRect(0, 0, 2560, 1400);
+    var line = new ScreenRect(1260, 0, 1300, 5);
+    var seek = new SeekDetector();
+    var r = Reach.None;
+    for (var ms = 0; ms <= 300; ms += 20) r = seek.Step(1270, 0, ms, screen, line);   // passing over it on the way to a tab
+    t.Equal(Reach.None, r);
+    r = seek.Step(900, 300, 140, screen, line);
+    t.Equal(Reach.None, r);
+    for (var ms = 200; ms <= 900 && r == Reach.None; ms += 20) r = seek.Step(1290, 1, ms, screen, line);
+    t.Equal(Reach.Pushed, r);                                                       // pushed and held: found
+    t.False(SeekDetector.Pushed(1600, 0, screen, line));                            // far along the edge: not at him
+    var hunt = new SeekDetector();
+    var found = Reach.None;
+    var corners = new[] { (10.0, 10.0), (2550.0, 10.0), (10.0, 1390.0), (2550.0, 1390.0) };
+    for (var i = 0; i < 40 && found == Reach.None; i++)
+    {
+        var (x, y) = corners[i % 4];
+        found = hunt.Step(x, y, i * 120, screen, line);
+    }
+    t.Equal(Reach.Hunted, found);                                                   // sweeping the edges looking for him
+    var reading = new SeekDetector();
+    var calm = Reach.None;
+    for (var i = 0; i < 60; i++) calm = calm == Reach.None ? reading.Step(1200 + i % 7 * 40, 600 + i % 5 * 30, i * 100, screen, line) : calm;
+    t.Equal(Reach.None, calm);
+});
+
+t.Test("9 Dec: found, he says the owner's line, and a short answer is read", () =>
+{
+    t.Contains("Don't worry, I'm here", Located.Line(true, new Random(1)));
+    t.Contains("won't cover whatever you're working on", Located.Full);
+    t.True(Located.Line(false, new Random(2)).Length < Located.Full.Length);
+    t.Equal(LocatedAnswer.BigHud, Located.Answer("The bigger one."));
+    t.Equal(LocatedAnswer.BigHud, Located.Answer("Open the HUD"));
+    t.Equal(LocatedAnswer.BigHud, Located.Answer("Show me the HUD."));
+    t.Equal(LocatedAnswer.BigHud, Located.Answer("Jarvis, the big HUD please"));
+    t.Equal(LocatedAnswer.StaySmall, Located.Answer("Stay small."));
+    t.Equal(LocatedAnswer.StaySmall, Located.Answer("the smaller version"));
+    t.Equal(LocatedAnswer.StaySmall, Located.Answer("No, you're fine."));
+    t.Equal(LocatedAnswer.JustLooking, Located.Answer("I was just looking for you."));
+    t.Equal(LocatedAnswer.JustLooking, Located.Answer("I missed you"));
+    t.Equal(LocatedAnswer.Hide, Located.Answer("Go hide."));
+    t.Equal(LocatedAnswer.Hide, Located.Answer("go undercover"));
+    t.Null(Located.Answer("Open Steam."));
+    t.Null(Located.Answer("Can you open the second tab in Brave and then scroll down to the bottom of the page"));
+    t.Equal(LocatedAnswer.BigHud, Located.Chip("Open the HUD"));
+    t.Equal(3, Located.Chips.Count);
+    t.Contains("HUD", Located.Reply(LocatedAnswer.BigHud));
+});
+
+t.Test("9 Dec: \"where are you?\", \"go undercover\", \"make yourself bigger\"", () =>
+{
+    t.Equal("island_locate", QuickCommands.Match("Where are you?")?.Tool);
+    t.Equal("island_locate", QuickCommands.Match("Jarvis, where did you go?")?.Tool);
+    t.Equal("island_locate", QuickCommands.Match("Where's the island?")?.Tool);
+    t.Equal("island_locate", QuickCommands.Match("Show yourself.")?.Tool);
+    t.Equal("island_locate", QuickCommands.Match("I can't find you")?.Tool);
+    t.Equal("island_undercover", QuickCommands.Match("Go undercover.")?.Tool);
+    t.Equal("island_undercover", QuickCommands.Match("hide yourself")?.Tool);
+    var bigger = QuickCommands.Match("Make yourself bigger.");
+    t.Equal("island_size", bigger?.Tool);
+    t.Equal(1, bigger!.Args["step"]!.GetValue<int>());
+    t.Equal(-1, QuickCommands.Match("make the island smaller")!.Args["step"]!.GetValue<int>());
+    t.Equal(1, QuickCommands.Match("the bubble is too small")!.Args["step"]!.GetValue<int>());
+    t.Equal("island_style", QuickCommands.Match("minimal island")?.Tool);
+    t.True(ToolSelector.For("where are you", [], ["island_locate", "open_hud", "media"]).Contains("island_locate"));
 });
 
 t.Test("7 Dec logs: mumbles, promises, sections, echoes and questions", () =>

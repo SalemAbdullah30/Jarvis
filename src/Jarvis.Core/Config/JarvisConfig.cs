@@ -126,6 +126,8 @@ public sealed class JarvisConfig
             problems.Add("gaming.routine volume_percent must be 0-100.");
         if (WakeWord.Threshold is < 0.05 or > 0.6)
             problems.Add("wake_word.threshold must be between 0.05 and 0.6.");
+        if (MiniHud.Size is < Jarvis.Core.Hud.BubbleShape.MinSize or > Jarvis.Core.Hud.BubbleShape.MaxSize)
+            problems.Add($"mini_hud.size must be between {Jarvis.Core.Hud.BubbleShape.MinSize} and {Jarvis.Core.Hud.BubbleShape.MaxSize} (pixels at 100% scaling; 40 is the default).");
         if (!Jarvis.Core.Desktop.Monitors.IsValidOrder(Desktop.MonitorOrder))
             problems.Add($"desktop.monitor_order \"{Desktop.MonitorOrder}\" must be main_first, windows, left_to_right or right_to_left.");
         if (Browser.Port is < 1024 or > 65535)
@@ -323,6 +325,25 @@ public sealed class MiniHudSettings
     /// violet while he thinks, bright while he talks, red when something failed. Lists and guide cards still open.
     /// </summary>
     public bool ShowWords { get; set; }
+
+    /// <summary>
+    /// The resting bubble's size: its radius in pixels at 100% display scaling (80 x 40 on the top edge at 40), scaled
+    /// for each monitor. 24-72. "Make yourself bigger" and "smaller" change it in steps.
+    /// </summary>
+    public int Size { get; set; } = Jarvis.Core.Hud.BubbleShape.Radius;
+
+    /// <summary>
+    /// He looks at the screen's edges (about once a second, while he's idle) and sits where he covers nothing: no text,
+    /// icons, buttons or a window's close button under him, and away from where you're clicking. False: he stays where
+    /// you put him (and only slides aside along the top edge for the window in front, as before).
+    /// </summary>
+    public bool Smart { get; set; } = true;
+
+    /// <summary>
+    /// When nowhere on the edge is clear, he tucks into it as a thin line that clicks go through. Push the pointer into
+    /// the edge at his line, look around the screen for him, talk to him, or ask "where are you?" and he pops out.
+    /// </summary>
+    public bool Undercover { get; set; } = true;
 }
 
 /// <summary>The morning briefing: said once a day when the owner is at the PC, or when he asks ("brief me").</summary>

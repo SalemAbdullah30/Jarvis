@@ -124,7 +124,16 @@
     "live_words": true,         // show your words while you're still talking (with show_words)
     // Moves to the monitor you're working on, keeping the spot you dragged it to on each screen.
     // Edge colors: green = done instantly (no model), purple = thinking, blue = guiding, amber = alert.
-    "follow_active_monitor": true
+    "follow_active_monitor": true,
+    // His size resting: the bubble's radius in pixels at 100% display scaling (24-72; 40 = 80 x 40 on the top edge).
+    // Scaled for each monitor. Or say "make yourself bigger" / "smaller".
+    "size": 40,
+    // Smart: about once a second while he's idle he looks along the screen's edges and sits where he covers nothing
+    // (no text, icons, buttons or close button under him, away from where you click), and goes home when it's clear.
+    "smart": true,
+    // Undercover: when nowhere is clear he tucks into the edge as a thin line that clicks go through. Push the pointer
+    // into the edge at his line, look around for him, talk to him, or ask "where are you?" and he pops out.
+    "undercover": true
   },
 
   "wake_word": {

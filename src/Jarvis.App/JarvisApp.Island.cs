@@ -1,3 +1,4 @@
+using Jarvis.Core.Config;
 using Jarvis.App.Guide;
 using Jarvis.Core.Hud;
 using Jarvis.Core.Input;
@@ -82,7 +83,8 @@ internal sealed partial class JarvisApp
         // after speaking, and "Go ahead, I'm listening…" used to replace the answers within a moment).
         else if (state == "listening" && !_voice.IsSpeaking && list is not null) view = new IslandView(state, null, Label: list.Title, Lines: list.Lines, Plain: list.Plain);
         else if (state == "listening" && !_voice.IsSpeaking && card is not null)
-            view = new IslandView(state, card.Card.Line, Label: card.Card.Title, Tone: card.Card.Tone is "warn" or "done" or "guide" ? card.Card.Tone : null);
+            view = new IslandView(state, card.Card.Line, Label: card.Card.Title, Tone: card.Card.Tone is "warn" or "done" or "guide" ? card.Card.Tone : null,
+                Chips: card.Card.Chips.Count > 0 ? card.Card.Chips : null);
         else if (state == "listening" && _voice.IsSpeaking && now > _ackUntil) view = new IslandView("speaking", _lastReply, Label: "JARVIS");
         else if (state == "listening" && _voice.IsSpeaking) view = new IslandView(state, "Yes, sir?", Label: label);
         else if (state == "listening") view = new IslandView(state, "Go ahead, I'm listening…", Dim: true, Label: label);
@@ -113,6 +115,106 @@ internal sealed partial class JarvisApp
         _companion.Playful = !away && !_modes.Muted && !_modes.EffectivelyQuiet && _modes.Sass > 0;
         _companion.Update(view);
         _companion.Refresh(away, _pc.ListMonitors()); // hidden: he doesn't look at the windows (KeepClear) either
+        ListenAfterQuestion(now, away);
+    }
+
+    // ------------------------------------------------------------ found (9 Dec)
+
+    private DateTime _islandAskUntil = DateTime.MinValue, _foundSpokeAt = DateTime.MinValue, _foundFullAt = DateTime.MinValue, _listenAfterSince;
+    private bool _listenAfterLine;
+
+    /// <summary>
+    /// The owner reached for the small bubble while he was undercover (pushed the pointer into the edge at his line, or
+    /// hunted round the screen for him): he's out, he says he's here, and asks what's wanted. Spoken at most once a
+    /// minute and a half (and never in a game, a call, quiet or mute), the card with the choices every time.
+    /// </summary>
+    private void OnIslandReached(Reach how)
+    {
+        var now = DateTime.UtcNow;
+        _log.Write($"Island: found undercover ({(how == Reach.Pushed ? "pointer pushed into the edge at his line" : "pointer hunting round the edges")}).");
+        AskWhatYouWant();
+        if (_modes.Muted || _modes.EffectivelyQuiet || _mode == PerformanceMode.Gaming || _handsOffFor is not null) return;
+        if (_ptt.State != PttState.Idle || _busy || _voice.IsSpeaking || now - _foundSpokeAt < TimeSpan.FromSeconds(90)) return;
+        _foundSpokeAt = now;
+        _voice.Speak(FoundLine());
+        (_listenAfterLine, _listenAfterSince) = (true, now);
+    }
+
+    /// <summary>His line when he's found: the owner's own words when he hasn't said them for a while, else a short one.</summary>
+    private string FoundLine()
+    {
+        var now = DateTime.UtcNow;
+        var full = now - _foundFullAt > Located.FullAgain;
+        if (full) _foundFullAt = now;
+        return Owner.Fill(Located.Line(full, Random.Shared));
+    }
+
+    /// <summary>The card with the choices (bigger HUD, stay small, hide again), and a minute to answer by voice.</summary>
+    private void AskWhatYouWant()
+    {
+        ShowCard(new IslandCard("I'm here", "The bigger HUD, the small me, or just looking?", Located.Chips, "guide"), 20);
+        _islandAskUntil = DateTime.UtcNow.AddSeconds(60);
+    }
+
+    /// <summary>A chip on the island's card: the found card's choices act at once.</summary>
+    private void OnIslandChip(string chip)
+    {
+        if (Located.Chip(chip) is not { } answer) return;
+        _log.Write($"Island: \"{chip}\" clicked.");
+        _listenAfterLine = false;
+        if (_voice.IsSpeaking) _voice.Stop();
+        ApplyFound(answer);
+    }
+
+    /// <summary>What a choice does: the HUD, the small bubble staying out, or back into the edge.</summary>
+    private void ApplyFound(LocatedAnswer answer)
+    {
+        _islandAskUntil = DateTime.MinValue;
+        _islandCard = null;
+        switch (answer)
+        {
+            case LocatedAnswer.BigHud:
+                _companion?.StayOut(TimeSpan.FromMinutes(1));
+                OpenHud();
+                break;
+            case LocatedAnswer.Hide:
+                _companion?.GoUndercover(TimeSpan.FromMinutes(2));
+                break;
+            case LocatedAnswer.StaySmall:
+                _companion?.StayOut(TimeSpan.FromMinutes(2));
+                break;
+            default:
+                _companion?.StayOut(TimeSpan.FromSeconds(30));
+                break;
+        }
+    }
+
+    /// <summary>A short spoken answer to his question, within a minute of it; null for anything else (a new request).</summary>
+    private async Task<string?> AnswerIslandQuestionAsync(string text)
+    {
+        if (DateTime.UtcNow > _islandAskUntil || Located.Answer(text) is not { } answer) return null;
+        await OnUi(() => { ApplyFound(answer); return true; }).ConfigureAwait(false);
+        return Owner.Fill(Located.Reply(answer));
+    }
+
+    /// <summary>
+    /// After he asks "what do you want from me?", the mic opens once (no chime) for the answer, as soon as he's done
+    /// talking. Nothing heard: it closes by itself. Never in a game, a call, quiet or mute.
+    /// </summary>
+    private void ListenAfterQuestion(DateTime now, bool away)
+    {
+        if (!_listenAfterLine) return;
+        if (away || now - _listenAfterSince > TimeSpan.FromSeconds(30) || _modes.Muted || _modes.EffectivelyQuiet || !_ptt.Enabled)
+        {
+            _listenAfterLine = false;
+            return;
+        }
+        if (_voice.IsSpeaking || _ptt.State != PttState.Idle || _busy || _capture is not null || !_outcomes.IsEmpty) return;
+        _listenAfterLine = false;
+        _quietStart = true;
+        _nextSource = ListenSource.Conversation;
+        Handle(_ptt.Toggle(now));
+        _quietStart = false;
     }
 
     private DateTime _dotOnlyUntil = DateTime.MinValue;

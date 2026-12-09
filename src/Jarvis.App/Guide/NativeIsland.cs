@@ -55,4 +55,19 @@ internal static partial class Native
     [DllImport("shell32.dll")] public static extern void DragAcceptFiles(IntPtr hwnd, bool accept);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint DragQueryFileW(IntPtr drop, uint index, char[]? file, uint size);
     [DllImport("shell32.dll")] public static extern void DragFinish(IntPtr drop);
+
+    // The island's eyes: a thin strip of the screen read at half size (his own window is left out of the capture).
+    public const int COLORONCOLOR_MODE = 3;
+    public const uint SRCCOPY_ROP = 0x00CC0020;
+    public const int VK_LBUTTON = 0x01;
+
+    [DllImport("gdi32.dll")]
+    public static extern bool StretchBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, uint rop);
+
+    [DllImport("gdi32.dll")] public static extern int SetStretchBltMode(IntPtr hdc, int mode);
+
+    // His size follows each monitor's scaling (125%, 150%...).
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT point, uint flags);
+
+    [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
 }

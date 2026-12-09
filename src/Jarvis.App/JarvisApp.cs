@@ -177,7 +177,12 @@ internal sealed partial class JarvisApp : IDisposable
                 micLevel: () => _ptt.State == PttState.Listening && !_workListen ? _micLevel : 0,
                 voiceLevel: () => _voice.Level,
                 talk: IslandClick,
-                hud: OpenHud) { FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor, Docked = _config.MiniHud.Docked, Found = OnHideAndSeek };
+                hud: OpenHud)
+            {
+                FollowActiveMonitor = _config.MiniHud.FollowActiveMonitor, Docked = _config.MiniHud.Docked, Found = OnHideAndSeek,
+                Smart = _config.MiniHud.Smart, UndercoverAllowed = _config.MiniHud.Undercover, Size = _config.MiniHud.Size,
+                Reached = OnIslandReached, ChipClicked = OnIslandChip,
+            };
         // He looks at the windows on his screen and keeps off them (he's not drawn over what Salem is reading).
         _companion!.WindowRects = () => _pc is null ? [] : _pc.Desktop.Windows()
             .Where(w => w.Title != "JARVIS" && w.State != WindowState.Minimized)
@@ -742,6 +747,14 @@ internal sealed partial class JarvisApp : IDisposable
             _conversation.Record(speech.Text, mcpAnswer, now);
             _log.Write($"JARVIS: \"{mcpAnswer}\"");
             return new TurnOutcome(speech.Text, mcpAnswer, null);
+        }
+
+        // An answer to the small bubble's question ("the bigger HUD, or the small me?") is decided here, in code.
+        if (await AnswerIslandQuestionAsync(speech.Text).ConfigureAwait(false) is { } islandAnswer)
+        {
+            _conversation.Record(speech.Text, islandAnswer, now);
+            _log.Write($"JARVIS: \"{islandAnswer}\"");
+            return new TurnOutcome(speech.Text, islandAnswer, null);
         }
 
         StartTurnActions(); // a correction this turn can only point at what this turn did

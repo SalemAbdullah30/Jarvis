@@ -75,6 +75,9 @@ public static partial class ToolSelector
             ["screenshot", "paste_screenshot", "read_clipboard"]),
         (G(@"\b(song|songs|music|playing|listening|lyrics|track|album|artist|shelf|notch|island|these files|these)\b"),
             ["now_playing", "lyrics", "shelf", "notch_page", "media", "volume", "move_file", "open_file", "paste_screenshot"]),
+        // The small bubble: "where are you?", "go undercover", "make yourself bigger"
+        (G(@"\b(island|notch|bubble|mini hud|where are you|where did you go|undercover|hide yourself|show yourself|make yourself (bigger|smaller))\b"),
+            ["island_locate", "island_undercover", "island_size", "island_style"]),
         (G(@"\b(game|games|play|launch|steam|epic)\b"),
             ["launch_game", "open_app", "steam", "point_at", "search_in_app", "move_games"]),
         (G(@"\b((file|folder)s? (called|named)|this (file|folder)|that (file|folder)|show me)\b"),
