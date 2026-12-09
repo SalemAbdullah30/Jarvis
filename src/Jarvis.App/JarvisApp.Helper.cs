@@ -255,6 +255,16 @@ internal sealed partial class JarvisApp
             _log.Write($"JARVIS: \"{sorry}\" (a plain no: nothing new done)");
             return new TurnOutcome(text, sorry, null);
         }
+        if (QuickCommands.IsShowAgain(text) && _lastShown is { } lastShown && DateTime.UtcNow - lastShown.At < TimeSpan.FromMinutes(3))
+        {
+            // "I didn't see", "show me again": what he was just shown, again (9 Dec: "Sorry, I didn't catch that").
+            var reshown = await _pc!.Registry.InvokeAsync("point_at", (JsonObject)lastShown.Args.DeepClone(), ct).ConfigureAwait(false);
+            var reshownSaid = reshown.Ok ? "Here it is again." : reshown.Spoken;
+            _conversation.Record(text, reshownSaid, now);
+            _log.Write($"Tool point_at {JsonText.Compact(lastShown.Args)} → {(reshown.Ok ? "OK" : "FAILED")}: {reshown.Message}");
+            _log.Write($"JARVIS: \"{reshownSaid}\" (shown again, no model needed)");
+            return new TurnOutcome(text, reshownSaid, null, Failed: !reshown.Ok);
+        }
         if (QuickCommands.AsksTime(text) || QuickCommands.AsksDate(text))
         {
             // Read from the clock, never guessed (9 Dec: "What term is it?" got the time and a line about a ghost).
@@ -354,6 +364,12 @@ internal sealed partial class JarvisApp
                 if (pointed.Args["position"] is { } pointedPosition) target["position"] = pointedPosition.DeepClone();
                 step = new QuickCommand("click_control", target);
             }
+            if (step.Tool == "window_action" && step.Args["action"]?.GetValue<string>() == "close" && step.Args["app"]?.GetValue<string>() is "this" or "it" or "that"
+                && _pc.ForegroundApp() == "Brave" && _pc.Browser is { Connected: true } && _pc.Registry.Get("brave_close_tab") is not null)
+            {
+                // "Close this" in Brave is the page he's looking at, not the whole browser (9 Dec: it tried to close Brave).
+                step = new QuickCommand("brave_close_tab", new JsonObject { ["tab"] = "current" });
+            }
             if (step.Tool == QuickCommand.FollowUp && step.Args["it"]?.GetValue<bool>() == true && step.Args["action"]?.GetValue<string>() == "close"
                 && _results.Current(DateTime.UtcNow) is null && _justOpened is { } opened && DateTime.UtcNow - opened.At < TimeSpan.FromMinutes(10))
             {
@@ -431,12 +447,13 @@ internal sealed partial class JarvisApp
 
     private (string Answer, DateTime At)? _lastScreenAnswer; // the answer he was just told, which "paste it" right after means
     private (JsonObject Args, DateTime At)? _pointedAt; // what he was just shown, which "click it" right after means
+    private (JsonObject Args, DateTime At)? _lastShown; // the last thing pointed at, for "I didn't see" (kept after "thank you")
     private (string App, DateTime At)? _justOpened; // the app he just opened, which "the first profile" right after means
 
     private void RecordStep(string tool, JsonObject args, ToolResult result, int number, int total)
     {
         if (result.Ok && tool is "open_app" && args["name"]?.GetValue<string>() is { Length: > 0 } openedName) _justOpened = (openedName, DateTime.UtcNow);
-        if (result.Ok && tool is "point_at" && args["thing"] is not null) _pointedAt = ((JsonObject)args.DeepClone(), DateTime.UtcNow);
+        if (result.Ok && tool is "point_at" && args["thing"] is not null) _pointedAt = _lastShown = ((JsonObject)args.DeepClone(), DateTime.UtcNow);
         else if (tool is "click_control") _pointedAt = null; // used up
         else if (result.Ok && tool is "focus_window" or "click_control" or "point_at" or "window_action") _justOpened = null; // he's moved on
         _results.RememberFromTool(tool, args, result.Message, DateTime.UtcNow);

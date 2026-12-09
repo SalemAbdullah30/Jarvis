@@ -38,6 +38,9 @@
   date come from the clock; "open Brave" opens Brave (not an Epic game); "close it" closes the app just opened;
   "close everything" takes seconds, not 30; game chat in a game isn't answered; a quiet conversation ends after a
   minute.
+- **9 Dec (afternoon) log fixes:** "X or Y I mean" takes Y; "close this" in Brave closes the tab, not Brave;
+  "in Steam / Steam on the left side, scroll up" scrolls Steam's list and never moves the window; "I didn't say that"
+  puts back the last change; "I didn't see" shows it again.
 - **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.
 - **Fixes:** scrolling Brave or Steam, centering a window, checkboxes near a thing, undo across monitors, buttons in
   an app's dialog ("Close all" in Brave), misheard Notepad and GG, notes for the model no longer read out, "close X, I mean Y", "paste to PowerShell",

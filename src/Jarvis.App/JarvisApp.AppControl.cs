@@ -748,10 +748,19 @@ internal sealed partial class JarvisApp
     }
 
     /// <summary>For page_scroll: a desktop app in front scrolls itself; Brave (or nothing readable) returns null so the page scrolls.</summary>
-    private async Task<ToolResult?> ScrollDesktopAsync(string direction, double screens, string? area, CancellationToken ct)
+    private async Task<ToolResult?> ScrollDesktopAsync(string direction, double screens, string? area, string? app, CancellationToken ct)
     {
-        var front = _pc!.Desktop.Foreground();
+        var foreground = _pc!.Desktop.Foreground();
+        var front = foreground;
+        if (app is { Length: > 0 } named && !named.Contains("brave", StringComparison.OrdinalIgnoreCase))
+        {
+            // "In Steam, scroll up": Steam's window, even if another one is in front (never moved, never brought forward).
+            var windows = _pc.Desktop.Windows().Where(w => w.Title != "JARVIS" && w.State != WindowState.Minimized).ToList();
+            front = WindowFinder.Find(windows, named, _pc.LastApp);
+            if (front is null) return ToolResult.Fail($"{named} isn't open.", $"{char.ToUpperInvariant(named[0]) + named[1..]} isn't open.");
+        }
         if (front is null || front.Title == "JARVIS" || front.App == "Brave") return null;
+        var inFront = foreground is not null && foreground.Handle == front.Handle;
         _uia ??= new Uia();
         var (ok, moved, message) = await Task.Run(() => _uia.Scroll((IntPtr)front.Handle, direction, screens, area), ct).ConfigureAwait(false);
         _actions.Write("scroll_app", new JsonObject { ["app"] = front.App, ["direction"] = direction }, ok, message);
@@ -762,8 +771,13 @@ internal sealed partial class JarvisApp
             // middle instead, the way a hand would. Top and bottom: enough notches to get there.
             var r = Jarvis.App.Tools.DesktopControl.RectOf(front.Handle);
             if (r.Width < 80 || r.Height < 80) return ToolResult.Fail($"{message} ({front.App}).");
+            // The wheel goes to whatever is under it: only over the window in front.
+            if (!inFront) return ToolResult.Fail($"{front.App} is behind another window, and it only scrolls under the mouse wheel. Say \"focus {front.App}\" first.",
+                $"{front.App} is behind another window. Bring it up and I'll scroll it.");
             var notches = direction switch { "top" => 60, "bottom" => -60, "up" => (int)Math.Ceiling(5 * screens), _ => -(int)Math.Ceiling(5 * screens) };
-            var wheeled = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.Wheel(r.Left + r.Width / 2, r.Top + r.Height / 2, notches), ct).ConfigureAwait(false);
+            // "On the left side, scroll up": the wheel over that side (Steam's game list), not the middle of the window.
+            var x = Jarvis.Core.Screen.ScrollSpot.X(r.Left, r.Width, area);
+            var wheeled = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.Wheel(x, r.Top + r.Height / 2, notches), ct).ConfigureAwait(false);
             _actions.Write("scroll_app_wheel", new JsonObject { ["app"] = front.App, ["direction"] = direction }, wheeled, "");
             if (!wheeled) return ToolResult.Fail($"{message} ({front.App}), and the mouse wheel didn't go through.");
             return ToolResult.Done($"Scrolled {front.App} {direction} with the mouse wheel.",

@@ -44,6 +44,15 @@ public static partial class QuickCommands
     {
         // "Move it to the second, first monitor": he picked again before the noun; the last one counts.
         text = PickedAgain().Replace(text, "${b} ${noun}");
+        // "Open Discoveral group or discovered group I mean" (9 Dec): the words before "I mean" replace as many words
+        // before the "or", and the first word (the verb) always stays.
+        if (TrailingMean().Match(text) is { Success: true } tm)
+        {
+            var head = tm.Groups["head"].Value.Trim().TrimEnd(',').Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+            var fix = tm.Groups["fix"].Value.Trim().TrimEnd(',').Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var take = Math.Min(fix.Length, head.Count - 1);
+            if (fix.Length is > 0 and <= 5 && take > 0) return string.Join(' ', head.Take(head.Count - take).Concat(fix)) + ".";
+        }
         var m = SelfCorrection().Matches(text);
         if (m.Count == 0) return text;
         var rest = text[(m[^1].Index + m[^1].Length)..].Trim();
@@ -109,6 +118,15 @@ public static partial class QuickCommands
     /// "No." went to the model, which started a guide to "it is not" and showed "Create new project", twice).
     /// </summary>
     public static bool IsNo(string text) => NoWords().IsMatch(Bare(text));
+
+    /// <summary>
+    /// "I didn't see", "show me again", "where was it?": what he was just shown, shown again (9 Dec: "I didn't see, thank
+    /// you." after the pointer had gone got "Sorry, I didn't catch that").
+    /// </summary>
+    public static bool IsShowAgain(string text) => ShowAgainWords().IsMatch(Bare(text));
+
+    [GeneratedRegex(@"^(?:i didn't see(?: it| that| where)?|i did not see(?: it| that)?|i couldn't see(?: it| that)?|i can't see(?: it| that)?|i missed it|i missed that|show me again|show me that again|show it again|show me it again|show me where again|point at it again|point to it again|where was it|where was that|where is it again|again where|one more time where)(?:\s+(?:thank you|thanks|please|again|sorry))?$")]
+    private static partial Regex ShowAgainWords();
 
     /// <summary>"What time is it?" (and "what term is it", as speech hears it), "show me the time": read from the clock.</summary>
     public static bool AsksTime(string text) => TimeWords().IsMatch(Tidy(text));
@@ -585,6 +603,12 @@ public static partial class QuickCommands
 
         if (explorerInFront) return null; // page commands are for Brave
 
+        // "Steam on the left side, scroll up", "in Steam, scroll up", "scroll up in Steam" (heard "scroll up and Steam"):
+        // the scroll, in that app (9 Dec: the model moved Steam to the left monitor instead).
+        string? scrollApp = null;
+        if (!Scroll().IsMatch(t) && ScrollApp().Match(t) is { Success: true } scrollIn && Scroll().IsMatch(scrollIn.Groups["rest"].Value)
+            && !NotScrollApp().IsMatch(scrollIn.Groups["app"].Value))
+            (scrollApp, t) = (scrollIn.Groups["app"].Value, scrollIn.Groups["rest"].Value);
         if (Scroll().Match(t) is { Success: true } scroll)
         {
             var how = scroll.Groups["how"].Value;
@@ -595,6 +619,7 @@ public static partial class QuickCommands
             if (scroll.Groups["area"].Success) scrollArgs["area"] = scroll.Groups["area"].Value;
             else if (scroll.Groups["side"].Success) scrollArgs["area"] = "left"; // a site's sidebar (ChatGPT's chats) is on the left
             if (NamesBrave().IsMatch(text.ToLowerInvariant())) scrollArgs["app"] = "Brave"; // "in Brave, scroll up": Brave, whatever is in front
+            else if (scrollApp is not null) scrollArgs["app"] = scrollApp;
             return new QuickCommand("page_scroll", scrollArgs);
         }
         if (ScrollEnd().Match(t) is { Success: true } end)
@@ -1093,6 +1118,9 @@ public static partial class QuickCommands
     [GeneratedRegex(@"(?:^|[.,!?]\s*|\s)(?:i mean|i meant|no wait|wait no|sorry i meant)[,.]?\s+", RegexOptions.IgnoreCase)]
     private static partial Regex SelfCorrection();
 
+    [GeneratedRegex(@"^(?<head>.+?)(?:\s*,\s*(?:or\s+|no\s*,?\s+)?|\s+or\s+|\s+no\s*,?\s+)(?<fix>[^,.!?]+?)\s*,?\s*i mean[.!?]*$", RegexOptions.IgnoreCase)]
+    private static partial Regex TrailingMean();
+
     private const string VsCode = @"(?:vs ?code|v ?s ?code|visual studio code|visual studio|bs code)";
 
     [GeneratedRegex(@"^(?:(?:in|on|with|inside)\s+(?<vs1>" + VsCode + @")\s+)?(?:open|load|show|bring up|pull up)\s+(?:up\s+)?(?:the\s+|my\s+)?(?:(?:directory|directly|direct|folder|project|repo|workspace)\s+(?:called\s+|named\s+|for\s+|of\s+)?(?<name>[\w .-]{2,40}?)|(?<name>[\w .-]{2,40}?)\s+(?:directory|directly|direct|folder|project|repo|workspace))(?:\s+(?:in|on|with|into|inside|using)\s+(?<vs2>" + VsCode + @"))?$")]
@@ -1141,6 +1169,12 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?(?:\s+(?:of|in|on|through|under|by|with|where|for)\s+(?:the\s+)?[\w ]{2,30}?)?\s+)?(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?(?:\s+(?:on|in)\s+(?:the\s+)?(?:(?<area>left|right)(?:\s+(?:side|panel|sidebar))?|(?<side>sidebar|side bar|chats|chat list|history|menu)))?(?:\s+(?:i want|i'd like|i wanna|so i can|to see|show me|i need)\b.*)?$")]
     private static partial Regex Scroll();
+
+    [GeneratedRegex(@"^(?:(?:in|on)\s+)?(?<app>[a-z][\w]*(?: [a-z][\w]*)?)\s+(?<rest>(?:(?:on|in)\s+the\s+(?:left|right)|scroll|go)\b.*)$|^(?<rest>(?:scroll|go)\s+(?:up|down)\b.*?)\s+(?:in|and|on)\s+(?<app>[a-z][\w]*(?: [a-z][\w]*)?)$")]
+    private static partial Regex ScrollApp();
+
+    [GeneratedRegex(@"^(?:the|a|it|this|that|page|just|now|and|also|then|please|you|me|i|let's|lets|let us|can you|could you|the page|this page|the left|the right|left|right|side|sidebar|up|down)$")]
+    private static partial Regex NotScrollApp();
 
     [GeneratedRegex(@"\b(?:in|on)\s+(?:the\s+)?braves?\b|^(?:and\s+)?braves?\b|\bbrave'?s\b")]
     private static partial Regex NamesBrave();
@@ -1206,7 +1240,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:focus|go to|switch to|jump to)\s+(?:(?:my|the)\s+)?(?:desktop\s+)?(?:(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|too|three)\s+(?:monitor|screen|display)|(?:monitor|screen|display)\s+(?<mon>first|second|third|other|left|right|main|1|2|3|one|two|too|three))$")]
     private static partial Regex FocusMonitor();
 
-    [GeneratedRegex(@"^(?:undo|undo that|undo it|undo the last (?:one|thing|change)|put it back|put them back|put that back|go back to how it was|change it back|revert|revert that|actually no|no no|no undo that|no put it back|actually undo that|take that back|bring it back|bring that back|bring back the tab|bring the tab back|reopen it|reopen that|reopen the tab|open it again|open that again)$")]
+    [GeneratedRegex(@"^(?:(?:i didn't say that|i did not say that|i never said that|that's not what i said|that is not what i said|i didn't ask for that|i did not ask for that|i didn't ask you to do that|i didn't tell you to do that|why did you do that|that's wrong|no that's wrong)(?:\s+(?:no|please))?\s*$|(?:(?:i didn't say that|i did not say that|i never said that|that's not what i said|that is not what i said|i didn't ask for that|i did not ask for that|i didn't ask you to do that|i didn't tell you to do that|why did you do that|that's wrong|no that's wrong|no|wrong)\s+)?(?:undo|undo that|undo it|undo the last (?:one|thing|change)|put it back|put them back|put that back|go back to how it was|change it back|revert|revert that|actually no|no no|no undo that|no put it back|actually undo that|take that back|bring it back|bring that back|bring back the tab|bring the tab back|reopen it|reopen that|reopen the tab|open it again|open that again))$")]
     private static partial Regex UndoWords();
 
     [GeneratedRegex(@"^(?:stop typing|stop dictation|stop dictating|end dictation|done typing|i'm done typing|finish typing|that's all for typing|dictation off|stop writing)$")]

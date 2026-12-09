@@ -1,5 +1,27 @@
 # Next steps
 
+## 2026-12-09 (15:30): the 15:24-15:27 log
+
+- **"Open Discoveral group or discovered group I mean."** searched Google for "discoveral group": a correction at the
+  end ("X or Y I mean", "X, Y I mean") now replaces as many words before it, keeping the verb ("Open discovered
+  group"). "Discoveral" and "discovered group" are heard as "Discord" and "Discord group" (a guess: he said Discord).
+- **"Close this."** with Brave in front asked the whole of Brave to close. "Close this / it / that" in Brave closes the
+  page in front (the tab).
+- **"Steam on the left side, scroll up."** moved Steam to the left monitor (the model). Scrolling in an app he names,
+  before or after ("in Steam, scroll up", "scroll up in Steam", heard "scroll up and Steam") is a plain command that
+  scrolls that app and never moves it; "on the left side" turns the wheel over Steam's game list, not the middle; an
+  app behind another window that only takes the wheel is said, not scrolled blindly.
+- **"I didn't say that. Bring it back."** went to the model, which moved Steam back and scrolled again. "I didn't say
+  that", "that's not what I said" (with or without "bring it back") is undo: only the last change is put back.
+- **"I didn't see, thank you."** got "Sorry, I didn't catch that": the repeat guard took "You're welcome." twice for a
+  stuck reply. Short replies no longer count (30 letters and up), and "I didn't see", "show me again", "where was it"
+  point at the last thing he was shown again.
+- "Make yourself smaller" then "Smaller." → "That's as small as I get.": right; the size was already the smallest (24).
+
+Verified (Linux sandbox): build 0 warnings; 312 C# tests passed.
+NOT RUN (needs the owner's PC): "close this" on a Brave tab; "Steam on the left side, scroll up" scrolling the game list;
+"I didn't see" pointing again.
+
 ## 2026-12-09 (15:05): the 9 Dec log fixes
 
 From the log (13:03 to 15:02):

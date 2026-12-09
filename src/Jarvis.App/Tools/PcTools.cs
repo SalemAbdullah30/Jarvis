@@ -85,7 +85,7 @@ internal sealed class PcTools
     public string? LastApp { get; private set; }
 
     /// <summary>Scrolls the desktop app in front (Steam, Discord) when it isn't Brave; null = Brave should scroll.</summary>
-    public Func<string, double, string?, CancellationToken, Task<ToolResult?>>? DesktopScroll { get; set; }
+    public Func<string, double, string?, string?, CancellationToken, Task<ToolResult?>>? DesktopScroll { get; set; }
 
     /// <summary>
     /// "Close this tab" / "next tab" in the app he's in (VS Code, Terminal, Explorer), not Brave. Null result:
@@ -485,14 +485,14 @@ internal sealed class PcTools
             [new ToolParam("direction", "string", "Which way.", Choices: ["down", "up", "top", "bottom"]),
              new ToolParam("screens", "number", "How far, in screens (default 1; \"a bit\" = 0.5).", Required: false),
              new ToolParam("area", "string", "Which part of the page scrolls: \"left\" (a sidebar such as ChatGPT's chats), \"right\", or leave out for the main part.", Required: false, Choices: ["left", "right", "main"]),
-             new ToolParam("app", "string", "\"Brave\" when he named Brave (\"in Brave, scroll up\"): Brave's page scrolls even when another app is in front. Leave out for the window in front.", Required: false)],
+             new ToolParam("app", "string", "The app he named (\"in Steam, scroll up\", \"Brave\"): that app scrolls, even when another is in front. Leave out for the window in front. Scrolling never moves a window.", Required: false)],
             Risk.Change,
             async (a, ct) =>
             {
                 var direction = a.Text("direction") ?? "down";
                 var toBrave = a.Text("app") is { } named && named.Contains("brave", StringComparison.OrdinalIgnoreCase);
                 if (!toBrave && DesktopScroll is { } desktopScroll
-                    && await desktopScroll(direction, Math.Clamp(a.Number("screens") ?? 1, 0.25, 10), a.Text("area"), ct).ConfigureAwait(false) is { } scrolled)
+                    && await desktopScroll(direction, Math.Clamp(a.Number("screens") ?? 1, 0.25, 10), a.Text("area"), a.Text("app"), ct).ConfigureAwait(false) is { } scrolled)
                     return scrolled;
                 var (result, problem) = await PageAsync(new JsonObject
                 {

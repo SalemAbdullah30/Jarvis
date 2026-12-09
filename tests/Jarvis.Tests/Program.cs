@@ -5844,7 +5844,40 @@ t.Test("9 Dec logs: game chat isn't answered, a tap isn't a silent mic, a quiet 
     t.True(new JarvisConfig { WakeWord = { ConversationQuietSeconds = -1 } }.Validate().Any(p => p.Contains("conversation_quiet_seconds", StringComparison.Ordinal)));
     t.True(Repeats.Same("Sir, I'm afraid I don't follow. Would you like me to look up the meaning?", "Sir, I’m afraid I don’t follow. Would you like me to look up the meaning?"));
     t.False(Repeats.Same("Done.", "Done."));                                                       // short replies repeat for good reason
+    t.False(Repeats.Same("You're welcome.", "You're welcome."));                                   // 15:26: taken for a stuck reply
     t.False(Repeats.Same("It's 2:45 PM, sir.", "It's 2:46 PM, sir."));
+});
+
+t.Test("9 Dec logs (15:24-15:27): \"I mean\", \"I didn't say that\", \"I didn't see\", scrolling in Steam", () =>
+{
+    // he corrected himself at the end of the sentence
+    t.Equal("Open discovered group.", QuickCommands.SelfCorrected("Open Discoveral group or discovered group I mean."));
+    t.Equal("Open the third tab.", QuickCommands.SelfCorrected("Open the second tab or the third tab I mean"));
+    t.Equal("Open Discord", QuickCommands.SelfCorrected("Open Steam, I mean Discord"));                // the older form still works
+    t.Equal("Close MobaXterm", QuickCommands.SelfCorrected("Close Claude, I mean MobaXterm"));
+    t.Equal("Discord", new JarvisConfig().Speech.Corrections["discoveral"]);
+    // "I didn't say that. Bring it back." puts back what was just done, nothing else
+    foreach (var undo in new[] { "I didn't say that. Bring it back.", "I didn't say that.", "That's not what I said, put it back", "No, undo that", "Bring it back." })
+        t.True(QuickCommands.IsUndo(undo), undo);
+    t.False(QuickCommands.IsUndo("Bring it to monitor two"));
+    // "I didn't see, thank you.": shown again
+    foreach (var again in new[] { "I didn't see, thank you.", "Show me again", "I missed it", "Where was it?" })
+        t.True(QuickCommands.IsShowAgain(again), again);
+    t.False(QuickCommands.IsShowAgain("Show me where Night Shipper is"));
+    // scrolling in an app he names, before or after, never moving it
+    var left = QuickCommands.Match("Steam on the left side, scroll up.");
+    t.Equal("page_scroll", left?.Tool);
+    t.Equal("left", left!.Args["area"]!.GetValue<string>());
+    t.Equal("steam", left.Args["app"]!.GetValue<string>());
+    t.Equal("steam", QuickCommands.Match("Scroll up and Steam.")!.Args["app"]!.GetValue<string>());   // heard "and" for "in"
+    t.Equal("steam", QuickCommands.Match("Scroll up in Steam.")!.Args["app"]!.GetValue<string>());
+    t.Equal("steam", QuickCommands.Match("In Steam, scroll down a bit")!.Args["app"]!.GetValue<string>());
+    t.Null(QuickCommands.Match("Scroll up in the sidebar")!.Args["app"]);                              // the sidebar is a place, not an app
+    t.Null(QuickCommands.Match("Then scroll up")!.Args["app"]);
+    t.Equal("Brave", QuickCommands.Match("In Brave, scroll up")!.Args["app"]!.GetValue<string>());
+    t.Equal(100 + 240, ScrollSpot.X(100, 1920, "left"));                                               // Steam's game list
+    t.Equal(100 + 960, ScrollSpot.X(100, 1920, null));
+    t.Equal(100 + 1920 - 240, ScrollSpot.X(100, 1920, "right"));
 });
 
 t.Test("7 Dec logs: mumbles, promises, sections, echoes and questions", () =>

@@ -239,7 +239,7 @@ public sealed class SpeechSettings
         ["moba extern"] = "MobaXterm", ["moba xterm"] = "MobaXterm", ["moba x term"] = "MobaXterm", ["moba exterm"] = "MobaXterm", ["moba term"] = "MobaXterm",
         ["mobilex term"] = "MobaXterm", ["mobile x term"] = "MobaXterm", ["mobile xterm"] = "MobaXterm", ["mobile extern"] = "MobaXterm", ["mobaxterm"] = "MobaXterm", ["opengg"] = "open GG",
         ["logitech github"] = "Logitech G HUB", ["logitech g hub"] = "Logitech G HUB", ["unbrave"] = "in Brave", ["call of duty hq"] = "Call of Duty",
-        ["what term is it"] = "what time is it",
+        ["what term is it"] = "what time is it", ["discoveral"] = "Discord", ["discovered group"] = "Discord group",
     };
 }
 
