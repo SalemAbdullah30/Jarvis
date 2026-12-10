@@ -184,13 +184,28 @@ internal sealed partial class JarvisApp : IDisposable
                 Reached = OnIslandReached, ChipClicked = OnIslandChip, Log = _log.Write,
             };
         // He looks at the windows on his screen and keeps off them (he's not drawn over what Salem is reading).
-        _companion!.WindowRects = () => _pc is null ? [] : _pc.Desktop.Windows()
+        _companion?.WindowRects = () => _pc is null ? [] : _pc.Desktop.Windows()
             .Where(w => w.Title != "JARVIS" && w.State != WindowState.Minimized)
             .Select(w => Jarvis.App.Tools.DesktopControl.RectOf(w.Handle)).ToList();
         _browser = StartBrowserBridge();
         _pc = new PcTools(_window, _paths, ProtectedProcesses.Load(protectedFile), _timers, _config.Desktop.MonitorOrder, _browser, _log.Write)
         {
             CurrentRequest = () => _currentRequest,
+            IslandWindow = IslandWindowAsync,
+        };
+        // What's under the bubble when he's told he covers something: the window (front first) and whether it's its title bar.
+        _companion?.WindowAt = (x, y) =>
+        {
+            if (_pc is null) return null;
+            foreach (var w in _pc.Desktop.Windows())
+            {
+                if (w.State == WindowState.Minimized || w.Title == "JARVIS") continue;
+                var r = Jarvis.App.Tools.DesktopControl.RectOf(w.Handle);
+                if (x < r.Left || x >= r.Right || y < r.Top || y >= r.Bottom) continue;
+                var part = y - r.Top < 48 ? "its title bar" : x - r.Left < 64 ? "its left edge" : r.Right - x < 64 ? "its right edge" : "its middle";
+                return $"{w.App} ({(w.State == WindowState.Maximized ? "maximized, " : "")}{part})";
+            }
+            return null;
         };
         StartNotch();
         _pc.Registry.Add(new ToolSpec("open_hud", "Open (or bring forward) the JARVIS HUD: the full-screen dashboard with every control and setting.", [], Risk.Change,
@@ -789,6 +804,16 @@ internal sealed partial class JarvisApp : IDisposable
             _log.Write($"\"{speech.Text}\" says yes to the offer: {acceptedOffer}");
             speech = speech with { Text = acceptedOffer };
         }
+        // "Then do it" after he only said he would ("I'll move to the right top, sir."): the request itself, with tools
+        // (9 Dec: "Then do it." went to the model alone and came back as resize_window with app "it").
+        var forceTools = false;
+        if (Promises.IsDoIt(speech.Text) && _promise is { } promised && DateTime.UtcNow - promised.At < TimeSpan.FromMinutes(3))
+        {
+            _log.Write($"\"{speech.Text}\": I only said I would, so doing \"{promised.Text}\" now.");
+            speech = speech with { Text = promised.Text };
+            forceTools = true;
+        }
+        _promise = null;
         _currentRequest = speech.Text; // what he actually said: tools check it (e.g. "send" only when he said send)
         _personality.Heard(speech.Text, now); // notices "still not working" (no jokes for a while) and repeats
         if (await TryQuickAsync(speech.Text, now, started, ct).ConfigureAwait(false) is { } quickOutcome) return quickOutcome;
@@ -805,7 +830,7 @@ internal sealed partial class JarvisApp : IDisposable
         await EnsureOllamaAsync(ct).ConfigureAwait(false);
 
         // Conversation ("how are you", "we have so much work to do"): the model talks, with no tools to misfire.
-        if (TalkKind.IsChat(speech.Text) && await ChatAsync(speech.Text, now, started, keepAlive, situation, ct).ConfigureAwait(false) is { } talked)
+        if (!forceTools && TalkKind.IsChat(speech.Text) && await ChatAsync(speech.Text, now, started, keepAlive, situation, ct).ConfigureAwait(false) is { } talked)
             return talked;
 
         // Plain actions go fast; questions, troubleshooting and long plans get "one moment" and time to think.
@@ -870,6 +895,7 @@ internal sealed partial class JarvisApp : IDisposable
             return answeredInWords;
         }
         if (reply.Steps.Count == 0 && reply.Text == Agent.NotDone) _log.Write("The model claimed an action without calling a tool twice; told Salem it wasn't done.");
+        if (reply.Steps.Count == 0 && (reply.Text == Agent.NotDone || Promises.Promised(reply.Text))) _promise = (speech.Text, DateTime.UtcNow);
         _log.Write($"JARVIS: \"{reply.Text}\" ({totalMs - sttMs:0} ms model and tools, {reply.Steps.Count} tool call(s), {effort.ToString().ToLowerInvariant()}, {totalMs:0} ms so far)");
 
         var quickOnly = reply.Steps.Count > 0 && reply.Steps.All(st => st.Result.Ok && _pc.Registry.Get(st.Tool)?.QuickAction == true);
@@ -911,6 +937,14 @@ internal sealed partial class JarvisApp : IDisposable
             return null;
         }
         var reply = OllamaChat.CleanReply(answer.Text);
+        // A conversation reply has no tools, so "Opening Brave.", "Clicking the first profile." or "I'll move to the right
+        // top, sir." can't be true (9 Dec): the request goes to the tools instead of a claim being spoken.
+        if (Promises.ClaimsDone(reply) || Promises.Promised(reply) && TalkKind.AsksToDo(text))
+        {
+            _log.Write($"Conversation reply claimed an action (\"{Short(reply)}\"): handing it to the tools.");
+            return null;
+        }
+        if (Promises.Promised(reply)) _promise = (text, DateTime.UtcNow);
         if (Jarvis.Core.Chat.Repeats.Same(reply, _lastReply))
         {
             // The same words as his last answer, to something new (9 Dec: "what a camper you are" got the answer to the

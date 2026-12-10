@@ -1,5 +1,51 @@
 # Next steps
 
+## 2026-12-09 (16:50): tested live like a user; the bubble goes where he says, and every log phrase replayed
+
+How this round was tested: every phrase Salem said in all 14 logs (1,198 different ones) was replayed through the
+instant paths and the chat check, before and after the changes, and every changed route was read; then JARVIS was
+rebuilt on his PC and driven through the HUD's ask box (the same path as speech after transcription), reading the
+log and the bubble's real window position after each command. The HUD key is now written to `data\hud.key` at each
+start (new each start, works only from this PC) so a test tool can type to him the way the ask box does.
+
+- **The bubble, told where to go:** "move yourself all the way to the right top side", "sit in the top left corner",
+  "go to the left side", "a bit to the left", "put the bubble in the middle", "stay put", "go back", "find your own
+  spot" (`island_place`). Within the place he still picks the clearest spot; a top corner with a window's close button
+  (or busy buttons) in it becomes the side just under it, and he says so. A place he's put in holds for half an hour.
+  "Move yourself down" on a side goes lower down that side; the bottom edge (the taskbar) he says he can't use.
+- **Told to move again, he goes further:** the first "move" takes him at least 280 px away (it was 100), the second at
+  least 640, the third off that edge altogether (15:56: three hops along the top and "still covering"). The spot he
+  leaves is kept clear for half an hour and the new one becomes his home, so he doesn't drift back onto it.
+- **Follow-ups right after a bubble command mean him:** "still covering", "you're still in my way", "further", "move",
+  "move all the way to the right side", "stay there", "go back", "put it back", "smaller". A window tool aimed at
+  "island"/"yourself" is turned into the bubble's own tool (15:56: resize_window app "island").
+- **He says where he went and the log shows why:** "Moving further right along the top", "Off that edge altogether:
+  over to the right side". The log line has what was under him ("Claude (maximized, its title bar)") and a map of the
+  ink along each edge ("top [*#*####.....@.....##.]").
+- **No more promises without action:** a lead-in isn't the request any more ("I need you to…", "yes, play that",
+  "actually move it…", "then do it", "do it, resize them"), so those go to the tools; a conversation reply that says
+  something was done or will be done ("Opening Brave.", "I'll move to the right top, sir.") is handed to the tools
+  instead of being spoken; "then do it" after a promise runs the promised request.
+- **Live-test fixes:** "what's the volume?" (the model said it hadn't checked), "set a timer for 2 minutes" (the model
+  named it "Focus session"), "cancel the timer", RAM answers short enough to hear, "close it" after "minimize it",
+  "close this tab" right after he opened a YouTube tab (it looked for tabs in Claude), "YouTube" not "Youtube", a
+  miss in Epic said in plain words.
+- **Replay fixes:** "actually, put it back" is undo; "show me where is the sign in button" (it took "button" for an
+  app); "don't search, just show me…", "go back and show me…"; "open a YouTube tab and search for X" is one YouTube
+  search, not two tabs; "minimize, minimize Claude"; "…and make sure it's on the first monitor"; "open PowerShell in
+  an administrator" isn't a folder; "you did not press anything, press it" tries again; "Minimize." alone; "go to the
+  top" scrolls; "how much RAM am I using", "check my RAM usage", "that's taking much of my RAM"; "on the game list,
+  show me…"; a mini HUD turned off no longer crashes the window list hook.
+
+Verified: build 0 warnings, 322 C# tests passed (Linux sandbox, final code) and 322 passed on Salem's PC (after the
+second rebuild). Live on his PC through the HUD: every bubble command above (positions read back from Windows),
+Notepad open / minimize / undo / move to monitor 2 / undo / minimize / close, a YouTube search tab opened and closed,
+the time, the date, the volume, the RAM, a timer set and cancelled, "ARC Raiders from Epic", "where are you",
+undercover and out, "update yourself".
+NOT RUN: anything by voice (typed through the HUD instead); "then do it" after a real promise (needs the model to
+promise first); the bubble's moves on the second monitor; the last small wording changes (corner and middle lines,
+"down" on a side) were built and tested in the sandbox and installed with "update yourself" but not re-run on the PC.
+
 ## 2026-12-09 (15:45): Steam by default, "move yourself", undo a whole request
 
 - **Games come from Steam** unless he names a launcher (he said so, 15:39: "I don't play Epic games… if I didn't say

@@ -385,13 +385,31 @@ internal sealed partial class JarvisApp
                 return ToolResult.Done(hidden ? "He was undercover; he's out now and showing." : "He was already showing; he flashed.", line);
             }, QuickAction: true));
 
-        r.Add(new ToolSpec("island_move", "The small bubble (the island, \"yourself\") is covering something: move it off that spot to the clearest other place on the screen's edge and keep it off there for a while. Never moves any app window.",
+        r.Add(new ToolSpec("island_move", "The small bubble (the island, \"yourself\") is covering something, or is still in the way after a move: move it off that spot (further each time it's said again) and keep it off there. Never moves any app window.",
             [], Risk.Change,
-            async (_, _) =>
+            async (_, ct) =>
             {
-                var moved = await OnUi(() => { _companion?.MoveAway(); _islandCard = null; return _companion is not null; }).ConfigureAwait(false);
-                return moved ? ToolResult.Done("Moved off that spot; it's kept clear for ten minutes.", "Moving. I'll keep off that spot.")
-                    : ToolResult.Fail("The mini HUD is off (mini_hud.enabled).", "The mini HUD is off, sir.");
+                var moving = await OnUi(() => { _islandCard = null; return _companion?.MoveAway(); }).ConfigureAwait(false);
+                if (moving is null) return ToolResult.Fail("The mini HUD is off (mini_hud.enabled).", "The mini HUD is off, sir.");
+                var said = await IslandOutcome(moving, ct).ConfigureAwait(false);
+                return said is null ? ToolResult.Fail("He didn't get to move within 3 seconds (busy showing something or being dragged).", "I couldn't move just now. Say it again in a moment.")
+                    : ToolResult.Done($"Island moved: {said}", said);
+            }, QuickAction: true));
+
+        r.Add(new ToolSpec("island_place", "Put the small bubble (the island, \"yourself\") in a place on the screen's edge and keep it there: top_left or top_right corner, " +
+            "top, middle (top centre), left or right side, left_top / right_top (a side, up near the top: \"the right top side\"), left_bottom / right_bottom, " +
+            "nudge_left / nudge_right (a little along the top), here (\"stay put\"), back (where it was before the last move), auto (\"find your own spot\"). Never moves any app window.",
+            [new ToolParam("spot", "string", "Where.", Choices: IslandPlace.Args)], Risk.Change,
+            async (a, ct) =>
+            {
+                if (IslandPlace.FromArg(a.Text("spot")) is not { } spot) return ToolResult.Fail("Say where: the top-left or top-right corner, the top, or the left or right side.");
+                var placing = await OnUi(() => { _islandCard = null; return _companion?.Place(spot); }).ConfigureAwait(false);
+                if (placing is null) return ToolResult.Fail("The mini HUD is off (mini_hud.enabled).", "The mini HUD is off, sir.");
+                var said = await IslandOutcome(placing, ct).ConfigureAwait(false);
+                if (said is null) return ToolResult.Fail("He didn't get to move within 3 seconds (busy showing something or being dragged).", "I couldn't move just now. Say it again in a moment.");
+                var failed = said.StartsWith("I can't sit", StringComparison.Ordinal) || said.StartsWith("I haven't moved", StringComparison.Ordinal) || said.StartsWith("I'm floating", StringComparison.Ordinal)
+                    || said.StartsWith("I'm hidden", StringComparison.Ordinal);
+                return failed ? ToolResult.Fail(said) : ToolResult.Done($"Island at {IslandPlace.Name(spot)}: {said}", said);
             }, QuickAction: true));
 
         r.Add(new ToolSpec("island_undercover", "Tuck the small bubble (the island) into the screen's edge as a thin line for a while, out of the way.",
@@ -447,6 +465,41 @@ internal sealed partial class JarvisApp
                     : ToolResult.Done("On the shelf:\n" + string.Join("\n", _shelf.Items.Select((p, i) => $"{i + 1}. {p}")),
                         $"{_shelf.Items.Count} on the shelf: {string.Join(", ", _shelf.Items.Take(3).Select(p => Path.GetFileName(p.TrimEnd('\\'))))}{(_shelf.Items.Count > 3 ? ", and more" : "")}.");
             }, QuickAction: true));
+    }
+
+    /// <summary>
+    /// The model aimed a window tool at the small bubble itself (resize_window with app "island", 9 Dec): the island
+    /// tool that means the same. Right half → the right side, smaller → a size smaller, minimize → tucked away.
+    /// </summary>
+    private async Task<ToolResult> IslandWindowAsync(string tool, string? value, CancellationToken ct)
+    {
+        static JsonObject Spot(PlaceSpot spot) => new() { ["spot"] = IslandPlace.Arg(spot) };
+        var (name, args) = (tool, (value ?? "").Trim().ToLowerInvariant().Replace(' ', '_')) switch
+        {
+            ("resize_window", "smaller") => ("island_size", new JsonObject { ["step"] = -1 }),
+            ("resize_window", "bigger") => ("island_size", new JsonObject { ["step"] = 1 }),
+            ("resize_window", "left_half") or ("move_window", "left") => ("island_place", Spot(PlaceSpot.Left)),
+            ("resize_window", "right_half") or ("move_window", "right") => ("island_place", Spot(PlaceSpot.Right)),
+            ("resize_window", _) => ("island_place", Spot(PlaceSpot.Middle)),
+            ("window_action", "minimize" or "close") => ("island_undercover", new JsonObject()),
+            ("window_action", _) => ("island_locate", new JsonObject()),
+            _ => ("island_move", new JsonObject()),
+        };
+        _log.Write($"{tool} was aimed at the small bubble itself: {name} {JsonText.Compact(args)} instead.");
+        return await _pc!.Registry.InvokeAsync(name, args, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Waits (up to 3 seconds) for the island to make the move it was told to make; what he says, or null when he didn't get to it.</summary>
+    private static async Task<string?> IslandOutcome(Task<string> move, CancellationToken ct)
+    {
+        try
+        {
+            return await move.WaitAsync(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
     }
 
     private ToolResult NowPlayingSay()

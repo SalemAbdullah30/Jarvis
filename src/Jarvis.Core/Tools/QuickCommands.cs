@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Jarvis.Core.Screen;
 using Jarvis.Core.Files;
 using Jarvis.Core.Gaming;
+using Jarvis.Core.Hud;
 
 namespace Jarvis.Core.Tools;
 
@@ -157,8 +158,21 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:(?:even|a (?:little|bit|little bit)|little|bit|slightly|much|way|a lot)\s+)?(?:smaller|less|tinier|shrink)(?:\s+(?:still|again|please))?$")]
     private static partial Regex Smaller();
 
+    /// <summary>
+    /// "You did not press anything, press it", "you didn't open it", "try again", "that didn't work, try again": the
+    /// last plain command once more.
+    /// </summary>
+    public static bool IsRetry(string text) => RetryWords().IsMatch(Bare(text));
+
+    [GeneratedRegex(@"^(?:(?:no|nope|hey|dude|bro|man)\s+)*(?:you\s+(?:did\s*n[o']?t|didn't|did not|never)\s+(?:press|click|open|close|do|type|minimi[sz]e|maximi[sz]e|scroll|play|launch|start|send|paste|focus|switch|hit|tap|select)(?:\s+(?:anything|it|that|this|the button|anything at all))?(?:\s+(?:press|click|open|do|hit|tap|try)\s+(?:it|that)(?:\s+again)?)?|try (?:it |that )?again|(?:it|that) didn't work(?:\s+try (?:it |that )?again)?|nothing happened(?:\s+try (?:it |that )?again)?|do it properly)$")]
+    private static partial Regex RetryWords();
+
     /// <summary>"Undo", "undo that", "put it back", "actually no": put back what the last change did.</summary>
-    public static bool IsUndo(string text) => UndoWords().IsMatch(Bare(text));
+    public static bool IsUndo(string text) => UndoWords().IsMatch(Bare(text)) || UndoWords().IsMatch(UndoLead().Replace(Bare(text), ""));
+
+    /// <summary>"Actually, put it back", "wait, undo that": the lead-in doesn't change what's asked (9 Dec replay).</summary>
+    [GeneratedRegex(@"^(?:(?:actually|wait|oh|sorry|so|then|now|just|hey|alright|all right)\s+)+")]
+    private static partial Regex UndoLead();
 
     /// <summary>While dictating: "stop typing", "stop dictation", "done typing".</summary>
     public static bool IsStopDictation(string text) => StopDictation().IsMatch(Bare(text));
@@ -196,6 +210,9 @@ public static partial class QuickCommands
         var steps = new List<QuickCommand>();
         for (var i = 0; i < parts.Count; i++)
         {
+            // "Pause, minimize, Brave", "Minimize, minimize Claude": a bare "minimize" is for the app said next, when one is.
+            if (i + 1 < parts.Count && Regex.IsMatch(parts[i].Trim().TrimEnd('.', ','), @"^(?:minimi[sz]e|maximi[sz]e)$", RegexOptions.IgnoreCase)
+                && Match(parts[i] + " " + parts[i + 1], explorerInFront) is { } named) { steps.Add(named); i++; continue; }
             if (Match(parts[i], explorerInFront) is { } step)
             {
                 steps.Add(step);
@@ -226,8 +243,8 @@ public static partial class QuickCommands
             var (first, next) = (steps[i].Args, steps[i + 1].Args);
             if (first.Count == 0) steps.RemoveAt(i);
             // "Open YouTube and search for lo-fi": one YouTube search.
-            else if (first["site"]?.GetValue<string>() is { } site && first["search"] is null && next["search"] is not null && next["site"] is null
-                     && SearchSites().IsMatch(site))
+            else if (first["site"]?.GetValue<string>() is { } said && Regex.Replace(said, @"^(?:(?:a|an|the|my|new)\s+)+", "") is var site
+                     && first["search"] is null && next["search"] is not null && next["site"] is null && SearchSites().IsMatch(site))
             {
                 steps[i] = steps[i] with { Args = new JsonObject { ["site"] = site, ["search"] = next["search"]!.GetValue<string>() } };
                 steps.RemoveAt(i + 1);
@@ -548,7 +565,10 @@ public static partial class QuickCommands
             return new QuickCommand("new_folder", make.Groups["where"].Success
                 ? new JsonObject { ["name"] = make.Groups["name"].Value, ["where"] = make.Groups["where"].Value }
                 : new JsonObject { ["name"] = make.Groups["name"].Value });
-        if (WindowVerb().Match(t) is { Success: true } win && AppOk(win.Groups["app"].Value))
+        // "Minimize." / "Maximize." on their own: the window in front, the same as "minimize it" (9 Dec replay: "I can't do that").
+        if (t is "minimize" or "minimise" or "maximize" or "maximise")
+            return new QuickCommand("window_action", new JsonObject { ["action"] = t.StartsWith("mini") ? "minimize" : "maximize", ["app"] = "it" });
+        if (WindowVerb().Match(t) is { Success: true } win && AppOk(win.Groups["app"].Value) && !Regex.IsMatch(win.Groups["app"].Value, @"^(?:the\s+)?(?:top|bottom)\b"))
         {
             var verb = win.Groups["verb"].Value;
             var app = win.Groups["app"].Value;
@@ -585,6 +605,13 @@ public static partial class QuickCommands
             {
                 ["action"] = music.Groups["next"].Success ? "next" : music.Groups["prev"].Success ? "previous" : "play_pause",
             });
+        // "What's the volume?": read it (9 Dec live test: the model answered "I didn't check the volume" and did nothing).
+        if (VolumeAsk().IsMatch(t)) return new QuickCommand("volume", new JsonObject { ["action"] = "get" });
+        // "Set a timer for 2 minutes", "a five minute timer for the pizza", "remind me in 10 minutes to call mom" (9 Dec live
+        // test: the model named a plain two-minute timer "Focus session", from an old conversation).
+        if (TimerFor(t) is { } timer) return timer;
+        if (CancelTimer().Match(t) is { Success: true } cancel)
+            return new QuickCommand("cancel_timer", new JsonObject { ["which"] = cancel.Groups["all"].Success ? "all" : cancel.Groups["what"].Success ? cancel.Groups["what"].Value : "timer" });
         if (Volume().Match(t) is { Success: true } vol)
         {
             var args = new JsonObject();
@@ -699,6 +726,10 @@ public static partial class QuickCommands
         if (AppFirst().Match(t) is { Success: true } first && AppWordOk(first.Groups["app"].Value)
             && (first.Groups["verb"].Value != "open" || first.Groups["in"].Success))
             (app, verb, thing) = (first.Groups["app"].Value, first.Groups["verb"].Value, first.Groups["thing"].Value);
+        else if (AppFirst().Match(t) is { Success: true } place && place.Groups["in"].Success && UiPlace(place.Groups["app"].Value)
+            && place.Groups["verb"].Value != "open")
+            // "On the game list, show me where Battlefield 6 is": the list is where to look, not an app (in front).
+            (verb, thing) = (place.Groups["verb"].Value, place.Groups["thing"].Value);
         else if (AppLast().Match(t) is { Success: true } last && AppWordOk(last.Groups["app"].Value))
             (app, verb, thing) = (last.Groups["app"].Value, last.Groups["verb"].Value, last.Groups["thing"].Value);
         else if (PointOnly().Match(t) is { Success: true } point)
@@ -748,7 +779,8 @@ public static partial class QuickCommands
         }
         if (ProfileNamed().Match(t) is { Success: true } named)
         {
-            var name = named.Groups["name"].Value.Trim();
+            // "show me where is my YouTube account": the account on that site, not one called "where is my YouTube"
+            var name = Regex.Replace(named.Groups["name"].Value.Trim(), @"^(?:where\s+(?:is|are)\s+|where's\s+)?(?:my\s+|the\s+)?", "");
             // "open my YouTube account" is the site; "open the first profile" was handled above.
             if (name.Length < 2 || Positions.Parse(name) is not null || Positions.Split(name) is not null
                 || Jarvis.Core.Desktop.Websites.KnownAddress(name) is not null
@@ -807,6 +839,9 @@ public static partial class QuickCommands
         // "Move yourself somewhere else, you're covering the area": the bubble moves off that spot and keeps off it a while
         // (9 Dec: the model moved Steam to the other monitor instead).
         if (IslandMove().IsMatch(t)) return Q("island_move");
+        // "Move yourself to the right top side", "sit in the top left corner", "stay put": where the bubble sits
+        // (9 Dec: "move all the way to the right side" resized a window called "island").
+        if (IslandPlaceWords(t, context: false) is { } placed) return placed;
         // "Make yourself bigger": the bubble's size, a step at a time ("minimal" and "normal" are the style below).
         if (IslandSizeTo().Match(t) is { Success: true } sizeTo)
             return Q("island_size", new JsonObject { ["step"] = sizeTo.Groups["max"].Success ? 9 : sizeTo.Groups["min"].Success ? -9 : 0 });
@@ -848,8 +883,14 @@ public static partial class QuickCommands
         return null;
     }
 
+    /// <summary>A part of the screen named as where to look ("the game list", "the sign in button"), not an app.</summary>
+    private static bool UiPlace(string words) => Regex.IsMatch(words, @"(?:^|\s)(?:button|buttons|field|box|link|menu|bar|icon|tab|page|section|list|panel|sidebar)$");
+
     private static bool AppWordOk(string app) =>
-        AppOk(app) && app is not ("double" or "right" or "left" or "just" or "then" or "now" or "also" or "you" or "me" or "i" or "it" or "can you" or "quickly");
+        AppOk(app) && app is not ("double" or "right" or "left" or "just" or "then" or "now" or "also" or "you" or "me" or "i" or "it" or "can you" or "quickly")
+        // "show me where is the sign in button": "button" is the thing, not an app (9 Dec replay)
+        && !UiPlace(app)
+        && !Regex.IsMatch(app, @"^(?:you did|you didn't|you did not|don't|do not|go back)\b");
 
     /// <summary>A thing to find by name: not "to do X" (that's a guide), not "the second video" (a position), not "it".</summary>
     private static bool ThingOk(string thing) =>
@@ -1025,6 +1066,8 @@ public static partial class QuickCommands
         t = Spaces().Replace(t, " ").Trim();
         t = t.Replace("all everything", "everything").Replace("everything all", "everything"); // "minimize all everything"
         t = Lead().Replace(t, "");
+        t = Regex.Replace(t, @"^(\w+) \1\b", "$1");                          // "minimize, minimize Claude": said once
+        t = Regex.Replace(t, @"\bmake sure (?:that )?(?:it's|it is|its) (on|in)\b", "put it $1"); // "…and make sure it's on the first monitor"
         t = Trail().Replace(t, "");
         return t.Trim();
     }
@@ -1111,6 +1154,41 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:(?:pause|play|resume)\s+(?:the\s+)?(?:music|song|spotify|track)|(?<next>next|skip)(?:\s+(?:this\s+|the\s+)?(?:song|track))?|(?<next>next song|skip this song)|(?<prev>previous|last)\s+(?:song|track))$")]
     private static partial Regex MusicControl();
 
+    [GeneratedRegex(@"^(?:what(?:'s| is)\s+(?:the|my)\s+(?:volume|sound level)(?:\s+(?:at|now|right now))?|how loud is (?:it|the (?:volume|sound|pc))|(?:current\s+)?volume level|current volume|what volume is it(?: at)?|check (?:the|my) volume)$")]
+    private static partial Regex VolumeAsk();
+
+    /// <summary>A timer with its length (and a name, when he gave one), or null.</summary>
+    private static QuickCommand? TimerFor(string t)
+    {
+        var m = TimerWords().Match(t);
+        if (!m.Success) return null;
+        static double? Number(string word) => word.Trim() switch
+        {
+            "a" or "an" or "one" => 1, "two" or "too" => 2, "three" => 3, "four" => 4, "five" => 5, "six" => 6, "seven" => 7, "eight" => 8, "nine" => 9,
+            "ten" => 10, "eleven" => 11, "twelve" => 12, "fifteen" => 15, "twenty" => 20, "twenty five" => 25, "thirty" => 30, "forty" => 40,
+            "forty five" => 45, "fifty" => 50, "sixty" => 60, "ninety" => 90, "half an" or "half a" => 0.5,
+            var d when double.TryParse(d, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) => v,
+            _ => null,
+        };
+        static double Unit(string unit) => unit.StartsWith('s') ? 1 : unit.StartsWith('h') ? 3600 : 60;
+        if (Number(m.Groups["n"].Value) is not { } n) return null;
+        var seconds = n * Unit(m.Groups["unit"].Value);
+        if (m.Groups["n2"].Success && Number(m.Groups["n2"].Value) is { } n2) seconds += n2 * Unit(m.Groups["unit2"].Value);
+        if (seconds is < 1 or > 86400) return null;
+        var args = new JsonObject { ["seconds"] = (int)Math.Round(seconds) };
+        if (m.Groups["label"].Success && m.Groups["label"].Value.Trim() is { Length: >= 2 } label) args["label"] = label;
+        return new QuickCommand("set_timer", args);
+    }
+
+    [GeneratedRegex(@"^(?:cancel|stop|delete|remove|kill|clear)\s+(?:(?<all>all (?:the |my )?(?:timers|reminders|alarms)|every timer)|(?:the|my|that)\s+(?:(?<what>[\w ]{2,30}?)\s+)?(?:timer|reminder|countdown|alarm)(?:\s+for\s+(?:the\s+)?(?<what>[\w ]{2,30}))?)$")]
+    private static partial Regex CancelTimer();
+
+    private const string TimerNumber = @"\d{1,4}(?:\.\d)?|a|an|one|two|too|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty(?: five)?|thirty|forty(?: five)?|fifty|sixty|ninety|half an|half a";
+    private const string TimerUnit = @"seconds?|secs?|minutes?|mins?|hours?|hrs?";
+
+    [GeneratedRegex(@"^(?:(?:set|start|make|put on|give me|create)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:timer|countdown|alarm)\s+(?:for\s+|of\s+|to\s+)?(?<n>" + TimerNumber + @")\s*(?<unit>" + TimerUnit + @")(?:\s+(?:and\s+)?(?<n2>" + TimerNumber + @")\s*(?<unit2>" + TimerUnit + @"))?(?:\s+(?:for|called|named|to)\s+(?:the\s+|my\s+)?(?<label>.{2,40}))?|(?:set|start|make|put on|give me|create)\s+(?:a\s+|an\s+)?(?<n>" + TimerNumber + @")\s*(?<unit>second|minute|hour|sec|min)s?\s+(?:timer|countdown)(?:\s+(?:for|called|named|to)\s+(?:the\s+|my\s+)?(?<label>.{2,40}))?|(?:timer|countdown)\s+(?:for\s+)?(?<n>" + TimerNumber + @")\s*(?<unit>" + TimerUnit + @")|remind me in\s+(?<n>" + TimerNumber + @")\s*(?<unit>" + TimerUnit + @")(?:\s+(?:to|about)\s+(?<label>.{2,40}))?)$")]
+    private static partial Regex TimerWords();
+
     [GeneratedRegex(@"^(?:(?:turn\s+)?(?:the\s+)?volume\s+(?<dir>up|down)|turn it\s+(?<dir>up|down)|make it\s+(?<dir>louder|quieter)|(?<dir>louder|quieter)|(?:set\s+)?(?:the\s+)?volume\s+(?:to\s+)?(?<level>\d{1,3})(?:\s*(?:percent|%))?|(?<mute>mute|unmute)(?:\s+(?:the\s+)?(?:sound|volume|audio|pc|computer))?)$")]
     private static partial Regex Volume();
 
@@ -1120,7 +1198,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
 
-    [GeneratedRegex(@"^(?:(?:and|ok|okay|hey|jarvis|brave|braves|in braves?|on braves?|please|now|so|then|can you|could you|would you|will you|i want you to|go ahead and|just|actually|no|nope|wait|sorry|oh|alright|all right)\s+)+")]
+    [GeneratedRegex(@"^(?:(?:and|ok|okay|hey|jarvis|brave|braves|in braves?|on braves?|please|now|so|then|can you|could you|would you|will you|can you please|could you please|i want you to|i need you to|i'd like you to|i would like you to|you need to|you have to|you've got to|you gotta|you should|i want you|go ahead and|try to|try and|make sure to|make sure you|don't search just|do not search just|actually go back and|go back and|just|actually|no|nope|wait|sorry|oh|alright|all right)\s+)+")]
     private static partial Regex Lead();
 
     [GeneratedRegex(@"(?:\s+(?:please|for me|now|right now|there|over there|jarvis|in brave|on brave|in the browser|on the page|on youtube|in youtube|on screen|on the screen))+$")]
@@ -1145,7 +1223,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:open|start|launch|bring up|pull up|run)\s+(?:up\s+)?(?:a\s+|the\s+|new\s+)*(?<t3>" + Shell + @")(?:\s+(?:window|tab))?\s+(?:in|at|for|on|inside|from|to)\s+(?:the\s+|my\s+)?(?<name>[\w .-]{2,40}?)(?:\s+(?:directory|directly|direct|folder|project|repo))?$")]
     private static partial Regex OpenTerminalIn();
 
-    [GeneratedRegex(@"^(?:monitor|screen|display|left|right|top|bottom|first|second|third|other|main|this|that|background|admin|administrator)\b")]
+    [GeneratedRegex(@"^(?:(?:an?|the)\s+)?(?:monitor|screen|display|left|right|top|bottom|first|second|third|other|main|this|that|background|admin|administrator|elevated)\b")]
     private static partial Regex NotAFolder();
 
     [GeneratedRegex(@"^(?:what|which)\s+(?:app|application|window|program)\s+(?:am i|i'?m|i m|i am|is)\s+(?:using|focused on)(?:\s+right now)?$|^what\s+(?:am i|i'?m|i m|i am)\s+(?:focused|focusing)(?:\s+on)?(?:\s+right now)?(?:\s+on)?$|^what(?:'s|\s+is|\s+s)\s+(?:in front|focused)(?:\s+right now)?$")]
@@ -1284,6 +1362,75 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^" + MoveSelf + @"(?:\s+" + MoveSelf + @")*$")]
     private static partial Regex IslandMove();
+
+    /// <summary>
+    /// After an island command (moved, placed, resized, found): the short follow-ups that mean him. "Still covering",
+    /// "further", "move" → move further off; "move all the way to the right side", "put it in the top right" → there;
+    /// "stay there" → pinned; "go back" → where he was; "smaller" stays the size's (Comparative). Null otherwise.
+    /// </summary>
+    public static QuickCommand? IslandFollowUp(string text, bool afterSize = false)
+    {
+        var t = Tidy(text);
+        if (t.Length == 0) return null;
+        if (IslandPlaceWords(t, context: true) is { } placed) return placed;
+        if (IslandMoveWords(t, afterSize) is { } moved) return moved;
+        if (IslandMove().IsMatch(t)) return new QuickCommand("island_move", []);
+        if (IslandBack().IsMatch(t)) return new QuickCommand("island_place", new JsonObject { ["spot"] = IslandPlace.Arg(PlaceSpot.Back) });
+        if (IslandSizeWords().Match(t) is { Success: true } size) return new QuickCommand("island_size", new JsonObject { ["step"] = size.Groups["up"].Success ? 1 : -1 });
+        return null;
+    }
+
+    private static QuickCommand? IslandMoveWords(string t, bool afterSize)
+    {
+        if (IslandStillCovering().IsMatch(t)) return new QuickCommand("island_move", []);
+        if (!afterSize && IslandFurther().IsMatch(t)) return new QuickCommand("island_move", []);
+        return null;
+    }
+
+    /// <summary>"Move yourself to the top right", "go to the left side", "stay put", "find your own spot" (context: no "yourself" needed).</summary>
+    private static QuickCommand? IslandPlaceWords(string t, bool context)
+    {
+        t = Regex.Replace(t, @"\s+(?:buddy|mate|dude|bro|sir|my friend|jarvis)$", ""); // "…to the corner on the left, buddy"
+        static QuickCommand Place(PlaceSpot spot) => new("island_place", new JsonObject { ["spot"] = IslandPlace.Arg(spot) });
+        if (IslandStay().IsMatch(t) || context && IslandStayAfter().IsMatch(t)) return Place(PlaceSpot.Here);
+        if (IslandAuto().IsMatch(t)) return Place(PlaceSpot.Auto);
+        if (IslandGo().Match(t) is not { Success: true } m) return null;
+        if (IslandPlace.Parse(m.Groups["where"].Value) is not { } spot) return null;
+        var self = m.Groups["self"].Success ? m.Groups["self"].Value : "";
+        var verb = m.Groups["verb"].Value;
+        var where = m.Groups["where"].Value;
+        var sitVerb = verb is "sit" or "stay" or "hang" or "dock" or "park" or "live" or "rest" or "perch";
+        var goSide = verb is "go" or "head" && Regex.IsMatch(where, @"\b(?:side|corner|edge)\b");
+        var mine = self.Length > 0 && self != "it";
+        if (self == "it" && !context) return null;          // "put it on the right side" is a window, unless he was just moved
+        if (!mine && !context && !(sitVerb || goSide) ) return null;
+        if (spot == PlaceSpot.Bottom && !mine && !context) return null;
+        return Place(spot);
+    }
+
+    [GeneratedRegex(@"^(?<verb>move|put|take|bring|send|get|place|park|stick|slide|glide|jump|go|sit|stay|hang|dock|pop|live|rest|head|perch|shift|scoot|shuffle|hop|nudge|drift|float|budge|relocate|reposition)\s+(?:(?<self>yourself|your self|it|the island|your island|the bubble|your bubble|the mini hud|your mini hud|the dot|the little guy|the small guy|the small bubble|the notch|your notch)\s+)?(?:(?:all|the|way|over|up|back|down|straight|just|right|please)\s+)*?(?:(?:to|in|into|on|onto|at|toward|towards|by|over to|up to|down to|in to)\s+)?(?<where>(?:(?:the|my|your|very|far|top|upper|bottom|lower|left|right|middle|center|centre|hand|most|side|corner|edge|part|end|a|bit|little|slightly|touch|tad|more|of|on|screen|monitor|display|to|up|down)\b\s*)+)$")]
+    private static partial Regex IslandGo();
+
+    [GeneratedRegex(@"^(?:stay put|stay (?:right )?(?:there|here) (?:island|bubble)|(?:you|yourself) stay (?:put|there|here)|don't move (?:from there|anymore|around)|stop moving(?: around)?|keep still|stay still|park (?:yourself|it) (?:there|here)|stay where you are|that's (?:a )?good (?:spot|place)(?: stay there)?)$")]
+    private static partial Regex IslandStay();
+
+    [GeneratedRegex(@"^(?:stay|stay there|stay here|right there|stay right there|leave it there|keep it there|keep it here|that's good stay there|good stay there|perfect stay there|perfect|that's perfect|that's good|good|don't move)$")]
+    private static partial Regex IslandStayAfter();
+
+    [GeneratedRegex(@"^(?:(?:go|move|put yourself)\s+)?(?:wherever you (?:want|like)|find (?:your own|a good|a clear|your) (?:spot|place)|choose (?:your own|a) (?:spot|place)(?: yourself)?|pick (?:your own|a) (?:spot|place)(?: yourself)?|be smart(?: again| about it)?|(?:go )?back to (?:your|the) (?:own |usual |smart )?(?:spot|place|home)|smart (?:mode|spot)(?: on)?)$")]
+    private static partial Regex IslandAuto();
+
+    [GeneratedRegex(@"^(?:(?:no|nope|still|yes|yeah|ok|okay|so|and|but|well|dude|bro|man)\s+)*(?:(?:you're|you are|it's|it is|that's|that is|you still|still)\s+)?(?:still\s+)?(?:covering|blocking|hiding|in (?:my|the) way|on top of (?:it|that|something|the \w+|my \w+)|over (?:it|that|the \w+|my \w+)|there|in front(?: of it)?)(?:\s+(?:it|something|stuff|that|this|things|the \w+|my \w+|everything|the screen|my screen))?(?:\s+(?:still|again|too|man|dude|bro))?$")]
+    private static partial Regex IslandStillCovering();
+
+    [GeneratedRegex(@"^(?:further|farther|more|a (?:bit|little|little bit) more|keep going|even (?:further|farther|more)|further away|farther away|further still|move (?:further|farther|more|again|it|over|away|on|along|somewhere else)(?: away| please| again)?|not enough|that's not enough|not far enough|not there(?: either)?|no not there|not there either|somewhere else|go away|go somewhere else|move|still|nope still|not good|go further|go farther|go away from there|get out of there)$")]
+    private static partial Regex IslandFurther();
+
+    [GeneratedRegex(@"^(?:go back|back|go back where you were|back where you were|go back to where you were|go back there|put yourself back|move back|undo that move|bring yourself back|come back here)$")]
+    private static partial Regex IslandBack();
+
+    [GeneratedRegex(@"^(?:make (?:the size|it|your size|yourself) (?:a (?:bit |little )?)?(?:(?<up>bigger|larger)|smaller)|(?:(?<up>bigger)|smaller) size|size (?:(?<up>up)|down))$")]
+    private static partial Regex IslandSizeWords();
 
     [GeneratedRegex(@"^(?:(?<on>turn on (?:the )?lyrics|lyrics on|enable lyrics)|(?<off>turn off (?:the )?lyrics|lyrics off|hide (?:the )?lyrics|disable lyrics|no lyrics)|show (?:me )?(?:the )?lyrics|(?:open|pull up) (?:the )?lyrics|what are the lyrics|sing along)$")]
     private static partial Regex LyricsWords();

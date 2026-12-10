@@ -106,6 +106,14 @@ internal sealed class PcTools
     /// </summary>
     public Func<string, CancellationToken, Task<ToolResult?>>? SiteGuard { get; set; }
 
+    /// <summary>
+    /// A window tool aimed at JARVIS's own small bubble ("move all the way to the right side" came back as resize_window
+    /// with app "island", 9 Dec): the tool's name and its size, monitor or action go to the island instead.
+    /// </summary>
+    public Func<string, string?, CancellationToken, Task<ToolResult>>? IslandWindow { get; set; }
+
+    private static bool IsIsland(string? app) => Jarvis.Core.Hud.IslandPlace.NamesIsland(app);
+
     /// <summary>"Pause" / "play" with no YouTube tab in Brave (or Brave closed): whatever else is playing. Null: nothing handled it.</summary>
     public Func<string, CancellationToken, Task<ToolResult?>>? NoYouTube { get; set; }
 
@@ -177,7 +185,7 @@ internal sealed class PcTools
         r.Add(new ToolSpec("move_window", "Move an open app's window to another monitor (a different screen). Keeps it maximized if it was. " +
             "For the left or right side of the SAME screen, use resize_window with left_half or right_half instead.",
             [app, new ToolParam("monitor", "string", "Target monitor: \"1\", \"2\", \"main\" or \"other\". Use \"left\" or \"right\" only for a different monitor on that side.")], Risk.Change,
-            (a, _) => Task.FromResult(WithWindow(a.Text("app")!, w =>
+            (a, ct) => IsIsland(a.Text("app")) && IslandWindow is { } island ? island("move_window", a.Text("monitor"), ct) : Task.FromResult(WithWindow(a.Text("app")!, w =>
             {
                 var monitors = _desktop.Monitors();
                 var wanted = (a.Text("monitor") ?? "").Trim().ToLowerInvariant();
@@ -199,7 +207,7 @@ internal sealed class PcTools
 
         r.Add(new ToolSpec("window_action", "Minimize, maximize, restore or close an open app's front window.",
             [app, new ToolParam("action", "string", "What to do.", Choices: ["minimize", "maximize", "restore", "close"])], Risk.Change,
-            (a, _) => Task.FromResult(WithWindow(a.Text("app")!, w =>
+            (a, ct) => IsIsland(a.Text("app")) && IslandWindow is { } island ? island("window_action", a.Text("action"), ct) : Task.FromResult(WithWindow(a.Text("app")!, w =>
             {
                 // Ollama is JARVIS's brain: "close everything" leaves it alone unless he names it.
                 if (a.Text("action") == "close" && AppNames.Normalize(w.App).Contains("ollama", StringComparison.Ordinal)
@@ -214,7 +222,7 @@ internal sealed class PcTools
             "or keep its size and move it to the middle of its screen (center: \"center it\", \"put it in the middle\"). " +
             "This is NOT minimize (which hides it) or maximize.",
             [app, new ToolParam("size", "string", "How big.", Choices: ["smaller", "bigger", "normal", "center", "left_half", "right_half"])], Risk.Change,
-            (a, _) => Task.FromResult(WithWindow(a.Text("app")!, w =>
+            (a, ct) => IsIsland(a.Text("app")) && IslandWindow is { } island ? island("resize_window", a.Text("size"), ct) : Task.FromResult(WithWindow(a.Text("app")!, w =>
             {
                 var size = (a.Text("size") ?? "normal").ToLowerInvariant().Replace(' ', '_');
                 var monitors = _desktop.Monitors();
@@ -261,7 +269,8 @@ internal sealed class PcTools
                 var (ok, message, say) = _games.Launch(a.Text("game")!, a.Text("store"));
                 if (ok) GameLaunched?.Invoke($"{a.Text("game")} {message}");
                 if (ok && LaunchNote?.Invoke($"{a.Text("game")} {message}") is { Length: > 0 } note) (message, say) = ($"{message} {note}", $"{say} {note}");
-                return Task.FromResult(ok ? ToolResult.Done(message, say) : ToolResult.Fail(message));
+                // A miss has its own words to say ("That's not in your Epic library. It's on Steam…"), not the written note.
+                return Task.FromResult(ok ? ToolResult.Done(message, say) : say is { Length: > 0 } ? ToolResult.Fail(message, say) : ToolResult.Fail(message));
             }, QuickAction: true));
 
         r.Add(new ToolSpec("open_website", "Open a website or a search in the default browser. When Brave tab control is connected, prefer brave_new_tab.",
@@ -309,11 +318,19 @@ internal sealed class PcTools
             }, QuickAction: true));
 
         r.Add(new ToolSpec("system_status", "RAM, CPU, the apps using the most memory, and the GPU (load, video memory, temperature).", [], Risk.Read,
-            (_, _) => Task.FromResult(ToolResult.Done(_system.Status()))));
+            (_, _) =>
+            {
+                var (text, say) = _system.StatusAndSay(); // the numbers in writing, the gist out loud
+                return Task.FromResult(ToolResult.Done(text, say));
+            }));
 
         r.Add(new ToolSpec("top_processes", "Which programs are using the most memory or CPU right now.",
             [new ToolParam("by", "string", "Sort by memory or CPU.", Choices: ["memory", "cpu"])], Risk.Read,
-            (a, _) => Task.FromResult(ToolResult.Done(_system.TopProcesses(a.Text("by") ?? "memory")))));
+            (a, _) =>
+            {
+                var (text, say) = _system.TopProcessesAndSay(a.Text("by") ?? "memory");
+                return Task.FromResult(ToolResult.Done(text, say));
+            }));
 
         r.Add(new ToolSpec("kill_process", "Force-close a running program by name (e.g. \"chrome\", \"Discord\"). Windows' own processes are protected.",
             [new ToolParam("name", "string", "The program's name.")], Risk.Change,
@@ -362,7 +379,8 @@ internal sealed class PcTools
                 return Task.FromResult(gone.Count == 0
                     ? ToolResult.Fail($"No timer matches \"{a.Text("which")}\".")
                     : ToolResult.Done($"Cancelled: {string.Join(", ", gone.Select(t => t.Label))}.",
-                        gone.Count == 1 ? $"Cancelled the {gone[0].Label} timer." : $"Cancelled {gone.Count} timers."));
+                        gone.Count == 1 ? (global::System.Text.RegularExpressions.Regex.IsMatch(gone[0].Label, @"^\d+\s+(?:seconds?|minutes?|hours?)$") ? "Cancelled the timer." : $"Cancelled the {gone[0].Label} timer.")
+                            : $"Cancelled {gone.Count} timers."));
             }, QuickAction: true));
 
         AddBrowserTools(r);
@@ -657,7 +675,7 @@ internal sealed class PcTools
     }
 
     private static string Label(BrowserTab t) =>
-        t.Site.Length > 0 ? char.ToUpperInvariant(t.Site[0]) + t.Site[1..] : $"tab {t.Index + 1}";
+        t.Site.Length > 0 ? Websites.Spoken(t.Site) : $"tab {t.Index + 1}";
 
     /// <summary>A new app's window often opens behind the one he was using, so typing went into the wrong window. Wait for it, then bring it up.</summary>
     private async Task BringOpenedToFrontAsync(string name, CancellationToken ct)

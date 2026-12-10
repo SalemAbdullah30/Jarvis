@@ -10,30 +10,39 @@ namespace Jarvis.App.Tools;
 /// <summary>RAM, CPU, GPU and processes. Read-only except kill, which honours the protected list.</summary>
 internal sealed class SystemTools(ProtectedProcesses protectedProcesses)
 {
-    public string Status()
+    public string Status() => StatusAndSay().Text;
+
+    /// <summary>The full numbers (for the HUD, the log and the model), and a short line to say (SystemSay).</summary>
+    public (string Text, string Say) StatusAndSay()
     {
         var memory = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
         GlobalMemoryStatusEx(ref memory);
         var usedGb = (memory.ullTotalPhys - memory.ullAvailPhys) / 1073741824.0;
         var totalGb = memory.ullTotalPhys / 1073741824.0;
         var cpu = CpuPercent(TimeSpan.FromMilliseconds(500));
+        var top = TopByMemory(8);
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"RAM: {usedGb:0.0} of {totalGb:0} GB used ({memory.dwMemoryLoad}%).");
         sb.AppendLine(CultureInfo.InvariantCulture, $"CPU: {cpu:0}% over the last half second.");
-        sb.AppendLine("Most memory: " + string.Join(", ", TopByMemory(5).Select(p => $"{p.Name} {p.Mb:0} MB")));
+        sb.AppendLine("Most memory: " + string.Join(", ", top.Take(5).Select(p => $"{p.Name} {p.Mb:0} MB")));
         var gpu = Gpu();
         if (gpu is not null) sb.AppendLine(gpu);
-        return sb.ToString().TrimEnd();
+        return (sb.ToString().TrimEnd(), SystemSay.Status(usedGb, totalGb, memory.dwMemoryLoad, cpu, top));
     }
 
-    public string TopProcesses(string by)
+    public string TopProcesses(string by) => TopProcessesAndSay(by).Text;
+
+    public (string Text, string Say) TopProcessesAndSay(string by)
     {
         if (by.StartsWith("cpu", StringComparison.OrdinalIgnoreCase))
         {
             var top = TopByCpu(TimeSpan.FromSeconds(1), 8);
-            return "Most CPU over the last second: " + string.Join(", ", top.Select(p => $"{p.Name} {p.Percent:0}%"));
+            var busy = top.Where(p => p.Percent >= 1).Take(2).Select(p => $"{AppNames.Display(p.Name)} at {p.Percent:0} percent").ToList();
+            return ("Most CPU over the last second: " + string.Join(", ", top.Select(p => $"{p.Name} {p.Percent:0}%")),
+                busy.Count == 0 ? "Nothing's working the processor hard right now." : $"The processor's busiest with {string.Join(", then ", busy)}.");
         }
-        return "Most memory (working set): " + string.Join(", ", TopByMemory(8).Select(p => $"{p.Name} {p.Mb:0} MB"));
+        var memoryTop = TopByMemory(8);
+        return ("Most memory (working set): " + string.Join(", ", memoryTop.Select(p => $"{p.Name} {p.Mb:0} MB")), SystemSay.Top(memoryTop));
     }
 
     public sealed record GpuReading(string Name, double Load, double VramUsedGb, double VramTotalGb, double TempC);

@@ -184,6 +184,83 @@ public static class SmartSpot
         return new(SpotMove.Stay, scene.HereS, here, here);
     }
 
+    /// <summary>
+    /// How far along the rail he must go when told to move: the first time well clear of the spot (9 Dec: he hopped
+    /// 100 pixels and was still "in my way"), the second time much further. The third time he leaves that edge.
+    /// </summary>
+    public static double AwayDistance(int times, int radius) => times <= 1 ? Math.Max(280, 7.0 * radius) : Math.Max(640, 16.0 * radius);
+
+    /// <summary>
+    /// "Move yourself", "you're in my way", "still covering": the clearest spot at least <see cref="AwayDistance"/>
+    /// from here, or, told a third time, the clearest spot off this edge altogether. When even that is busy he tucks
+    /// into the edge there (undercover) instead of sitting on something.
+    /// </summary>
+    public static SpotChoice Away(SpotScene scene, int times)
+    {
+        var rail = scene.Rail;
+        var here = Cost(scene, scene.HereS);
+        var edge = rail.SpotAt(scene.HereS);
+        var minAway = AwayDistance(times, scene.Radius);
+        double? bestS = null;
+        var best = double.MaxValue;
+        foreach (var s in Candidates(rail, scene.Radius))
+        {
+            if (times >= 3 ? SameEdge(edge, rail.SpotAt(s)) : Math.Abs(s - scene.HereS) < minAway) continue;
+            var c = Cost(scene, s);
+            if (c < best) (bestS, best) = (s, c);
+        }
+        if (bestS is null)
+        {
+            // Nowhere that far (a small screen): the farthest spot there is.
+            bestS = Candidates(rail, scene.Radius).OrderByDescending(s => Math.Abs(s - scene.HereS)).First();
+            best = Cost(scene, bestS.Value);
+        }
+        return new(best > UndercoverAbove ? SpotMove.Undercover : SpotMove.Move, bestS.Value, best, here);
+    }
+
+    /// <summary>Whether a spot is on the same edge as here: a top corner belongs to the top and to its side (so off the top means down a side).</summary>
+    private static bool SameEdge(IslandSpot here, IslandSpot spot) => here switch
+    {
+        IslandSpot.Top => spot is IslandSpot.Top or IslandSpot.TopLeft or IslandSpot.TopRight,
+        IslandSpot.Left => spot is IslandSpot.Left or IslandSpot.TopLeft,
+        IslandSpot.Right => spot is IslandSpot.Right or IslandSpot.TopRight,
+        IslandSpot.TopLeft => spot is IslandSpot.TopLeft or IslandSpot.Left or IslandSpot.Top,
+        IslandSpot.TopRight => spot is IslandSpot.TopRight or IslandSpot.Right or IslandSpot.Top,
+        _ => spot == here,
+    };
+
+    /// <summary>
+    /// The ink along his monitor's edges in a line of text, for the log when he's told he covers something: one mark
+    /// per stretch of edge (. clear, - a little, + some, * a lot, # full), his own spot as @. Top first (left to
+    /// right), then each side (top to bottom).
+    /// </summary>
+    public static string InkLine(SpotScene scene, int cells = 32)
+    {
+        var rail = scene.Rail;
+        var radius = scene.Radius;
+        var air = Air(radius);
+        char Mark(double s)
+        {
+            var box = Footprint(rail, s, radius);
+            var ink = scene.InkPercent(new ScreenRect(box.Left - air, box.Top - air, box.Right + air, box.Bottom + air));
+            return ink < 0.5 ? '.' : ink < 2 ? '-' : ink < 5 ? '+' : ink < 12 ? '*' : '#';
+        }
+        string Line(IReadOnlyList<double> spots)
+        {
+            if (spots.Count == 0) return "";
+            var hereAt = Enumerable.Range(0, spots.Count).MinBy(i => Math.Abs(spots[i] - scene.HereS));
+            var near = Math.Abs(spots[hereAt] - scene.HereS) <= Math.Max(Step, (spots.Count > 1 ? Math.Abs(spots[1] - spots[0]) : Step));
+            return new string(spots.Select((s, i) => near && i == hereAt ? '@' : Mark(s)).ToArray());
+        }
+        var top = Enumerable.Range(0, cells).Select(i => rail.TopStart + radius + (rail.TopEnd - rail.TopStart - 2 * radius) * i / (cells - 1.0)).ToList();
+        var (_, t, _, b) = rail.Edges;
+        var y0 = t + BubbleShape.CornerFor(radius) + radius + 4;
+        var y1 = b - radius - 6;
+        var rows = Math.Max(2, cells / 3);
+        var ys = Enumerable.Range(0, rows).Select(i => y0 + (y1 - y0) * i / (rows - 1.0)).ToList();
+        return $"top [{Line(top)}] left [{Line(ys.Select(y => rail.SideS(true, y)).ToList())}] right [{Line(ys.Select(y => rail.SideS(false, y)).ToList())}]";
+    }
+
     /// <summary>The caption buttons (minimize, maximize, close) of a window whose title bar runs along this monitor's top.</summary>
     public static ScreenRect? CaptionButtons(ScreenRect window, ScreenRect monitor, int reserve, int depth)
     {

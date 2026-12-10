@@ -19,6 +19,9 @@ public static partial class TalkKind
         var t = Regex.Replace(text.ToLowerInvariant(), @"[^\w\s']", " ");
         t = Regex.Replace(t, @"\s+", " ").Trim();
         t = Regex.Replace(t, @"^(?:(?:jarvis|hey|hi jarvis|okay|ok|so|well|now|and|um|uh)\s+)+", "");
+        // "Yes, play that", "actually move it to the second", "I need you to move yourself…", "then do it": the lead-in
+        // isn't the request (9 Dec: all four were answered as conversation, two with a claim nothing was done).
+        t = Lead().Replace(t, "");
         if (t.Length == 0) return false;
         if (Answer().IsMatch(t)) return false;
         // teaching him something ("when I say…", "remember…") is for the tools, even with no PC word in it
@@ -49,7 +52,7 @@ public static partial class TalkKind
         return t.EndsWith('?') || Regex.IsMatch(t, @"^(?:what|which|who|why|how|when|where|should i|do you|would you recommend|can you recommend|any ideas)\b");
     }
 
-    [GeneratedRegex(@"\b(?:open|close|minimi[sz]e|maximi[sz]e|restore|focus|switch|move|put|bring|launch|start|run|play|pause|resume|stop|skip|mute|unmute|scroll|click|press|hit|tap|type|write|paste|send|search|find|google|show|take|make|set|turn|go|delete|clear|erase|remove|undo|swap|copy|reload|refresh|lock|restart|kill|check|read|remind|add|create|rename|install|download|save|update)\b")]
+    [GeneratedRegex(@"\b(?:open|close|minimi[sz]e|maximi[sz]e|restore|focus|switch|move|put|bring|launch|start|run|play|pause|resume|stop|skip|mute|unmute|scroll|click|press|hit|tap|type|write|paste|send|search|find|google|show|take|make|set|turn|go|delete|clear|erase|remove|undo|swap|copy|reload|refresh|lock|restart|kill|check|read|remind|add|create|rename|install|download|save|update|push|pull|drag|snap|shift|slide|arrange|rearrange|tidy|organi[sz]e|resize|shrink|reopen|relaunch|minimi[sz]e|maximi[sz]e|highlight|launch|fix)\b")]
     private static partial Regex AnyAction();
 
     /// <summary>Whether the model said this was really an action ("ACTION", maybe with a full stop).</summary>
@@ -62,14 +65,18 @@ public static partial class TalkKind
     [GeneratedRegex(@"^(?:yes|yeah|yep|yup|no|nope|nah|sure|ok|okay|accept|reject|confirm|cancel|do it|go ahead|that one|this one|the (?:first|second|third|last|other) one|first|second|third|both|neither|correct|right)$")]
     private static partial Regex Answer();
 
-    [GeneratedRegex(@"^(?:do|does|did|can|could|would|will|should|are|is|have|has)\s+(?:you|i|we|it|that|this|there)\b")]
+    [GeneratedRegex(@"^(?:(?:do|does|did|can|could|would|will|should|are|is|have|has)\s+(?:you|i|we|there)\b|(?:does|did|can|could|would|will|should|are|is|have|has)\s+(?:it|that|this)\b)")]
     private static partial Regex QuestionToHim();
+
+    /// <summary>Words before the request that aren't part of it.</summary>
+    [GeneratedRegex(@"^(?:(?:yes|yeah|yep|yup|no|nope|nah|actually|alright|all right|please|then|just|so|now|okay|ok|well|i need you to|i want you to|i'd like you to|i would like you to|you need to|you have to|you've got to|you gotta|you should|go ahead and|try to|try and|make sure you|make sure to)\s+)+")]
+    private static partial Regex Lead();
 
     /// <summary>"Can you open…", "could you close…": a polite command, not a chat.</summary>
     [GeneratedRegex(@"^(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:open|close|minimi[sz]e|maximi[sz]e|restore|focus|switch|move|put|bring|launch|start|play|pause|resume|stop|skip|mute|unmute|scroll|click|press|type|write|paste|send|search|find|look up|show|take|make|set|turn|go|delete|clear|remove|undo|swap|copy|reload|refresh|lock|restart|kill|check|read|summari[sz]e|remind|remember|add|create|rename|run|install|download|save)\b")]
     private static partial Regex ActionAfterQuestion();
 
-    [GeneratedRegex(@"^(?:open|close|minimi[sz]e|maximi[sz]e|restore|focus|switch|move|put|bring|launch|start|run|play|pause|resume|stop|skip|mute|unmute|scroll|click|press|tap|type|write|enter|paste|send|search|find|look|google|show|take|make|set|turn|get|give|go|do|try|fix|change|resize|increase|decrease|enable|disable|pin|hide|zoom|record|join|leave|call|text|message|reply|install|uninstall|update|download|save|load|connect|disconnect|delete|clear|erase|remove|undo|redo|swap|copy|reload|refresh|lock|shut|restart|kill|end|check|read|summari[sz]e|translate|remind|remember|forget|learn|teach|cancel|halt|quit|exit|add|create|rename)\b")]
+    [GeneratedRegex(@"^(?:open|close|minimi[sz]e|maximi[sz]e|restore|focus|switch|move|put|bring|launch|start|run|play|pause|resume|stop|skip|mute|unmute|scroll|click|press|tap|type|write|enter|paste|send|search|find|look|google|show|take|make|set|turn|get|give|go|do|try|fix|change|resize|increase|decrease|enable|disable|pin|hide|zoom|record|join|leave|call|text|message|reply|install|uninstall|update|download|save|load|connect|disconnect|delete|clear|erase|remove|undo|redo|swap|copy|reload|refresh|lock|shut|restart|kill|end|check|read|summari[sz]e|translate|remind|remember|forget|learn|teach|cancel|halt|quit|exit|add|create|rename|push|pull|drag|snap|shift|slide|center|centre|arrange|rearrange|tidy|organi[sz]e|sort|shrink|grow|expand|collapse|reopen|relaunch|stay|park|dock|place|highlight|point)\b")]
     private static partial Regex FirstWordAction();
 
     [GeneratedRegex(@"\b(?:window|windows|tab|tabs|brave|chrome|edge|firefox|browser|steam|discord|youtube|chatgpt|chat gpt|spotify|obs|explorer|folder|folders|file|files|downloads|desktop|monitor|screen|screenshot|app|apps|program|game|games|ram|cpu|gpu|memory usage|disk|drive|storage|battery|volume|sound|mic|microphone|speaker|wifi|wi fi|internet|bluetooth|timer|timers|alarm|remind|reminder|weather|forecast|calendar|meeting|email|emails|mail|inbox|gmail|briefing|news|task manager|settings|hud|dashboard|dictation|this page|this video|this site|website|url|link|click|scroll|type|minimi[sz]e|maximi[sz]e|undo|what's open|what is open|running|what time|time is it|today's date|what day|terminal|powershell|notepad|claude|vs code|visual studio|cursor|library|store|download|install|update|show me|where is|where's|point at|highlight)\b")]

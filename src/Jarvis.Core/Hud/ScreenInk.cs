@@ -35,6 +35,9 @@ public sealed class InkMap
     /// <summary>True once a strip has been read into it.</summary>
     public bool Loaded => Width > 0 && Height > 0;
 
+    /// <summary>Forgets the strip (the screen couldn't be read): every box then has no ink.</summary>
+    public void Clear() => Width = Height = 0;
+
     /// <summary>
     /// Reads a strip: 32-bit pixels (blue, green, red, unused), top row first, <paramref name="stride"/> pixels per row.
     /// The arrays are kept and reused, so looking again costs no new memory.
@@ -116,6 +119,13 @@ public sealed class EdgeInk
 
     /// <summary>Which monitor they were read on.</summary>
     public string Device { get; set; } = "";
+
+    /// <summary>Forgets all three strips (the screen couldn't be read this time).</summary>
+    public void Clear()
+    {
+        foreach (var map in Maps) map.Clear();
+        ReadAt = double.NaN;
+    }
 
     /// <summary>How deep each strip reaches into the screen, in screen pixels: the bubble plus the air he keeps round him.</summary>
     public static int Depth(int radius) => BubbleShape.CornerFor(radius) + SmartSpot.Air(radius) + 2;

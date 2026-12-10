@@ -38,27 +38,86 @@ internal sealed partial class Island
     /// <summary>Where his own moves are written down (so a bad spot can be traced in the log).</summary>
     public Action<string>? Log { get; set; }
 
+    /// <summary>What's under a screen point (the window, and whether it's its title bar), for the log when he's told he covers something.</summary>
+    public Func<int, int, string?>? WindowAt { get; set; }
+
     /// <summary>Places he was told he covers something ("move yourself, you're covering the area"), avoided for a while.</summary>
     private readonly List<(ScreenRect Area, DateTime Until)> _avoid = [];
-    private bool _moveNow;
+
+    /// <summary>A move he was told to make, done on his next look (he needs his eyes for it); Done says where he went.</summary>
+    private sealed record MoveRequest(int Times, PlaceSpot? Spot, TaskCompletionSource<string> Done);
+
+    private MoveRequest? _request;
+    private DateTime _lastAwayAt = DateTime.MinValue, _placedUntil = DateTime.MinValue;
+    private int _awayTimes;
+    private double _backS = double.NaN;
+    private string? _backDevice;
 
     /// <summary>
-    /// "Move yourself somewhere else": he's covering something here. This spot (and the air round it) is kept clear for
-    /// ten minutes, and he moves at once to the clearest other spot, or tucks into the edge when there's none.
+    /// "Move yourself somewhere else", "you're in my way", "still covering": he's covering something here. This spot
+    /// (and the air round it) is kept clear for half an hour, and he moves at once: well clear of it the first time,
+    /// much further when told again within two minutes, and off that edge altogether the third time (9 Dec: three
+    /// hops of 100 to 200 pixels along the top and he was "still covering"). The new spot becomes his place. When
+    /// nowhere is clear he tucks into the edge there. The task says where he went.
     /// </summary>
-    public void MoveAway()
+    public Task<string> MoveAway()
     {
+        var now = DateTime.UtcNow;
+        _awayTimes = now - _lastAwayAt < TimeSpan.FromMinutes(2) ? _awayTimes + 1 : 1;
+        _lastAwayAt = now;
         var (l, t, r, b) = _onScreen;
         if (r > l && b > t)
         {
             var reach = Math.Max(40, R);
-            _avoid.Add((new ScreenRect(l - reach, t - reach, r + reach, b + reach), DateTime.UtcNow.AddMinutes(10)));
+            _avoid.Add((new ScreenRect(l - reach, t - reach, r + reach, b + reach), now.AddMinutes(30)));
         }
-        _avoid.RemoveAll(a => a.Until < DateTime.UtcNow);
-        if (_avoid.Count > 8) _avoid.RemoveAt(0);
-        (_moveNow, _undercover, _coverUntil, _stayOutUntil) = (true, false, DateTime.MinValue, DateTime.MinValue);
+        _avoid.RemoveAll(a => a.Until < now);
+        if (_avoid.Count > 12) _avoid.RemoveAt(0);
+        _placedUntil = DateTime.MinValue; // told to move off a place he was put: he goes
+        return Ask(new MoveRequest(_awayTimes, null, NewDone()));
+    }
+
+    /// <summary>
+    /// "Move yourself to the right top side", "stay put", "go back", "find your own spot": he goes there (the clearest
+    /// spot within that place), it becomes his place, and he doesn't wander off it on his own for half an hour.
+    /// </summary>
+    public Task<string> Place(PlaceSpot spot)
+    {
+        var now = DateTime.UtcNow;
+        switch (spot)
+        {
+            case PlaceSpot.Here:
+                _placedUntil = now + IslandPlace.PinFor;
+                (_undercover, _coverUntil) = (false, DateTime.MinValue);
+                if (double.IsNaN(_settleAt) && _centerX != int.MinValue) SavePosition();
+                Log?.Invoke("Island: told to stay put; he stays where he is for half an hour.");
+                return Task.FromResult(IslandPlace.Say(spot, false, false));
+            case PlaceSpot.Auto:
+                (_placedUntil, Smart) = (DateTime.MinValue, true);
+                _avoid.Clear();
+                (_usedAt, _draggedAt, _lookMs, _votes) = (DateTime.MinValue, DateTime.MinValue, double.NegativeInfinity, 0);
+                Log?.Invoke("Island: told to find his own spot; smart again, nothing pinned.");
+                return Task.FromResult(IslandPlace.Say(spot, false, false));
+            case PlaceSpot.Bottom:
+                // "Move yourself down" on a side: lower down that side. On the top edge there's no bottom for him (the taskbar).
+                if (!double.IsNaN(_railS) && _railOn is { } on && new IslandRail(on).SpotAt(_railS) is IslandSpot.Left or IslandSpot.Right)
+                    return Place(new IslandRail(on).SpotAt(_railS) == IslandSpot.Left ? PlaceSpot.LeftBottom : PlaceSpot.RightBottom);
+                return Task.FromResult(IslandPlace.Say(spot, false, false));
+        }
+        _awayTimes = 0;
+        return Ask(new MoveRequest(0, spot, NewDone()));
+    }
+
+    private static TaskCompletionSource<string> NewDone() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private Task<string> Ask(MoveRequest request)
+    {
+        _request?.Done.TrySetResult("Moving.");
+        _request = request;
+        (_undercover, _coverUntil, _stayOutUntil) = (false, DateTime.MinValue, DateTime.MinValue);
         (_usedAt, _draggedAt, _lookMs, _votes) = (DateTime.MinValue, DateTime.MinValue, double.NegativeInfinity, 0);
         _seek.Reset();
+        return request.Done.Task;
     }
 
     private int _size = BubbleShape.Radius;
@@ -171,43 +230,51 @@ internal sealed partial class Island
             _coverUntil = DateTime.MinValue;
             if (!Smart || !UndercoverAllowed) _undercover = false; // only smart undercover stays tucked in on its own
         }
-        if (!(Smart || _moveNow) || !Docked || !_shown || _guide is not null || _pressed || _dragging || _monitors.Count == 0 || _centerX == int.MinValue) return;
+        var asked = _request is { } waiting ? waiting : null;
+        if (asked is not null && (!Docked || !_shown || _monitors.Count == 0 || _centerX == int.MinValue))
+        {
+            // He can't glide along an edge he isn't on: said plainly rather than claimed.
+            _request = null;
+            asked.Done.TrySetResult(!Docked ? "I'm floating, not on the screen's edge (mini_hud.docked is off), so drag me where you want me."
+                : "I'm hidden right now, so I can't move. Say \"where are you\" and I'll come out.");
+            return;
+        }
+        if (!(Smart || asked is not null) || !Docked || !_shown || _guide is not null || _pressed || _dragging || _monitors.Count == 0 || _centerX == int.MinValue) return;
         if (_hiding || _hidden || _home is not null) return;
         if (!double.IsNaN(_settleAt) || _popStage != 0 || _popRequest || _glide.Moving) return;
-        if (!_moveNow && (!Idle() || now < _pinnedUntil || _mouseX >= 0 || _volumeDrag || _awake))
+        if (asked is null && (!Idle() || now < _pinnedUntil || now < _placedUntil || _mouseX >= 0 || _volumeDrag || _awake))
         {
             _usedAt = now;
             return;
         }
-        if (!_moveNow && (now - _usedAt < TimeSpan.FromSeconds(4) || now - _draggedAt < TimeSpan.FromSeconds(15))) return;
-        if (_undercover && now < _coverUntil) return; // told to hide: he stays tucked in
+        if (asked is null && (now - _usedAt < TimeSpan.FromSeconds(4) || now - _draggedAt < TimeSpan.FromSeconds(15))) return;
+        if (asked is null && _undercover && now < _coverUntil) return; // told to hide: he stays tucked in
         var ms = _clock.Elapsed.TotalMilliseconds;
-        if (!_moveNow && (ms - _lookMs < 400 || ms - _settledMs < 1200)) return;
+        if (asked is null && (ms - _lookMs < 400 || ms - _settledMs < 1200)) return;
         _lookMs = ms;
         var (l, t, r, b) = _onScreen;
         if (IslandLayout.MonitorOf(new ScreenRect(l, t, Math.Max(l + 1, r), Math.Max(t + 1, b)), _monitors) is not { } on) return;
         var radius = R;
-        if (_ink.Device != on.Device || double.IsNaN(_ink.ReadAt) || ms - _ink.ReadAt > 1200 || _moveNow)
+        if (_ink.Device != on.Device || double.IsNaN(_ink.ReadAt) || ms - _ink.ReadAt > 1200 || asked is not null)
         {
-            if (!_eyes.Look(on, EdgeInk.Depth(radius), _ink)) return;
+            if (!_eyes.Look(on, EdgeInk.Depth(radius), _ink))
+            {
+                if (asked is null) return;
+                _ink.Clear(); // couldn't see the screen: he still moves, by the windows and the places he was told about
+            }
             (_ink.ReadAt, _ink.Device) = (ms, on.Device);
             _windows = WindowRects?.Invoke() ?? [];
         }
         var rail = new IslandRail(on);
         var here = double.IsNaN(_railS) ? rail.TopS(_centerX) : _railS;
         var scene = new SpotScene(rail, radius, _ink.Percent, _windows, KeepClearAreas(on, radius), _heat, ms, HomeS(rail, on), here, _undercover);
-        var choice = SmartSpot.Choose(scene);
-        if (_moveNow)
+        if (asked is not null)
         {
-            // Told to move: wherever is clearest that isn't here (here is now kept clear), or tucked in when nothing is.
-            _moveNow = false;
-            if (choice.Move == SpotMove.Stay) choice = choice with { Move = SpotMove.Undercover };
-            if (choice.Move == SpotMove.Undercover && !UndercoverAllowed) choice = choice with { Move = SpotMove.Move };
-            Log?.Invoke($"Island: told to move ({(choice.Move == SpotMove.Undercover ? "nowhere clear: tucked into the edge" : $"to {Describe(rail, choice.S)}")}; here cost {choice.Here:0.0}, there {choice.Cost:0.0}).");
-            _undercover = choice.Move == SpotMove.Undercover;
-            GlideTo(on, here, rail.Clamp(choice.S, 2 * radius));
+            _request = null;
+            asked.Done.TrySetResult(DoAsked(asked, on, rail, scene, here, radius));
             return;
         }
+        var choice = SmartSpot.Choose(scene);
         // Told to stay out ("stay small", just found), or undercover turned off: the best spot he can see, but no line.
         if (choice.Move == SpotMove.Undercover && !_undercover && (!UndercoverAllowed || now < _stayOutUntil))
             choice = Math.Abs(choice.S - here) > 0.5 && choice.Cost <= choice.Here - SmartSpot.Better
@@ -245,16 +312,86 @@ internal sealed partial class Island
         };
     }
 
+    /// <summary>
+    /// A move he was told to make: off this spot (further each time he's told again), or to a place. The log gets where
+    /// he was, what was under him, the ink along the edges and where he went, so a bad spot can be traced. Returns what
+    /// he says.
+    /// </summary>
+    private string DoAsked(MoveRequest asked, MonitorInfo on, IslandRail rail, SpotScene scene, double here, int radius)
+    {
+        var (l, t, r, b) = _onScreen;
+        var under = WindowAt?.Invoke((l + r) / 2, (t + b) / 2) ?? "the desktop";
+        var inkLine = SmartSpot.InkLine(scene);
+        string said;
+        double to;
+        if (asked.Spot is null)
+        {
+            var choice = SmartSpot.Away(scene, asked.Times);
+            var tuck = choice.Move == SpotMove.Undercover && UndercoverAllowed;
+            to = rail.Clamp(choice.S, 2 * radius);
+            Log?.Invoke($"Island: told to move (time {asked.Times} in a row; he was over {under}) {(tuck ? "and nowhere is clear: tucked into the edge at" : "to")} {Describe(rail, to)}; " +
+                        $"here cost {choice.Here:0.0}, there {choice.Cost:0.0}. Edges: {inkLine}.");
+            _undercover = tuck;
+            var where = Spoken(rail, to, here);
+            said = tuck ? "Nowhere's clear, so I've tucked into the edge out of your way. Reach for the edge there and I'll come out."
+                : asked.Times >= 3 ? $"Off that edge altogether: {where}."
+                : asked.Times == 2 ? $"Further away, then: {where}."
+                : $"Moving {where}. I'll keep off that spot.";
+        }
+        else if (asked.Spot == PlaceSpot.Back)
+        {
+            if (double.IsNaN(_backS) || _backDevice != on.Device) return "I haven't moved on this screen yet, so there's nowhere to go back to.";
+            to = rail.Clamp(_backS, 2 * radius);
+            Log?.Invoke($"Island: told to go back, to {Describe(rail, to)}.");
+            _undercover = false;
+            _placedUntil = DateTime.UtcNow + IslandPlace.PinFor;
+            said = IslandPlace.Say(PlaceSpot.Back, false, false);
+        }
+        else
+        {
+            var spot = asked.Spot.Value;
+            var pick = IslandPlace.Choose(scene, spot);
+            to = rail.Clamp(pick.S, 2 * radius);
+            var busy = pick.Cost > SmartSpot.UndercoverAbove;
+            Log?.Invoke($"Island: told to go to {IslandPlace.Name(spot)} (he was over {under}): {Describe(rail, to)}{(pick.Shifted ? ", down the side instead of in the corner (a window's buttons or busy ink in it)" : "")}, " +
+                        $"cost there {pick.Cost:0.0}. Edges: {inkLine}.");
+            _undercover = false;
+            _placedUntil = DateTime.UtcNow + IslandPlace.PinFor;
+            said = IslandPlace.Say(spot, pick.Shifted, busy);
+            if (Math.Abs(to - here) < 0.5 && !pick.Shifted) said = "I'm already there.";
+        }
+        _seek.Reset();
+        if (Math.Abs(to - here) < 0.5)
+        {
+            if (!_undercover) SavePosition();
+            return said;
+        }
+        (_backS, _backDevice) = (here, on.Device); // "go back" means here, only when he really moved
+        GlideTo(on, here, to, save: true);
+        return said;
+    }
+
+    /// <summary>Where he went, for him to say: "to the top-right corner", "over to the left side", "further right along the top".</summary>
+    private static string Spoken(IslandRail rail, double s, double from) => rail.SpotAt(s) switch
+    {
+        IslandSpot.TopLeft => "to the top-left corner",
+        IslandSpot.TopRight => "to the top-right corner",
+        IslandSpot.Left => rail.SpotAt(from) == IslandSpot.Left ? (s > from ? "further up the left side" : "further down the left side") : "over to the left side",
+        IslandSpot.Right => rail.SpotAt(from) == IslandSpot.Right ? (s > from ? "further down the right side" : "further up the right side") : "over to the right side",
+        _ when rail.SpotAt(from) != IslandSpot.Top => "up to the top edge",
+        _ => s > from ? "further right along the top" : "further left along the top",
+    };
+
     /// <summary>Nothing to show and nothing going on: the moments he may move or tuck away.</summary>
     private bool Idle() => _view.State == "ready" && _cText is null && _cLines is null && _notchMode != 2 && _done is null && _note is null;
 
-    /// <summary>A visible glide along the edge (round a corner if need be), easing in and out; it doesn't move his home.</summary>
-    private void GlideTo(MonitorInfo on, double from, double to)
+    /// <summary>A visible glide along the edge (round a corner if need be), easing in and out. Only a move he was told to make becomes his home.</summary>
+    private void GlideTo(MonitorInfo on, double from, double to, bool save = false)
     {
         if (Math.Abs(to - from) < 0.5) return;
         _railOn = on;
         _settleLength = SmartSpot.GlideMs(to - from);
-        (_settleFrom, _settleTo, _settleAt, _settleSaves) = (from, to, _clock.Elapsed.TotalMilliseconds, false);
+        (_settleFrom, _settleTo, _settleAt, _settleSaves) = (from, to, _clock.Elapsed.TotalMilliseconds, save);
     }
 
     /// <summary>Home on this monitor's rail: where he was put (a side, a corner, or the top), else the top centre.</summary>

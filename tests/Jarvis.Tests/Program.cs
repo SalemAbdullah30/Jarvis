@@ -6023,6 +6023,207 @@ t.Test("7 Dec logs (11:16): pointing from the small bubble, a misheard \"for\", 
     t.False(Overheard.Likely("He did not respond."));
 });
 
+t.Test("9 Dec (15:56): where he's told to sit, in words", () =>
+{
+    foreach (var (said, spot) in new[]
+             {
+                 ("the right top side", PlaceSpot.RightTop), ("the top right side", PlaceSpot.RightTop), ("the top right corner", PlaceSpot.TopRight),
+                 ("top right", PlaceSpot.TopRight), ("the upper left", PlaceSpot.TopLeft), ("the right side", PlaceSpot.Right), ("the right", PlaceSpot.Right),
+                 ("the left side of the screen", PlaceSpot.Left), ("the bottom right", PlaceSpot.RightBottom), ("lower left side", PlaceSpot.LeftBottom),
+                 ("the middle", PlaceSpot.Middle), ("the top", PlaceSpot.Top), ("a bit to the left", PlaceSpot.NudgeLeft), ("a little to the right", PlaceSpot.NudgeRight),
+                 ("the bottom", PlaceSpot.Bottom), ("wherever you want", PlaceSpot.Auto),
+             })
+        t.Equal(spot, IslandPlace.Parse(said), said);
+    t.Null(IslandPlace.Parse("the left and the right"));
+    t.Null(IslandPlace.Parse("somewhere nice"));
+    foreach (var spot in Enum.GetValues<PlaceSpot>())
+        t.Equal(spot, IslandPlace.FromArg(IslandPlace.Arg(spot)), spot.ToString());
+    t.True(IslandPlace.NamesIsland("island") && IslandPlace.NamesIsland("Yourself") && IslandPlace.NamesIsland("the bubble"));
+    t.False(IslandPlace.NamesIsland("Steam") || IslandPlace.NamesIsland("it"));
+    t.Contains("close button", IslandPlace.Say(PlaceSpot.TopRight, shifted: true, busy: false));
+    t.Contains("taskbar", IslandPlace.Say(PlaceSpot.Bottom, false, false));
+});
+
+t.Test("9 Dec (15:56): \"move yourself all the way to the right top side\" and the follow-ups that mean him", () =>
+{
+    QuickCommand? Q(string said) => QuickCommands.Match(said);
+    string? Spot(QuickCommand? q) => q?.Tool == "island_place" ? q.Args["spot"]?.GetValue<string>() : null;
+    t.Equal("right_top", Spot(Q("I need you to move yourself all the way to the right top side.")));
+    t.Equal("top_right", Spot(Q("Move yourself to the top right corner.")));
+    t.Equal("top_left", Spot(Q("Sit in the top left corner.")));
+    t.Equal("left", Spot(Q("Go to the left side.")));
+    t.Equal("right", Spot(Q("Can you move the bubble to the right side of the screen?")));
+    t.Equal("nudge_left", Spot(Q("Move yourself a bit to the left.")));
+    t.Equal("here", Spot(Q("Stay put.")));
+    t.Equal("auto", Spot(Q("Find your own spot.")));
+    t.Equal("page_scroll", Q("Go to the top.")?.Tool);                                    // the page, not him and not an app called "top"
+    t.Null(Spot(Q("Put it on the right side of the monitor.")));                          // "it" is a window, unless he was just moved
+    t.Null(Spot(Q("Move all the way to the right side.")));                               // no "yourself": only right after an island command
+    t.Equal("island_move", Q("Move yourself somewhere else.")?.Tool);
+    t.Equal("top_left", Spot(Q("Could you scoot yourself over to the corner on the left, buddy?")));   // live test: chat said "I'll be in the corner"
+    t.Equal("salem bro", Q("Show me where it says Salem Bro.")?.Args["thing"]?.GetValue<string>());     // a name, not "bro"
+    t.Equal("iron man", Q("Open Iron Man.")?.Args["name"]?.GetValue<string>());                 // "man" at the end is a name, not a vocative
+    // right after an island command
+    string? After(string said, bool size = false) => QuickCommands.IslandFollowUp(said, size) is { } q ? q.Tool + (q.Args["spot"] is { } sp ? ":" + sp.GetValue<string>() : "") : null;
+    t.Equal("island_place:right", After("Move all the way to the right side."));
+    t.Equal("island_place:right_top", After("Then move it to the right top side."));
+    t.Equal("island_move", After("Still covering."));
+    t.Equal("island_move", After("You're still in my way."));
+    t.Equal("island_move", After("No, still covering it."));
+    t.Equal("island_move", After("Further."));
+    t.Equal("island_move", After("Move."));
+    t.Equal("island_place:here", After("Stay there."));
+    t.Equal("island_place:back", After("Go back."));
+    t.Equal("island_size", After("Make the size smaller."));
+    t.Null(After("Further.", size: true));                                                // after a size change "more" is the size's
+    t.Null(After("Open Steam."));
+    t.Null(After("Thank you."));
+    t.True(ToolSelector.For("move all the way to the right side", ["island_move"], ["island_place", "island_move", "resize_window"]).Contains("island_place"));
+});
+
+t.Test("9 Dec (15:56): told to move again, he goes further; the third time off that edge", () =>
+{
+    var rail = new IslandRail(0, 0, 2560, 1400);
+    var here = rail.TopS(1128);
+    var scene = new SpotScene(rail, 24, _ => 0.1, [new ScreenRect(0, 0, 2560, 1400)], [], new PointerHeat(), 0, here, here, false);
+    var first = SmartSpot.Away(scene, 1);
+    t.True(Math.Abs(first.S - here) >= SmartSpot.AwayDistance(1, 24), $"first: {first.S - here}");
+    var second = SmartSpot.Away(scene, 2);
+    t.True(Math.Abs(second.S - here) >= 640, $"second: {second.S - here}");
+    var third = SmartSpot.Away(scene, 3);
+    t.True(rail.SpotAt(third.S) is IslandSpot.Left or IslandSpot.Right, $"third: {rail.SpotAt(third.S)}");
+    t.Equal(SpotMove.Move, third.Move);
+    // everywhere busy: he tucks into the edge instead of sitting on something
+    var busy = scene with { InkPercent = _ => 30 };
+    t.Equal(SpotMove.Undercover, SmartSpot.Away(busy, 1).Move);
+    // the ink line for the log: one mark per stretch, his spot as @
+    var line = SmartSpot.InkLine(scene);
+    t.Contains("top [", line);
+    t.Contains("@", line);
+    t.Contains("right [", line);
+});
+
+t.Test("9 Dec (15:56): a place is the clearest spot within it; a corner on a close button shifts just under it", () =>
+{
+    var rail = new IslandRail(0, 0, 2560, 1400);
+    var here = rail.TopS(1280);
+    // ink on the right side's upper part (a scrollbar), clear lower down
+    double Ink(ScreenRect box) => box.Left > 2400 && box.Top < 500 ? 20 : 0.1;
+    var scene = new SpotScene(rail, 40, Ink, [new ScreenRect(0, 0, 2560, 1400)], [], new PointerHeat(), 0, here, here, false);
+    var right = IslandPlace.Choose(scene, PlaceSpot.Right);
+    t.Equal(IslandSpot.Right, rail.SpotAt(right.S));
+    t.True(rail.At(right.S).Y > 500, $"off the busy part: y {rail.At(right.S).Y}");
+    t.False(right.Cost > SmartSpot.UndercoverAbove);
+    // a maximized window's close button in the top-right corner: he sits on the side just under it, and says so
+    var buttons = SmartSpot.CaptionButtons(new ScreenRect(0, 0, 2560, 1400), new ScreenRect(0, 0, 2560, 1440), 150, EdgeInk.Depth(40))!;
+    var clearScene = scene with { InkPercent = _ => 0.1, KeepClear = [buttons] };
+    var corner = IslandPlace.Choose(clearScene, PlaceSpot.TopRight);
+    t.True(corner.Shifted);
+    t.Equal(IslandSpot.Right, rail.SpotAt(corner.S));
+    var left = IslandPlace.Choose(clearScene, PlaceSpot.TopLeft);
+    t.False(left.Shifted);
+    t.Equal(IslandSpot.TopLeft, rail.SpotAt(left.S));
+    // the top-left corner busy (a sidebar's buttons) and the side under it clear: just under the corner (live test)
+    var busyCorner = IslandPlace.Choose(clearScene with { InkPercent = box => box.Left < 150 && box.Top < 60 ? 12 : 0.1 }, PlaceSpot.TopLeft);
+    t.True(busyCorner.Shifted);
+    t.Equal(IslandSpot.Left, rail.SpotAt(busyCorner.S));
+    t.Equal("In the top-left corner.", IslandPlace.Say(PlaceSpot.TopLeft, false, false));
+    t.Equal("On the right side.", IslandPlace.Say(PlaceSpot.Right, false, false));
+    // "a bit to the left" along the top
+    var nudge = IslandPlace.Choose(clearScene, PlaceSpot.NudgeLeft);
+    t.True(nudge.S < here - 100, $"{nudge.S - here}");
+    t.Equal(rail.TopS(1280), IslandPlace.Choose(clearScene, PlaceSpot.Middle).S);
+});
+
+t.Test("9 Dec replay: a lead-in isn't the request, and a reply that claims an action goes to the tools", () =>
+{
+    foreach (var said in new[] { "Yes, play that.", "Actually move it to the second.", "I need you to move yourself all the way to the right top side.",
+                 "Do it, resize them for me.", "Then do it.", "Now push it to the right.", "Rearrange.", "Yes, check what is taking much of my space." })
+        t.False(TalkKind.IsChat(said), said);
+    foreach (var said in new[] { "How are you doing?", "I'm sick.", "Do you want to fight?", "What do you love about me?" })
+        t.True(TalkKind.IsChat(said), said);
+    foreach (var reply in new[] { "Opening Brave. Opening Claude.", "Yes, sir. Clicking the first profile.", "Arranged it. You’re welcome, sir.",
+                 "Yes, sir. Playing JARVIS-say-my-name.mp4.", "Done, sir." })
+        t.True(Promises.ClaimsDone(reply), reply);
+    foreach (var reply in new[] { "I’ll move to the right top, sir.", "I'll resize them for you. Let me know how much smaller.", "Let me open it for you." })
+        t.True(Promises.Promised(reply), reply);
+    foreach (var reply in new[] { "Running smoothly, sir.", "I'll be here when you're ready.", "Standing by.", "Let me know what you need.", "Alive and functioning, sir." })
+    {
+        t.False(Promises.ClaimsDone(reply), reply);
+        t.False(Promises.Promised(reply), reply);
+    }
+    foreach (var said in new[] { "Then do it.", "Do it.", "Go ahead.", "So do it then.", "You didn't do it.", "Yes, do it." })
+        t.True(Promises.IsDoIt(said), said);
+    t.False(Promises.IsDoIt("Do it for me later, I'm busy."));
+});
+
+t.Test("9 Dec replay: misreads from every log, fixed", () =>
+{
+    t.True(QuickCommands.IsUndo("Actually, put it back."));
+    t.True(QuickCommands.IsUndo("Actually, no."));
+    var sign = QuickCommands.Match("Show me where is the sign in button.");
+    t.Equal("sign in button", sign?.Args["thing"]?.GetValue<string>());
+    t.Null(sign?.Args["app"]);
+    t.Equal("my youtube account", QuickCommands.Match("Show me where is my YouTube account.")?.Args["thing"]?.GetValue<string>());
+    t.Null(QuickCommands.Match("Actually, go back and show me where is my YouTube account.")?.Args["app"]);
+    t.Null(QuickCommands.Steps("Don't search, just show me where it's chained together.")?[0].Args["app"]);
+    var yt = QuickCommands.Steps("Open a YouTube tab and search for Quran.");
+    t.Equal(1, yt?.Count);
+    t.Equal("youtube", yt?[0].Args["site"]?.GetValue<string>());
+    t.Equal("quran", yt?[0].Args["search"]?.GetValue<string>());
+    var twice = QuickCommands.Steps("Minimize, minimize Claude.");
+    t.Equal(1, twice?.Count);
+    t.Equal("claude", twice?[0].Args["app"]?.GetValue<string>());
+    t.Equal("brave", QuickCommands.Steps("Pause, minimize, Brave.")?[1].Args["app"]?.GetValue<string>());
+    t.Equal("it", QuickCommands.Steps("Open Brave and make sure it's on the first monitor.")?[1].Args["app"]?.GetValue<string>());
+    t.Equal("it", QuickCommands.Match("Minimize.")?.Args["app"]?.GetValue<string>());
+    t.Equal("system_status", QuickCommands.Match("How much RAM am I using?")?.Tool);
+    t.Equal("system_status", QuickCommands.Match("Check my RAM usage.")?.Tool);
+    t.Equal("top_processes", QuickCommands.Match("That's taking much of my RAM.")?.Tool);
+    t.Equal("top_processes", QuickCommands.Match("Can you tell me what is taking much of my RAM?")?.Tool);
+    t.True(QuickCommands.IsRetry("You did not press anything, press it."));
+    t.True(QuickCommands.IsRetry("Try again."));
+    t.False(QuickCommands.IsRetry("Press it."));
+    t.Null(QuickCommands.Match("Open PowerShell in an administrator.")?.Args["folder"]);
+    var list = QuickCommands.Steps("On the game list, show me where is Battlefield 6.");
+    t.Equal("battlefield 6", list?[0].Args["thing"]?.GetValue<string>());
+    t.Null(list?[0].Args["app"]);
+});
+
+t.Test("9 Dec live test: RAM answers are short to hear, and \"close it\" after a window move means that window", () =>
+{
+    var top = new List<(string Name, double Mb)> { ("Svchost", 2600), ("Brave", 2422), ("Claude", 1860), ("Steam", 800) };
+    var said = SystemSay.Status(20.3, 31.8, 63, 13.4, top);
+    t.Equal("You're using 20 of 32 gigabytes of RAM, 63 percent, and the processor is at 13 percent. Brave and Claude use the most.", said);
+    t.Equal("Brave uses the most, about 2.4 gigabytes, then Claude with 1.8 and Steam with 0.8.", SystemSay.Top(top));
+    t.Equal("Nothing stands out right now.", SystemSay.Top([("svchost", 900)]));
+    t.Equal("Notepad", WindowResult.App("Minimized Notepad."));
+    t.Equal("Notepad", WindowResult.App("Moved Notepad to monitor 2."));
+    t.Equal("Terminal", WindowResult.App("Made Terminal smaller. It's now 846x476 on monitor 2."));
+    t.Equal("Steam", WindowResult.App("Steam is on the left half."));
+    t.Equal("", WindowResult.App("Closed Notepad."));
+    t.Null(WindowResult.App("Volume 25%."));
+});
+
+t.Test("9 Dec live test: timers and the volume without the model", () =>
+{
+    int? Secs(string said) => QuickCommands.Match(said) is { Tool: "set_timer" } q ? q.Args["seconds"]!.GetValue<int>() : null;
+    t.Equal(120, Secs("Set a timer for 2 minutes."));
+    t.Null(QuickCommands.Match("Set a timer for 2 minutes.")!.Args["label"]);              // no "Focus session" made up
+    t.Equal(300, Secs("Set a five minute timer for the pizza."));
+    t.Equal("pizza", QuickCommands.Match("Set a five minute timer for the pizza.")!.Args["label"]!.GetValue<string>());
+    t.Equal(600, Secs("Remind me in 10 minutes to call mom."));
+    t.Equal(30, Secs("Timer for 30 seconds."));
+    t.Equal(5400, Secs("Set a timer for 1 hour and 30 minutes."));
+    t.Equal(2700, Secs("Focus for 45 minutes."));
+    t.Equal("get", QuickCommands.Match("What's the volume?")?.Args["action"]?.GetValue<string>());
+    t.Equal("timer", QuickCommands.Match("Cancel the timer.")?.Args["which"]?.GetValue<string>());
+    t.Equal("pizza", QuickCommands.Match("Cancel the pizza timer.")?.Args["which"]?.GetValue<string>());
+    t.Equal("all", QuickCommands.Match("Cancel all timers.")?.Args["which"]?.GetValue<string>());
+    t.Equal("YouTube", Websites.Spoken("youtube"));
+    t.Equal("Gmail", Websites.Spoken("gmail"));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

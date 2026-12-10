@@ -52,6 +52,20 @@ public static class Websites
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 
+    /// <summary>A site's name the way it's written and said ("youtube" → "YouTube", "chatgpt" → "ChatGPT"), for what he says.</summary>
+    public static string Spoken(string site)
+    {
+        if (string.IsNullOrWhiteSpace(site)) return site;
+        var key = site.Trim().ToLowerInvariant();
+        return key switch
+        {
+            "youtube" => "YouTube", "chatgpt" => "ChatGPT", "github" => "GitHub", "linkedin" => "LinkedIn", "whatsapp" => "WhatsApp",
+            "kuwaitgates" => "KuwaitGates", "oregonstate" => "Oregon State", "tiktok" => "TikTok", "paypal" => "PayPal", "soundcloud" => "SoundCloud",
+            "stackoverflow" => "Stack Overflow", "openai" => "OpenAI", "netflix" => "Netflix",
+            _ => char.ToUpperInvariant(site.Trim()[0]) + site.Trim()[1..],
+        };
+    }
+
     /// <summary>Returns the address, or null if it can't make one.</summary>
     public static string? Address(string? site, string? search)
     {

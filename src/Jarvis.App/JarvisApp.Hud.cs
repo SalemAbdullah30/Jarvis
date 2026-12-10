@@ -56,9 +56,27 @@ internal sealed partial class JarvisApp
             return;
         }
         _hudServer = server;
+        WriteHudKey(server.Key);
         _hud = new HudWindow(Path.Combine(_paths.Data, "hud-profile"), _log.Write);
         _log.Write($"HUD ready on 127.0.0.1:{HudPort} (click the orb in the tray to open it).");
         if (Environment.GetCommandLineArgs().Contains("--hud")) OpenHud();
+    }
+
+    /// <summary>
+    /// This start's HUD key in data\hud.key, so a tool on this PC (a test script, a shortcut) can open the HUD or type
+    /// to JARVIS the way the HUD's ask box does. The key is new each start and only works from this PC (127.0.0.1).
+    /// </summary>
+    private void WriteHudKey(string key)
+    {
+        try
+        {
+            Directory.CreateDirectory(_paths.Data);
+            File.WriteAllText(Path.Combine(_paths.Data, "hud.key"), key);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Write($"HUD: couldn't write data\\hud.key ({ex.Message}).");
+        }
     }
 
     private void OpenHud()

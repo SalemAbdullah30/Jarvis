@@ -709,7 +709,8 @@ internal sealed partial class JarvisApp
         _uia ??= new Uia();
         var rect = Jarvis.App.Tools.DesktopControl.RectOf(window.Handle);
         var all = await Task.Run(() => _uia.Elements((IntPtr)window.Handle, rect, max: 600), ct).ConfigureAwait(false);
-        for (var attempt = 0; attempt < 2 && !all.Any(f => f.Element.Kind == "tab"); attempt++)
+        var braveJustNow = !named.Success && DateTime.UtcNow - _braveTabAt < TimeSpan.FromMinutes(3); // no waiting for tabs that aren't coming
+        for (var attempt = 0; attempt < 2 && !braveJustNow && !all.Any(f => f.Element.Kind == "tab"); attempt++)
         {
             // Apps built on Chromium (VS Code, Discord, Steam) build their accessibility list the first time
             // they're asked; right after "focus VS Code" it can still be empty.
@@ -725,6 +726,9 @@ internal sealed partial class JarvisApp
         {
             // Switching to a tab is harmless: with no tabs here (Steam in front) and Brave open, it's Brave's tabs he means.
             if (op == "switch" && !named.Success && _pc!.Desktop.Windows().Any(w => w.App == "Brave" && w.State != WindowState.Minimized)) return null;
+            // "Open a YouTube tab and search for…", then "close this tab": the tab he just had opened in Brave, even though
+            // Brave never came to the front (9 Dec live test: "Claude has no tabs I can see").
+            if (!named.Success && DateTime.UtcNow - _braveTabAt < TimeSpan.FromMinutes(3)) return null;
             return ToolResult.Fail($"{window.App} has no tabs I can see. If you meant Brave, say \"in Brave\" too.");
         }
 

@@ -44,6 +44,12 @@
 - **Steam by default:** a game you name starts from Steam unless you name another launcher ("from Epic", "from
   another launcher"); `gaming.default_launcher`. "Move yourself, you're covering it" moves the mini HUD off that spot
   (never an app window); "undo" puts back everything one request did.
+- **Tell the bubble where to sit:** "move yourself to the right top side", "sit in the top left corner", "a bit to
+  the left", "stay put", "go back", "find your own spot". Told to move again he goes further each time, then off that
+  edge; "still covering", "further" and "move" right after mean him. He keeps off a window's close button and says
+  so. Conversation replies that claim an action go to the tools instead; "then do it" does what he promised.
+- **Quicker answers:** the volume, timers ("set a timer for 2 minutes", "cancel the timer"), RAM in a sentence you
+  can follow, "close it" after a window command, "close this tab" right after he opened one.
 - **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.
 - **Fixes:** scrolling Brave or Steam, centering a window, checkboxes near a thing, undo across monitors, buttons in
   an app's dialog ("Close all" in Brave), misheard Notepad and GG, notes for the model no longer read out, "close X, I mean Y", "paste to PowerShell",

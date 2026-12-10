@@ -59,10 +59,20 @@ internal sealed partial class JarvisApp
         lock (_recentTools) return _recentTools.SelectMany(t => t).Distinct().ToList();
     }
 
+    /// <summary>When the last thing done was a small-bubble command (moved, placed, sized, found): short follow-ups mean him for a while.</summary>
+    private DateTime _islandAt = DateTime.MinValue;
+
+    /// <summary>An island command was the last thing done, within three minutes.</summary>
+    private bool IslandContext => DateTime.UtcNow - _islandAt < TimeSpan.FromMinutes(3);
+
+    /// <summary>A request he only said he'd do ("I'll move to the right top, sir."): "then do it" means this.</summary>
+    private (string Text, DateTime At)? _promise;
+
     private void NoteTools(IEnumerable<string> tools)
     {
         var list = tools.Distinct().ToArray();
         if (list.Length == 0) return;
+        _islandAt = list.All(t => t.StartsWith("island_", StringComparison.Ordinal)) ? DateTime.UtcNow : DateTime.MinValue;
         lock (_recentTools)
         {
             _recentTools.Enqueue(list);
@@ -187,7 +197,13 @@ internal sealed partial class JarvisApp
     private async Task<TurnOutcome?> TryQuickAsync(string text, DateTime now, DateTime started, CancellationToken ct)
     {
         if (await DictateAsync(text, now, ct).ConfigureAwait(false) is { } typed) return typed; // dictating: his words are the text
-        if (QuickCommands.IsUndo(text) && _pc!.Registry.Get("undo") is not null)
+        // Right after a small-bubble command, short follow-ups are about him: "still covering", "further", "move all the
+        // way to the right side", "stay there", "go back", "put it back" (9 Dec: "Still covering." got "I'll move when
+        // you're ready, sir." and the next one resized a window called "island").
+        var islandStep = !IslandContext ? null
+            : QuickCommands.IsUndo(text) ? new QuickCommand("island_place", new JsonObject { ["spot"] = IslandPlace.Arg(PlaceSpot.Back) })
+            : QuickCommands.IslandFollowUp(text, afterSize: _lastCommand is [{ Tool: "island_size" }]);
+        if (islandStep is null && QuickCommands.IsUndo(text) && _pc!.Registry.Get("undo") is not null)
         {
             var undone = await _pc.Registry.InvokeAsync("undo", [], ct).ConfigureAwait(false);
             var undoSaid = undone.Ok ? (undone.Say is null or "Put back." ? Say(Moment.Undo) : undone.Say) : undone.Message;
@@ -241,7 +257,7 @@ internal sealed partial class JarvisApp
             _log.Write($"JARVIS: \"{welcome}\"{(showing ? " (guide closed)" : "")}");
             return new TurnOutcome(text, welcome, null);
         }
-        if (QuickCommands.IsNo(text))
+        if (islandStep is null && QuickCommands.IsNo(text))
         {
             // "No." right after he was shown or given something: it was wrong. Close what's up and ask; never a new
             // request (9 Dec: the model turned "No." into a guide to "it is not" and showed "Create new project", twice).
@@ -273,7 +289,7 @@ internal sealed partial class JarvisApp
             _log.Write($"JARVIS: \"{clock}\" (from the clock, no model needed)");
             return new TurnOutcome(text, clock, null); // words, not a chime: in quiet mode he still says the time
         }
-        if (QuickCommands.IsRemark(text))
+        if (islandStep is null && QuickCommands.IsRemark(text))
         {
             // "Close, not bad." is Salem judging the last result, not a window command.
             var glad = _mode == PerformanceMode.Gaming ? "" : "Glad to hear it, sir."; // in a game it's for his team
@@ -322,16 +338,19 @@ internal sealed partial class JarvisApp
         // "Paste it" / "put it in the box" right after he was told the answer on screen: that answer, typed into the box.
         var fillTold = ScreenFill.FollowUp(text) && _lastScreenAnswer is { } told && DateTime.UtcNow - told.At < TimeSpan.FromMinutes(3)
                        && _pc.Registry.Get("fill_answers_on_screen") is not null; // before any other reading of "paste it"
-        var again = QuickCommands.AgainCount(text) is { } times && _lastCommand is { Count: > 0 } last && last.All(Repeatable)
+        // "You did not press anything, press it", "try again": the last plain command once more (9 Dec replay: it became
+        // a click on a button called "anything press it").
+        var again = (QuickCommands.AgainCount(text) ?? (QuickCommands.IsRetry(text) ? 1 : null)) is { } times && _lastCommand is { Count: > 0 } last && last.All(Repeatable)
             ? Enumerable.Repeat(last, times).SelectMany(s => s).ToList() : null;
-        // "Smaller." / "even bigger" right after a size change: the same change, that way (9 Dec: "Smaller." was read
-        // aloud as a tool call written out by the model).
-        var comparative = again is null && QuickCommands.Comparative(text) is { } way && _lastCommand is [{ Tool: "island_size" }]
+        if (islandStep is not null) again = null;
+        // "Smaller." / "even bigger" right after a size change (or any bubble command): the bubble's size, that way (9 Dec:
+        // "Smaller." was read aloud as a tool call written out by the model).
+        var comparative = again is null && islandStep is null && QuickCommands.Comparative(text) is { } way && (_lastCommand is [{ Tool: "island_size" }] || IslandContext)
             ? new List<QuickCommand> { new("island_size", new JsonObject { ["step"] = way }) } : null;
         again ??= comparative;
         var filling = fillTold && _lastScreenAnswer is { } answerToFill
             ? new List<QuickCommand> { new("fill_answers_on_screen", new JsonObject { ["answers"] = answerToFill.Answer }) } : null;
-        var steps = filling ?? again ?? MacroSteps(text, explorer)
+        var steps = (islandStep is not null ? new List<QuickCommand> { islandStep } : null) ?? filling ?? again ?? MacroSteps(text, explorer)
             ?? (learnedCall is { } lc && _pc.Registry.Get(lc.Tool) is not null ? [new QuickCommand(lc.Tool, lc.Args)]
             : QuickCommands.Steps(text, explorer) is { } several ? several
             : QuickCommands.Match(text, explorer) is { } one ? [one] : null);
@@ -375,6 +394,12 @@ internal sealed partial class JarvisApp
             {
                 // "Open Logitech Hub", then "close it": the app he just opened (9 Dec: it went to the model and took 10 s).
                 step = new QuickCommand("window_action", new JsonObject { ["app"] = opened.App, ["action"] = "close" });
+            }
+            else if (step.Tool == QuickCommand.FollowUp && step.Args["it"]?.GetValue<bool>() == true && step.Args["action"]?.GetValue<string>() == "close"
+                     && _results.Current(DateTime.UtcNow) is null && _windowToolAt is { } handled && DateTime.UtcNow - handled.At < TimeSpan.FromMinutes(10))
+            {
+                // "Minimize it", then "close it": the window he's been moving about (9 Dec test: it went to the model).
+                step = new QuickCommand("window_action", new JsonObject { ["app"] = handled.App, ["action"] = "close" });
             }
             if (step.Tool == QuickCommand.FollowUp)
             {
@@ -449,6 +474,8 @@ internal sealed partial class JarvisApp
     private (JsonObject Args, DateTime At)? _pointedAt; // what he was just shown, which "click it" right after means
     private (JsonObject Args, DateTime At)? _lastShown; // the last thing pointed at, for "I didn't see" (kept after "thank you")
     private (string App, DateTime At)? _justOpened; // the app he just opened, which "the first profile" right after means
+    private (string App, DateTime At)? _windowToolAt; // the window he last minimized, moved or resized: "close it" right after means it
+    private DateTime _braveTabAt = DateTime.MinValue;  // when JARVIS last opened or switched a Brave tab: "this tab" right after is that one
 
     private void RecordStep(string tool, JsonObject args, ToolResult result, int number, int total)
     {
@@ -456,6 +483,11 @@ internal sealed partial class JarvisApp
         if (result.Ok && tool is "point_at" && args["thing"] is not null) _pointedAt = _lastShown = ((JsonObject)args.DeepClone(), DateTime.UtcNow);
         else if (tool is "click_control") _pointedAt = null; // used up
         else if (result.Ok && tool is "focus_window" or "click_control" or "point_at" or "window_action") _justOpened = null; // he's moved on
+        if (result.Ok && tool is "window_action" or "move_window" or "resize_window" or "focus_window" && Jarvis.Core.Desktop.WindowResult.App(result.Message) is { } windowApp)
+            _windowToolAt = windowApp == "" ? null : (windowApp, DateTime.UtcNow);
+        else if (result.Ok && tool is "open_app" or "launch_game" or "brave_new_tab" or "brave_switch_tab") _windowToolAt = null;
+        if (result.Ok && tool is "brave_new_tab" or "brave_switch_tab" or "brave_go" or "open_website") _braveTabAt = DateTime.UtcNow;
+        else if (result.Ok && tool is "open_app" or "focus_window" or "focus_monitor") _braveTabAt = DateTime.MinValue;
         _results.RememberFromTool(tool, args, result.Message, DateTime.UtcNow);
         if (_results.Latest is { } latest && DateTime.UtcNow - latest.At < TimeSpan.FromSeconds(2) && latest.Labels.Count > 1)
             ShowList(ListTitle(latest.Kind), latest.Labels); // a numbered list: show it in the island for picking
