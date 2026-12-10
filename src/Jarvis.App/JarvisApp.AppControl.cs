@@ -751,10 +751,22 @@ internal sealed partial class JarvisApp
         return closed ? ToolResult.Done($"Closed the {window.App} tab \"{target.Element.Name}\".", $"Closed {target.Element.Name}.") : ToolResult.Fail(why);
     }
 
+    /// <summary>The app JARVIS last brought up ("focus Steam") or scrolled by name: a scroll right after with no app named is its.</summary>
+    private (string App, DateTime At, bool Focused)? _scrollTarget;
+
     /// <summary>For page_scroll: a desktop app in front scrolls itself; Brave (or nothing readable) returns null so the page scrolls.</summary>
     private async Task<ToolResult?> ScrollDesktopAsync(string direction, double screens, string? area, string? app, CancellationToken ct)
     {
         var foreground = _pc!.Desktop.Foreground();
+        // Right after "focus Steam" (or a scroll in Steam), "on the left side, go to the top" is still Steam's, even if
+        // another window came back in front (9 Dec: three scrolls in a row went to Claude while he meant Steam).
+        var recent = _scrollTarget is { } target && DateTime.UtcNow - target.At < TimeSpan.FromSeconds(90) ? target : ((string App, DateTime At, bool Focused)?)null;
+        if (app is null && recent is { } meant && foreground is not null && !foreground.App.Equals(meant.App, StringComparison.OrdinalIgnoreCase)
+            && !meant.App.Equals("Brave", StringComparison.OrdinalIgnoreCase))
+        {
+            _log.Write($"Scroll: {foreground.App} is in front, but {meant.App} was just {(meant.Focused ? "brought up" : "scrolled")}: scrolling {meant.App}.");
+            app = meant.App;
+        }
         var front = foreground;
         if (app is { Length: > 0 } named && !named.Contains("brave", StringComparison.OrdinalIgnoreCase))
         {
@@ -775,7 +787,13 @@ internal sealed partial class JarvisApp
             // middle instead, the way a hand would. Top and bottom: enough notches to get there.
             var r = Jarvis.App.Tools.DesktopControl.RectOf(front.Handle);
             if (r.Width < 80 || r.Height < 80) return ToolResult.Fail($"{message} ({front.App}).");
-            // The wheel goes to whatever is under it: only over the window in front.
+            // The wheel goes to whatever is under it: only over the window in front. One he just asked to bring up comes up
+            // again first (he asked for it to be in front).
+            if (!inFront && recent is { Focused: true } asked && asked.App.Equals(front.App, StringComparison.OrdinalIgnoreCase) && _pc.Desktop.Focus(front))
+            {
+                inFront = true;
+                await Task.Delay(150, ct).ConfigureAwait(false);
+            }
             if (!inFront) return ToolResult.Fail($"{front.App} is behind another window, and it only scrolls under the mouse wheel. Say \"focus {front.App}\" first.",
                 $"{front.App} is behind another window. Bring it up and I'll scroll it.");
             var notches = direction switch { "top" => 60, "bottom" => -60, "up" => (int)Math.Ceiling(5 * screens), _ => -(int)Math.Ceiling(5 * screens) };
@@ -784,9 +802,11 @@ internal sealed partial class JarvisApp
             var wheeled = await Task.Run(() => Jarvis.App.Tools.KeyboardInput.Wheel(x, r.Top + r.Height / 2, notches), ct).ConfigureAwait(false);
             _actions.Write("scroll_app_wheel", new JsonObject { ["app"] = front.App, ["direction"] = direction }, wheeled, "");
             if (!wheeled) return ToolResult.Fail($"{message} ({front.App}), and the mouse wheel didn't go through.");
+            if (app is not null) _scrollTarget = (front.App, DateTime.UtcNow, recent is { Focused: true } f && f.App.Equals(front.App, StringComparison.OrdinalIgnoreCase));
             return ToolResult.Done($"Scrolled {front.App} {direction} with the mouse wheel.",
                 direction switch { "top" => "Back to the top.", "bottom" => "At the bottom.", "up" => "Scrolled up.", _ => "Scrolled down." });
         }
+        if (app is not null) _scrollTarget = (front.App, DateTime.UtcNow, recent is { Focused: true } kept && kept.App.Equals(front.App, StringComparison.OrdinalIgnoreCase));
         if (!moved) return ToolResult.Done($"{front.App} didn't move: already at the {(direction is "up" or "top" ? "top" : "bottom")}.",
             direction is "up" or "top" ? "That's the top." : "That's the bottom.");
         return ToolResult.Done($"Scrolled {front.App} {direction}.", direction switch { "top" => "Back to the top.", "bottom" => "At the bottom.", "up" => "Scrolled up.", _ => "Scrolled down." });

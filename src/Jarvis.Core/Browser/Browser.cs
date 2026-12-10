@@ -66,6 +66,22 @@ public static class BrowserProtocol
         return sb.ToString().TrimEnd();
     }
 
+    /// <summary>
+    /// "How many tabs are open?" out loud: the count and the one he's on ("Nine tabs open in Brave. You're on YouTube."),
+    /// read fresh each time (9 Dec: asked again, the model answered from memory with no look).
+    /// </summary>
+    public static string Say(IReadOnlyList<BrowserWindow> windows)
+    {
+        var all = windows.SelectMany(w => w.Tabs).ToList();
+        if (all.Count == 0) return "Brave has no tabs open.";
+        var current = windows.FirstOrDefault(w => w.Tabs.Count > 0)?.Tabs.FirstOrDefault(t => t.Active);
+        var count = all.Count == 1 ? "One tab open in Brave" : $"{Speech.NumberWords.Cardinal(all.Count)} tabs open in Brave";
+        count = char.ToUpperInvariant(count[0]) + count[1..];
+        var windowsNote = windows.Count(w => w.Tabs.Count > 0) > 1 ? $", in {windows.Count(w => w.Tabs.Count > 0)} windows" : "";
+        var on = current is null ? "" : $" You're on {(current.Site.Length > 0 ? Desktop.Websites.Spoken(current.Site) : "a new tab")}, tab {current.Index + 1}.";
+        return $"{count}{windowsNote}.{on}";
+    }
+
     private static int Int(JsonNode? n) => n is JsonValue v && v.TryGetValue<int>(out var i) ? i : n is JsonValue d && d.TryGetValue<double>(out var x) ? (int)x : 0;
     private static bool Bool(JsonNode? n) => n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
     private static string Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
@@ -78,6 +94,26 @@ public static class BrowserProtocol
 /// </summary>
 public static class TabFinder
 {
+    /// <summary>
+    /// The tab that already has this site open ("youtube" → the YouTube tab), the window in use first; null when none
+    /// does. "Open YouTube tab" means that tab; only "a new YouTube tab" opens another (9 Dec: he opened a second one).
+    /// </summary>
+    public static BrowserTab? SiteOpen(IReadOnlyList<BrowserWindow> windows, string site)
+    {
+        var want = System.Text.RegularExpressions.Regex.Replace(site.Trim().ToLowerInvariant(), @"^(?:https?://)?(?:www\.)?", "");
+        want = System.Text.RegularExpressions.Regex.Replace(want, @"\s+(?:tab|website|site|page)$", "");
+        var key = AppNames.Normalize(want.Contains('.') ? BrowserTab.SiteName(want.Split('/')[0]) : want);
+        if (key.Length < 2) return null;
+        var current = windows.FirstOrDefault(w => w.Tabs.Count > 0);
+        return windows.OrderByDescending(w => w.Id == current?.Id).SelectMany(w => w.Tabs.OrderByDescending(t => t.Active))
+            .FirstOrDefault(t => AppNames.Normalize(t.Site) == key);
+    }
+
+    /// <summary>He asked for another tab ("a new YouTube tab", "open YouTube in a new tab"), not the one that's open.</summary>
+    public static bool WantsNew(string request) =>
+        System.Text.RegularExpressions.Regex.IsMatch(request, @"\b(?:new|another|fresh|second|extra)\s+(?:\w+\s+){0,3}?tab\b|\bin\s+a\s+new\s+(?:tab|window)\b|\bnew\s+tab\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     private static readonly Dictionary<string, int> Ordinals = new()
     {
         ["first"] = 1, ["one"] = 1, ["second"] = 2, ["two"] = 2, ["third"] = 3, ["three"] = 3, ["fourth"] = 4, ["four"] = 4,

@@ -48,6 +48,8 @@
   the left", "stay put", "go back", "find your own spot". Told to move again he goes further each time, then off that
   edge; "still covering", "further" and "move" right after mean him. He keeps off a window's close button and says
   so. Conversation replies that claim an action go to the tools instead; "then do it" does what he promised.
+- **The tab that's open:** "open YouTube tab" goes to the YouTube tab you have; only "a new YouTube tab" opens
+  another. A scroll after "focus Steam" scrolls Steam, not the window you were in.
 - **Quicker answers:** the volume, timers ("set a timer for 2 minutes", "cancel the timer"), RAM in a sentence you
   can follow, "close it" after a window command, "close this tab" right after he opened one.
 - **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.

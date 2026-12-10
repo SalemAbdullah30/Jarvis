@@ -483,6 +483,9 @@ internal sealed partial class JarvisApp
         if (result.Ok && tool is "point_at" && args["thing"] is not null) _pointedAt = _lastShown = ((JsonObject)args.DeepClone(), DateTime.UtcNow);
         else if (tool is "click_control") _pointedAt = null; // used up
         else if (result.Ok && tool is "focus_window" or "click_control" or "point_at" or "window_action") _justOpened = null; // he's moved on
+        if (result.Ok && tool is "focus_window" && Jarvis.Core.Desktop.WindowResult.App(result.Message) is { Length: > 0 } focusedApp)
+            _scrollTarget = (focusedApp, DateTime.UtcNow, true);
+        else if (result.Ok && tool is "open_app" or "brave_new_tab" or "brave_switch_tab" or "focus_monitor" or "window_action") _scrollTarget = null;
         if (result.Ok && tool is "window_action" or "move_window" or "resize_window" or "focus_window" && Jarvis.Core.Desktop.WindowResult.App(result.Message) is { } windowApp)
             _windowToolAt = windowApp == "" ? null : (windowApp, DateTime.UtcNow);
         else if (result.Ok && tool is "open_app" or "launch_game" or "brave_new_tab" or "brave_switch_tab") _windowToolAt = null;

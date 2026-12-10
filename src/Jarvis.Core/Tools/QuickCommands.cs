@@ -230,6 +230,13 @@ public static partial class QuickCommands
         for (var i = 1; i < steps.Count; i++)
             if (steps[i].Tool == "press_keys" && steps[i].Args["app"] is null && TargetOf(steps[i - 1]) is { } previous)
                 steps[i].Args["app"] = previous;
+        // "Focus Steam and on the left side scroll down to the bottom": the scroll is Steam's, whatever is in front by then
+        // (9 Dec: it scrolled Claude).
+        for (var i = 1; i < steps.Count; i++)
+            if (steps[i].Tool == "page_scroll" && steps[i].Args["app"] is null
+                && steps[i - 1] is { Tool: "focus_window" or "open_app" } before
+                && (before.Args["app"] ?? before.Args["name"])?.GetValue<string>() is { Length: > 0 } scrolledApp)
+                steps[i].Args["app"] = scrolledApp;
         // Said twice ("Open Steam. Open Steam.", "Click it. Click it."): speech repeats, he doesn't mean it twice.
         // Things that move by a step (scrolling, volume, skipping) are left: twice there means twice.
         for (var i = steps.Count - 1; i > 0; i--)
@@ -270,6 +277,20 @@ public static partial class QuickCommands
         return Math.Max(1, StepSplit().Split(shielded).Count(p => p.Trim().Length > 0));
     }
 
+    /// <summary>
+    /// Openings speech-to-text mishears that no one would say to JARVIS (9 Dec): "I'll put a YouTube tab" (open a YouTube
+    /// tab), "Claude's PowerShell" (close PowerShell), "open a new turbine PowerShell" (a new tab in PowerShell).
+    /// </summary>
+    public static string Misheard(string text)
+    {
+        var t = Regex.Replace(text, @"^(\s*)(?:i'll|i will|all|oh|i)\s+put\s+(?=(?:a|the|my|that)\s+[\w .'-]{2,30}?\s+tab\b)", "$1open ", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"^(\s*)claude'?s\s+(?=[\w.-]{2,20}(?:\s+[\w.-]{2,12})?[.!?]?\s*$)(?!(?:is|are|was|answer|reply|response|idea|turn)\b)", "$1close ", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\bnew\s+turbine\b", "new tab in", RegexOptions.IgnoreCase);
+        // "Open a new tab in PowerShell": the same as "in PowerShell, open a new tab".
+        t = Regex.Replace(t, @"^(\s*)(open|make|start|add)\s+(a\s+)?new\s+tab\s+in\s+(?!brave\b|the browser\b)(?<app>[\w .-]{2,25}?)([.!?]?)\s*$", "$1in ${app}, $2 $3new tab$4", RegexOptions.IgnoreCase);
+        return t;
+    }
+
     /// <summary>The command, or null. explorerInFront: "the second tab" then means File Explorer's tabs.</summary>
     public static QuickCommand? Match(string text, bool explorerInFront = false)
     {
@@ -279,6 +300,7 @@ public static partial class QuickCommands
         if (explorerInFront && Regex.IsMatch(text, @"\b(?:brave|browser|chrome)\b", RegexOptions.IgnoreCase)) explorerInFront = false;
         // Speech often hears "click" as "lick" ("Lick it."): nobody asks JARVIS to lick anything.
         text = Regex.Replace(text, @"^(\s*)lick\b", "$1click", RegexOptions.IgnoreCase);
+        text = Misheard(text);
         // "What am I focused on right now?": the window in front, straight from Windows (not a look at the screen).
         if (FrontQuestion().IsMatch(Tidy(text))) return new QuickCommand("front_window", []);
         // "Look at my screen and tell me the answer to this question": the vision model answers it (shown and said).
@@ -678,6 +700,17 @@ public static partial class QuickCommands
     /// </summary>
     private static QuickCommand? Opening(string t, string loose, bool explorerInFront)
     {
+        // "Open YouTube tab", "go to the YouTube tab", "a new YouTube tab", "open YouTube in a new tab": the site's tab.
+        // The tool goes to the tab that's already open unless he said new (9 Dec: it opened a second YouTube tab).
+        if (SiteTab().Match(t) is { Success: true } siteTab && siteTab.Groups["site"].Value.Trim() is var tabSite
+            && (Jarvis.Core.Desktop.Websites.KnownAddress(tabSite) is not null || Domain().IsMatch(tabSite)))
+            return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = tabSite }, ModelIfFails: true);
+        // "How many tabs are open in Brave?", "what tabs do I have open?": read fresh every time, never from memory.
+        if (TabsQuestion().IsMatch(t)) return new QuickCommand("brave_tabs", []);
+        // "Close the YouTube tab": that site's tab, without the model.
+        if (CloseSiteTab().Match(t) is { Success: true } closeTab && closeTab.Groups["site"].Value.Trim() is var closeSite
+            && (Jarvis.Core.Desktop.Websites.KnownAddress(closeSite) is not null || Domain().IsMatch(closeSite)))
+            return new QuickCommand("brave_close_tab", new JsonObject { ["tab"] = closeSite });
         if (NewTab().IsMatch(t))
             return new QuickCommand(explorerInFront ? "explorer_new_tab" : "brave_new_tab", new JsonObject());
         if (Search().Match(loose) is { Success: true } search)
@@ -1259,7 +1292,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?(?:\s+(?:of|in|on|through|under|by|with|where|for)\s+(?:the\s+)?[\w ]{2,30}?)?\s+)?(?:scroll|go|move)\s+(?<dir>down|up)(?:\s+(?<how>a little bit|a little|a bit|slightly|a lot|more))?(?:\s+(?<times>twice|(?:two|three|four|five|2|3|4|5) times))?(?:\s+(?:on|in)\s+(?:the\s+)?(?:(?<area>left|right)(?:\s+(?:side|panel|sidebar))?|(?<side>sidebar|side bar|chats|chat list|history|menu)))?(?:\s+(?:i want|i'd like|i wanna|so i can|to see|show me|i need)\b.*)?$")]
     private static partial Regex Scroll();
 
-    [GeneratedRegex(@"^(?:(?:in|on)\s+)?(?<app>[a-z][\w]*(?: [a-z][\w]*)?)\s+(?<rest>(?:(?:on|in)\s+the\s+(?:left|right)|scroll|go)\b.*)$|^(?<rest>(?:scroll|go)\s+(?:up|down)\b.*?)\s+(?:in|and|on)\s+(?<app>[a-z][\w]*(?: [a-z][\w]*)?)$")]
+    [GeneratedRegex(@"^(?:(?:in|on)\s+)?(?<app>[a-z][\w]*(?: [a-z][\w]*)?)\s+(?<rest>(?:(?:on|in)\s+the\s+(?:left|right)|scroll|go|move|jump)\b.*)$|^(?<rest>(?:scroll|go)\s+(?:up|down)\b.*?)\s+(?:in|and|on)\s+(?<app>[a-z][\w]*(?: [a-z][\w]*)?)$")]
     private static partial Regex ScrollApp();
 
     [GeneratedRegex(@"^(?:the|a|it|this|that|page|just|now|and|also|then|please|you|me|i|let's|lets|let us|can you|could you|the page|this page|the left|the right|left|right|side|sidebar|up|down)$")]
@@ -1268,7 +1301,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"\b(?:in|on)\s+(?:the\s+)?braves?\b|^(?:and\s+)?braves?\b|\bbrave'?s\b")]
     private static partial Regex NamesBrave();
 
-    [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?\s+)?(?:scroll|go|jump)\s+(?:back\s+)?(?:up\s+|down\s+|all the way\s+)?(?:up\s+|down\s+)?to\s+the\s+(?<dir>top|bottom)(?:\s+of\s+the\s+(?:page|list))?(?:\s+(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?)?$")]
+    [GeneratedRegex(@"^(?:(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?\s+)?(?:(?:just|now|then|and|also)\s+)*(?:scroll|go|jump|move|head)\s+(?:back\s+)?(?:up\s+|down\s+|all the way\s+)?(?:up\s+|down\s+)?to\s+the\s+(?<dir>top|bottom)(?:\s+of\s+the\s+(?:page|list))?(?:\s+(?:on|in)\s+the\s+(?<area>left|right)(?:\s+(?:side|panel|sidebar|list))?)?$")]
     private static partial Regex ScrollEnd();
 
     [GeneratedRegex(@"^(?:click|click on|open|play|watch|tap|press|select|go to|pick)\s+(?:on\s+)?(?:the\s+)?(?<which>" + Ordinal + @")\s+(?<kind>video|videos|result|results|search result|search results|link|links|button|buttons)$")]
@@ -1276,6 +1309,15 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:open|make|create|start|add)\s+(?:a\s+|another\s+|the\s+)?new\s+tab$")]
     private static partial Regex NewTab();
+
+    [GeneratedRegex(@"^(?:(?:open|go to|switch to|switch over to|bring up|pull up|show me|take me to|jump to|go back to|back to|get me)\s+)?(?:up\s+)?(?:(?:a|another|the|my|that|this)\s+)?(?:(?:new|fresh|brand new)\s+)?(?<site>[a-z0-9][a-z0-9.-]{1,24}(?: [a-z0-9.-]{2,12})?)\s+(?:tab|website tab|site tab)(?:\s+in\s+brave)?$|^(?:open|load)\s+(?:up\s+)?(?<site>[a-z0-9][a-z0-9.-]{1,24}(?: [a-z0-9.-]{2,12})?)\s+in\s+(?:a\s+)?new\s+tab$")]
+    private static partial Regex SiteTab();
+
+    [GeneratedRegex(@"^(?:close|shut|get rid of|kill)\s+(?:the|my|that|this)\s+(?<site>[a-z0-9][a-z0-9.-]{1,24}(?: [a-z0-9.-]{2,12})?)\s+tab(?:\s+in\s+brave)?$")]
+    private static partial Regex CloseSiteTab();
+
+    [GeneratedRegex(@"^(?:how many tabs(?: are| do i have)?(?: open| opened)?(?: in brave| on brave| right now| now)?|what tabs(?: are| do i have)?(?: open| opened)?(?: in brave| right now| now)?|(?:list|show me|read)(?: me)? (?:my|the|all)?(?: open)? tabs(?: in brave)?|which tab am i on|what tab am i on)$")]
+    private static partial Regex TabsQuestion();
 
     [GeneratedRegex(@"^(?:search\s+(?<site>youtube|google|amazon|github|reddit|maps)\s+for\s+(?<q>.+)|(?:search|look up|google)\s+(?:for\s+)?(?<q>.+?)(?:\s+(?:on|in)\s+(?<site>youtube|google|amazon|github|reddit|maps))?|(?:open\s+|go to\s+)?(?<site>youtube|amazon|reddit)\s+and\s+search\s+(?:for\s+)?(?<q>.+))$")]
     private static partial Regex Search();

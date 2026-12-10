@@ -6224,6 +6224,62 @@ t.Test("9 Dec live test: timers and the volume without the model", () =>
     t.Equal("Gmail", Websites.Spoken("gmail"));
 });
 
+t.Test("9 Dec (17:27): \"open YouTube tab\" is the YouTube tab that's open; only \"a new YouTube tab\" opens another", () =>
+{
+    var windows = new List<BrowserWindow>
+    {
+        new(1, true, true, "normal", 0, 0, 1920, 1080,
+        [
+            new BrowserTab(11, 1, 0, "Executions", "https://bot.kuwaitgates.com/executions", false, false),
+            new BrowserTab(12, 1, 1, "lofi - YouTube", "https://www.youtube.com/results?search_query=lofi", false, false),
+            new BrowserTab(13, 1, 2, "ChatGPT", "https://chatgpt.com/c/1", true, false),
+        ]),
+    };
+    t.Equal(12, TabFinder.SiteOpen(windows, "youtube")?.Id);
+    t.Equal(12, TabFinder.SiteOpen(windows, "YouTube tab")?.Id);
+    t.Equal(12, TabFinder.SiteOpen(windows, "youtube.com")?.Id);
+    t.Equal(13, TabFinder.SiteOpen(windows, "chatgpt")?.Id);
+    t.Null(TabFinder.SiteOpen(windows, "gmail"));
+    t.False(TabFinder.WantsNew("I'll put a YouTube tab."));
+    t.False(TabFinder.WantsNew("Open YouTube tab."));
+    t.True(TabFinder.WantsNew("Focus Brave, open a new YouTube tab."));
+    t.True(TabFinder.WantsNew("Open YouTube in a new tab."));
+    t.True(TabFinder.WantsNew("Open another YouTube tab."));
+    foreach (var said in new[] { "Open YouTube tab.", "Open the YouTube tab.", "Go to YouTube tab.", "Switch to YouTube tab.", "I'll put a YouTube tab.",
+                 "Open a new YouTube tab.", "New YouTube tab.", "Open YouTube in a new tab." })
+    {
+        var q = QuickCommands.Match(said);
+        t.Equal("brave_new_tab", q?.Tool, said);                     // the tool switches to the open tab unless "new" was said
+        t.Equal("youtube", q?.Args["site"]?.GetValue<string>(), said);
+    }
+    t.Equal("youtube", QuickCommands.Match("Close the YouTube tab.")?.Args["tab"]?.GetValue<string>());
+    t.Equal("Three tabs open in Brave. You're on ChatGPT, tab 3.", BrowserProtocol.Say(windows));
+    t.Equal("brave_tabs", QuickCommands.Match("How many tabs are open in Brave?")?.Tool);
+    t.Equal("brave_tabs", QuickCommands.Match("What tabs do I have open?")?.Tool);
+    t.Equal("2", QuickCommands.Match("Open the second tab.")?.Args["tab"]?.GetValue<string>());
+});
+
+t.Test("9 Dec (17:25-17:27): misheard openings, and scrolls that stay in the app he named", () =>
+{
+    t.Equal("close", QuickCommands.Match("Claude's PowerShell.")?.Args["action"]?.GetValue<string>());       // "Close PowerShell"
+    t.Equal("powershell", QuickCommands.Match("Claude's PowerShell.")?.Args["app"]?.GetValue<string>());
+    t.Null(QuickCommands.Match("Claude's answer is wrong."));                                                // a remark stays a remark
+    var tab = QuickCommands.Match("Open a new turbine PowerShell.");                                        // "a new tab in PowerShell"
+    t.Equal("click_control", tab?.Tool);
+    t.Equal("powershell", tab?.Args["app"]?.GetValue<string>());
+    t.Equal("powershell", QuickCommands.Match("Open a new tab in PowerShell.")?.Args["app"]?.GetValue<string>());
+    var steps = QuickCommands.Steps("Alright, focus Steam and on the left side scroll down to the bottom.");
+    t.Equal("steam", steps?[1].Args["app"]?.GetValue<string>());                                            // the scroll is Steam's
+    t.Equal("left", steps?[1].Args["area"]?.GetValue<string>());
+    var top = QuickCommands.Steps("In Steam, move to the top.") ?? [QuickCommands.Match("In Steam, move to the top.")!];
+    t.Equal("page_scroll", top[0].Tool);
+    t.Equal("steam", top[0].Args["app"]?.GetValue<string>());
+    var left = QuickCommands.Match("Alright, now on the left side, just go to the top.");
+    t.Equal("top", left?.Args["direction"]?.GetValue<string>());
+    t.Equal("left", left?.Args["area"]?.GetValue<string>());
+    t.False(TalkKind.IsChat("Alright, now on the left side, just go to the top."));
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

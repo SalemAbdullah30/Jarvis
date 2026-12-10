@@ -399,7 +399,11 @@ internal sealed class PcTools
         var search = new ToolParam("search", "string", "What to search for, if it's a search.", Required: false);
 
         r.Add(new ToolSpec("brave_tabs", "List the open tabs in Brave, numbered by position.", [], Risk.Read,
-            async (_, ct) => ToolResult.Done(BrowserProtocol.Describe(await Tabs(ct)))));
+            async (_, ct) =>
+            {
+                var windows = await Tabs(ct).ConfigureAwait(false);
+                return ToolResult.Done(BrowserProtocol.Describe(windows), BrowserProtocol.Say(windows));
+            }));
 
         r.Add(new ToolSpec("brave_switch_tab",
             "Switch to a tab: in the app in front (VS Code, Terminal, File Explorer) if it has tabs, otherwise in Brave. A site name always means Brave.", [tab], Risk.Change,
@@ -424,9 +428,22 @@ internal sealed class PcTools
 
         r.Add(new ToolSpec("brave_new_tab",
             "Open a site, or search. A site, or \"Google\" or \"the web\", always opens in Brave. A plain search or \"new tab\" goes to the app in front " +
-            "when it can (Steam, VS Code, Windows Terminal, any app with a search box), otherwise Brave.", [site, search], Risk.Change,
+            "when it can (Steam, VS Code, Windows Terminal, any app with a search box), otherwise Brave. A site that's already open in a tab " +
+            "(\"open YouTube tab\") goes to that tab; only \"a new YouTube tab\" opens another.", [site, search], Risk.Change,
             async (a, ct) =>
             {
+                // "Open YouTube tab" with YouTube already open: that tab, not a second one (9 Dec: "YouTube tab is right there").
+                // "Focus Brave, open a new YouTube tab" says new, so it opens another.
+                if (a.Text("search") is null && a.Text("site") is { } wanted && _browser is { Connected: true }
+                    && !TabFinder.WantsNew(CurrentRequest?.Invoke() ?? "")
+                    && TabFinder.SiteOpen(await Tabs(ct).ConfigureAwait(false), wanted) is { } open)
+                {
+                    var switched = await _browser.SendAsync("activate", new JsonObject { ["tabId"] = open.Id }, ct);
+                    LastApp = "Brave";
+                    if (switched?["active"]?.GetValue<bool>() == true)
+                        return ToolResult.Done($"{Label(open)} was already open (tab {open.Index + 1}: {open.Title}); switched to it instead of opening another. " +
+                                               "Only \"a new tab\" opens a second one.", $"Tab {open.Index + 1}, {SpokenTitle(open)}.");
+                }
                 if (a.Text("site") is null && AppSearchOrNewTab is { } inApp
                     && await inApp(a.Text("search"), a.Text("site"), ct).ConfigureAwait(false) is { } done)
                     return done;

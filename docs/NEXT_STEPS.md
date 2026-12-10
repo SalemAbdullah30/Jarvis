@@ -1,5 +1,27 @@
 # Next steps
 
+## 2026-12-09 (17:40): the open tab, not a new one; scrolls stay in the app he named
+
+- **"Open YouTube tab" goes to the YouTube tab that's open** (17:27: heard "I'll put a YouTube tab", it opened a second
+  one). Only "a new YouTube tab", "another YouTube tab" or "open YouTube in a new tab" opens another ("focus Brave, open
+  a new YouTube tab"). "Go to / switch to the YouTube tab", "close the YouTube tab" are plain commands; with no YouTube
+  tab open, "open YouTube tab" opens one. The rule is in the tool too, so the model can't open a duplicate either.
+- **"Focus Steam and on the left side scroll down to the bottom"** scrolled Claude (17:26, three times): the scroll
+  after a focus is now that app's, a scroll right after "focus Steam" (or a scroll in Steam) stays in Steam for a minute
+  and a half even if another window came back in front, and a window he was just asked to bring up is brought up again
+  before the wheel turns. "In Steam, move to the top", "on the left side, just go to the top" are plain commands.
+- **Misheard openings:** "Claude's PowerShell" is "close PowerShell" (it focused Claude); "open a new turbine
+  PowerShell" is "a new tab in PowerShell"; "open a new tab in PowerShell" works like "in PowerShell, open a new tab".
+- **"How many tabs are open in Brave?"** is read fresh every time and said short ("Nine tabs open in Brave. You're on
+  YouTube, tab 7."); asked again, the model had answered from memory with no look.
+
+Verified: 324 C# tests passed (Linux sandbox). Live on Salem's PC through the HUD, after "update yourself": "Open
+YouTube tab" and "I'll put a YouTube tab" switched to tab 7 and the tab count stayed nine; "focus Steam and on the left
+side scroll down to the bottom" and "now on the left side go to the top" scrolled Steam's list (mouse wheel over
+Steam), then "focus Claude" put Claude back in front.
+NOT RUN: by voice; "Claude's PowerShell" and "a new turbine PowerShell" live (tests only); the spoken tab count was
+installed last and checked once.
+
 ## 2026-12-09 (16:50): tested live like a user; the bubble goes where he says, and every log phrase replayed
 
 How this round was tested: every phrase Salem said in all 14 logs (1,198 different ones) was replayed through the
