@@ -1,5 +1,29 @@
 # Next steps
 
+## 2026-12-09 (17:55): "the small box near Grades posting", and questions about the screen
+
+- **A thing said by where it is** (17:41-17:43, Canvas dashboard): "do you see the box near Grades posting?", "show
+  me where the box that is near Grades posting and happy break", "there's one small box in between Principles of
+  Biology and Grades posting, where is it? show it to me". He pointed at the announcement's link, said "type 'find
+  box'", and the conversation claimed "I see a small box". Now the words next to it find it: a checkbox labelled with
+  those words wins (Canvas calls it "Announcement Grades posting and happy break is not marked as done"), otherwise
+  the box (or button, link) nearest them, on the same row first; "between A and B", "left of", "above" too. Half
+  misheard is fine when the long word is right ("great posting"). With nothing on the page, the vision model looks at
+  the window he was using, not the one he talks from.
+- **"Do you see X?", "there's a X… do you see it / where is it / show it to me"** are answered by showing it, never by
+  the conversation. "Take a screenshot and look at it, show me where…" just looks (no picture on the clipboard).
+- **A guide step that's only "type 'find box'"** is not given any more: he says he can't see it by name and asks
+  what's written next to it.
+- "Switch back to YouTube tab", "switch back to the dashboard tab", "the tab next to it on the right / left" are plain
+  commands; "…on the left" no longer counts "left" as an app ("Claude has no tabs I can see").
+
+Verified: 325 C# tests passed (Linux sandbox). Live on Salem's PC (HUD, after "update yourself"), on his Canvas
+dashboard in Brave: "Do you see the box near grades posting and happy break?", "There is one small box in between the
+principle of biology and grades posting. Where is it? Show it to me." and "take a screenshot and look at it. Show me
+where the small box for principle of biology" each pointed at the "…is not marked as done" checkbox in about 0.3 s,
+and so did the misheard "the box near the great posting".
+NOT RUN: by voice; clicking the box ("click the box near…") is pointing only for now.
+
 ## 2026-12-09 (17:40): the open tab, not a new one; scrolls stay in the app he named
 
 - **"Open YouTube tab" goes to the YouTube tab that's open** (17:27: heard "I'll put a YouTube tab", it opened a second

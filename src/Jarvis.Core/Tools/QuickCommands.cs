@@ -206,6 +206,13 @@ public static partial class QuickCommands
         var shielded = QuotedSpan().Replace(text.Trim().TrimEnd('.', '!', '?'), m => { quoted.Add(m.Value); return $"\u0001{quoted.Count - 1}\u0002"; });
         var parts = StepSplit().Split(shielded).Select(p => p.Trim()).Where(p => p.Length > 0)
             .Select(p => Regex.Replace(p, "\u0001(\\d+)\u0002", m => quoted[int.Parse(m.Groups[1].Value)])).ToList();
+        // "Take a screenshot and look at it. Show me where…": "look at it" isn't a step of its own, it's how he'll find it.
+        if (parts.Count >= 2 && parts.Any(p => LookOnly().IsMatch(Tidy(p)))
+            && parts.Any(p => Regex.IsMatch(p, @"\b(?:screenshot|show me|where)\b", RegexOptions.IgnoreCase)) && !parts.Any(p => Regex.IsMatch(p, @"^\s*type\b", RegexOptions.IgnoreCase)))
+        {
+            parts = parts.Where(p => !LookOnly().IsMatch(Tidy(p))).ToList();
+            if (parts.Count == 1) return Match(parts[0], explorerInFront) is { } single ? [single] : null;
+        }
         if (parts.Count < 2 || parts.Count > 6) return null;
         var steps = new List<QuickCommand>();
         for (var i = 0; i < parts.Count; i++)
@@ -230,6 +237,11 @@ public static partial class QuickCommands
         for (var i = 1; i < steps.Count; i++)
             if (steps[i].Tool == "press_keys" && steps[i].Args["app"] is null && TargetOf(steps[i - 1]) is { } previous)
                 steps[i].Args["app"] = previous;
+        // "Take a screenshot and look at it, show me where the small box is": he means look, not a picture on the clipboard.
+        for (var i = steps.Count - 2; i >= 0; i--)
+            if (steps[i] is { Tool: "screenshot" } shot && shot.Args["target"] is null && shot.Args["send"] is null
+                && steps[i + 1].Tool is "point_at" or "look_at_screen" or "answer_on_screen")
+                steps.RemoveAt(i);
         // "Focus Steam and on the left side scroll down to the bottom": the scroll is Steam's, whatever is in front by then
         // (9 Dec: it scrolled Claude).
         for (var i = 1; i < steps.Count; i++)
@@ -429,6 +441,7 @@ public static partial class QuickCommands
         if (Regex.IsMatch(text.Trim().TrimEnd('.', '!', '?'), @"^(?:show me|show it|show me it|where is it|where's it|point at it)$", RegexOptions.IgnoreCase))
             return new QuickCommand("point_at", new JsonObject { ["thing"] = "" });
 
+        if (SeeAsk(t) is { } seeing) return seeing; // long sentences too: "there's one small box in between … show it to me"
         if (t.Length == 0 || t.Length > 80) return null;
         var loose = Loose(text); // keeps dots and "on YouTube"
 
@@ -460,7 +473,13 @@ public static partial class QuickCommands
         // "Show me where it is": "it" is whatever was just talked about, which the model knows and this rule doesn't
         // (9 Dec: after "show me the time" it guided to "it is" and pointed at a Close button).
         if (ShowMeHow().Match(t) is { Success: true } showHow && !PronounGoal().IsMatch(showHow.Groups["goal"].Value))
-            return new QuickCommand("guide", new JsonObject { ["goal"] = showHow.Groups["goal"].Value });
+        {
+            // "Show me where the box that is near Grades posting": a thing by where it is, pointed at, not a how-to guide.
+            var goal = showHow.Groups["goal"].Value;
+            return RelativeThing.Parse(goal) is not null
+                ? new QuickCommand("point_at", new JsonObject { ["thing"] = goal })
+                : new QuickCommand("guide", new JsonObject { ["goal"] = goal });
+        }
 
         if (ModeChange().Match(t) is { Success: true } mode)
         {
@@ -705,6 +724,13 @@ public static partial class QuickCommands
         if (SiteTab().Match(t) is { Success: true } siteTab && siteTab.Groups["site"].Value.Trim() is var tabSite
             && (Jarvis.Core.Desktop.Websites.KnownAddress(tabSite) is not null || Domain().IsMatch(tabSite)))
             return new QuickCommand("brave_new_tab", new JsonObject { ["site"] = tabSite }, ModelIfFails: true);
+        // "The tab next to it on the right", "the next tab", "the tab on the left": Brave's neighbour tab.
+        if (NeighbourTab().Match(t) is { Success: true } neighbour)
+            return new QuickCommand("brave_switch_tab", new JsonObject { ["tab"] = neighbour.Groups["prev"].Success ? "previous" : "next" });
+        // "Switch back to the dashboard tab": a tab by its title (the app's own tabs first, then Brave's); a miss goes to the model.
+        if (SwitchNamedTab().Match(t) is { Success: true } namedTab && namedTab.Groups["name"].Value.Trim() is { Length: >= 2 } tabName
+            && Positions.Parse(tabName) is null && tabName is not ("next" or "previous" or "last" or "first" or "other" or "new"))
+            return new QuickCommand("brave_switch_tab", new JsonObject { ["tab"] = tabName }, ModelIfFails: true);
         // "How many tabs are open in Brave?", "what tabs do I have open?": read fresh every time, never from memory.
         if (TabsQuestion().IsMatch(t)) return new QuickCommand("brave_tabs", []);
         // "Close the YouTube tab": that site's tab, without the model.
@@ -923,7 +949,7 @@ public static partial class QuickCommands
         AppOk(app) && app is not ("double" or "right" or "left" or "just" or "then" or "now" or "also" or "you" or "me" or "i" or "it" or "can you" or "quickly")
         // "show me where is the sign in button": "button" is the thing, not an app (9 Dec replay)
         && !UiPlace(app)
-        && !Regex.IsMatch(app, @"^(?:you did|you didn't|you did not|don't|do not|go back)\b");
+        && !Regex.IsMatch(app, @"^(?:you did|you didn't|you did not|don't|do not|go back|look|looking|see|take a|it)\b");
 
     /// <summary>A thing to find by name: not "to do X" (that's a guide), not "the second video" (a position), not "it".</summary>
     private static bool ThingOk(string thing) =>
@@ -1310,7 +1336,7 @@ public static partial class QuickCommands
     [GeneratedRegex(@"^(?:open|make|create|start|add)\s+(?:a\s+|another\s+|the\s+)?new\s+tab$")]
     private static partial Regex NewTab();
 
-    [GeneratedRegex(@"^(?:(?:open|go to|switch to|switch over to|bring up|pull up|show me|take me to|jump to|go back to|back to|get me)\s+)?(?:up\s+)?(?:(?:a|another|the|my|that|this)\s+)?(?:(?:new|fresh|brand new)\s+)?(?<site>[a-z0-9][a-z0-9.-]{1,24}(?: [a-z0-9.-]{2,12})?)\s+(?:tab|website tab|site tab)(?:\s+in\s+brave)?$|^(?:open|load)\s+(?:up\s+)?(?<site>[a-z0-9][a-z0-9.-]{1,24}(?: [a-z0-9.-]{2,12})?)\s+in\s+(?:a\s+)?new\s+tab$")]
+    [GeneratedRegex(@"^(?:(?:open|go to|switch to|switch over to|switch back to|change to|flip to|bring up|pull up|show me|take me to|jump to|go back to|back to|get me)\s+)?(?:up\s+)?(?:(?:a|another|the|my|that|this)\s+)?(?:(?:new|fresh|brand new)\s+)?(?<site>[a-z0-9][a-z0-9.-]{1,24}(?: [a-z0-9.-]{2,12})?)\s+(?:tab|website tab|site tab)(?:\s+in\s+brave)?$|^(?:open|load)\s+(?:up\s+)?(?<site>[a-z0-9][a-z0-9.-]{1,24}(?: [a-z0-9.-]{2,12})?)\s+in\s+(?:a\s+)?new\s+tab$")]
     private static partial Regex SiteTab();
 
     [GeneratedRegex(@"^(?:close|shut|get rid of|kill)\s+(?:the|my|that|this)\s+(?<site>[a-z0-9][a-z0-9.-]{1,24}(?: [a-z0-9.-]{2,12})?)\s+tab(?:\s+in\s+brave)?$")]
@@ -1318,6 +1344,27 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:how many tabs(?: are| do i have)?(?: open| opened)?(?: in brave| on brave| right now| now)?|what tabs(?: are| do i have)?(?: open| opened)?(?: in brave| right now| now)?|(?:list|show me|read)(?: me)? (?:my|the|all)?(?: open)? tabs(?: in brave)?|which tab am i on|what tab am i on)$")]
     private static partial Regex TabsQuestion();
+
+    [GeneratedRegex(@"^(?:(?:do|can) you see (?:the |a |an |that |this )?(?<thing>.{3,90}?)(?: (?:on|in) (?:the |my |this )?(?:screen|page|brave|window))?|there(?:'s| is) (?:a |one |an |this )?(?<thing>.{3,90}?) (?:do you see it|can you see it|where is it(?: show (?:it to )?me)?|show it to me|show me where it is|show me it))$")]
+    private static partial Regex SeeQuestion();
+
+    [GeneratedRegex(@"^(?:look at (?:it|this|that|the screen|my screen|the screenshot)|have a look(?: at it)?|take a look(?: at it)?|check it|see it)$")]
+    private static partial Regex LookOnly();
+
+    /// <summary>
+    /// "Do you see the box near Grades posting?", "there's a small box between A and B, where is it? show it to me": a
+    /// question about the screen, answered by showing it (9 Dec: the conversation said "I don't see a box").
+    /// </summary>
+    private static QuickCommand? SeeAsk(string t) =>
+        SeeQuestion().Match(t) is { Success: true } see && see.Groups["thing"].Value.Trim() is { Length: >= 3 } seen
+        && seen is not ("it" or "that" or "this" or "anything" or "me" or "what i see" or "my screen" or "the screen" or "anything wrong")
+            ? new QuickCommand("point_at", new JsonObject { ["thing"] = seen }) : null;
+
+    [GeneratedRegex(@"^(?:open|go to|switch to|show me|take me to)\s+(?:the\s+)?(?:(?:tab\s+(?:next to (?:it|this(?: one)?)\s+)?(?:on|to) the (?:(?<prev>left)|right))|(?:(?<prev>previous)|next) tab|tab (?:after|before(?<prev>)) (?:it|this(?: one)?))$")]
+    private static partial Regex NeighbourTab();
+
+    [GeneratedRegex(@"^(?:switch|switch back|change|flip|jump back|go back)\s+to\s+(?:the\s+|my\s+)?(?<name>[a-z0-9][\w .'-]{1,30}?)\s+tab(?:\s+in\s+brave)?$")]
+    private static partial Regex SwitchNamedTab();
 
     [GeneratedRegex(@"^(?:search\s+(?<site>youtube|google|amazon|github|reddit|maps)\s+for\s+(?<q>.+)|(?:search|look up|google)\s+(?:for\s+)?(?<q>.+?)(?:\s+(?:on|in)\s+(?<site>youtube|google|amazon|github|reddit|maps))?|(?:open\s+|go to\s+)?(?<site>youtube|amazon|reddit)\s+and\s+search\s+(?:for\s+)?(?<q>.+))$")]
     private static partial Regex Search();

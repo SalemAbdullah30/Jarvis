@@ -6280,6 +6280,61 @@ t.Test("9 Dec (17:25-17:27): misheard openings, and scrolls that stay in the app
     t.False(TalkKind.IsChat("Alright, now on the left side, just go to the top."));
 });
 
+t.Test("9 Dec (17:41): \"the small box near Grades posting\" is found by the words next to it", () =>
+{
+    var near = RelativeThing.Parse("the small box near grades posting and happy break");
+    t.Equal("box", near?.Kind);
+    t.Equal("near", near?.Relation);
+    t.Equal("grades posting and happy break", near?.Anchor);                   // "and" is part of the title here
+    var between = RelativeThing.Parse("small box in between the principle of biology and grades posting");
+    t.Equal("between", between?.Relation);
+    t.Equal("principle of biology", between?.Anchor);
+    t.Equal("grades posting", between?.Anchor2);
+    t.Equal("near", RelativeThing.Parse("the box that is near grades posting and happy break")?.Relation);
+    t.Equal("near", RelativeThing.Parse("small box for principle of biology")?.Relation);
+    t.Equal("left", RelativeThing.Parse("small box left on the great boxing posting")?.Relation);
+    t.Equal("button", RelativeThing.Parse("the button next to Search")?.Kind);
+    t.Null(RelativeThing.Parse("battlefield 6"));
+    t.Null(RelativeThing.Parse("reply box"));
+    // a Canvas-like page: course header, then rows with a done box at the left of each item
+    var page = new List<UiElement>
+    {
+        new(1, "PRINCIPLES OF BIOLOGY: CELLS (BI_221Z_003_F2026)", "link", new(300, 200, 700, 224), true),
+        new(2, "Mark as done", "checkbox", new(260, 250, 280, 270), true),
+        new(3, "Announcement Grades posting and happy break posted Wednesday, December", "link", new(300, 248, 900, 272), true),
+        new(4, "Mark as done", "checkbox", new(260, 300, 280, 320), true),
+        new(5, "Quiz 9 due Friday", "link", new(300, 298, 700, 322), true),
+    };
+    t.Equal(2, RelativeThing.Pick(page, near!)?.Number);                        // the box on that row, not the link itself
+    t.Equal(2, RelativeThing.Pick(page, between!)?.Number);                     // between the course and the announcement
+    t.Equal(4, RelativeThing.Pick(page, RelativeThing.Parse("the box next to quiz 9")!)?.Number);
+    // a box labelled with the item's own words wins
+    var labelled = new List<UiElement>
+    {
+        new(1, "Announcement Grades posting and happy break", "link", new(300, 248, 900, 272), true),
+        new(2, "Grades posting and happy break is not complete", "checkbox", new(260, 250, 280, 270), true),
+        new(3, "Quiz 9 is not complete", "checkbox", new(260, 300, 280, 320), true),
+    };
+    t.Equal(2, RelativeThing.Pick(labelled, near!)?.Number);
+    t.Null(RelativeThing.Pick([new UiElement(1, "Settings", "button", new(0, 0, 80, 30), true)], near!));
+    t.Equal(2, RelativeThing.Pick(page, RelativeThing.Parse("the box near the great posting")!)?.Number);   // "great" for "Grades"
+    t.Equal(2, RelativeThing.Pick(page, RelativeThing.Parse("the small box for principle of biology")!)?.Number);
+    // routing: the questions about the screen point at it
+    t.Equal("point_at", QuickCommands.Match("Do you see the box near the great posting?")?.Tool);
+    t.Equal("point_at", QuickCommands.Match("Can you show me where the box that is near grades posting and happy break?")?.Tool);
+    t.Equal("point_at", QuickCommands.Match("There is one small box in between the principle of biology and grades posting. Where is it? Show it to me.")?.Tool);
+    var looked = QuickCommands.Steps("Alright, take a screenshot and look at it. Show me where the small box for principle of biology.");
+    t.Equal(1, looked?.Count);                                                  // no screenshot on the clipboard: he meant look
+    t.Equal("point_at", looked?[0].Tool);
+    t.Null(looked?[0].Args["app"]);
+    t.Equal("screenshot", QuickCommands.Steps("Take a screenshot and paste it to ChatGPT.")?[0].Tool);
+    t.Equal("guide", QuickCommands.Match("Show me how to minimize Brave.")?.Tool);
+    t.Equal("next", QuickCommands.Match("Open the tab next to it on the right.")?.Args["tab"]?.GetValue<string>());
+    t.Equal("youtube", QuickCommands.Match("Switch back to YouTube tab.")?.Args["site"]?.GetValue<string>());
+    t.Equal("dashboard", QuickCommands.Match("Switch back to the dashboard tab.")?.Args["tab"]?.GetValue<string>());
+    t.Equal("previous", QuickCommands.Match("Open the tab next to it on the left.")?.Args["tab"]?.GetValue<string>());
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

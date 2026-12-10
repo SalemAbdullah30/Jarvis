@@ -50,6 +50,8 @@
   so. Conversation replies that claim an action go to the tools instead; "then do it" does what he promised.
 - **The tab that's open:** "open YouTube tab" goes to the YouTube tab you have; only "a new YouTube tab" opens
   another. A scroll after "focus Steam" scrolls Steam, not the window you were in.
+- **Things by where they are:** "show me the small box near Grades posting", "the box between A and B", "do you see
+  the box…?" point at it, found by the words next to it.
 - **Quicker answers:** the volume, timers ("set a timer for 2 minutes", "cancel the timer"), RAM in a sentence you
   can follow, "close it" after a window command, "close this tab" right after he opened one.
 - **Silent mic:** two turns in a row with nothing coming in, and he says which mic is silent and which one to pick.

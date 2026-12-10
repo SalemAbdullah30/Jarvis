@@ -442,6 +442,11 @@ internal sealed partial class JarvisApp
             await Task.Delay(350, ct).ConfigureAwait(false);
         }
 
+        // "The small box near Grades posting", "the box between A and B": found by the words next to it (9 Dec: he pointed
+        // at the announcement itself, then said to "type find box").
+        if (Jarvis.Core.Screen.RelativeThing.Parse(thing) is { } relative)
+            return await PointRelativeAsync(relative, thing, window, ct).ConfigureAwait(false);
+
         var hit = await LocateAnywhereAsync(thing, app, ct).ConfigureAwait(false);
         if (hit is { } h)
         {
@@ -497,7 +502,70 @@ internal sealed partial class JarvisApp
         _log.Write($"Point at: nothing named \"{thing}\" in {window.App}; asking the guide.");
         await OnUi(() => { EndGuide(); _guideGoal = $"find {thing}"; return true; }).ConfigureAwait(false);
         var guided = await GuideStepAsync(window.App, ct).ConfigureAwait(false);
+        // A "step" that's only typing a search for it ("Type 'find box'", 9 Dec) isn't showing him where it is.
+        if (guided.Ok && (guided.Say ?? guided.Message).TrimStart('"', ' ').StartsWith("Type", StringComparison.OrdinalIgnoreCase))
+        {
+            await OnUi(() => { EndGuide(); return true; }).ConfigureAwait(false);
+            _log.Write($"Point at: the guide only suggested typing for \"{thing}\"; said so instead.");
+            return ToolResult.Fail($"I can't see \"{thing}\" by name in {window.App}. Tell me the words written next to it, like \"the box next to Grades posting\".",
+                $"I can't see that by name. Tell me what's written next to it.");
+        }
         return guided.Ok ? guided : ToolResult.Fail($"I can't see {thing} in {window.App}. If it's further down, scroll to it or search for it, then ask me again.");
+    }
+
+    /// <summary>
+    /// A thing said by where it is ("the small box near Grades posting"): the element of that kind by those words, from
+    /// the window's controls and the page's; when none fits, a look at the screen (the vision model's best guess).
+    /// </summary>
+    private async Task<ToolResult> PointRelativeAsync(Jarvis.Core.Screen.RelativeAsk ask, string thing, WindowInfo window, CancellationToken ct)
+    {
+        var where = $"{ask.Relation} \"{ask.Anchor}\"{(ask.Anchor2 is null ? "" : $" and \"{ask.Anchor2}\"")}";
+        // The window in front first, then the others he can see (he talks to JARVIS with Claude in front and Brave beside it).
+        var all = new List<Uia.Found>();
+        Uia.Found? found = null;
+        WindowInfo? anchorWindow = null;
+        var anchorKey = Jarvis.Core.Screen.UiElements.NameKey(ask.Anchor);
+        foreach (var w in SearchOrder(window).Take(4))
+        {
+            var elements = await ElementsInAsync(w, ct).ConfigureAwait(false);
+            if (anchorWindow is null && elements.Any(f => Jarvis.Core.Screen.UiElements.NameKey(f.Element.Name).Contains(anchorKey, StringComparison.Ordinal))) anchorWindow = w;
+            var pick = Jarvis.Core.Screen.RelativeThing.Pick(elements.Select(f => f.Element).ToList(), ask);
+            if (pick is null) { all.AddRange(elements); continue; }
+            (all, found, window) = (elements, elements.First(f => f.Element == pick), w);
+            break;
+        }
+        if (found is not null)
+        {
+            if (_pc!.Desktop.Foreground() is { } front && front.Handle != window.Handle && Covers(front, found.Element.Rect))
+            {
+                _pc.Desktop.Focus(window); // behind the window in front: brought up so he can see what's pointed at
+                await Task.Delay(300, ct).ConfigureAwait(false);
+            }
+            _log.Write($"Point at: the {ask.Kind} {where} is {found.Element.Kind} \"{found.Element.Name}\" in {window.App}.");
+            _pc!.NoteApp(window.App);
+            await OnUi(() =>
+            {
+                EndGuide();
+                _guidePointOnly = true;
+                _guideWindow = (IntPtr)window.Handle;
+                _guideStep = 1;
+                var canDo = found.Element.CanDo && !Risky(found.Element.Name);
+                ShowGuide(new GuideStep(1, $"The {ask.Kind} is here", canDo ? "Click it, or tap me and I'll do it." : "Click it.",
+                    found.Element.Rect, canDo, Approximate: false, Heading: $"Here it is · {window.App}", Single: true), found);
+                return true;
+            }).ConfigureAwait(false);
+            _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = window.App }, true, found.Element.Name);
+            return ToolResult.Done($"Pointing at the {ask.Kind} {where}: {found.Element.Kind} \"{found.Element.Name}\" in {window.App}.", "Here it is.");
+        }
+        // Nothing with those words anywhere: the window he was just shown something in (or used last), not the one he talks from.
+        window = anchorWindow ?? (_pc!.LastApp is { } lastApp && PickWindow(lastApp) is { } lastWindow ? lastWindow : window);
+        if (anchorWindow is not null && _pc!.Desktop.Foreground()?.Handle != anchorWindow.Handle) _pc.Desktop.Focus(anchorWindow); // so the screen shows it
+        _log.Write($"Point at: no {ask.Kind} {where} among {all.Count} controls; looking at {window.App} on screen.");
+        var looked = await PointAsync($"the small {ask.Kind} {(ask.Relation == "near" ? "next to" : ask.Relation)} the text \"{ask.Anchor}\"" +
+                                      (ask.Anchor2 is null ? "" : $" and \"{ask.Anchor2}\""), $"The {ask.Kind}, I think", window.App, ct).ConfigureAwait(false);
+        return looked.Ok ? looked
+            : ToolResult.Fail($"I can't find a {ask.Kind} {where} in {window.App}. Is it on screen? Scroll to it and ask again.",
+                $"I can't find a {ask.Kind} there. Is it on screen?");
     }
 
     private async Task<ToolResult> ClickNamedAsync(string control, string? app, string? position, CancellationToken ct)
@@ -702,14 +770,16 @@ internal sealed partial class JarvisApp
         WindowInfo? window = null;
         var named = System.Text.RegularExpressions.Regex.Match(request,
             @"\b(?:in|on)\s+(?:the\s+)?(?<app>[a-z][\w .]*?)(?=\s*,|\s+(?:close|switch|go|open|and|the|this)\b|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (named.Success && PickWindow(named.Groups["app"].Value.Trim()) is { } inNamed) window = inNamed;
+        // "…on the left": only a real app counts as named (9 Dec: "the tab next to it on the left" took "left" for an app).
+        var namedApp = named.Success && PickWindow(named.Groups["app"].Value.Trim()) is { } inNamed ? inNamed : null;
+        if (namedApp is not null) window = namedApp;
         window ??= PickWindow(null);
         if (window is null || window.App == "Brave") return null;
 
         _uia ??= new Uia();
         var rect = Jarvis.App.Tools.DesktopControl.RectOf(window.Handle);
         var all = await Task.Run(() => _uia.Elements((IntPtr)window.Handle, rect, max: 600), ct).ConfigureAwait(false);
-        var braveJustNow = !named.Success && DateTime.UtcNow - _braveTabAt < TimeSpan.FromMinutes(3); // no waiting for tabs that aren't coming
+        var braveJustNow = namedApp is null && DateTime.UtcNow - _braveTabAt < TimeSpan.FromMinutes(3); // no waiting for tabs that aren't coming
         for (var attempt = 0; attempt < 2 && !braveJustNow && !all.Any(f => f.Element.Kind == "tab"); attempt++)
         {
             // Apps built on Chromium (VS Code, Discord, Steam) build their accessibility list the first time
@@ -725,10 +795,10 @@ internal sealed partial class JarvisApp
         if (tabs.Count == 0)
         {
             // Switching to a tab is harmless: with no tabs here (Steam in front) and Brave open, it's Brave's tabs he means.
-            if (op == "switch" && !named.Success && _pc!.Desktop.Windows().Any(w => w.App == "Brave" && w.State != WindowState.Minimized)) return null;
+            if (op == "switch" && namedApp is null && _pc!.Desktop.Windows().Any(w => w.App == "Brave" && w.State != WindowState.Minimized)) return null;
             // "Open a YouTube tab and search for…", then "close this tab": the tab he just had opened in Brave, even though
             // Brave never came to the front (9 Dec live test: "Claude has no tabs I can see").
-            if (!named.Success && DateTime.UtcNow - _braveTabAt < TimeSpan.FromMinutes(3)) return null;
+            if (namedApp is null && DateTime.UtcNow - _braveTabAt < TimeSpan.FromMinutes(3)) return null;
             return ToolResult.Fail($"{window.App} has no tabs I can see. If you meant Brave, say \"in Brave\" too.");
         }
 
