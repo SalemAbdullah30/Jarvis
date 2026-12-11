@@ -27,3 +27,9 @@ dotnet (Join-Path $root 'tests\Jarvis.Tests\bin\Release\net10.0\Jarvis.Tests.dll
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "`nBuilt: $root\src\Jarvis.App\bin\Release\net10.0\JARVIS.exe" -ForegroundColor Green
+. (Join-Path $PSScriptRoot 'lib\Setup.Lib.ps1')
+$missingSound = Get-MissingSoundParts -Root $root
+if ($missingSound.Count -gt 0) {
+    Write-Host ('Not here yet: ' + (($missingSound | ForEach-Object { $_.Name }) -join ', ') + '.') -ForegroundColor Yellow
+    Write-Host 'scripts\run.ps1 offers to download them before JARVIS starts (or run Setup JARVIS.cmd).' -ForegroundColor Yellow
+}

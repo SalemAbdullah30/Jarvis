@@ -18,7 +18,7 @@ internal static partial class SherpaNative
     public static string? Prepare(string folder)
     {
         var dll = Path.Combine(folder, Dll + ".dll");
-        if (!File.Exists(dll)) return $"{dll} is missing. Run scripts\\setup-kokoro-wake.ps1 once.";
+        if (!File.Exists(dll)) return $"{dll} is missing. Run Setup JARVIS.cmd again: it adds only what's missing.";
         if (!File.Exists(Path.Combine(folder, "onnxruntime.dll"))) return $"onnxruntime.dll is missing from {folder}.";
         lock (typeof(SherpaNative))
         {

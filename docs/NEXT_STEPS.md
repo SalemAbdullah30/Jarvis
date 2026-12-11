@@ -1,5 +1,26 @@
 # Next steps
 
+## 2026-12-11: friends' installs (3.2.2 hotfix)
+
+- **The voiceprint download failed its checksum** on two friends' PCs (3.2.1 source download). sherpa-onnx now serves
+  `wespeaker_en_voxceleb_resnet34_LM.onnx` with one metadata entry appended (`feature_normalize_type: global-mean`,
+  39 bytes). Checked in the sandbox: the first 26,530,550 bytes are byte-for-byte the file Salem's PC has (SHA-256
+  e9848563…), and ONNX Runtime reads both. `setup-kokoro-wake.ps1` cuts the newer download back and still requires
+  the original SHA-256.
+- **Setup never retried the missing parts:** it counted the speech and voice files as "already downloaded" when only
+  whisper's model and the Kokoro folder were there, so the wake word, voiceprint and voice detector never came after
+  a run that stopped. Now `Get-MissingSoundParts` checks all 7 files; whisper and Kokoro are required, the other three
+  are extras (reported, setup goes on). `setup-kokoro-wake.ps1` no longer stops at the first extra that fails.
+- **Friends who skip Setup** (built with `build.ps1`, then started JARVIS): `run.ps1` and the new **Start JARVIS.cmd**
+  (source copy; the portable one checks the files first and only then opens PowerShell) list what's missing and ask
+  before downloading. Messages in the app and HUD say "Run Setup JARVIS.cmd again" instead of naming a script.
+- **Smart App Control** (fresh Windows 11) blocked the unsigned `Jarvis.Tests.exe`: `build.ps1` runs the tests through
+  `dotnet.exe`. JARVIS.exe itself is also unsigned, so on those PCs it is blocked too until Smart App Control is off
+  or the release is code-signed.
+
+Verified: 326 C# tests passed (Linux sandbox); the trimmed voiceprint file's SHA-256 checked in the sandbox.
+NOT RUN: `tests\setup\run-setup-tests.ps1` (needs PowerShell; 7 new sound checks), and the scripts on Windows.
+
 ## 2026-12-09 (18:15): the box by voice, and reading which boxes aren't ticked
 
 - **The same box asked by voice** (18:01-18:06): typed, "Do you see the box near the great posting?" worked; spoken,

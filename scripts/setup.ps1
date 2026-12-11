@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 . (Join-Path $PSScriptRoot 'lib\Setup.Lib.ps1')
+. (Join-Path $PSScriptRoot 'lib\Install-Sound.ps1')
 $portable = Test-PortableCopy -Root $root
 
 $logDir = Join-Path $root 'logs'
@@ -127,8 +128,8 @@ Write-Step 'What is already installed'
 Write-Info ('.NET 10 SDK: ' + $(if ($portable) { 'not needed (portable copy)' } elseif ($have.DotNetSdk10) { 'yes' } else { 'no' }))
 Write-Info ('Ollama (local AI server): ' + $(if ($have.Ollama) { 'yes' } else { 'no' }))
 Write-Info ('Model qwen3:8b: ' + $(if ($have.Model) { 'yes' } else { 'no' }))
-Write-Info ('Speech files: ' + $(if (Test-Path (Join-Path $root 'models\ggml-small.en.bin')) { 'yes' } else { 'no' }))
-Write-Info ('Voice files: ' + $(if (Test-Path (Join-Path $root 'models\kokoro')) { 'yes' } else { 'no' }))
+$soundNow = @(Get-SoundParts -Root $root)
+Write-Info ('Speech and voice files: ' + $(if (@($soundNow | Where-Object { -not $_.Present }).Count -eq 0) { 'yes' } else { ('{0} of {1} here' -f @($soundNow | Where-Object { $_.Present }).Count, $soundNow.Count) }))
 Write-Info ('Vision model qwen3-vl:8b (optional): ' + $(if (Test-OllamaModel -ListOutput $ollamaList -Model 'qwen3-vl:8b') { 'yes' } else { 'no' }))
 
 if ($CheckOnly) {
@@ -212,18 +213,36 @@ if (Test-OllamaModel -ListOutput (Get-OllamaList -exe $ollamaExe) -Model 'qwen3-
 }
 
 # ---------------------------------------------------------------- 7. speech and voice files
+# Every part is checked, not just two of them: a run that stopped halfway (11 Dec: the voiceprint failed its checksum)
+# used to count as "already downloaded", so the wake word, voiceprint and voice detector never came.
 Write-Step 'Speech and voice files'
 Write-Info (Get-SpeechDownloadNote)
-$speechReady = (Test-Path (Join-Path $root 'models\ggml-small.en.bin')) -and (Test-Path (Join-Path $root 'models\kokoro'))
-if ($speechReady) {
+$missingSound = Get-MissingSoundParts -Root $root
+if ($missingSound.Count -eq 0) {
     Write-Info 'Already downloaded.'
-} elseif (Ask 'Download the speech and voice files now?' $true) {
-    if (-not (Test-FreeSpaceHere 2)) { exit 1 }
-    try { & (Join-Path $PSScriptRoot 'setup-speech.ps1') } catch { Write-Problem ('Speech-to-text did not set up: ' + $_.Exception.Message); exit 1 }
-    try { & (Join-Path $PSScriptRoot 'setup-kokoro-wake.ps1') } catch { Write-Problem ('The voice files did not set up: ' + $_.Exception.Message); exit 1 }
 } else {
-    Write-Problem 'Setup stopped: JARVIS needs these files to hear and speak.'
-    exit 1
+    Write-Info ('Not here yet: ' + (($missingSound | ForEach-Object { $_.Name }) -join ', ') + '.')
+    if (Ask 'Download the speech and voice files now?' $true) {
+        if (-not (Test-FreeSpaceHere 2)) { exit 1 }
+        $soundProblems = Install-SoundParts -Root $root -Missing $missingSound
+        foreach ($problem in $soundProblems) { Write-Problem $problem }
+        $stillMissing = Get-MissingSoundParts -Root $root
+        $stillRequired = @($stillMissing | Where-Object { $_.Required })
+        if ($stillRequired.Count -gt 0) {
+            Write-Problem ('JARVIS cannot hear or speak without: ' + (($stillRequired | ForEach-Object { $_.Name }) -join ', ') + '. Check the internet connection and run setup again.')
+            exit 1
+        }
+        if ($stillMissing.Count -gt 0) {
+            Write-Problem ('Still missing (JARVIS works without these): ' + (($stillMissing | ForEach-Object { $_.Name }) -join ', ') + '. Run setup again later to add them.')
+        } else {
+            Write-Info 'Speech and voice files: all here.'
+        }
+    } elseif (@($missingSound | Where-Object { $_.Required }).Count -gt 0) {
+        Write-Problem 'Setup stopped: JARVIS needs these files to hear and speak.'
+        exit 1
+    } else {
+        Write-Info 'Skipped. JARVIS works without them; run setup again to add them.'
+    }
 }
 
 # ---------------------------------------------------------------- 8. optional Brave tab control
@@ -257,7 +276,7 @@ if ($NoLaunch) {
     Write-Info 'Start JARVIS later with scripts\run.ps1 (or "Start JARVIS.cmd" in the portable version).'
     exit 0
 }
-try { & (Join-Path $PSScriptRoot 'run.ps1') } catch { Write-Problem ('JARVIS did not start: ' + $_.Exception.Message); exit 1 }
+try { & (Join-Path $PSScriptRoot 'run.ps1') -NoSoundCheck } catch { Write-Problem ('JARVIS did not start: ' + $_.Exception.Message); exit 1 }
 Write-Host ''
 Write-Host 'JARVIS is starting. Click the orb in the notification area (it may be under the ^ arrow).' -ForegroundColor Green
 Write-Host 'The first screen asks for your name, microphone, voice and talk button. You can skip it and change these later.'

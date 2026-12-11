@@ -230,6 +230,30 @@ try {
     Check 'update from ZIP: the self-update options are accepted (dry run, nothing started)' (($LASTEXITCODE -eq 0) -and (($dry -join ' ') -notmatch 'Started JARVIS')) ($dry -join ' | ')
 } finally { Remove-Item -LiteralPath $pkgOut -Recurse -Force -ErrorAction SilentlyContinue }
 
+# ---- speech and voice files: every part counted, not just two (11 Dec: a stopped run counted as downloaded)
+$soundRoot = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-sound-' + [guid]::NewGuid().ToString('N'))
+try {
+    New-Item -ItemType Directory -Force $soundRoot | Out-Null
+    Check 'sound: an empty folder misses all 7 parts' (@(Get-MissingSoundParts -Root $soundRoot).Count -eq 7)
+    Check 'sound: both scripts are needed then, each once' ((@(Get-SoundScripts -Missing (Get-MissingSoundParts -Root $soundRoot)) -join ',') -eq 'setup-speech.ps1,setup-kokoro-wake.ps1')
+    foreach ($part in (Get-SoundParts -Root $soundRoot)) {
+        if ($part.Path -notlike '*speaker*') {
+            $file = Join-Path $soundRoot $part.Path
+            New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
+            Set-Content -LiteralPath $file -Value 'x'
+        }
+    }
+    $left = @(Get-MissingSoundParts -Root $soundRoot)
+    Check 'sound: the Kokoro voice there but no voiceprint is still missing something' (($left.Count -eq 1) -and ($left[0].Name -like '*voiceprint*'))
+    Check 'sound: the voiceprint is an extra, not required' (-not $left[0].Required)
+    Check 'sound: only the voice script runs for it' ((@(Get-SoundScripts -Missing $left) -join ',') -eq 'setup-kokoro-wake.ps1')
+    Check 'sound: whisper and Kokoro are required' (@(Get-SoundParts -Root $soundRoot | Where-Object { $_.Required }).Count -eq 4)
+    $speakerFile = Join-Path $soundRoot 'models\speaker\wespeaker_en_voxceleb_resnet34_LM.onnx'
+    New-Item -ItemType Directory -Force (Split-Path -Parent $speakerFile) | Out-Null
+    Set-Content -LiteralPath $speakerFile -Value 'x'
+    Check 'sound: all here, nothing missing' (@(Get-MissingSoundParts -Root $soundRoot).Count -eq 0)
+} finally { Remove-Item -LiteralPath $soundRoot -Recurse -Force -ErrorAction SilentlyContinue }
+
 Write-Host ''
 if ($script:failed.Count -eq 0) {
     Write-Host ('{0} passed, 0 failed.' -f $script:passed) -ForegroundColor Green

@@ -463,20 +463,20 @@ internal sealed partial class JarvisApp
                     ? new HealthCheck("Microphone", CheckStatus.Warn, $"The microphone \"{wanted}\" isn't connected, so the Windows default is used", "Plug in your headset")
                     : new HealthCheck("Microphone", CheckStatus.Ok, wanted.Length > 0 ? mics.First(m => m.Contains(wanted, StringComparison.OrdinalIgnoreCase)) : "Windows default"));
 
-            checks.Add(File_("Speech to text program", _config.Speech.ServerExe, "Whisper's program is missing", "Run scripts\\setup-speech.ps1"));
-            checks.Add(File_("Speech to text model", _config.Speech.Model, "Whisper's model file is missing", "Run scripts\\setup-speech.ps1"));
+            checks.Add(File_("Speech to text program", _config.Speech.ServerExe, "Whisper's program is missing", "Run Setup JARVIS.cmd again"));
+            checks.Add(File_("Speech to text model", _config.Speech.Model, "Whisper's model file is missing", "Run Setup JARVIS.cmd again"));
 
             var kokoro = _paths.Resolve(_config.Voice.KokoroFolder);
             var hasKokoro = File.Exists(Path.Combine(kokoro, "model.onnx")) || File.Exists(Path.Combine(kokoro, "model.int8.onnx"));
             var hasPiper = File.Exists(_paths.Resolve(_config.Voice.EngineExe)) && _config.Voice.Voices.Any(v => File.Exists(_paths.Resolve(v)));
             checks.Add(hasKokoro ? new HealthCheck("Voice", CheckStatus.Ok, "Kokoro")
-                : hasPiper ? new HealthCheck("Voice", CheckStatus.Warn, "Kokoro's voice files are missing, so the Piper voice is used", "Run scripts\\setup-kokoro-wake.ps1")
-                : new HealthCheck("Voice", CheckStatus.Fail, "No voice is installed, so I can't speak", "Run scripts\\setup-kokoro-wake.ps1"));
+                : hasPiper ? new HealthCheck("Voice", CheckStatus.Warn, "Kokoro's voice files are missing, so the Piper voice is used", "Run Setup JARVIS.cmd again")
+                : new HealthCheck("Voice", CheckStatus.Fail, "No voice is installed, so I can't speak", "Run Setup JARVIS.cmd again"));
 
             if (_config.WakeWord.Enabled)
                 checks.Add(Directory.Exists(_paths.Resolve(_config.WakeWord.ModelFolder)) && Directory.EnumerateFiles(_paths.Resolve(_config.WakeWord.ModelFolder)).Any()
                     ? new HealthCheck("Wake word", CheckStatus.Ok, _wake.Running ? "listening for \"Jarvis\"" : "installed (paused right now)")
-                    : new HealthCheck("Wake word", CheckStatus.Warn, "The wake word model is missing, so only Mouse 5 starts me", "Run scripts\\setup-kokoro-wake.ps1"));
+                    : new HealthCheck("Wake word", CheckStatus.Warn, "The wake word model is missing, so only Mouse 5 starts me", "Run Setup JARVIS.cmd again"));
 
             var installed = await new OllamaServer(_http).InstalledAsync(ct).ConfigureAwait(false);
             if (installed is null)

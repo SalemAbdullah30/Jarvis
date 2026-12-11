@@ -1,6 +1,13 @@
 # Changelog
 
-## 3.2.0 (2026-12-04)
+## 3.2.2 (2026-12-11)
+
+- **The voice files install by themselves again:** sherpa-onnx changed the voiceprint file on GitHub, so its checksum
+  failed and setup stopped there, without the voiceprint and the voice detector. The new file is cut back to the
+  checked one and kept. Setup now checks every speech and voice file (not just two), keeps going when an extra one
+  fails, and **Start JARVIS.cmd** asks to download whatever is missing before JARVIS starts.
+- **Smart App Control:** the build no longer stops at the tests on PCs that block unsigned programs.
+
 
 - **Fix yourself:** JARVIS reads his own logs and health check, shows the problems in a box, and fixes them himself
   (you see the change first; built and tested, undone if it fails) or hands them to Claude Code or Codex.

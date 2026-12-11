@@ -78,6 +78,42 @@ function Get-SpeechDownloadNote {
     return 'Speech-to-text (whisper small.en, about 470 MB) and the voice and listening files (about 200 MB). Each file is checked against its SHA-256 before it is kept.'
 }
 
+# The files JARVIS hears and speaks with, and the script that fetches each one. Without a required one he can't hear
+# or speak; the others (wake word, voiceprint, voice detector) he works without. Present: the file is on disk.
+function Get-SoundParts {
+    param([string]$Root)
+    $parts = @(
+        @('speech-to-text (whisper)', 'tools\whisper\whisper-server.exe', 'setup-speech.ps1', $true),
+        @('speech-to-text model (small.en)', 'models\ggml-small.en.bin', 'setup-speech.ps1', $true),
+        @('voice engine (sherpa-onnx)', 'tools\sherpa\sherpa-onnx-c-api.dll', 'setup-kokoro-wake.ps1', $true),
+        @('voice (Kokoro)', 'models\kokoro\model.int8.onnx', 'setup-kokoro-wake.ps1', $true),
+        @('wake word ("Jarvis")', 'models\kws\encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx', 'setup-kokoro-wake.ps1', $false),
+        @('your voice only (voiceprint)', 'models\speaker\wespeaker_en_voxceleb_resnet34_LM.onnx', 'setup-kokoro-wake.ps1', $false),
+        @('voice detector', 'models\vad\silero_vad.onnx', 'setup-kokoro-wake.ps1', $false)
+    )
+    foreach ($p in $parts) {
+        [pscustomobject]@{
+            Name     = $p[0]
+            Path     = $p[1]
+            Script   = $p[2]
+            Required = $p[3]
+            Present  = (Test-Path -LiteralPath (Join-Path $Root $p[1]))
+        }
+    }
+}
+
+# What is not on disk yet (an empty list when everything is there).
+function Get-MissingSoundParts {
+    param([string]$Root)
+    return @(Get-SoundParts -Root $Root | Where-Object { -not $_.Present })
+}
+
+# The setup scripts to run for those parts, each once, in order.
+function Get-SoundScripts {
+    param($Missing)
+    return @($Missing | ForEach-Object { $_.Script } | Select-Object -Unique)
+}
+
 function Get-InstalledPrerequisites {
     param([string[]]$SdkList, [string]$OllamaListOutput, [bool]$OllamaInstalled)
     [pscustomobject]@{

@@ -37,7 +37,7 @@ internal sealed class SpeakerCheck : IDisposable
     public bool Active => _settings.Enabled && Print.Ready && MissingFiles() is null;
 
     public string? MissingFiles() =>
-        !File.Exists(_model) ? $"{_model} is missing. Run scripts\\setup-kokoro-wake.ps1 once." : SherpaNative.Prepare(_nativeFolder);
+        !File.Exists(_model) ? $"{_model} is missing. Run Setup JARVIS.cmd again: it adds only what's missing." : SherpaNative.Prepare(_nativeFolder);
 
     /// <summary>The embedding of 16-bit mono audio, or null (too short, model missing).</summary>
     public async Task<float[]?> EmbedAsync(byte[] pcm16, int sampleRate)

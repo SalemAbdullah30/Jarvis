@@ -38,7 +38,7 @@ internal sealed class WhisperSidecar : IDisposable
     /// <summary>Plain reason if speech-to-text can't run at all, otherwise null.</summary>
     public string? MissingFiles() =>
         !File.Exists(_exe) ? $"the speech program is missing ({_exe})."
-        : !File.Exists(_model) ? "the speech model isn't downloaded yet. Run scripts\\setup-speech.ps1 once."
+        : !File.Exists(_model) ? "the speech model isn't downloaded yet. Run Setup JARVIS.cmd again: it adds only what's missing."
         : null;
 
     /// <summary>Starts the server if needed and waits until its model is loaded. Returns null or a reason.</summary>

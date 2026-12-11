@@ -52,7 +52,13 @@ foreach ($file in @('LICENSE', 'README.md', 'SECURITY.md', 'CHANGELOG.md', 'Setu
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $stage -Force
 }
 Set-Content -LiteralPath (Join-Path $stage 'VERSION.txt') -Encoding ASCII -Value $version
-Set-Content -LiteralPath (Join-Path $stage 'Start JARVIS.cmd') -Encoding ASCII -Value @('@echo off', 'cd /d "%~dp0"', 'start "" "%~dp0JARVIS.exe"')
+# Starts JARVIS.exe straight away when the speech and voice files are all here; otherwise scripts\run.ps1 asks
+# whether to download what's missing first, then starts him (11 Dec: friends had to set the voice files up by hand).
+$soundCheck = 'if exist "tools\whisper\whisper-server.exe" if exist "models\ggml-small.en.bin" if exist "tools\sherpa\sherpa-onnx-c-api.dll" ' +
+    'if exist "models\kokoro\model.int8.onnx" if exist "models\kws\encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx" ' +
+    'if exist "models\speaker\wespeaker_en_voxceleb_resnet34_LM.onnx" if exist "models\vad\silero_vad.onnx" (start "" "%~dp0JARVIS.exe" & exit /b 0)'
+Set-Content -LiteralPath (Join-Path $stage 'Start JARVIS.cmd') -Encoding ASCII -Value @('@echo off', 'cd /d "%~dp0"', $soundCheck,
+    'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\run.ps1"', 'if errorlevel 1 pause')
 
 # Last check: refuse to package anything private, and make sure the essentials are there.
 $shipped = @(Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object { ($_.FullName.Substring($stage.Length).TrimStart('\', '/')) -replace '/', '\' })

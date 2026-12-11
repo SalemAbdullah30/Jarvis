@@ -76,51 +76,69 @@ if ($Full -and -not (Test-Path (Join-Path $kokoro 'model.onnx'))) {
     Write-Host 'Kokoro full model: ready. Restart JARVIS to use it.' -ForegroundColor Green
 }
 
+# The wake word, voiceprint and voice detector are extras: one that fails is reported, and the others still come.
+$extrasFailed = @()
+
 # Wake word
-$kws = Join-Path $root 'models\kws'
-if (-not (Test-Path (Join-Path $kws 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx'))) {
-    $dir = Get-Archive "$base/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2" 'kws.tar.bz2' 'f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a'
-    New-Item -ItemType Directory -Force $kws | Out-Null
-    $src = Join-Path $dir 'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01'
-    foreach ($f in 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx', 'decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx',
-                   'joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx', 'tokens.txt', 'README.md') { Copy-Item (Join-Path $src $f) $kws -Force }
+try {
+    $kws = Join-Path $root 'models\kws'
+    if (-not (Test-Path (Join-Path $kws 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx'))) {
+        $dir = Get-Archive "$base/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2" 'kws.tar.bz2' 'f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a'
+        New-Item -ItemType Directory -Force $kws | Out-Null
+        $src = Join-Path $dir 'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01'
+        foreach ($f in 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx', 'decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx',
+                       'joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx', 'tokens.txt', 'README.md') { Copy-Item (Join-Path $src $f) $kws -Force }
+    }
+    Write-Host 'Wake word: ready ("Jarvis").' -ForegroundColor Green
+} catch {
+    Write-Host ('Not set up: the wake word. ' + $_.Exception.Message) -ForegroundColor Yellow
+    $extrasFailed += $_.Exception.Message
 }
-Write-Host 'Wake word: ready ("Jarvis").' -ForegroundColor Green
 
 # "Your voice only": speaker embeddings (wespeaker ResNet34, about 26 MB)
-$speaker = Join-Path $root 'models\speaker'
-$speakerFile = Join-Path $speaker 'wespeaker_en_voxceleb_resnet34_LM.onnx'
-$speakerSha = 'e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012'
-if (-not ((Test-Path $speakerFile) -and (Get-Sha256 $speakerFile) -eq $speakerSha)) {
-    New-Item -ItemType Directory -Force $speaker | Out-Null
-    Write-Host 'Downloading the voice recognition model ...'
-    & curl.exe --fail --location --progress-bar --output "$speakerFile.download" "$base/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"
-    if ($LASTEXITCODE -ne 0) { throw 'Download failed: voice recognition model' }
-    # Since Dec 2026 sherpa-onnx serves the same file with one setting added at the end ("feature_normalize_type",
-    # 39 bytes). The first 26,530,550 bytes are the file checked above, so the newer download is cut back to them
-    # and then has to match $speakerSha exactly, like before.
-    if ((Get-Sha256 "$speakerFile.download") -eq 'ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b') {
-        $fs = [IO.File]::Open("$speakerFile.download", 'Open', 'ReadWrite')
-        try { $fs.SetLength(26530550) } finally { $fs.Close() }
+try {
+    $speaker = Join-Path $root 'models\speaker'
+    $speakerFile = Join-Path $speaker 'wespeaker_en_voxceleb_resnet34_LM.onnx'
+    $speakerSha = 'e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012'
+    if (-not ((Test-Path $speakerFile) -and (Get-Sha256 $speakerFile) -eq $speakerSha)) {
+        New-Item -ItemType Directory -Force $speaker | Out-Null
+        Write-Host 'Downloading the voice recognition model ...'
+        & curl.exe --fail --location --progress-bar --output "$speakerFile.download" "$base/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"
+        if ($LASTEXITCODE -ne 0) { throw 'Download failed: voice recognition model' }
+        # Since Dec 2026 sherpa-onnx serves the same file with one setting added at the end ("feature_normalize_type",
+        # 39 bytes). The first 26,530,550 bytes are the file checked above, so the newer download is cut back to them
+        # and then has to match $speakerSha exactly, like before.
+        if ((Get-Sha256 "$speakerFile.download") -eq 'ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b') {
+            $fs = [IO.File]::Open("$speakerFile.download", 'Open', 'ReadWrite')
+            try { $fs.SetLength(26530550) } finally { $fs.Close() }
+        }
+        if ((Get-Sha256 "$speakerFile.download") -ne $speakerSha) { Remove-Item "$speakerFile.download" -Force; throw 'The voice recognition model failed its checksum. Nothing was kept.' }
+        Move-Item "$speakerFile.download" $speakerFile -Force
     }
-    if ((Get-Sha256 "$speakerFile.download") -ne $speakerSha) { Remove-Item "$speakerFile.download" -Force; throw 'The voice recognition model failed its checksum. Nothing was kept.' }
-    Move-Item "$speakerFile.download" $speakerFile -Force
+    Write-Host 'Your voice only: model ready (record your voice in HUD > Settings > Voice check).' -ForegroundColor Green
+} catch {
+    Write-Host ('Not set up: the voice recognition model. ' + $_.Exception.Message) -ForegroundColor Yellow
+    $extrasFailed += $_.Exception.Message
 }
-Write-Host 'Your voice only: model ready (record your voice in HUD > Settings > Voice check).' -ForegroundColor Green
 
 # Voice detector (Silero VAD): tells speech from noise, so turns end when you stop talking
-$vad = Join-Path $root 'models\vad'
-$vadFile = Join-Path $vad 'silero_vad.onnx'
-$vadSha = '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6'
-if (-not ((Test-Path $vadFile) -and (Get-Sha256 $vadFile) -eq $vadSha)) {
-    New-Item -ItemType Directory -Force $vad | Out-Null
-    Write-Host 'Downloading the voice detector ...'
-    & curl.exe --fail --location --progress-bar --output "$vadFile.download" "$base/asr-models/silero_vad.onnx"
-    if ($LASTEXITCODE -ne 0) { throw 'Download failed: voice detector' }
-    if ((Get-Sha256 "$vadFile.download") -ne $vadSha) { Remove-Item "$vadFile.download" -Force; throw 'The voice detector failed its checksum. Nothing was kept.' }
-    Move-Item "$vadFile.download" $vadFile -Force
+try {
+    $vad = Join-Path $root 'models\vad'
+    $vadFile = Join-Path $vad 'silero_vad.onnx'
+    $vadSha = '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6'
+    if (-not ((Test-Path $vadFile) -and (Get-Sha256 $vadFile) -eq $vadSha)) {
+        New-Item -ItemType Directory -Force $vad | Out-Null
+        Write-Host 'Downloading the voice detector ...'
+        & curl.exe --fail --location --progress-bar --output "$vadFile.download" "$base/asr-models/silero_vad.onnx"
+        if ($LASTEXITCODE -ne 0) { throw 'Download failed: voice detector' }
+        if ((Get-Sha256 "$vadFile.download") -ne $vadSha) { Remove-Item "$vadFile.download" -Force; throw 'The voice detector failed its checksum. Nothing was kept.' }
+        Move-Item "$vadFile.download" $vadFile -Force
+    }
+    Write-Host 'Voice detector: ready.' -ForegroundColor Green
+} catch {
+    Write-Host ('Not set up: the voice detector. ' + $_.Exception.Message) -ForegroundColor Yellow
+    $extrasFailed += $_.Exception.Message
 }
-Write-Host 'Voice detector: ready.' -ForegroundColor Green
 
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 
@@ -131,4 +149,5 @@ if (-not ((Test-Path (Join-Path $sys 'msvcp140.dll')) -and (Test-Path (Join-Path
 } else {
     Write-Host 'Visual C++ runtime: present.' -ForegroundColor Green
 }
+if ($extrasFailed.Count -gt 0) { throw ('Not everything was set up: ' + ($extrasFailed -join ' ')) }
 Write-Host 'Done. Restart JARVIS (tray > Restart JARVIS).'

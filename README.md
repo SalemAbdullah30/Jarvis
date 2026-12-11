@@ -72,6 +72,11 @@ its log to `logs\setup-<date>.log`.
 1. Install [Git](https://git-scm.com), clone or download this repository, and unzip it.
 2. Double-click **Setup JARVIS.cmd**. It also installs the .NET 10 SDK (through `winget`), builds JARVIS, runs the tests
    and starts it.
+3. Next time, double-click **Start JARVIS.cmd**.
+
+If the speech and voice files aren't all there (setup was skipped or stopped halfway), **Start JARVIS.cmd** lists
+what's missing and asks before downloading it. Running **Setup JARVIS.cmd** again does the same: it adds only what's
+missing.
 
 ### Optional: the vision model
 

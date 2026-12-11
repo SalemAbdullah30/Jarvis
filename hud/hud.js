@@ -436,7 +436,7 @@ async function loadHelper() {
   list.replaceChildren(...(h.memory.length ? h.memory.map((f) => el("li", {},
     el("span", { text: f.text }),
     el("button", { type: "button", text: "Forget", onclick: async () => { await api("memory/forget", { id: f.id }); loadHelper(); } }))) : [el("li", { class: "empty", text: "Nothing yet. Say \"remember that…\" or add one here." })]));
-  $("vcPrint").textContent = !h.voice_only_ready ? "Voice recognition files are missing: run scripts\\setup-kokoro-wake.ps1."
+  $("vcPrint").textContent = !h.voice_only_ready ? "Voice recognition files are missing: run Setup JARVIS.cmd again (it adds only what's missing)."
     : h.voiceprint >= 3 ? `Your voice only: on (${h.voiceprint} recordings). Other voices can't wake JARVIS or talk in a conversation.`
     : `Your voice only: ${h.voiceprint} of 3 recordings. Do step 2 ${3 - h.voiceprint} more time(s) to turn it on.`;
 }

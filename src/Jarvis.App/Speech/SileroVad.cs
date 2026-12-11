@@ -20,7 +20,7 @@ internal sealed class SileroVad : IDisposable
     {
         problem = null;
         if (sampleRate != 16000) { problem = "it needs the mic at 16000 Hz"; return null; }
-        if (!File.Exists(model)) { problem = $"{model} is missing (scripts\\setup-kokoro-wake.ps1 downloads it)"; return null; }
+        if (!File.Exists(model)) { problem = $"{model} is missing (Setup JARVIS.cmd adds it)"; return null; }
         if (SherpaNative.Prepare(nativeFolder) is { } missing) { problem = missing; return null; }
         try
         {

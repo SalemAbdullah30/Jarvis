@@ -45,7 +45,7 @@ internal sealed class WakeListener : IDisposable
     public string? MissingFiles()
     {
         foreach (var name in new[] { Encoder, Decoder, Joiner, "tokens.txt" })
-            if (!File.Exists(Path.Combine(_folder, name))) return $"{Path.Combine(_folder, name)} is missing. Run scripts\\setup-kokoro-wake.ps1 once.";
+            if (!File.Exists(Path.Combine(_folder, name))) return $"{Path.Combine(_folder, name)} is missing. Run Setup JARVIS.cmd again: it adds only what's missing.";
         if (!File.Exists(_keywordsFile)) return $"{_keywordsFile} is missing.";
         return SherpaNative.Prepare(_nativeFolder);
     }

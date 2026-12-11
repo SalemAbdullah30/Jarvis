@@ -101,9 +101,9 @@ internal sealed class KokoroEngine : IDisposable
 
     public string? MissingFiles()
     {
-        if (!File.Exists(ModelFile)) return $"{ModelFile} is missing. Run scripts\\setup-kokoro-wake.ps1 once.";
+        if (!File.Exists(ModelFile)) return $"{ModelFile} is missing. Run Setup JARVIS.cmd again: it adds only what's missing.";
         foreach (var name in new[] { "voices.bin", "tokens.txt", "lexicon-gb-en.txt" })
-            if (!File.Exists(Path.Combine(_folder, name))) return $"{Path.Combine(_folder, name)} is missing. Run scripts\\setup-kokoro-wake.ps1 once.";
+            if (!File.Exists(Path.Combine(_folder, name))) return $"{Path.Combine(_folder, name)} is missing. Run Setup JARVIS.cmd again: it adds only what's missing.";
         return SherpaNative.Prepare(_nativeFolder);
     }
 
