@@ -21,7 +21,9 @@ if ($running) {
 dotnet build Jarvis.slnx -c Release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-dotnet run --project tests\Jarvis.Tests -c Release --no-build
+# Through dotnet.exe (signed by Microsoft), not the freshly built Jarvis.Tests.exe: Windows 11's Smart App Control
+# blocks unsigned programs it hasn't seen before ("An Application Control policy has blocked this file").
+dotnet (Join-Path $root 'tests\Jarvis.Tests\bin\Release\net10.0\Jarvis.Tests.dll')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "`nBuilt: $root\src\Jarvis.App\bin\Release\net10.0\JARVIS.exe" -ForegroundColor Green

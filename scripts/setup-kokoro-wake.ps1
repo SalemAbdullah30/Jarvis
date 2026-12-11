@@ -96,6 +96,13 @@ if (-not ((Test-Path $speakerFile) -and (Get-Sha256 $speakerFile) -eq $speakerSh
     Write-Host 'Downloading the voice recognition model ...'
     & curl.exe --fail --location --progress-bar --output "$speakerFile.download" "$base/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"
     if ($LASTEXITCODE -ne 0) { throw 'Download failed: voice recognition model' }
+    # Since Dec 2026 sherpa-onnx serves the same file with one setting added at the end ("feature_normalize_type",
+    # 39 bytes). The first 26,530,550 bytes are the file checked above, so the newer download is cut back to them
+    # and then has to match $speakerSha exactly, like before.
+    if ((Get-Sha256 "$speakerFile.download") -eq 'ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b') {
+        $fs = [IO.File]::Open("$speakerFile.download", 'Open', 'ReadWrite')
+        try { $fs.SetLength(26530550) } finally { $fs.Close() }
+    }
     if ((Get-Sha256 "$speakerFile.download") -ne $speakerSha) { Remove-Item "$speakerFile.download" -Force; throw 'The voice recognition model failed its checksum. Nothing was kept.' }
     Move-Item "$speakerFile.download" $speakerFile -Force
 }
