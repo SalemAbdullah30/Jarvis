@@ -15,7 +15,9 @@ $version = $Matches[1]
 # What friends download is just JARVIS.zip, with a JARVIS folder inside (no version in either name). Each version's
 # files go in their own folder, dist\JARVIS-<version>, so an older release is never mixed in.
 $dist = if ($OutputDir) { $OutputDir } else { Join-Path (Join-Path $root 'dist') ('JARVIS-' + $version) }
-New-Item -ItemType Directory -Force $dist | Out-Null
+# A full path: the checks below cut each file's path down by the folder's length (a relative -OutputDir like
+# dist/release counted the folder itself as part of every file, and "dist" is never shipped).
+$dist = (New-Item -ItemType Directory -Force $dist).FullName
 $stage = Join-Path $dist 'JARVIS'
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
