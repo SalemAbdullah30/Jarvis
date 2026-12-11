@@ -8,6 +8,7 @@
   fails, and **Start JARVIS.cmd** asks to download whatever is missing before JARVIS starts.
 - **Smart App Control:** the build no longer stops at the tests on PCs that block unsigned programs.
 
+## 3.2.0 (2026-12-04)
 
 - **Fix yourself:** JARVIS reads his own logs and health check, shows the problems in a box, and fixes them himself
   (you see the change first; built and tested, undone if it fails) or hands them to Claude Code or Codex.
