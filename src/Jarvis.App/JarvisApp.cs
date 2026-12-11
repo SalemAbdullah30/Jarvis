@@ -88,6 +88,9 @@ internal sealed partial class JarvisApp : IDisposable
     private WakeWords.Interruption? _interruption;
     private DateTime _wakeQuietUntil = DateTime.MinValue;
     private string? _wakeProblem;
+    private DateTime _wakeTriedAt;
+    /// <summary>The mic is open without the wake word (it can't run here), so the meter and the pre-roll still work.</summary>
+    private bool _meterOnly;
     private readonly TimerBook _timers;
     private readonly ActionLog _actions;
     private PcTools? _pc;
@@ -183,6 +186,8 @@ internal sealed partial class JarvisApp : IDisposable
                 Smart = _config.MiniHud.Smart, UndercoverAllowed = _config.MiniHud.Undercover, Size = _config.MiniHud.Size,
                 Reached = OnIslandReached, ChipClicked = OnIslandChip, Log = _log.Write,
             };
+        _log.Write(_companion is null ? "Mini HUD off (mini_hud.enabled is false in the settings)."
+            : "Mini HUD on: the small dot on the top edge of the screen (rest the pointer on it; click = talk, double-click = HUD; right-click hides it, tray menu > Mini HUD brings it back).");
         // He looks at the windows on his screen and keeps off them (he's not drawn over what Salem is reading).
         _companion?.WindowRects = () => _pc is null ? [] : _pc.Desktop.Windows()
             .Where(w => w.Title != "JARVIS" && w.State != WindowState.Minimized)
@@ -1442,23 +1447,41 @@ internal sealed partial class JarvisApp : IDisposable
         if (_mic is null || _window == IntPtr.Zero) return;
         var inCall = _modes.CallApp is not null && _config.Calls.PauseWakeWord;
         var wanted = _config.WakeWord.Enabled && _ptt.Enabled && _mode != PerformanceMode.Gaming && !inCall && _handsOffFor is null;
-        if (wanted == _wake.Running) return;
         if (!wanted)
         {
+            if (!_wake.Running && !_meterOnly) return;
             _mic.StopWake();
             _wake.Stop();
+            _meterOnly = false;
             _log.Write(_handsOffFor is not null ? $"Wake word off (hands off while {_handsOffFor} runs)." : _mode == PerformanceMode.Gaming ? "Wake word off while gaming." : inCall ? $"Wake word paused while {_modes.CallApp} uses the mic." : "Wake word off.");
             return;
         }
-        var problem = _wake.Start(_config.Audio.SampleRate)
-            ?? _mic.StartWake(_window, data => _wake.Feed(data));
+        if (_wake.Running) return;
+        // The wake word failed a moment ago: tried again every few minutes, not on every timer tick.
+        var now = DateTime.UtcNow;
+        if (_wakeProblem is not null && now - _wakeTriedAt < TimeSpan.FromMinutes(3)) return;
+        _wakeTriedAt = now;
+        var problem = _wake.Start(_config.Audio.SampleRate);
         if (problem is null)
         {
-            _wakeProblem = null;
-            _log.Write($"Wake word on: say \"Jarvis\" (heard on this PC only, mic {_mic.DeviceName}).");
-            return;
+            if (_meterOnly) { _mic.StopWake(); _meterOnly = false; }
+            problem = _mic.StartWake(_window, data => _wake.Feed(data));
+            if (problem is null)
+            {
+                _wakeProblem = null;
+                _log.Write($"Wake word on: say \"Jarvis\" (heard on this PC only, mic {_mic.DeviceName}).");
+                return;
+            }
+            _wake.Stop();
         }
-        _wake.Stop();
+        else if (!_meterOnly && _mic.StartWake(_window, static _ => { }) is null)
+        {
+            // The wake word can't run (its model or sherpa-onnx), but the mic can: it stays open so the HUD's mic meter
+            // still moves and push-to-talk keeps the half second before the key (11 Dec: friends saw a dead meter and
+            // thought the mic was broken).
+            _meterOnly = true;
+            _log.Write($"Mic open for the meter only (mic {_mic.DeviceName}); push-to-talk works, \"Jarvis\" doesn't until this is fixed.");
+        }
         if (problem != _wakeProblem) _log.Write($"Wake word not available: {problem}");
         _wakeProblem = problem;
     }

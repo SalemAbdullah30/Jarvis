@@ -259,6 +259,18 @@ try {
     Check 'vc runtime: one of the two DLLs is not enough' (-not (Test-VcRuntime -SystemDir $sys))
     Set-Content -LiteralPath (Join-Path $sys 'vcruntime140_1.dll') -Value 'x'
     Check 'vc runtime: both DLLs is installed' (Test-VcRuntime -SystemDir $sys)
+    # what run.ps1 checks before starting JARVIS (11 Dec: friends started him without a model, voices or the runtime)
+    $models = Join-Path $soundRoot 'ollama-models'
+    Check 'gaps: the model manifest path' ((Get-OllamaManifestPath -ModelsDir 'C:\m' -Model 'qwen3:8b') -eq 'C:\m\manifests\registry.ollama.ai\library\qwen3\8b')
+    Check 'gaps: a name without a tag is latest' ((Get-OllamaManifestPath -ModelsDir 'C:\m' -Model 'nomic-embed') -like '*\nomic-embed\latest')
+    $gaps = (Get-SetupGaps -Root $soundRoot -SystemDir $sys -OllamaExe '' -ModelsDir $models -Built $false)
+    Check 'gaps: not built and no Ollama are both listed' ((($gaps -join '|') -match 'not built') -and (($gaps -join '|') -match 'Ollama'))
+    $gaps = (Get-SetupGaps -Root $soundRoot -SystemDir $sys -OllamaExe 'C:\ollama.exe' -ModelsDir $models -Built $true)
+    Check 'gaps: Ollama there but no model lists the model only' (($gaps.Count -eq 1) -and ($gaps[0] -match 'qwen3:8b'))
+    $manifest = Get-OllamaManifestPath -ModelsDir $models -Model 'qwen3:8b'
+    New-Item -ItemType Directory -Force (Split-Path -Parent $manifest) | Out-Null
+    Set-Content -LiteralPath $manifest -Value '{}'
+    Check 'gaps: everything there, nothing missing' ((Get-SetupGaps -Root $soundRoot -SystemDir $sys -OllamaExe 'C:\ollama.exe' -ModelsDir $models -Built $true).Count -eq 0)
 } finally { Remove-Item -LiteralPath $soundRoot -Recurse -Force -ErrorAction SilentlyContinue }
 
 Write-Host ''

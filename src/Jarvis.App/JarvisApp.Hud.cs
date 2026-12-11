@@ -59,7 +59,14 @@ internal sealed partial class JarvisApp
         WriteHudKey(server.Key);
         _hud = new HudWindow(Path.Combine(_paths.Data, "hud-profile"), _log.Write);
         _log.Write($"HUD ready on 127.0.0.1:{HudPort} (click the orb in the tray to open it).");
-        if (Environment.GetCommandLineArgs().Contains("--hud")) OpenHud();
+        // Opened by hand (Start JARVIS.cmd, setup) or the first time ever: the HUD comes up with the welcome, instead of
+        // JARVIS sitting unseen in the tray (11 Dec: friends thought he'd minimized himself and had to find the ^ arrow).
+        // Started with Windows: the tray only, as before.
+        if (Environment.GetCommandLineArgs().Contains("--hud") || !_config.Onboarding.Done)
+        {
+            _log.Write(_config.Onboarding.Done ? "HUD opened (JARVIS was started by hand)." : "HUD opened for the welcome (first start).");
+            OpenHud();
+        }
     }
 
     /// <summary>

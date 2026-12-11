@@ -176,9 +176,17 @@ if ($portable) {
 Write-Step 'Ollama (runs the AI model on this PC)'
 if (-not $ollamaExe) {
     Write-Info 'Ollama is a free local AI server. JARVIS talks to it on this PC only (127.0.0.1).'
-    if (Ask 'Install Ollama with winget now?' $true) {
-        if (-not (Install-WithWinget 'Ollama.Ollama' 'Ollama')) { Write-Problem 'Ollama did not install. Install it from https://ollama.com/download, then run setup again.'; exit 1 }
+    if (Ask 'Install Ollama now?' $true) {
+        if (-not (Install-WithWinget 'Ollama.Ollama' 'Ollama')) {
+            # No winget (or it failed): Ollama's own Windows installer, from ollama.com, run with its normal window.
+            Write-Info 'Getting the installer from ollama.com instead (about 1 GB). Click through it when it opens.'
+            $installer = Join-Path $env:TEMP 'OllamaSetup.exe'
+            & curl.exe --fail --location --progress-bar --output $installer 'https://ollama.com/download/OllamaSetup.exe'
+            if ($LASTEXITCODE -eq 0) { Start-Process -FilePath $installer -Wait }
+            Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+        }
         $ollamaExe = Get-OllamaExe
+        if (-not $ollamaExe) { Write-Problem 'Ollama did not install. Install it from https://ollama.com/download, then run setup again.'; exit 1 }
     } else {
         Write-Problem 'Setup stopped: JARVIS needs Ollama to answer.'
         exit 1
@@ -310,7 +318,7 @@ if ($NoLaunch) {
     Write-Info 'Start JARVIS later with scripts\run.ps1 (or "Start JARVIS.cmd" in the portable version).'
     exit 0
 }
-try { & (Join-Path $PSScriptRoot 'run.ps1') -NoSoundCheck } catch { Write-Problem ('JARVIS did not start: ' + $_.Exception.Message); exit 1 }
+try { & (Join-Path $PSScriptRoot 'run.ps1') -NoSetupCheck } catch { Write-Problem ('JARVIS did not start: ' + $_.Exception.Message); exit 1 }
 Write-Host ''
 Write-Host 'JARVIS is starting. Click the orb in the notification area (it may be under the ^ arrow).' -ForegroundColor Green
 Write-Host 'The first screen asks for your name, microphone, voice and talk button. You can skip it and change these later.'

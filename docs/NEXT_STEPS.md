@@ -1,5 +1,28 @@
 # Next steps
 
+## 2026-12-11 (13:30): 3.3.1, friends' installs (from Salem's report; his PC was off, made in the Linux sandbox)
+
+Friends reported: mic not working, voices not installed after setup, models not installed, JARVIS "minimizes
+himself" (they had to find him in the tray), the mini HUD not showing.
+
+- **No download existed:** the workflow only made DRAFT releases, and the v3.3.0 package step failed (package.ps1
+  writes to dist\JARVIS-<version>\ now; the upload looked in dist\). So /releases/latest had nothing and friends used
+  the source code (build, .NET, Smart App Control). Fixed: package to dist/release, publish the release as latest on
+  a version tag.
+- **"Minimizes himself":** JARVIS starts in the tray and the HUD only opened from the tray or with --hud, so the
+  first-run welcome never showed. Now the HUD opens on the first start (onboarding not done) and run.ps1 /
+  Start JARVIS.cmd pass --hud. Windows startup (Run key, no arguments) stays tray-only.
+- **Models and voices missing:** run.ps1 checks Get-SetupGaps (built, Ollama, qwen3:8b manifest on disk, Visual C++
+  runtime, the 7 voice files) and offers setup.ps1 -NoLaunch. Setup falls back to OllamaSetup.exe from ollama.com
+  when winget isn't there.
+- **Mic meter still:** the idle mic only opened for the wake word. When the wake word can't start, the mic now opens
+  for the meter only (_meterOnly), with a retry every 3 minutes instead of every timer tick.
+- **Mini HUD:** cause not known without a friend's log. Startup log line and a health check (hidden by right-click
+  or not); README says where it is.
+
+Verified: 326 C# tests (Linux sandbox). Windows CI (GitHub Actions) runs the build, the C# tests, the HUD welcome test
+and tests\setup\run-setup-tests.ps1 (new: model manifest path, Get-SetupGaps) on the push. NOT RUN: a friend's PC.
+
 ## 2026-12-11 (12:45): 3.3.0, Salem's version for friends, one download named JARVIS
 
 - **What friends had was 3.2.1** (4 Dec) and the first 3.2.2 hotfix pushed at 12:30 (only the voiceprint checksum and

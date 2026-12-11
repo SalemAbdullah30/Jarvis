@@ -121,6 +121,27 @@ function Test-VcRuntime {
     return ((Test-Path -LiteralPath (Join-Path $SystemDir 'msvcp140.dll')) -and (Test-Path -LiteralPath (Join-Path $SystemDir 'vcruntime140_1.dll')))
 }
 
+# Where Ollama keeps a downloaded model's manifest (no server needed to check): <models>\manifests\registry.ollama.ai\library\<name>\<tag>.
+function Get-OllamaManifestPath {
+    param([string]$ModelsDir, [string]$Model)
+    $parts = $Model.Split(':')
+    $tag = if ($parts.Count -gt 1) { $parts[1] } else { 'latest' }
+    return (Join-Path $ModelsDir ('manifests\registry.ollama.ai\library\' + $parts[0] + '\' + $tag))
+}
+
+# What this PC still needs before JARVIS can work, in plain words (empty when it's all there). Only checks files:
+# nothing is started, installed or downloaded here.
+function Get-SetupGaps {
+    param([string]$Root, [string]$SystemDir, [string]$OllamaExe, [string]$ModelsDir, [bool]$Built)
+    $gaps = @()
+    if (-not $Built) { $gaps += 'JARVIS itself (not built yet)' }
+    if (-not $OllamaExe) { $gaps += 'Ollama (runs the AI model)' }
+    elseif (-not (Test-Path -LiteralPath (Get-OllamaManifestPath -ModelsDir $ModelsDir -Model 'qwen3:8b'))) { $gaps += 'the AI model qwen3:8b' }
+    if (-not (Test-VcRuntime -SystemDir $SystemDir)) { $gaps += 'the Microsoft Visual C++ runtime' }
+    foreach ($part in (Get-MissingSoundParts -Root $Root)) { $gaps += $part.Name }
+    return ,$gaps
+}
+
 function Get-InstalledPrerequisites {
     param([string[]]$SdkList, [string]$OllamaListOutput, [bool]$OllamaInstalled)
     [pscustomobject]@{

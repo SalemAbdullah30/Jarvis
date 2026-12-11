@@ -473,6 +473,11 @@ internal sealed partial class JarvisApp
                 : hasPiper ? new HealthCheck("Voice", CheckStatus.Warn, "Kokoro's voice files are missing, so the Piper voice is used", "Run Setup JARVIS.cmd again")
                 : new HealthCheck("Voice", CheckStatus.Fail, "No voice is installed, so I can't speak", "Run Setup JARVIS.cmd again"));
 
+            if (_config.MiniHud.Enabled)
+                checks.Add(_companion is { Wanted: false }
+                    ? new HealthCheck("Mini HUD", CheckStatus.Warn, "The mini HUD is hidden (a right-click hides it)", "Tray menu > Mini HUD brings it back")
+                    : new HealthCheck("Mini HUD", CheckStatus.Ok, "the small dot on the top edge of the screen"));
+
             // Installed but not working (11 Dec, friends' PCs: only push-to-talk worked and the HUD's mic meter stood
             // still, while the check said all was fine): a failure, so it's said out loud at startup with the reason.
             if (_config.WakeWord.Enabled && _wakeProblem is { } wakeProblem)

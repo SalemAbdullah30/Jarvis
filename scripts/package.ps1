@@ -54,11 +54,13 @@ foreach ($file in @('LICENSE', 'README.md', 'SECURITY.md', 'CHANGELOG.md', 'Setu
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $stage -Force
 }
 Set-Content -LiteralPath (Join-Path $stage 'VERSION.txt') -Encoding ASCII -Value $version
-# Starts JARVIS.exe straight away when the speech and voice files are all here; otherwise scripts\run.ps1 asks
-# whether to download what's missing first, then starts him (11 Dec: friends had to set the voice files up by hand).
+# Starts JARVIS.exe (with his HUD window) straight away when the voice files, Ollama and the Visual C++ runtime are all
+# here; otherwise scripts\run.ps1 lists what's missing and offers to finish the setup first (11 Dec: friends had to set
+# the voice files up by hand).
 $soundCheck = 'if exist "tools\whisper\whisper-server.exe" if exist "models\ggml-small.en.bin" if exist "tools\sherpa\sherpa-onnx-c-api.dll" ' +
     'if exist "models\kokoro\model.int8.onnx" if exist "models\kws\encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx" ' +
-    'if exist "models\speaker\wespeaker_en_voxceleb_resnet34_LM.onnx" if exist "models\vad\silero_vad.onnx" (start "" "%~dp0JARVIS.exe" & exit /b 0)'
+    'if exist "models\speaker\wespeaker_en_voxceleb_resnet34_LM.onnx" if exist "models\vad\silero_vad.onnx" ' +
+    'if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" if exist "%WINDIR%\System32\vcruntime140_1.dll" (start "" "%~dp0JARVIS.exe" --hud & exit /b 0)'
 Set-Content -LiteralPath (Join-Path $stage 'Start JARVIS.cmd') -Encoding ASCII -Value @('@echo off', 'cd /d "%~dp0"', $soundCheck,
     'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\run.ps1"', 'if errorlevel 1 pause')
 

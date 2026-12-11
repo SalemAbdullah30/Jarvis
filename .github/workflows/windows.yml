@@ -1,7 +1,9 @@
 # Every action is pinned to a full commit SHA (the version is in the comment). To update one, change both together.
 # Builds and tests JARVIS on Windows. Runs on every push to main, every pull request, and on demand.
-# A version tag (v3.1.0, ...) also builds the portable package and makes a DRAFT GitHub release with the
-# ZIPs and SHA256SUMS.txt. The draft is never published automatically; the owner reviews and publishes it.
+# A version tag (v3.3.1, ...) also builds the portable package and publishes the GitHub release with JARVIS.zip,
+# the source ZIP and SHA256SUMS.txt, as the latest release, so friends' link
+# https://github.com/SalemAbdullah30/Jarvis/releases/latest/download/JARVIS.zip always gets it. Pushing the tag is the
+# owner's go-ahead; nothing is released from a plain push to main.
 name: Windows build and tests
 
 on:
@@ -59,18 +61,18 @@ jobs:
 
       - name: Build the portable folder, ZIPs and checksums
         shell: pwsh
-        run: ./scripts/package.ps1
+        run: ./scripts/package.ps1 -OutputDir dist/release
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: jarvis-package
           path: |
-            dist/*.zip
-            dist/SHA256SUMS.txt
+            dist/release/*.zip
+            dist/release/SHA256SUMS.txt
           if-no-files-found: error
 
-  draft-release:
-    name: Draft GitHub release (not published)
+  release:
+    name: Publish the GitHub release
     needs: package
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -84,7 +86,17 @@ jobs:
 
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
         with:
-          draft: true
+          draft: false
+          make_latest: true
+          name: JARVIS ${{ github.ref_name }}
+          body: |
+            ## Install
+            1. Download **JARVIS.zip** below.
+            2. Right-click it > **Extract All**. You get a **JARVIS** folder.
+            3. Double-click **Setup JARVIS.cmd** in it and press **Enter**. It installs everything and opens JARVIS.
+
+            Next time, double-click **Start JARVIS.cmd**. Problems? See "If something doesn't work" in the
+            [README](https://github.com/SalemAbdullah30/Jarvis#if-something-doesnt-work). What changed: [CHANGELOG](https://github.com/SalemAbdullah30/Jarvis/blob/main/CHANGELOG.md).
           files: |
             dist/*.zip
             dist/SHA256SUMS.txt

@@ -1,33 +1,41 @@
-# Starts JARVIS V3 in the background (tray orb). Uses the built JARVIS.exe, or the portable JARVIS.exe in this folder.
-# Before that, if the speech and voice files aren't all here (built without Setup JARVIS.cmd, or a setup that stopped
-# halfway), it asks once whether to download them. -NoSoundCheck skips that (setup.ps1 has just asked).
-param([switch]$NoSoundCheck)
+# Starts JARVIS (the tray orb, and the HUD window so you can see him). Uses the built JARVIS.exe, or the portable
+# JARVIS.exe in this folder. First it checks this PC has everything JARVIS needs (Ollama and its model, the Visual C++
+# runtime, the speech and voice files, and for the source copy JARVIS built); if not, it asks once and runs the setup
+# (11 Dec: friends who skipped or half-finished setup had no voice, no model and no wake word).
+# -NoSetupCheck skips that (setup.ps1 has just done it).
+param([switch]$NoSetupCheck, [switch]$NoSoundCheck)
 $root = Split-Path -Parent $PSScriptRoot
 $built = Join-Path $root 'src\Jarvis.App\bin\Release\net10.0\JARVIS.exe'
 $portableExe = Join-Path $root 'JARVIS.exe'
-$exe = $null
-if (Test-Path -LiteralPath $built) { $exe = $built } elseif (Test-Path -LiteralPath $portableExe) { $exe = $portableExe }
-if (-not $exe) {
-    Write-Host 'JARVIS.exe is not built yet. Run: powershell -ExecutionPolicy Bypass -File scripts\build.ps1' -ForegroundColor Yellow
-    exit 1
-}
-$exe = [string]$exe
-if (-not $NoSoundCheck) {
+
+if (-not ($NoSetupCheck -or $NoSoundCheck)) {
     . (Join-Path $PSScriptRoot 'lib\Setup.Lib.ps1')
-    . (Join-Path $PSScriptRoot 'lib\Install-Sound.ps1')
-    $missing = Get-MissingSoundParts -Root $root
-    if ($missing.Count -gt 0) {
-        Write-Host ('JARVIS is missing: ' + (($missing | ForEach-Object { $_.Name }) -join ', ') + '.') -ForegroundColor Yellow
-        Write-Host (Get-SpeechDownloadNote)
-        $answer = Read-Host 'Download them now? [Y/n]'
+    $ollamaExe = $null
+    $cmd = Get-Command ollama -ErrorAction SilentlyContinue
+    if ($cmd) { $ollamaExe = $cmd.Source }
+    elseif (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe')) { $ollamaExe = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe' }
+    $modelsDir = if ($env:OLLAMA_MODELS) { $env:OLLAMA_MODELS } else { Join-Path $env:USERPROFILE '.ollama\models' }
+    $isBuilt = (Test-Path -LiteralPath $built) -or (Test-Path -LiteralPath $portableExe)
+    $gaps = Get-SetupGaps -Root $root -SystemDir (Join-Path $env:WINDIR 'System32') -OllamaExe $ollamaExe -ModelsDir $modelsDir -Built $isBuilt
+    if ($gaps.Count -gt 0) {
+        Write-Host ''
+        Write-Host 'JARVIS is not fully set up on this PC yet. Missing:' -ForegroundColor Yellow
+        foreach ($gap in $gaps) { Write-Host ('  - ' + $gap) -ForegroundColor Yellow }
+        $answer = Read-Host 'Finish the setup now? [Y/n]'
         if (ConvertTo-Consent -Answer $answer -Default $true) {
-            foreach ($problem in (Install-SoundParts -Root $root -Missing $missing)) { Write-Host $problem -ForegroundColor Yellow }
-            $still = Get-MissingSoundParts -Root $root
-            if ($still.Count -gt 0) { Write-Host ('Still missing: ' + (($still | ForEach-Object { $_.Name }) -join ', ') + '. Run Setup JARVIS.cmd again later.') -ForegroundColor Yellow }
+            & (Join-Path $PSScriptRoot 'setup.ps1') -NoLaunch
         } else {
-            Write-Host 'Skipped. Run Setup JARVIS.cmd later to add them.'
+            Write-Host 'Skipped. JARVIS may not hear, speak or answer until it is done (double-click Setup JARVIS.cmd).'
         }
     }
 }
-Start-Process -FilePath $exe -WorkingDirectory $root
-Write-Host 'JARVIS V3 started. Look for the orb in the notification area (it may be under the ^ arrow).'
+
+$exe = $null
+if (Test-Path -LiteralPath $built) { $exe = $built } elseif (Test-Path -LiteralPath $portableExe) { $exe = $portableExe }
+if (-not $exe) {
+    Write-Host 'JARVIS is not built yet. Double-click Setup JARVIS.cmd (it builds it).' -ForegroundColor Yellow
+    exit 1
+}
+Start-Process -FilePath ([string]$exe) -ArgumentList '--hud' -WorkingDirectory $root
+Write-Host 'JARVIS started. His window (the HUD) opens in a moment; when you close it he keeps running in the tray,'
+Write-Host 'near the clock (click the ^ arrow if you do not see him).'

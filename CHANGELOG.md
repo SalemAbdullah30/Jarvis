@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.3.1 (2026-12-11)
+
+- **There is a download now:** the release is published by itself when a version is tagged, with **JARVIS.zip**, so
+  https://github.com/SalemAbdullah30/Jarvis/releases/latest/download/JARVIS.zip works. Before, releases were only
+  drafts and the 3.3.0 package step failed, so friends had to use the source code.
+- **JARVIS shows himself:** the first start, and every start from Start JARVIS.cmd or Setup, opens his window (the
+  HUD) with the welcome, instead of hiding in the tray. Starting with Windows still goes straight to the tray.
+- **Start JARVIS.cmd finishes a half-done setup:** it checks for Ollama and the AI model, the Visual C++ runtime,
+  every voice file, and (source copy) the build; if anything is missing it lists it and runs the setup.
+- **Setup installs Ollama even without winget**, from ollama.com's own installer.
+- **The mic meter moves even when "Jarvis" can't listen**, so a working mic no longer looks broken; the health check
+  and the log say where the mini HUD is, and when it's hidden.
+- **A README anyone can follow:** install in 3 steps, how to use him, and what to do when something doesn't work.
+
 ## 3.3.0 (2026-12-11)
 
 - **One download, named JARVIS:** friends download `JARVIS.zip` from

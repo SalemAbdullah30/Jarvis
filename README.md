@@ -1,16 +1,50 @@
-# JARVIS V3: a voice assistant for Windows
+# JARVIS: a voice assistant for Windows
 
-**Beta 3.1.0.** JARVIS is a local voice assistant for Windows. It runs in the notification area. You hold a key,
-speak, and it answers out loud and can open apps and games, move and tidy windows and desktop icons, control Brave
-tabs, play videos on your PC, and read your mail and calendar if you connect Google.
+JARVIS lives on your PC. You talk to him, he talks back, and he can open apps and games, move windows, control Brave
+tabs, play music and videos, and more. Everything runs on your own PC.
 
-Speech recognition and the chat model run on your PC. Nothing leaves your PC except the update check and, only if you
-connect it, read-only Gmail and Calendar. See [Privacy](#privacy).
+## Install (3 steps)
 
-> **Beta warning.** This is the first public beta. It has been built and tested with automated tests, but the
-> Windows-only parts (microphone, windows, games, the HUD, the installer scripts and the anti-cheat "hands off" mode)
-> still need testing on more PCs. Read [Known limits](#known-limits) before you rely on it. Please report problems
-> with the [bug-report guide](docs/BUG_REPORTS.md).
+**You need:** Windows 10 or 11 (64-bit), a microphone, about 10 GB of free space, and 16 GB of memory for the best
+speed (8 GB works, just slower).
+
+1. **Download** [**JARVIS.zip**](https://github.com/SalemAbdullah30/Jarvis/releases/latest/download/JARVIS.zip).
+   This link always gives the newest version. (Don't use the green "Code" button: that's the source code.)
+2. **Unzip it:** right-click **JARVIS.zip** > **Extract All** > **Extract**. You get a folder called **JARVIS**.
+   Put it somewhere it can stay, like **Documents**.
+3. **Set it up:** open the **JARVIS** folder and double-click **Setup JARVIS.cmd**. A black window opens and asks
+   one question, *"Install everything JARVIS needs now?"* Press **Enter**. Then wait: it downloads about 6 GB (the
+   AI model, his voice and his hearing), which can take 10 to 30 minutes. If Windows asks "Do you want to allow
+   this app to make changes?", click **Yes**. When it's done, JARVIS opens by himself.
+
+That's it. **Next time, double-click Start JARVIS.cmd** in the same folder. If anything is ever missing, it tells you
+and offers to fix it.
+
+## Using JARVIS
+
+- **The first time,** his window (the HUD) opens with a short welcome: your name, your microphone, his voice and
+  your talk button. Pick your headset's microphone there if it isn't the Windows default.
+- **To talk to him:** say **"Jarvis"**, wait for "Yes, sir?", then talk. Or hold the **talk button** (Mouse 5, the
+  forward side button on most mice) while you talk, and let go when you're done.
+- **Where he is:** a small dot on the **top edge of your screen** (rest the mouse on it; click it to talk,
+  double-click to open his window). He also sits in the **tray** by the clock (click the **^** arrow if you don't
+  see him). Closing his window doesn't close him; he keeps running there.
+- **Quit:** right-click him in the tray > **Quit JARVIS**.
+
+## If something doesn't work
+
+Ask JARVIS **"run a check"**, or right-click him in the tray > **Run health check**. He says what's wrong and how to fix it.
+Most problems are fixed by **double-clicking Setup JARVIS.cmd again**: it only adds what's missing.
+
+| What you see | What to do |
+| --- | --- |
+| Windows says it **protected your PC** or **blocked** JARVIS ("Application Control" / Smart App Control) | Click **More info** > **Run anyway** if it's offered. If not: Windows Security > App & browser control > **Smart App Control** > **Off**. JARVIS isn't signed by a paid certificate yet, so new Windows 11 PCs block it. |
+| **"Jarvis" does nothing**, but the talk button works | At startup he says why. Usually it's the Visual C++ runtime: run **Setup JARVIS.cmd** again (it installs it), then restart JARVIS. |
+| He **doesn't hear you** at all | Open his window > Settings > **Microphone**, pick your headset, and watch the meter move when you talk. Also check Windows Settings > Privacy & security > **Microphone** > "Let desktop apps access your microphone" is **On**. |
+| He hears you but **doesn't answer** | Ollama (the program that runs his brain) isn't running or the model is missing. Run **Setup JARVIS.cmd** again. |
+| **No voice** | Run **Setup JARVIS.cmd** again: it downloads the voice files that are missing. |
+| You **can't see the small dot** | It's at the top edge of the screen and moves off things you're reading. If you right-clicked it, it's hidden: tray > **Mini HUD** brings it back. |
+| Still stuck | Send the person who gave you JARVIS the newest file in the **logs** folder (`jarvis-<date>.log`) and `logs\doctor.txt`. |
 
 ## Features
 
@@ -48,26 +82,9 @@ These are the setup script's tiers. Sizes are approximate.
 - Disk space: about 10 GB free for the speech, voice and chat-model files. The vision model needs about 9 GB more.
 - Graphics: no graphics card is needed. Without graphics memory the model runs on the processor, which is slower.
 
-## Install
+## More install options
 
-### Option 1: download JARVIS (for friends)
-
-1. Download **JARVIS.zip**: https://github.com/SalemAbdullah30/Jarvis/releases/latest/download/JARVIS.zip
-   (always the newest version).
-2. Right-click it, choose **Extract All**, and extract it somewhere you own, such as `Documents`. You get a
-   **JARVIS** folder.
-3. In the JARVIS folder, double-click **Setup JARVIS.cmd**. It shows what this PC has, then asks one question:
-   "Install everything JARVIS needs now?" Press **Enter** for yes. It installs Ollama, the AI model `qwen3:8b`
-   (about 5 GB), the speech and voice files (about 700 MB, each checked against its SHA-256) and, if missing, the
-   Microsoft Visual C++ runtime, then starts JARVIS. Say no instead to be asked about each one.
-4. The first screen asks for your name, microphone, voice and push-to-talk key.
-5. Next time, double-click **Start JARVIS.cmd**. If a voice file is ever missing, it asks before downloading it.
-
-`JARVIS.exe` includes what it needs, so the .NET SDK isn't needed. Setup writes its log to `logs\setup-<date>.log`.
-On a PC with Smart App Control on (some new Windows 11 PCs), Windows blocks `JARVIS.exe` because it isn't signed:
-turn Smart App Control off in Windows Security > App & browser control, or ask the person who sent you JARVIS.
-
-### Option 2: from source (for developers)
+### From the source code (for developers)
 
 1. Install [Git](https://git-scm.com), clone or download this repository, and unzip it.
 2. Double-click **Setup JARVIS.cmd**. It also installs the .NET 10 SDK (through `winget`), builds JARVIS, runs the tests
@@ -92,17 +109,6 @@ It is several gigabytes. Check the size on ollama.com before you pull it. The se
 
 `scripts\setup-browser.ps1` sets up **JARVIS Tab Control** for Brave. It talks only to JARVIS on `127.0.0.1`.
 Its permissions are described in [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md).
-
-## First run
-
-When JARVIS starts for the first time, a welcome asks for four things, one step at a time:
-
-1. **Your name.** JARVIS uses it instead of a default. You can skip and set it later.
-2. **Microphone.** The Windows default, or a microphone from the list.
-3. **Voice.** Kokoro or Piper, and a preview.
-4. **Push-to-talk key.** Mouse 5 by default. Press the key you want, or skip.
-
-The welcome stays on screen until you finish or skip it. Everything it sets can be changed later in the HUD's settings.
 
 ## Settings
 
@@ -178,7 +184,7 @@ still needs testing.
 - **Windows PowerShell 5.1:** the setup scripts are checked for 5.1 syntax by the tests, but they have not been run on 5.1 yet.
 - **Brave extension:** it asks for permission one site at a time, only when you click. You can remove a site's permission at any time.
 
-## Troubleshooting
+## More troubleshooting
 
 | What you see | What to do |
 | --- | --- |
