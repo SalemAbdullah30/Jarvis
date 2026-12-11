@@ -226,6 +226,15 @@
         <div class="row wrap"><button type="button" id="vcApply" disabled>Use the suggested level</button><button type="button" id="vcReset" class="danger">Forget my voice</button></div>
         <small class="group-note" id="vcPrint"></small>
       </div>
+
+      <div class="group">
+        <h2>iPhone app</h2>
+        <p class="group-note">Talk to JARVIS from the JARVIS app on your iPhone, on your home Wi-Fi. Off until you turn it on; then only phones you pair here can reach him.</p>
+        <label class="setting"><div><b>Phone link</b><small id="p_where">Off.</small></div><span class="switch"><input type="checkbox" id="p_on"><i></i></span></label>
+        <div class="setting"><div><b>Pair a phone</b><small>Shows a code to type in the app. It works once, for 3 minutes.</small></div><button type="button" id="p_pair">Pair a phone</button></div>
+        <p class="phone-code" id="p_code" hidden></p>
+        <ul class="memory-list" id="p_list"></ul>
+      </div>
     </section>
 
     <!-- ============================================================ BRAIN -->

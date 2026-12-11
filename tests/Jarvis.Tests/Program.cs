@@ -1,4 +1,5 @@
-﻿using System.Buffers.Binary;
+﻿using Jarvis.Core.Phone;
+using System.Buffers.Binary;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -6419,6 +6420,56 @@ t.Test("9 Dec (18:01-18:06, by voice): the box asked every which way is pointed 
     t.Equal(7, RelativeThing.Pick(wide, RelativeThing.Parse("the clickable box is near principle of biology on the right side")!)?.Number);
     var farRight = new List<UiElement>(wide) { new(10, "PRINCIPLES OF BIOLOGY: CELLS (BI_221Z_003_F2026)", "link", new(1800, 600, 1990, 620), true) };
     t.Equal(7, RelativeThing.Pick(farRight, RelativeThing.Parse("the clickable box is near principle of biology on the right side")!)?.Number);
+});
+
+t.Test("11 Dec: the iPhone link pairs with a one-off code and only takes signed, fresh requests", () =>
+{
+    var now = new DateTime(2026, 12, 11, 20, 0, 0, DateTimeKind.Utc);
+    var pairing = new PhonePairing();
+    t.Equal(PairOutcome.NoCode, pairing.Try("123456", now));                    // nothing open, nothing pairs
+    var code = pairing.NewCode(now);
+    t.Equal(6, code.Length);
+    t.True(code.All(char.IsDigit));
+    t.Equal(PairOutcome.Wrong, pairing.Try(code == "000000" ? "111111" : "000000", now));
+    t.Equal(PairOutcome.Paired, pairing.Try(" " + code + " ", now.AddMinutes(1)));
+    t.Equal(PairOutcome.NoCode, pairing.Try(code, now.AddMinutes(1)));         // one phone per code
+    code = pairing.NewCode(now);
+    t.Equal(PairOutcome.NoCode, pairing.Try(code, now.AddMinutes(4)));         // 3 minutes, then gone
+    code = pairing.NewCode(now);
+    var wrong = code == "000000" ? "111111" : "000000";
+    for (var i = 0; i < PhonePairing.MaxTries - 1; i++) t.Equal(PairOutcome.Wrong, pairing.Try(wrong, now));
+    t.Equal(PairOutcome.TooManyTries, pairing.Try(wrong, now));
+    t.Equal(PairOutcome.NoCode, pairing.Try(code, now));                       // guessing ends the code
+
+    var phone = new PairedPhone(PhoneAuth.NewId(), "Salem's iPhone", PhoneAuth.NewToken(), now);
+    t.Equal(64, phone.Token.Length);
+    var auth = new PhoneAuth();
+    var body = System.Text.Encoding.UTF8.GetBytes("{\"text\":\"open steam\"}");
+    var time = new DateTimeOffset(now).ToUnixTimeSeconds().ToString();
+    var sign = PhoneAuth.Sign(phone.Token, "POST", "/phone/ask", time, "nonce-0001", PhoneAuth.BodyHash(body));
+    // the same as the iPhone computes it (CryptoKit HMAC-SHA256 over the same text): a fixed vector
+    t.Equal("71dfe9fa175b4adf3c8b7d80589b8cd973bbe69d294ccbc15e63a18fa0376096", PhoneAuth.Sign("k", "GET", "/phone/state", "1", "n", PhoneAuth.BodyHash([])));
+    t.Null(auth.Check(phone, "POST", "/phone/ask", time, "nonce-0001", sign, body, now.AddSeconds(5)));
+    t.Equal("repeated request", auth.Check(phone, "POST", "/phone/ask", time, "nonce-0001", sign, body, now.AddSeconds(6)));
+    t.Equal("bad signature", auth.Check(phone, "POST", "/phone/ask", time, "nonce-0002", sign, body, now));
+    var other = System.Text.Encoding.UTF8.GetBytes("{\"text\":\"shut down\"}");
+    t.Equal("bad signature", auth.Check(phone, "POST", "/phone/ask", time, "nonce-0003", PhoneAuth.Sign(phone.Token, "POST", "/phone/ask", time, "nonce-0003", PhoneAuth.BodyHash(body)), other, now));
+    t.Equal("bad signature", auth.Check(phone, "POST", "/phone/stop", time, "nonce-0004", PhoneAuth.Sign(phone.Token, "POST", "/phone/ask", time, "nonce-0004", PhoneAuth.BodyHash(body)), body, now));
+    t.Equal("the phone's clock is off by more than 2 minutes", auth.Check(phone, "POST", "/phone/ask", time, "nonce-0005", PhoneAuth.Sign(phone.Token, "POST", "/phone/ask", time, "nonce-0005", PhoneAuth.BodyHash(body)), body, now.AddMinutes(3)));
+    t.Equal("unknown phone: pair it again", auth.Check(null, "GET", "/phone/state", time, "nonce-0006", "x", [], now));
+    t.Equal("unsigned request", auth.Check(phone, "GET", "/phone/state", time, "nonce-0007", null, [], now));
+    var stranger = phone with { Token = PhoneAuth.NewToken() };
+    t.Equal("bad signature", auth.Check(phone, "GET", "/phone/state", time, "nonce-0008", PhoneAuth.Sign(stranger.Token, "GET", "/phone/state", time, "nonce-0008", PhoneAuth.BodyHash([])), [], now));
+
+    // RFC 4231 test case 2, so the Swift side can be checked against the same numbers
+    t.Equal("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+        Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData("Jefe"u8, "what do ya want for nothing?"u8)).ToLowerInvariant());
+
+    var saved = PhoneStore.Write([phone]);
+    t.Equal("Salem's iPhone", PhoneStore.Parse(saved)[0].Name);
+    t.Equal(0, PhoneStore.Parse("not json").Count);
+    t.Equal("iPhone", PhoneStore.CleanName("<script>"[..0]));
+    t.Equal("Bob iPhone", PhoneStore.CleanName("Bob <iPhone>"));
 });
 
 return await t.Finish();

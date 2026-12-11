@@ -425,6 +425,39 @@ function fillSelect(id, values, current, labels) {
 
 let vcNoise = null, vcThreshold = null;
 
+// ---------------------------------------------------------------- iPhone app (phone link)
+let phoneTimer = null;
+
+function renderPhone(p) {
+  if (!p) return;
+  $("p_on").checked = p.enabled;
+  const where = p.addresses.length ? p.addresses.map((a) => a + ":" + p.port).join(" or ") : "no home network found";
+  $("p_where").textContent = !p.enabled ? "Off." : p.running ? "On. In the app, this PC is " + where + "." : "On, but it couldn't start: see the log.";
+  $("p_pair").disabled = !p.running;
+  $("p_list").replaceChildren(...(p.phones.length ? p.phones.map((ph) => el("li", {},
+    el("span", { text: ph.name + " · paired " + ph.added }),
+    el("button", { type: "button", text: "Forget", onclick: async () => renderPhone(await act("phone", { action: "forget", id: ph.id }, "Forgotten.")) }))) : [el("li", { class: "empty", text: "No phones paired yet." })]));
+}
+
+async function loadPhone() {
+  try { renderPhone(await api("phone")); } catch { /* the PC side is older: nothing to show */ }
+}
+
+function showPhoneCode(p) {
+  const box = $("p_code");
+  clearInterval(phoneTimer);
+  if (!p || !p.code) { box.hidden = true; return; }
+  let left = p.seconds;
+  const where = p.addresses.length ? p.addresses[0] + ":" + p.port : "";
+  const paint = () => {
+    box.replaceChildren(el("b", { text: p.code }), el("span", { text: `In the JARVIS app, type this PC's address ${where} and this code. ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left.` }));
+    if (left-- <= 0) { clearInterval(phoneTimer); box.hidden = true; loadPhone(); }
+  };
+  box.hidden = false;
+  paint();
+  phoneTimer = setInterval(paint, 1000);
+}
+
 async function loadHelper() {
   let h;
   try { h = await api("helper"); } catch { return; }
@@ -506,6 +539,12 @@ function bindHelper() {
     toast("Forgot your voice. Anyone can wake JARVIS until you record it again.");
     loadHelper();
   });
+  // The phone link is switched at once (not with the Save bar): it opens or closes a network door.
+  $("p_on").addEventListener("change", async (e) => {
+    const r = await act("phone", { action: e.target.checked ? "enable" : "disable" });
+    if (r) renderPhone(r); else loadPhone();
+  });
+  $("p_pair").addEventListener("click", async () => showPhoneCode(await act("phone", { action: "pair" }, null)));
 }
 
 async function openSettings() {
@@ -570,7 +609,7 @@ function closeSettings() {
 
 // ---------------------------------------------------------------- pages and the save bar
 const SETTINGS_PAGES = new Set(["voice", "brain", "shortcuts", "desktop"]);
-const INSTANT = new Set(["m_detailed", "m_quiet", "m_muted", "s_startup", "memAdd", "phraseSay", "phraseDoes", "askInput", "pttToggle", "btToggle", "volume", "timerMin", "timerLabel", "newTabInput", "launchInput"]);
+const INSTANT = new Set(["p_on", "m_detailed", "m_quiet", "m_muted", "s_startup", "memAdd", "phraseSay", "phraseDoes", "askInput", "pttToggle", "btToggle", "volume", "timerMin", "timerLabel", "newTabInput", "launchInput"]);
 let dirty = false, page = "home";
 
 function showPage(name) {
@@ -584,6 +623,7 @@ function showPage(name) {
   }
   if (SETTINGS_PAGES.has(name) && !settings) openSettings();
   if (name === "answers" || name === "memory") loadHelper();
+  if (name === "voice") loadPhone();
   if (name !== "voice") stopCapture();
   document.querySelector(".content").scrollTop = 0;
   renderSaveBar();

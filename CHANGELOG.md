@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **JARVIS for iPhone (test build):** hold the ring on your iPhone and talk (or type); JARVIS on your PC does it, and
+  his answer shows on the phone and is read out. Home Wi-Fi only. Pair with a 6-digit code from the PC (Voice & mic >
+  iPhone app); every request is signed with the phone's secret. The phone link is off until you turn it on. The app is
+  an unsigned .ipa for ESign, Sideloadly, AltStore or Xcode: see `ios/README.md`.
+- **README with pictures:** install in 3 steps, real screenshots of his window, what to say and what to do when
+  something doesn't work.
+
 ## 3.3.1 (2026-12-11)
 
 - **There is a download now:** the release is published by itself when a version is tagged, with **JARVIS.zip**, so

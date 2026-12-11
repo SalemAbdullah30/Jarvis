@@ -32,6 +32,7 @@ public sealed class JarvisConfig
     public LearningSettings Learning { get; set; } = new();
     public NotesSettings Notes { get; set; } = new();
     public CommandSettings Commands { get; set; } = new();
+    public PhoneSettings Phone { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -130,6 +131,8 @@ public sealed class JarvisConfig
             problems.Add($"gaming.default_launcher \"{Gaming.DefaultLauncher}\" must be steam, epic or any.");
         if (WakeWord.ConversationQuietSeconds is < 0 or > 3600)
             problems.Add("wake_word.conversation_quiet_seconds must be between 0 (only \"stand by\" ends it) and 3600.");
+        if (Phone.Port is < 1024 or > 65535)
+            problems.Add("phone.port must be between 1024 and 65535 (47830 is the default).");
         if (MiniHud.Size is < Jarvis.Core.Hud.BubbleShape.MinSize or > Jarvis.Core.Hud.BubbleShape.MaxSize)
             problems.Add($"mini_hud.size must be between {Jarvis.Core.Hud.BubbleShape.MinSize} and {Jarvis.Core.Hud.BubbleShape.MaxSize} (pixels at 100% scaling; 40 is the default).");
         if (!Jarvis.Core.Desktop.Monitors.IsValidOrder(Desktop.MonitorOrder))
@@ -207,6 +210,16 @@ public sealed class ModelSettings
 }
 
 /// <summary>Speech-to-text with whisper.cpp's server, on the CPU so games keep the whole GPU.</summary>
+/// <summary>
+/// The JARVIS iPhone app on your home Wi-Fi. Off until you turn it on: then JARVIS also listens on your local network
+/// (Windows asks once to allow it), only for phones paired with a code shown on this PC.
+/// </summary>
+public sealed class PhoneSettings
+{
+    public bool Enabled { get; set; }
+    public int Port { get; set; } = 47830;
+}
+
 /// <summary>First-run welcome. New installs start with Done = false; finishing or skipping it sets Done.</summary>
 public sealed class OnboardingSettings
 {

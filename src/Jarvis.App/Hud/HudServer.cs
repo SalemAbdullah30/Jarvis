@@ -148,7 +148,7 @@ internal sealed class HudServer(int port, string hudFolder, string key, Func<Htt
         await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
 
     /// <summary>Reads up to the blank line; returns any body bytes that came in the same read.</summary>
-    private static async Task<(string? Head, byte[] Extra)> ReadHead(NetworkStream stream, CancellationToken ct)
+    internal static async Task<(string? Head, byte[] Extra)> ReadHead(NetworkStream stream, CancellationToken ct)
     {
         var buffer = new byte[16 * 1024];
         var count = 0;

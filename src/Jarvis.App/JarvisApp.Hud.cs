@@ -235,6 +235,10 @@ internal sealed partial class JarvisApp
                 var timer = _pc!.Timers.Add(seconds, S("label"), DateTime.UtcNow);
                 return Result(true, $"Timer \"{timer.Label}\" set.");
 
+            case ("GET", "/api/phone"):
+                return Ok(PhoneHud());
+            case ("POST", "/api/phone"):
+                return await PhoneHudActionAsync(b);
             case ("POST", "/api/settings"):
                 return await SaveSettings(b);
             case ("POST", "/api/voice-preview"):

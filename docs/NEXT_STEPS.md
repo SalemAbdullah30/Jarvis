@@ -1,5 +1,18 @@
 # Next steps
 
+## 2026-12-11 (16:00): JARVIS for iPhone (phone link + Swift app)
+
+- **PC side:** `Jarvis.Core/Phone` (pairing code: 6 digits, 3 minutes, one phone, 5 tries; HMAC-SHA256 signed requests
+  with time window and nonce; tests incl. a fixed vector and RFC 4231). `Jarvis.App/Phone/PhoneServer` listens on
+  0.0.0.0:47830 only when phone.enabled, refuses non-private addresses, serves /phone/pair, /phone/state, /phone/ask,
+  /phone/stop. Secrets in data\phones.json sealed with DPAPI. HUD: Voice & mic > iPhone app (switch, Pair a phone with
+  the code and address, paired phones with Forget). "Answer on the phone" makes the PC stay quiet for that turn.
+- **iPhone app (ios/, Swift/SwiftUI, iOS 16+):** pair screen, hold-to-talk ring with on-device speech recognition,
+  typing, answers read out with an en-GB voice, settings (answer on phone, stop talking, forget PC). Built unsigned by
+  .github/workflows/ios.yml on macos-15 (XcodeGen) and published on the "iphone" pre-release as JARVIS-iPhone.ipa.
+- NOT RUN: the phone link on Windows (firewall prompt, LAN), the app on an iPhone, ESign signing. The Swift code is
+  only compiled by the GitHub Mac build.
+
 ## 2026-12-11 (15:30): README redone with pictures
 
 - The README leads with a banner, a download button, a screenshot of the HUD, a 3-step install picture, the welcome,

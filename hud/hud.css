@@ -234,6 +234,8 @@ label.setting { cursor: pointer; }
 .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .steps button { padding: 0 8px; font-size: 13px; }
 .vc-out { padding: 12px 14px; border-radius: 12px; background: var(--well); border: 1px solid var(--line); color: var(--text-2); margin-top: 10px; margin-bottom: 8px; }
+.group > .phone-code { margin: 6px 22px 10px; padding: 14px 16px; border-radius: 12px; background: var(--well); border: 1px solid var(--line); color: var(--text-2); }
+.phone-code b { display: block; font-family: var(--display); font-size: 40px; letter-spacing: 0.3em; color: var(--cyan-hi); margin-bottom: 4px; }
 .memory-list, .phrase-list { list-style: none; padding: 0; margin-top: 4px; margin-bottom: 8px; }
 .memory-list li, .phrase-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid #151c24; }
 .memory-list li span, .phrase-list li span { flex: 1; min-width: 0; }

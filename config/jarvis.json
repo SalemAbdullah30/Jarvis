@@ -136,6 +136,13 @@
     "undercover": true
   },
 
+  "phone": {
+    // The JARVIS iPhone app, on your home Wi-Fi only. Off until you turn it on (HUD > Voice & mic > Phone):
+    // JARVIS then also listens on your local network, for phones paired with a 6-digit code shown on this PC.
+    // Every request is signed with the phone's secret; nothing is reachable from the internet.
+    "enabled": false,
+    "port": 47830
+  },
   "wake_word": {
     // Say "Jarvis" (or "Hey Jarvis") to start a conversation: after each answer he listens again by
     // himself, until you say "stand by" (or a game starts). Checked on this PC only and thrown away;

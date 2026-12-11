@@ -24,3 +24,10 @@ dist/
 
 # Files Claude makes while working (previews, scratch): never part of the project
 Claude outputs/
+
+# iPhone app build output (made on GitHub's Mac machines)
+ios/*.xcodeproj/
+ios/build/
+ios/Payload/
+ios/*.ipa
+ios/*.ipa.sha256

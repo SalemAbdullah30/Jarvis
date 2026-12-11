@@ -1,0 +1,87 @@
+# Every action is pinned to a full commit SHA (the version is in the comment). To update one, change both together.
+# Builds the JARVIS iPhone app on GitHub's Mac machines: XcodeGen makes the Xcode project from ios/project.yml, Xcode
+# builds it for iPhone without signing, and the .ipa is published on the "iphone" pre-release (never the latest
+# release, so friends' JARVIS.zip link is untouched). Sign it on the phone with your own certificate (ESign,
+# Sideloadly, AltStore or Xcode). Runs when ios/ changes on main, and on demand.
+name: iPhone app
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build JARVIS-iPhone.ipa (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - name: Make the Xcode project
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Build for iPhone, unsigned
+        run: |
+          cd ios
+          xcodebuild -project JARVIS.xcodeproj -scheme JARVIS -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 60
+          test -d build/Build/Products/Release-iphoneos/JARVIS.app
+
+      - name: Pack the .ipa
+        run: |
+          cd ios
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/JARVIS.app Payload/
+          zip -qry JARVIS-iPhone.ipa Payload
+          ls -l JARVIS-iPhone.ipa
+          shasum -a 256 JARVIS-iPhone.ipa | tee JARVIS-iPhone.ipa.sha256
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: JARVIS-iPhone
+          path: |
+            ios/JARVIS-iPhone.ipa
+            ios/JARVIS-iPhone.ipa.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Put the .ipa on the "iphone" pre-release
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: JARVIS-iPhone
+          path: ipa
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
+        with:
+          tag_name: iphone
+          target_commitish: ${{ github.sha }}
+          name: JARVIS for iPhone (test build)
+          prerelease: true
+          make_latest: false
+          draft: false
+          overwrite_files: true
+          body: |
+            The JARVIS iPhone app, for testing. It's **unsigned**: sign it on your phone with your own certificate
+            (ESign, Sideloadly, AltStore or Xcode).
+
+            1. On the iPhone, download **JARVIS-iPhone.ipa** below and open it in ESign. Sign and install it.
+            2. On the PC: JARVIS's window > **Voice & mic** > **iPhone app** > turn on **Phone link** > **Pair a phone**.
+            3. In the app, type the PC's address and the 6-digit code. Same Wi-Fi only.
+
+            Built from ${{ github.sha }}. This build is replaced each time the app changes.
+          files: |
+            ipa/JARVIS-iPhone.ipa
+            ipa/JARVIS-iPhone.ipa.sha256

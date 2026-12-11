@@ -237,6 +237,7 @@ internal sealed partial class JarvisApp : IDisposable
         var pc = _pc;
         _ = Task.Run(pc.WarmUp);
         StartHud();
+        StartPhoneLink();
 
         _log.Write(ProcessNames.SelfCheck());
         _pc.GameLaunched = OnGameLaunched;
@@ -621,6 +622,8 @@ internal sealed partial class JarvisApp : IDisposable
             _lastProblem = null;
             _lastFailed = true;
             _holdUntil = DateTime.UtcNow.AddSeconds(8);
+            _phoneQuietTurn = false;
+            Interlocked.Increment(ref _turnCount);
             RefreshTray(why);
             return;
         }
@@ -864,7 +867,7 @@ internal sealed partial class JarvisApp : IDisposable
             _ = OnUi(() =>
             {
                 RefreshCompanion();
-                if (!_modes.Muted && !_modes.EffectivelyQuiet && _mode != PerformanceMode.Gaming && _voice.VoiceName is not null && _ptt.State == PttState.Idle)
+                if (!_phoneQuietTurn && !_modes.Muted && !_modes.EffectivelyQuiet && _mode != PerformanceMode.Gaming && _voice.VoiceName is not null && _ptt.State == PttState.Idle)
                     _voice.Speak(_config.Model.ThinkingLine);
                 return true;
             });
@@ -1026,6 +1029,9 @@ internal sealed partial class JarvisApp : IDisposable
         _lastHeard = outcome.Heard;
         _lastReply = outcome.Reply;
         _lastProblem = outcome.Problem;
+        var phoneQuiet = _phoneQuietTurn;
+        _phoneQuietTurn = false;
+        Interlocked.Increment(ref _turnCount);
         if (outcome.Problem is not null)
         {
             _log.Write($"Turn failed: {outcome.Problem}");
@@ -1044,7 +1050,7 @@ internal sealed partial class JarvisApp : IDisposable
         {
             // Muted: no voice. Quiet (or in a call): a done-action gets a chime; answers to questions are still spoken.
             var chimeOnly = !_modes.Muted && _modes.EffectivelyQuiet && outcome.Quick;
-            var spoke = !_modes.Muted && !chimeOnly && _voice.VoiceName is not null && _ptt.State == PttState.Idle;
+            var spoke = !phoneQuiet && !_modes.Muted && !chimeOnly && _voice.VoiceName is not null && _ptt.State == PttState.Idle;
             if (spoke) _voice.Speak(outcome.Failed ? Friendly.Problem(outcome.Reply) : SpokenReply(outcome.Reply, outcome.Heard));
             if (chimeOnly) _sounds!.Stop();
             if (!spoke) _holdUntil = DateTime.UtcNow.AddSeconds(10); // keep it readable in the island
@@ -1598,6 +1604,7 @@ internal sealed partial class JarvisApp : IDisposable
         _vad?.Dispose();
         _hud?.Close("JARVIS closing");
         _hudServer?.Dispose();
+        _phoneServer?.Dispose();
         _browser?.Dispose();
         _whisper.Dispose();
         _voice.Dispose();
