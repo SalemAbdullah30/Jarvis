@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 440" width="1280" height="440" role="img" aria-label="JARVIS, a voice assistant that runs on your own Windows PC">
+  <defs>
+    <radialGradient id="glow" cx="0.22" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#7fdbff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#7fdbff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="0" x2="1">
+      <stop offset="0" stop-color="#7fdbff"/><stop offset="1" stop-color="#a99bff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="440" rx="28" fill="#07090c"/>
+  <rect width="1280" height="440" rx="28" fill="url(#glow)"/>
+  <rect x="0.5" y="0.5" width="1279" height="439" rx="27.5" fill="none" stroke="#1a222b"/>
+  <!-- the orb: the same mark as in JARVIS's window -->
+  <g transform="translate(250 220)" fill="none">
+    <circle r="132" stroke="#16303b" stroke-width="2"/>
+    <circle r="104" stroke="#7fdbff" stroke-width="5" stroke-dasharray="14 12" stroke-linecap="round" opacity="0.9"/>
+    <circle r="62" stroke="#b5ecff" stroke-width="5"/>
+    <circle r="20" fill="#7fdbff"/>
+    <circle r="20" fill="#7fdbff" opacity="0.35">
+      <animate attributeName="r" values="20;46;20" dur="3.2s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" values="0.35;0;0.35" dur="3.2s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+  <g font-family="'Segoe UI Variable Display','Segoe UI',Inter,'Helvetica Neue',Arial,sans-serif">
+    <text x="470" y="150" fill="#dde6ee" font-size="76" font-weight="700" letter-spacing="10">JARVIS</text>
+    <rect x="474" y="172" width="88" height="5" rx="2.5" fill="url(#edge)"/>
+    <text x="472" y="232" fill="#dde6ee" font-size="30" font-weight="600">A voice assistant for your Windows PC.</text>
+    <text x="472" y="274" fill="#8a97a6" font-size="22">Talk to him. He answers out loud, opens your apps and games,</text>
+    <text x="472" y="304" fill="#8a97a6" font-size="22">moves your windows and runs your Brave tabs.</text>
+    <g transform="translate(472 340)">
+      <rect width="286" height="48" rx="24" fill="#0e1217" stroke="#1a222b"/>
+      <circle cx="26" cy="24" r="6" fill="#5be3a8"/>
+      <text x="44" y="31" fill="#dde6ee" font-size="19">Runs on your own PC</text>
+      <rect x="300" width="230" height="48" rx="24" fill="#0e1217" stroke="#1a222b"/>
+      <circle cx="326" cy="24" r="6" fill="#a99bff"/>
+      <text x="344" y="31" fill="#dde6ee" font-size="19">Free and open</text>
+      <rect x="544" width="218" height="48" rx="24" fill="#0e1217" stroke="#1a222b"/>
+      <circle cx="570" cy="24" r="6" fill="#7fdbff"/>
+      <text x="588" y="31" fill="#dde6ee" font-size="19">Windows 10/11</text>
+    </g>
+  </g>
+</svg>

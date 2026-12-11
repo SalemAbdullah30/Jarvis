@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 300" width="1280" height="300" role="img" aria-label="How it works: your voice is turned into text by Whisper, the AI model qwen3 thinks through Ollama, JARVIS acts on your PC and answers with the Kokoro voice. Everything stays on your PC.">
+  <rect width="1280" height="300" rx="28" fill="#07090c"/>
+  <rect x="24" y="24" width="1232" height="252" rx="22" fill="none" stroke="#5be3a8" stroke-width="2" stroke-dasharray="10 8" opacity="0.6"/>
+  <g font-family="'Segoe UI Variable Display','Segoe UI',Inter,'Helvetica Neue',Arial,sans-serif">
+    <text x="640" y="62" text-anchor="middle" fill="#5be3a8" font-size="20" font-weight="600">Everything stays on your PC: no cloud, no account</text>
+    <g font-size="22" font-weight="600" fill="#dde6ee" text-anchor="middle">
+      <g transform="translate(60 96)"><rect width="200" height="140" rx="18" fill="#0e1217" stroke="#1a222b"/><text x="100" y="66">You talk</text><text x="100" y="100" fill="#8a97a6" font-size="17" font-weight="400">your microphone</text></g>
+      <g transform="translate(300 96)"><rect width="200" height="140" rx="18" fill="#0e1217" stroke="#7fdbff"/><text x="100" y="66">He hears</text><text x="100" y="100" fill="#8a97a6" font-size="17" font-weight="400">Whisper</text></g>
+      <g transform="translate(540 96)"><rect width="200" height="140" rx="18" fill="#0e1217" stroke="#a99bff"/><text x="100" y="66">He thinks</text><text x="100" y="100" fill="#8a97a6" font-size="17" font-weight="400">qwen3 on Ollama</text></g>
+      <g transform="translate(780 96)"><rect width="200" height="140" rx="18" fill="#0e1217" stroke="#ffd27a"/><text x="100" y="66">He acts</text><text x="100" y="100" fill="#8a97a6" font-size="17" font-weight="400">apps, windows, tabs</text></g>
+      <g transform="translate(1020 96)"><rect width="200" height="140" rx="18" fill="#0e1217" stroke="#5be3a8"/><text x="100" y="66">He answers</text><text x="100" y="100" fill="#8a97a6" font-size="17" font-weight="400">Kokoro voice</text></g>
+    </g>
+    <g fill="none" stroke="#6b7886" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M266 166h28m-10-10 10 10-10 10M506 166h28m-10-10 10 10-10 10M746 166h28m-10-10 10 10-10 10M986 166h28m-10-10 10 10-10 10"/>
+    </g>
+  </g>
+</svg>

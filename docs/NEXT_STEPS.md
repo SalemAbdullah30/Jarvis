@@ -1,5 +1,14 @@
 # Next steps
 
+## 2026-12-11 (15:30): README redone with pictures
+
+- The README leads with a banner, a download button, a screenshot of the HUD, a 3-step install picture, the welcome,
+  "talk to him" (say "Jarvis" or hold Mouse 5), things to say, what he can do, how it stays on the PC, a fix-it table
+  and what a PC needs. The long parts (settings, updates, uninstall, privacy, FAQ, developers) are folded away.
+- Pictures in docs/images: banner, download, install, talk and how-it-works are hand-made SVGs in the HUD's colours;
+  hud-home, hud-welcome and hud-voice are the real hud/ page rendered in Chrome with made-up demo data (no real PC
+  data). The mini HUD has no picture yet: it's drawn by Windows and needs a real screenshot from Salem's PC.
+
 ## 2026-12-11 (13:30): 3.3.1, friends' installs (from Salem's report; his PC was off, made in the Linux sandbox)
 
 Friends reported: mic not working, voices not installed after setup, models not installed, JARVIS "minimizes
