@@ -37,6 +37,7 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UIUserInterfaceStyle: Dark
+        UIRequiresFullScreen: true
         ITSAppUsesNonExemptEncryption: false
         NSMicrophoneUsageDescription: JARVIS listens while you hold the talk button, so you can talk to him.
         NSSpeechRecognitionUsageDescription: Your words are turned into text on this iPhone and sent to JARVIS on your PC.
