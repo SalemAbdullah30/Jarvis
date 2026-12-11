@@ -88,7 +88,7 @@ internal sealed class WakeListener : IDisposable
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
-            return $"sherpa-onnx couldn't load ({ex.Message}). Is the Microsoft Visual C++ 2015-2022 runtime installed?";
+            return SherpaNative.Why(ex);
         }
         if (_spotter == IntPtr.Zero) return "the wake word model didn't load (check models\\kws and config\\wake-words.txt).";
         _stream = SherpaOnnxCreateKeywordStream(_spotter);

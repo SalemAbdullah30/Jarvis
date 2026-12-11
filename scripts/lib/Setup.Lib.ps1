@@ -114,6 +114,13 @@ function Get-SoundScripts {
     return @($Missing | ForEach-Object { $_.Script } | Select-Object -Unique)
 }
 
+# The voice and the wake word (sherpa-onnx) need the Microsoft Visual C++ 2015-2022 runtime. Without it the wake
+# word silently doesn't start and only push-to-talk works (11 Dec, friends' PCs).
+function Test-VcRuntime {
+    param([string]$SystemDir)
+    return ((Test-Path -LiteralPath (Join-Path $SystemDir 'msvcp140.dll')) -and (Test-Path -LiteralPath (Join-Path $SystemDir 'vcruntime140_1.dll')))
+}
+
 function Get-InstalledPrerequisites {
     param([string[]]$SdkList, [string]$OllamaListOutput, [bool]$OllamaInstalled)
     [pscustomobject]@{

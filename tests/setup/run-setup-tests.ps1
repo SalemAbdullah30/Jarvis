@@ -211,8 +211,8 @@ $pkgOut = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-pkg-' + [guid]::NewGuid(
 try {
     & (Join-Path $root 'scripts\package.ps1') -SkipPublish -SkipSourceZip -OutputDir $pkgOut | Out-Null
     $version = [regex]::Match((Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw), '<Version>([^<]+)</Version>').Groups[1].Value
-    $stage = Join-Rel $pkgOut ('JARVIS-' + $version + '-win-x64')
-    $zip = Join-Path $pkgOut ('JARVIS-' + $version + '-win-x64.zip')
+    $stage = Join-Rel $pkgOut 'JARVIS'
+    $zip = Join-Path $pkgOut 'JARVIS.zip'
     Check 'package: folder and ZIP are made' ((Test-Path -LiteralPath $stage) -and (Test-Path -LiteralPath $zip))
     $shipped = @(Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object { ($_.FullName.Substring($stage.Length).TrimStart('\', '/')) -replace '/', '\' })
     $bad = @($shipped | Where-Object { Test-PackageExcluded $_ })
@@ -252,6 +252,13 @@ try {
     New-Item -ItemType Directory -Force (Split-Path -Parent $speakerFile) | Out-Null
     Set-Content -LiteralPath $speakerFile -Value 'x'
     Check 'sound: all here, nothing missing' (@(Get-MissingSoundParts -Root $soundRoot).Count -eq 0)
+    $sys = Join-Path $soundRoot 'sys'
+    New-Item -ItemType Directory -Force $sys | Out-Null
+    Check 'vc runtime: an empty system folder has none' (-not (Test-VcRuntime -SystemDir $sys))
+    Set-Content -LiteralPath (Join-Path $sys 'msvcp140.dll') -Value 'x'
+    Check 'vc runtime: one of the two DLLs is not enough' (-not (Test-VcRuntime -SystemDir $sys))
+    Set-Content -LiteralPath (Join-Path $sys 'vcruntime140_1.dll') -Value 'x'
+    Check 'vc runtime: both DLLs is installed' (Test-VcRuntime -SystemDir $sys)
 } finally { Remove-Item -LiteralPath $soundRoot -Recurse -Force -ErrorAction SilentlyContinue }
 
 Write-Host ''

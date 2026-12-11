@@ -1,12 +1,21 @@
 # Changelog
 
-## 3.2.2 (2026-12-11)
+## 3.3.0 (2026-12-11)
 
-- **The voice files install by themselves again:** sherpa-onnx changed the voiceprint file on GitHub, so its checksum
-  failed and setup stopped there, without the voiceprint and the voice detector. The new file is cut back to the
-  checked one and kept. Setup now checks every speech and voice file (not just two), keeps going when an extra one
-  fails, and **Start JARVIS.cmd** asks to download whatever is missing before JARVIS starts.
+- **One download, named JARVIS:** friends download `JARVIS.zip` from
+  https://github.com/SalemAbdullah30/Jarvis/releases/latest/download/JARVIS.zip (always the newest), extract it to a
+  `JARVIS` folder and double-click **Setup JARVIS.cmd**. Setup asks one question ("install everything JARVIS
+  needs?") instead of one per step, starts Ollama by itself, and installs the Microsoft Visual C++ runtime when it's
+  missing (without it the "Jarvis" wake word never starts and only push-to-talk works).
+- **The voice files install by themselves:** sherpa-onnx changed the voiceprint file on GitHub, so its checksum
+  failed and setup stopped there. The new file is cut back to the checked one and kept. Setup checks every speech
+  and voice file (not just two), keeps going when an extra one fails, and **Start JARVIS.cmd** asks to download
+  whatever is missing before JARVIS starts.
+- **When "Jarvis" can't work on a PC, he says why at startup** (Smart App Control blocking the voice engine, the
+  Visual C++ runtime missing, or Windows' own reason) instead of the check saying all is fine.
 - **Smart App Control:** the build no longer stops at the tests on PCs that block unsigned programs.
+- Everything from Salem's PC since 3.2.1: the bubble you can place and move, YouTube and named tabs, boxes found by
+  the words next to them (by voice too), reading which boxes aren't ticked, timers, volume, and the fixes below.
 
 ## 3.2.0 (2026-12-04)
 

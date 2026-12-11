@@ -39,6 +39,11 @@ function Write-Problem([string]$text) {
     Add-Content -Path $logFile -Value ((Get-Date -Format 'HH:mm:ss') + '   ! ' + $text) -Encoding UTF8
 }
 function Ask([string]$question, [bool]$default) {
+    if ($script:allYes) {
+        Add-Content -Path $logFile -Value ((Get-Date -Format 'HH:mm:ss') + '     asked: ' + $question + ' -> ' + $(if ($default) { 'yes' } else { 'no' }) + ' (install everything)') -Encoding UTF8
+        if (-not $default) { Write-Info ('Skipped (optional): ' + $question) }
+        return $default
+    }
     $hint = if ($default) { '[Y/n]' } else { '[y/N]' }
     $answer = Read-Host ('   ' + $question + ' ' + $hint)
     $yes = ConvertTo-Consent -Answer $answer -Default $default
@@ -138,6 +143,14 @@ if ($CheckOnly) {
     exit 0
 }
 
+# One question for everything JARVIS needs (11 Dec: friends found a question per step too much). A yes here answers
+# the needed steps; the optional extras (vision model, Brave extension) are skipped and can be added later.
+$script:allYes = $false
+Write-Step 'Install'
+Write-Info 'JARVIS needs: Ollama and its AI model qwen3:8b (about 5 GB), the speech and voice files (about 700 MB),'
+Write-Info 'the Microsoft Visual C++ runtime if it is missing, and the .NET SDK when this is the source copy.'
+$script:allYes = Ask 'Install everything JARVIS needs now, without asking again for each one?' $true
+
 # ---------------------------------------------------------------- 3. .NET 10 SDK (builds JARVIS)
 if ($portable) {
     Write-Step 'Build tools'
@@ -175,6 +188,14 @@ if (-not $ollamaExe) {
 }
 
 Write-Info 'Ollama must be running. Open "Ollama" from the Start menu if it is not.'
+# Started here when it isn't running (it is right after winget installs it on most PCs, not all).
+if (-not (Test-OllamaServer) -and $ollamaExe) {
+    $ollamaApp = Join-Path (Split-Path -Parent $ollamaExe) 'ollama app.exe'
+    try {
+        if (Test-Path -LiteralPath $ollamaApp) { Start-Process -FilePath $ollamaApp } else { Start-Process -FilePath $ollamaExe -ArgumentList 'serve' -WindowStyle Hidden }
+        for ($wait = 0; $wait -lt 15 -and -not (Test-OllamaServer); $wait++) { Start-Sleep -Seconds 1 }
+    } catch { }
+}
 $tries = 0
 while (-not (Test-OllamaServer) -and $tries -lt 3) {
     $tries++
@@ -242,6 +263,19 @@ if ($missingSound.Count -eq 0) {
         exit 1
     } else {
         Write-Info 'Skipped. JARVIS works without them; run setup again to add them.'
+    }
+}
+
+# The voice and the wake word need the Visual C++ runtime; without it "Jarvis" silently never works.
+if (-not (Test-VcRuntime -SystemDir (Join-Path $env:WINDIR 'System32'))) {
+    Write-Step 'Microsoft Visual C++ runtime (the voice and the "Jarvis" wake word need it)'
+    Write-Info 'A free Microsoft download (about 25 MB). Most PCs with games already have it; this one does not.'
+    if (Ask 'Install it with winget now?' $true) {
+        if (-not (Install-WithWinget 'Microsoft.VCRedist.2015+.x64' 'Visual C++ runtime')) {
+            Write-Problem 'It did not install. Get it from https://aka.ms/vs/17/release/vc_redist.x64.exe, then restart JARVIS.'
+        }
+    } else {
+        Write-Problem 'Skipped. Until it is installed, only push-to-talk works and JARVIS may not speak.'
     }
 }
 

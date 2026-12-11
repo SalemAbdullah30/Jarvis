@@ -14,6 +14,24 @@ internal static partial class SherpaNative
     private static string? _folder;
     private static bool _resolverSet;
 
+    /// <summary>Windows' own reason the DLL didn't load the last time, if it didn't.</summary>
+    public static string? LoadError { get; private set; }
+
+    /// <summary>
+    /// What to tell him when sherpa-onnx (the voice and the wake word) can't load: Smart App Control blocking it, the
+    /// Visual C++ runtime missing, or Windows' own words.
+    /// </summary>
+    public static string Why(Exception ex)
+    {
+        var reason = LoadError ?? ex.Message;
+        if (reason.Contains("Application Control", StringComparison.OrdinalIgnoreCase) || reason.Contains("blocked", StringComparison.OrdinalIgnoreCase))
+            return "Windows blocked sherpa-onnx (Smart App Control). Turn Smart App Control off in Windows Security, App & browser control, then restart JARVIS.";
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        if (!File.Exists(Path.Combine(system, "msvcp140.dll")) || !File.Exists(Path.Combine(system, "vcruntime140_1.dll")))
+            return "the Microsoft Visual C++ runtime is missing. Run Setup JARVIS.cmd again (it installs it), or get it from https://aka.ms/vs/17/release/vc_redist.x64.exe, then restart JARVIS.";
+        return $"sherpa-onnx couldn't load ({reason}).";
+    }
+
     /// <summary>Points the loader at tools\sherpa. Returns null when the DLLs are there, or a reason.</summary>
     public static string? Prepare(string folder)
     {
@@ -30,7 +48,11 @@ internal static partial class SherpaNative
                 if (name != Dll || _folder is null) return IntPtr.Zero;
                 // onnxruntime.dll first, by full path, so sherpa's DLL finds it already loaded.
                 NativeLibrary.TryLoad(Path.Combine(_folder, "onnxruntime.dll"), out _);
-                return NativeLibrary.TryLoad(Path.Combine(_folder, Dll + ".dll"), out var handle) ? handle : IntPtr.Zero;
+                if (NativeLibrary.TryLoad(Path.Combine(_folder, Dll + ".dll"), out var handle)) return handle;
+                // Why it didn't load, in Windows' words (11 Dec: on friends' PCs it was only "unable to load DLL").
+                try { NativeLibrary.Free(NativeLibrary.Load(Path.Combine(_folder, Dll + ".dll"))); }
+                catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException) { LoadError = ex.Message; }
+                return IntPtr.Zero;
             });
         }
         return null;

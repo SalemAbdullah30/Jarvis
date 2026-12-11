@@ -63,7 +63,9 @@ public static partial class Releases
         var home = $"https://github.com/{repo}/releases/download/";
         bool Ours(ReleaseAsset a) => a.Url.StartsWith(home, StringComparison.OrdinalIgnoreCase) && !a.Url.Contains("..", StringComparison.Ordinal);
         var want = $"JARVIS-{release.Version}-{(portable ? "win-x64" : "source")}.zip";
-        var zip = assets.FirstOrDefault(a => Ours(a) && string.Equals(a.Name, want, StringComparison.OrdinalIgnoreCase));
+        // From 3.3.0 the portable download is just "JARVIS.zip" (one name for friends, whatever the version).
+        var zip = assets.FirstOrDefault(a => Ours(a) && string.Equals(a.Name, want, StringComparison.OrdinalIgnoreCase))
+                  ?? (portable ? assets.FirstOrDefault(a => Ours(a) && string.Equals(a.Name, "JARVIS.zip", StringComparison.OrdinalIgnoreCase)) : null);
         var sums = assets.FirstOrDefault(a => Ours(a) && string.Equals(a.Name, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase));
         return zip is null || sums is null ? null : (zip, sums);
     }

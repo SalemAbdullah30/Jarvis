@@ -675,6 +675,13 @@ t.Test("4 Dec: updates like an app: a notification and one line, then it install
         new ReleaseAsset("SHA256SUMS.txt", "https://github.com/SalemAbdullah30/Jarvis/releases/download/v3.2.0/SHA256SUMS.txt", 1)] };
     t.Null(Releases.UpdateFiles(elsewhere, "SalemAbdullah30/Jarvis", portable: true));          // a ZIP from anywhere else never counts
     t.Null(Releases.UpdateFiles(release with { Assets = [] }, "SalemAbdullah30/Jarvis", portable: true));
+    // 11 Dec (3.3.0): the portable download is named just JARVIS.zip; the source ZIP keeps its version
+    var plain = release with { Assets = [new ReleaseAsset("JARVIS.zip", "https://github.com/SalemAbdullah30/Jarvis/releases/download/v3.3.0/JARVIS.zip", 1),
+        new ReleaseAsset("JARVIS-3.2.0-source.zip", "https://github.com/SalemAbdullah30/Jarvis/releases/download/v3.3.0/JARVIS-3.2.0-source.zip", 1),
+        new ReleaseAsset("SHA256SUMS.txt", "https://github.com/SalemAbdullah30/Jarvis/releases/download/v3.3.0/SHA256SUMS.txt", 1)] };
+    t.Equal("JARVIS.zip", Releases.UpdateFiles(plain, "SalemAbdullah30/Jarvis", portable: true)?.Zip.Name);
+    t.Equal("JARVIS-3.2.0-source.zip", Releases.UpdateFiles(plain, "SalemAbdullah30/Jarvis", portable: false)?.Zip.Name);
+    t.Null(Releases.UpdateFiles(plain with { Assets = [plain.Assets![0] with { Url = "https://evil.example/JARVIS.zip" }, plain.Assets[2]] }, "SalemAbdullah30/Jarvis", portable: true));
     var hash = new string('a', 32) + new string('B', 32);
     var sums = $"{new string('0', 64)}  JARVIS-3.2.0-source.zip\n{hash}  JARVIS-3.2.0-win-x64.zip\n";
     t.Equal(hash.ToLowerInvariant(), Releases.Checksum(sums, "JARVIS-3.2.0-win-x64.zip"));

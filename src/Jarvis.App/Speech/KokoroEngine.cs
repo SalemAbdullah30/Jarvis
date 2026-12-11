@@ -210,7 +210,7 @@ internal sealed class KokoroEngine : IDisposable
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
-            return $"sherpa-onnx couldn't load ({ex.Message}). Is the Microsoft Visual C++ 2015-2022 runtime installed?";
+            return SherpaNative.Why(ex);
         }
         if (_tts == IntPtr.Zero) return "sherpa-onnx couldn't open the Kokoro model (see its files in models\\kokoro).";
         SampleRate = SherpaOnnxOfflineTtsSampleRate(_tts);

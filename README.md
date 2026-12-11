@@ -50,22 +50,22 @@ These are the setup script's tiers. Sizes are approximate.
 
 ## Install
 
-### Option 1: portable download (for friends)
+### Option 1: download JARVIS (for friends)
 
-1. Download `JARVIS-<version>-win-x64.zip` from the release page. Check it against `SHA256SUMS.txt` (see
-   [Verify a download](#verify-a-download)), then extract it to a folder you own, such as `Documents\JARVIS`.
-2. Double-click **Setup JARVIS.cmd** in that folder. It checks your PC, then asks before every install or download:
-   - Ollama (through `winget`). It runs the chat model on your PC.
-   - The chat model `qwen3:8b`.
-   - The speech and voice files (about 2 GB). Each one is checked against its SHA-256 before it is kept.
-   - Optionally the Brave extension and the vision model.
+1. Download **JARVIS.zip**: https://github.com/SalemAbdullah30/Jarvis/releases/latest/download/JARVIS.zip
+   (always the newest version).
+2. Right-click it, choose **Extract All**, and extract it somewhere you own, such as `Documents`. You get a
+   **JARVIS** folder.
+3. In the JARVIS folder, double-click **Setup JARVIS.cmd**. It shows what this PC has, then asks one question:
+   "Install everything JARVIS needs now?" Press **Enter** for yes. It installs Ollama, the AI model `qwen3:8b`
+   (about 5 GB), the speech and voice files (about 700 MB, each checked against its SHA-256) and, if missing, the
+   Microsoft Visual C++ runtime, then starts JARVIS. Say no instead to be asked about each one.
+4. The first screen asks for your name, microphone, voice and push-to-talk key.
+5. Next time, double-click **Start JARVIS.cmd**. If a voice file is ever missing, it asks before downloading it.
 
-   Answer yes or no at each question. Nothing large is downloaded without a yes. Setup is safe to run again.
-3. Setup then starts JARVIS. The first screen asks for your name, microphone, voice and push-to-talk key.
-4. Next time, double-click **Start JARVIS.cmd**.
-
-The portable folder contains `JARVIS.exe`, which includes what it needs, so it does not need the .NET SDK. Setup writes
-its log to `logs\setup-<date>.log`.
+`JARVIS.exe` includes what it needs, so the .NET SDK isn't needed. Setup writes its log to `logs\setup-<date>.log`.
+On a PC with Smart App Control on (some new Windows 11 PCs), Windows blocks `JARVIS.exe` because it isn't signed:
+turn Smart App Control off in Windows Security > App & browser control, or ask the person who sent you JARVIS.
 
 ### Option 2: from source (for developers)
 
@@ -127,7 +127,7 @@ A bad value is reported in the log and the default is used.
 **Portable or source ZIP:** download the newer ZIP, close JARVIS, then run:
 
 ```
-powershell -ExecutionPolicy Bypass -File scripts\update-from-zip.ps1 -ZipPath "C:\Path\To\JARVIS-<new-version>.zip"
+powershell -ExecutionPolicy Bypass -File scripts\update-from-zip.ps1 -ZipPath "C:\Path\To\JARVIS.zip"
 ```
 
 It backs up your settings to `data\backups\`, then copies the new files. It keeps `config\user-settings.json`,
@@ -196,7 +196,7 @@ still needs testing.
 In PowerShell, in the folder with the download:
 
 ```
-Get-FileHash .\JARVIS-<version>-win-x64.zip -Algorithm SHA256
+Get-FileHash .\JARVIS.zip -Algorithm SHA256
 ```
 
 Compare the result with the line for that file in `SHA256SUMS.txt`. They must match exactly.

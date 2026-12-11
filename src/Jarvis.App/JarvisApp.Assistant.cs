@@ -473,7 +473,12 @@ internal sealed partial class JarvisApp
                 : hasPiper ? new HealthCheck("Voice", CheckStatus.Warn, "Kokoro's voice files are missing, so the Piper voice is used", "Run Setup JARVIS.cmd again")
                 : new HealthCheck("Voice", CheckStatus.Fail, "No voice is installed, so I can't speak", "Run Setup JARVIS.cmd again"));
 
-            if (_config.WakeWord.Enabled)
+            // Installed but not working (11 Dec, friends' PCs: only push-to-talk worked and the HUD's mic meter stood
+            // still, while the check said all was fine): a failure, so it's said out loud at startup with the reason.
+            if (_config.WakeWord.Enabled && _wakeProblem is { } wakeProblem)
+                checks.Add(new HealthCheck("Wake word", CheckStatus.Fail, $"\"Jarvis\" doesn't work on this PC, so only {_key.DisplayName} starts me: {wakeProblem}",
+                    "Run Setup JARVIS.cmd again, then restart JARVIS"));
+            else if (_config.WakeWord.Enabled)
                 checks.Add(Directory.Exists(_paths.Resolve(_config.WakeWord.ModelFolder)) && Directory.EnumerateFiles(_paths.Resolve(_config.WakeWord.ModelFolder)).Any()
                     ? new HealthCheck("Wake word", CheckStatus.Ok, _wake.Running ? "listening for \"Jarvis\"" : "installed (paused right now)")
                     : new HealthCheck("Wake word", CheckStatus.Warn, "The wake word model is missing, so only Mouse 5 starts me", "Run Setup JARVIS.cmd again"));

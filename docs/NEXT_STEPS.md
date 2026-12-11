@@ -1,5 +1,22 @@
 # Next steps
 
+## 2026-12-11 (12:45): 3.3.0, Salem's version for friends, one download named JARVIS
+
+- **What friends had was 3.2.1** (4 Dec) and the first 3.2.2 hotfix pushed at 12:30 (only the voiceprint checksum and
+  the test step; the full setup fix below was made after it went up). Everything since 3.2.1 on Salem's PC goes out
+  as 3.3.0.
+- **Only push-to-talk works, the HUD's mic meter stands still** (friends' PCs): the wake word stream is what moves the
+  meter, and it doesn't start when sherpa-onnx can't load. The startup check said "all passed" anyway. Now a wake word
+  that can't start is a failure at startup, said out loud with Windows' reason (Smart App Control, the Visual C++
+  runtime, or the loader's message, which sherpa's resolver now records). Setup installs the Visual C++ runtime
+  (winget `Microsoft.VCRedist.2015+.x64`) when it's missing. NOT verified on a friend's PC: their log will say which.
+- **Simpler download:** `scripts\package.ps1` makes `dist\JARVIS-<version>\JARVIS.zip` (a `JARVIS` folder inside),
+  the source ZIP and SHA256SUMS.txt. The update check accepts `JARVIS.zip` as the portable file. Setup asks one
+  question for everything needed, then skips the optional extras; it starts Ollama itself when it isn't running.
+
+Verified: 326 C# tests (Linux sandbox). NOT RUN: `tests\setup\run-setup-tests.ps1` (3 new runtime checks, the package
+checks with the new names), `scripts\package.ps1` (needs Windows), Setup on a clean PC.
+
 ## 2026-12-11: friends' installs (3.2.2 hotfix)
 
 - **The voiceprint download failed its checksum** on two friends' PCs (3.2.1 source download). sherpa-onnx now serves

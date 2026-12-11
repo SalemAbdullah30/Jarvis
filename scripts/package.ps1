@@ -1,5 +1,6 @@
-# Builds the beta release files: a portable Windows x64 folder and ZIP (JARVIS.exe, no .NET install needed),
-# a source ZIP from Git, and SHA256SUMS.txt. Run from the Jarvis folder:
+# Builds the release files in dist\JARVIS-<version>: JARVIS.zip, the portable Windows x64 copy (JARVIS.exe, no .NET
+# install needed, a JARVIS folder inside), a source ZIP from Git (for copies that build themselves), and SHA256SUMS.txt.
+# Upload all three to the GitHub release; friends download https://github.com/<owner>/<repo>/releases/latest/download/JARVIS.zip Run from the Jarvis folder:
 #   powershell -ExecutionPolicy Bypass -File scripts\package.ps1
 # -SkipPublish makes the folder without JARVIS.exe (layout check only). -SkipSourceZip leaves out the source ZIP.
 # Settings, tokens, logs, data and models are never copied (see Test-PackageExcluded in lib\Update.Lib.ps1).
@@ -11,10 +12,11 @@ $root = Split-Path -Parent $PSScriptRoot
 $props = Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw
 if ($props -notmatch '<Version>([^<]+)</Version>') { throw 'The version was not found in Directory.Build.props.' }
 $version = $Matches[1]
-$name = 'JARVIS-' + $version + '-win-x64'
-$dist = if ($OutputDir) { $OutputDir } else { Join-Path $root 'dist' }
+# What friends download is just JARVIS.zip, with a JARVIS folder inside (no version in either name). Each version's
+# files go in their own folder, dist\JARVIS-<version>, so an older release is never mixed in.
+$dist = if ($OutputDir) { $OutputDir } else { Join-Path (Join-Path $root 'dist') ('JARVIS-' + $version) }
 New-Item -ItemType Directory -Force $dist | Out-Null
-$stage = Join-Path $dist $name
+$stage = Join-Path $dist 'JARVIS'
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 
@@ -69,7 +71,7 @@ if (-not $SkipPublish) { $required += 'JARVIS.exe' }
 $missing = @($required | Where-Object { -not (Test-Path -LiteralPath (Join-Rel $stage $_)) })
 if ($missing.Count -gt 0) { throw ('Missing from the package: ' + ($missing -join ', ')) }
 
-$zip = Join-Path $dist ($name + '.zip')
+$zip = Join-Path $dist 'JARVIS.zip'
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 Compress-Archive -LiteralPath $stage -DestinationPath $zip
 
@@ -85,7 +87,7 @@ if (-not $SkipSourceZip) {
 }
 
 $sums = @()
-foreach ($item in @(Get-ChildItem -LiteralPath $dist -File -Filter ('*' + $version + '*.zip'))) {
+foreach ($item in @(Get-ChildItem -LiteralPath $dist -File -Filter '*.zip')) {
     $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     $sums += ($hash + '  ' + $item.Name)
 }
