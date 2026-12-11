@@ -233,6 +233,18 @@ public static partial class QuickCommands
             if (i + 1 < parts.Count && Match(parts[i] + " " + parts[i + 1], explorerInFront) is { } joined) { steps.Add(joined); i++; continue; }
             return null;
         }
+        // "Focus Brave and look for a small box, clickable box": one box, shown once (the one said by its words, if any).
+        var boxSteps = steps.Where(st => st.Tool == "point_at" && RelativeThing.Parse(st.Args["thing"]?.GetValue<string>() ?? "") is not null).ToList();
+        if (boxSteps.Count > 1)
+        {
+            var keep = boxSteps.OrderBy(st => RelativeThing.Parse(st.Args["thing"]!.GetValue<string>())!.NoAnchor ? 1 : 0).First();
+            steps.RemoveAll(st => boxSteps.Contains(st) && st != keep);
+        }
+        // "Focus Brave and show me the small box": the box is looked for in Brave.
+        for (var i = 1; i < steps.Count; i++)
+            if (steps[i].Tool == "point_at" && steps[i].Args["app"] is null && steps[i - 1] is { Tool: "focus_window" } focused
+                && focused.Args["app"]?.GetValue<string>() is { Length: > 0 } focusedApp)
+                steps[i].Args["app"] = focusedApp;
         // "Paste it in PowerShell and hit enter": the Enter is for PowerShell too, not whatever window he's in.
         for (var i = 1; i < steps.Count; i++)
             if (steps[i].Tool == "press_keys" && steps[i].Args["app"] is null && TargetOf(steps[i - 1]) is { } previous)
@@ -298,6 +310,8 @@ public static partial class QuickCommands
         var t = Regex.Replace(text, @"^(\s*)(?:i'll|i will|all|oh|i)\s+put\s+(?=(?:a|the|my|that)\s+[\w .'-]{2,30}?\s+tab\b)", "$1open ", RegexOptions.IgnoreCase);
         t = Regex.Replace(t, @"^(\s*)claude'?s\s+(?=[\w.-]{2,20}(?:\s+[\w.-]{2,12})?[.!?]?\s*$)(?!(?:is|are|was|answer|reply|response|idea|turn)\b)", "$1close ", RegexOptions.IgnoreCase);
         t = Regex.Replace(t, @"\bnew\s+turbine\b", "new tab in", RegexOptions.IgnoreCase);
+        // "DC the box near grades of posting" (9 Dec, by voice): "do you see".
+        t = Regex.Replace(t, @"^(\s*)(?:d\.?\s?c\.?|dici|didi see|d you see|you see)\s+(?=(?:the|a|an|that|this|my|any)\s)", "$1do you see ", RegexOptions.IgnoreCase);
         // "Open a new tab in PowerShell": the same as "in PowerShell, open a new tab".
         t = Regex.Replace(t, @"^(\s*)(open|make|start|add)\s+(a\s+)?new\s+tab\s+in\s+(?!brave\b|the browser\b)(?<app>[\w .-]{2,25}?)([.!?]?)\s*$", "$1in ${app}, $2 $3new tab$4", RegexOptions.IgnoreCase);
         return t;
@@ -441,6 +455,12 @@ public static partial class QuickCommands
         if (Regex.IsMatch(text.Trim().TrimEnd('.', '!', '?'), @"^(?:show me|show it|show me it|where is it|where's it|point at it)$", RegexOptions.IgnoreCase))
             return new QuickCommand("point_at", new JsonObject { ["thing"] = "" });
 
+        // "In Brave, do you see the little box near Grades posting?", "collectible box near Principles of Biology", "read
+        // me the ones not checked" (9 Dec, by voice): a box on the screen, found by the words next to it, before any guide.
+        if (BoxList(text) is { } boxList) return boxList;
+        if (BoxAsk(text) is { } box) return box;
+        if (ReadBullets().IsMatch(t))
+            return new QuickCommand("look_at_screen", new JsonObject { ["question"] = "Read out the bullet points you can see, word for word, in order. Only what is really written there." });
         if (SeeAsk(t) is { } seeing) return seeing; // long sentences too: "there's one small box in between … show it to me"
         if (t.Length == 0 || t.Length > 80) return null;
         var loose = Loose(text); // keeps dots and "on YouTube"
@@ -925,7 +945,7 @@ public static partial class QuickCommands
         if (AboutThis().Match(t) is { Success: true } about)
             return Q("summarize_page", new JsonObject { ["question"] = about.Value });
         // "What are you focused on?" is a question about the screen: look, then answer from what is there. No claim of an action.
-        if (Regex.IsMatch(t, @"^(?:(?:what|which)(?:'s| is)?\s+(?:(?:monitor|screen|window|app|program|file|folder|tab|page)\s+)?(?:are you|you're|you are|am i|i am|i'm|is)\s+(?:focused|looking|on|in|using)(?:\s+(?:on|at|in))?(?:\s+right(?:\s+now)?)?|what\s+am\s+i\s+(?:looking|focused)\s+(?:at|on)|what(?:'s| is)\s+(?:on|in front of)\s+(?:my|the)\s+screen(?:\s+right(?:\s+now)?)?|what(?:'s| is)\s+in\s+front)[.!?]?$", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(t, @"^(?:(?:what|which)(?:'s| is)?\s+(?:(?:monitor|screen|window|app|program|file|folder|page)\s+)?(?:are you|you're|you are|am i|i am|i'm|is)\s+(?:focused|looking|on|in|using)(?:\s+(?:on|at|in))?(?:\s+right(?:\s+now)?)?|what\s+am\s+i\s+(?:looking|focused)\s+(?:at|on)|what(?:'s| is)\s+(?:on|in front of)\s+(?:my|the)\s+screen(?:\s+right(?:\s+now)?)?|what(?:'s| is)\s+in\s+front)[.!?]?$", RegexOptions.IgnoreCase))
             return new QuickCommand("look_at_screen", new JsonObject { ["question"] = "What is on the screen right now, and which app is in front?" }, ModelIfFails: true);
         if (Regex.IsMatch(t, @"^(?:please\s+)?(?:lock\s+(?:my\s+|the\s+|this\s+)?(?:pc|computer|screen|laptop|desktop|machine)|lock\s+it|lock\s+up)[.!?]?$", RegexOptions.IgnoreCase))
             return Q("lock_pc", new JsonObject());
@@ -1350,6 +1370,56 @@ public static partial class QuickCommands
 
     [GeneratedRegex(@"^(?:look at (?:it|this|that|the screen|my screen|the screenshot)|have a look(?: at it)?|take a look(?: at it)?|check it|see it)$")]
     private static partial Regex LookOnly();
+
+    /// <summary>
+    /// A box he asks about anywhere in what he said (by voice the words come out every which way, 9 Dec: "In price, do you
+    /// see the little box near Great's posting?", "I'm looking for a small box, do you see it?", "Show me where the
+    /// clickable box is near principle of biology on the right side"): pointed at, never a guide. "Click the box near X"
+    /// and "type in the box" are left to the click and typing rules.
+    /// </summary>
+    private static QuickCommand? BoxAsk(string text)
+    {
+        var lower = text.ToLowerInvariant().Replace('’', '\'');
+        if (Regex.IsMatch(lower, @"\b(?:click|press|tap|type|tick|untick|uncheck|toggle|enter|write|paste|drag|delete|remove)\b(?!\s?box)|\bcheck\b(?!\s?box)|\bselect\b(?!able)"))
+            return null;
+        var said = RelativeThing.Find(text);
+        // "That's not the clickable box", "the other box", "wrong box": the next box on screen.
+        if (Regex.IsMatch(lower, @"\b(?:that's|that is|it's|it is|this is|this isn't|that isn't)\s+(?:not\s+)?(?:it|the|that|this|a)\b.*\bbox\b|\b(?:next|other|another|different|wrong)\s+(?:\w+\s+)?box\b")
+            && (said is null || RelativeThing.Parse(said) is { NoAnchor: true }) && Regex.IsMatch(lower, @"\b(?:not|isn't|next|other|another|different|wrong)\b"))
+            return new QuickCommand("point_at", new JsonObject { ["thing"] = said ?? "box", ["next"] = true });
+        if (said is null) return null;
+        var whole = Regex.Replace(Regex.Replace(lower, @"[^\w\s']", " "), @"\s+", " ").Trim();
+        whole = Regex.Replace(whole, @"^(?:(?:jarvis|okay|ok|so|now|and|um|uh|hey|in brave|on brave|brave)\s+)+", "");
+        var asks = Regex.IsMatch(whole, @"\b(?:see|show|where|look|looking|find|point|spot|locate|there's|there is|is there|which|highlight|got)\b|^is\b")
+                   || RelativeThing.Parse(whole) is not null;
+        if (!asks) return null;
+        var args = new JsonObject { ["thing"] = said };
+        if (NamesBrave().IsMatch(lower)) args["app"] = "Brave";
+        return new QuickCommand("point_at", args);
+    }
+
+    /// <summary>
+    /// "Read me the ones not checked", "which items are unchecked", "and not checked, can you read me the bullet points?"
+    /// (9 Dec: the conversation made up three bullet points without looking): the boxes on screen, read by their labels.
+    /// </summary>
+    private static QuickCommand? BoxList(string text)
+    {
+        var b = Regex.Replace(Regex.Replace(text.ToLowerInvariant().Replace('’', '\''), @"[^\w\s']", " "), @"\s+", " ").Trim();
+        var negative = Regex.Match(b, @"\b(?:not (?:checked|ticked|marked(?: as done)?|done|completed|complete|finished)|unchecked|unticked|undone|incomplete|unfinished|still to do|left to do)\b");
+        var positive = Regex.Match(b, @"\b(?:checked|ticked|marked as done|completed|finished)\b");
+        if (!negative.Success && !positive.Success) return null;
+        var asksToRead = Regex.IsMatch(b, @"\b(?:read|tell|list|say|which|what|bullet|bullets)\b");
+        var listNoun = Regex.IsMatch(b, @"\b(?:bullet points?|bullets|items|boxes|checkboxes|check boxes|ones|to ?dos?|todos|tasks|things|list|checklist|assignments)\b");
+        if (!asksToRead || !negative.Success && !listNoun) return null;
+        // "Is the box near Grades posting checked?": one box, by its words, is pointed at instead (and its state said).
+        if (RelativeThing.Find(text) is { } one && RelativeThing.Parse(one) is { NoAnchor: false }) return null;
+        var args = new JsonObject { ["state"] = negative.Success ? "unchecked" : "checked" };
+        if (NamesBrave().IsMatch(b)) args["app"] = "Brave";
+        return new QuickCommand("list_boxes", args);
+    }
+
+    [GeneratedRegex(@"\bread\b(?:\s+(?:me|out|off|us))?\s+(?:all\s+)?(?:the\s+|those\s+|these\s+)?bullet(?:s| points?)?\b")]
+    private static partial Regex ReadBullets();
 
     /// <summary>
     /// "Do you see the box near Grades posting?", "there's a small box between A and B, where is it? show it to me": a

@@ -6335,6 +6335,85 @@ t.Test("9 Dec (17:41): \"the small box near Grades posting\" is found by the wor
     t.Equal("previous", QuickCommands.Match("Open the tab next to it on the left.")?.Args["tab"]?.GetValue<string>());
 });
 
+t.Test("9 Dec (18:01-18:06, by voice): the box asked every which way is pointed at, never a guide or a made-up answer", () =>
+{
+    string? Thing(string said) => QuickCommands.Match(said) is { Tool: "point_at" } p ? p.Args["thing"]?.GetValue<string>() : null;
+    // what he really said (speech-to-text), each one went to the conversation, the guide or the address bar
+    t.Equal("the little box near great's posting", Thing("In price, do you see the little box near Great's posting?"));
+    t.Equal("a small box", Thing("I'm looking for a small box, do you see it?"));
+    t.Equal("collectible box near principle of biology", Thing("Collectible box near principle of biology."));
+    t.Equal("the box near grades of posting", Thing("DC the box near grades of posting."));
+    t.Equal("the clickable box near the grades posting", Thing("Show me where the clickable box near the grades posting."));
+    t.Equal("the clickable box", Thing("Show me the clickable box."));
+    t.Equal("a small box", Thing("Do you see a small box?"));
+    t.Equal("the small box is", Thing("Show me where the small box is."));
+    t.Equal("the clickable box", Thing("Look for it. Do you see? Show me the clickable box."));
+    t.Equal("the clickable box", Thing("Take a screenshot of this page and show me where is the clickable box."));
+    var right = RelativeThing.Parse(RelativeThing.Find("Show me where the clickable box is near principle of biology on the right side.")!);
+    t.Equal("principle of biology", right?.Anchor);
+    t.Equal("right", right?.Side);
+    t.Equal("near", right?.Relation);
+    var notIt = QuickCommands.Match("That's not the clickable box.");
+    t.Equal("point_at", notIt?.Tool);
+    t.True(notIt?.Args["next"]?.GetValue<bool>() == true);
+    var steps = QuickCommands.Steps("Focus Brave and look for a small box, clickable box.");
+    var shown = steps?.Count(st => st.Tool == "point_at") ?? (QuickCommands.Match("Focus Brave and look for a small box, clickable box.") is { Tool: "point_at" } ? 1 : 0);
+    t.Equal(1, shown);                                                            // one box, shown once
+    // not boxes he wants to see
+    t.Null(RelativeThing.Find("Click in the search box and type hello"));
+    t.Null(RelativeThing.Find("I got a box from Amazon today"));
+    t.Null(RelativeThing.Find("type it in the chat box"));
+    t.False(QuickCommands.Match("Click the box near grades posting.") is { Tool: "point_at" });
+    // a box with nothing next to it said
+    t.True(RelativeThing.Parse("small box")?.NoAnchor == true);
+    t.True(RelativeThing.Parse("the clickable box on the right")?.NoAnchor == true);
+    t.Equal("right", RelativeThing.Parse("the clickable box on the right")?.Side);
+    t.Null(RelativeThing.Parse("box from amazon"));
+    // reading the boxes: "and not checked, can you read me the bullet points?" (the conversation made three up)
+    t.Equal("unchecked", QuickCommands.Match("And not checked. Can you read me the bullet points?")?.Args["state"]?.GetValue<string>());
+    t.Equal("unchecked", QuickCommands.Match("I need you to read me the bullet points on not checked.")?.Args["state"]?.GetValue<string>());
+    t.Equal("list_boxes", QuickCommands.Match("Which items are unchecked?")?.Tool);
+    t.Equal("checked", QuickCommands.Match("Read me the items that are checked.")?.Args["state"]?.GetValue<string>());
+    t.Equal("look_at_screen", QuickCommands.Match("Can you read me the bullet points that you see?")?.Tool);
+    t.Null(QuickCommands.Match("Tell me when it's done."));
+    t.False(TalkKind.IsChat("And not checked. Can you read me the bullet points?"));
+    t.False(TalkKind.IsChat("I'm looking for a small box, do you see it?"));
+    t.True(Promises.Promised("I see, sir. I'll call the right tool now."));
+    // the boxes on a Canvas to-do list, by their labels, and which are ticked
+    var todo = new List<UiElement>
+    {
+        new(1, "PRINCIPLES OF BIOLOGY: CELLS (BI_221Z_003_F2026)", "link", new(100, 200, 500, 224), true),
+        new(2, "Announcement Grades posting and happy break is not marked as done", "checkbox", new(1300, 250, 1320, 270), true),
+        new(3, "Announcement Grades posting and happy break", "link", new(1330, 248, 1700, 272), true),
+        new(4, "PRINCIPLES OF BIOLOGY: CELLS", "text", new(1330, 274, 1600, 290), false),
+        new(5, "Lab 7 report is marked as done", "checkbox", new(1300, 320, 1320, 340), true),
+        new(6, "Lab 7 report", "link", new(1330, 318, 1500, 342), true),
+    };
+    var boxes = RelativeThing.Boxes(todo);
+    t.Equal(2, boxes.Count);
+    t.Equal("Announcement Grades posting and happy break", RelativeThing.LabelOf(boxes[0], todo));
+    t.Equal("Lab 7 report", RelativeThing.LabelOf(boxes[1], todo));
+    t.True(RelativeThing.CheckedFromName(boxes[0].Name) == false);
+    t.True(RelativeThing.CheckedFromName(boxes[1].Name) == true);
+    t.Null(RelativeThing.CheckedFromName("Mark as done x"));
+    t.Equal("Lab 7 report", RelativeThing.LabelOf(new UiElement(9, "checkbox", "checkbox", new(1300, 320, 1320, 340), true), todo));
+    // "near Principles of Biology on the right side": the course name in the to-do list, not the course card on the left
+    t.Equal(2, RelativeThing.Pick(todo, right!)?.Number);
+    t.Equal(2, RelativeThing.Pick(todo, RelativeThing.Parse("the little box near great's posting")!)?.Number);
+    t.Equal(2, RelativeThing.Pick(todo, RelativeThing.Parse("the box near grades of posting")!)?.Number);
+    t.Equal(2, RelativeThing.Pick(todo, RelativeThing.Parse("small box")!)?.Number);
+    t.Equal(5, RelativeThing.Pick(todo, RelativeThing.Parse("the box near lab 7")!)?.Number);
+    t.Equal("brave_tabs", QuickCommands.Match("Which tab am I on?")?.Tool);
+    // live (18:29): Canvas ends the label with a full stop, and the to-do box sat left of the window's middle
+    var dot = new UiElement(7, "Announcement Grades posting and happy break is not marked as done.", "checkbox", new(400, 250, 420, 270), true);
+    t.Equal("Announcement Grades posting and happy break", RelativeThing.LabelOf(dot, [dot]));
+    t.True(RelativeThing.CheckedFromName(dot.Name) == false);
+    var wide = new List<UiElement> { dot, new(8, "PRINCIPLES OF BIOLOGY: CELLS", "text", new(430, 274, 700, 290), false), new(9, "Tab strip", "tab", new(0, 0, 2000, 30), true) };
+    t.Equal(7, RelativeThing.Pick(wide, RelativeThing.Parse("the clickable box is near principle of biology on the right side")!)?.Number);
+    var farRight = new List<UiElement>(wide) { new(10, "PRINCIPLES OF BIOLOGY: CELLS (BI_221Z_003_F2026)", "link", new(1800, 600, 1990, 620), true) };
+    t.Equal(7, RelativeThing.Pick(farRight, RelativeThing.Parse("the clickable box is near principle of biology on the right side")!)?.Number);
+});
+
 return await t.Finish();
 
 namespace Jarvis.Tests

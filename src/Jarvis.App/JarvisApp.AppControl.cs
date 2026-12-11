@@ -18,6 +18,10 @@ internal sealed partial class JarvisApp
 {
     /// <summary>The guide is showing one thing to look at (point_at), not working through a goal.</summary>
     private bool _guidePointOnly;
+    /// <summary>The box he asked about last ("the box near Grades posting"), so "show it to me" means it.</summary>
+    private (string Thing, DateTime At)? _lastBoxAsk;
+    /// <summary>The boxes on screen when one was shown, so "that's not the box" shows the next one.</summary>
+    private (List<Uia.Found> Boxes, IReadOnlyList<Jarvis.Core.Screen.UiElement> All, WindowInfo Window, int Index, DateTime At)? _boxesShown;
 
     private void RegisterAppControlTools(ToolRegistry r)
     {
@@ -38,8 +42,16 @@ internal sealed partial class JarvisApp
             "Point at a named thing in an app window with the on-screen arrow: a game in Steam's list, a tab, a button, a menu item, a profile. " +
             "Use for \"show me where X is\", \"highlight X\", \"can you show me\" (give the thing's own name, e.g. \"Battlefield 6\", not a description). " +
             "For \"show me the first/last profile\", give the kind (\"profile\") and the position.",
-            [new ToolParam("thing", "string", "The name as it appears on screen, e.g. \"Battlefield 6\", \"Library\", or the kind (\"profile\") with position."), app, position],
-            Risk.Change, async (a, ct) => await PointAtNamedAsync(a.Text("thing") ?? "", a.Text("app"), a.Text("position"), ct).ConfigureAwait(false), QuickAction: true));
+            [new ToolParam("thing", "string", "The name as it appears on screen, e.g. \"Battlefield 6\", \"Library\", or the kind (\"profile\") with position. " +
+                "A small thing with no name (a checkbox) by the words next to it: \"the box near Grades posting\", or \"the small box\"."), app, position,
+             new ToolParam("next", "boolean", "True when he says that's not the one: the next box on screen.", Required: false)],
+            Risk.Change, async (a, ct) => await PointAtNamedAsync(a.Text("thing") ?? "", a.Text("app"), a.Text("position"), ct, a.Text("next") is "true" or "True").ConfigureAwait(false), QuickAction: true));
+
+        r.Add(new ToolSpec("list_boxes",
+            "Read the checkboxes on screen by their labels: which are ticked and which aren't (Canvas to-dos, a checklist). " +
+            "Use for \"read me the ones not checked\", \"which items are done\". Reads them; never ticks anything.",
+            [new ToolParam("state", "string", "Which to read.", Choices: ["unchecked", "checked", "all"]), app], Risk.Read,
+            async (a, ct) => await ListBoxesAsync(a.Text("state") ?? "all", a.Text("app"), ct).ConfigureAwait(false)));
 
         r.Add(new ToolSpec("search_in_app",
             "Search inside the app in front (Steam's library, Discord) by filling its own search box (\"search for Black Ops in my library\"). Not for web searches.",
@@ -402,9 +414,26 @@ internal sealed partial class JarvisApp
         return (row.Group.Count > 0 ? row : null, all, window);
     }
 
-    private async Task<ToolResult> PointAtNamedAsync(string thing, string? app, string? position, CancellationToken ct)
+    private async Task<ToolResult> PointAtNamedAsync(string thing, string? app, string? position, CancellationToken ct, bool next = false)
     {
         thing = thing.Trim().TrimEnd('.', '?', '!');
+        // "That's not the clickable box": the next box after the one just shown.
+        if (next && _boxesShown is { } shown && DateTime.UtcNow - shown.At < TimeSpan.FromMinutes(5) && shown.Boxes.Count > 0)
+        {
+            if (shown.Boxes.Count == 1)
+            {
+                var only = Jarvis.Core.Screen.RelativeThing.LabelOf(shown.Boxes[0].Element, shown.All);
+                return ToolResult.Fail($"Only one box is on screen in {shown.Window.App}: next to {only}.",
+                    $"That's the only box I can see, next to {only}. If yours is further down, scroll to it and ask again.");
+            }
+            return await ShowBoxAsync(shown.Boxes, shown.All, shown.Window, (shown.Index + 1) % shown.Boxes.Count, ct).ConfigureAwait(false);
+        }
+        // "Show it to me" right after asking about a box (9 Dec: it pointed at "box" in Claude, then at Search settings).
+        if ((thing.Length == 0 || thing is "it" or "that" or "box" or "the box") && _lastBoxAsk is { } asked && DateTime.UtcNow - asked.At < TimeSpan.FromMinutes(3))
+        {
+            _log.Write($"Point at: \"{(thing.Length == 0 ? "it" : thing)}\" is the box he just asked about: \"{asked.Thing}\".");
+            thing = asked.Thing;
+        }
         if (PositionOf(thing, position) is { } place)
         {
             var (nth, nthWindow, pick, problem) = await LocateNthAsync(place.Kind, place.Position, app, ct).ConfigureAwait(false);
@@ -445,7 +474,7 @@ internal sealed partial class JarvisApp
         // "The small box near Grades posting", "the box between A and B": found by the words next to it (9 Dec: he pointed
         // at the announcement itself, then said to "type find box").
         if (Jarvis.Core.Screen.RelativeThing.Parse(thing) is { } relative)
-            return await PointRelativeAsync(relative, thing, window, ct).ConfigureAwait(false);
+            return await PointRelativeAsync(relative, thing, window, ct, named: app is not null).ConfigureAwait(false);
 
         var hit = await LocateAnywhereAsync(thing, app, ct).ConfigureAwait(false);
         if (hit is { } h)
@@ -513,49 +542,50 @@ internal sealed partial class JarvisApp
         return guided.Ok ? guided : ToolResult.Fail($"I can't see {thing} in {window.App}. If it's further down, scroll to it or search for it, then ask me again.");
     }
 
+    /// <summary>The windows to look in for a box: the one he named or is in, then the others; Claude (where he talks to me) last.</summary>
+    private List<WindowInfo> BoxWindows(WindowInfo window, bool named) =>
+        named ? [window] : SearchOrder(window).OrderBy(w => w.App == "Claude" ? 1 : 0).Take(4).ToList();
+
+    /// <summary>
+    /// The element he means by where it is ("the small box near Grades posting") in the windows he can see, with the
+    /// window it's in; also the window where his words were seen at all.
+    /// </summary>
+    private async Task<(Uia.Found? Found, WindowInfo Window, List<Uia.Found> All, WindowInfo? AnchorWindow)> FindRelativeAsync(
+        Jarvis.Core.Screen.RelativeAsk ask, WindowInfo window, bool named, CancellationToken ct)
+    {
+        var all = new List<Uia.Found>();
+        WindowInfo? anchorWindow = null;
+        var anchorKey = Jarvis.Core.Screen.UiElements.NameKey(ask.Anchor);
+        foreach (var w in BoxWindows(window, named))
+        {
+            var elements = await ElementsInAsync(w, ct).ConfigureAwait(false);
+            if (anchorWindow is null && anchorKey.Length > 1 && elements.Any(f => Jarvis.Core.Screen.UiElements.NameKey(f.Element.Name).Contains(anchorKey, StringComparison.Ordinal))) anchorWindow = w;
+            var pick = Jarvis.Core.Screen.RelativeThing.Pick(elements.Select(f => f.Element).ToList(), ask);
+            if (pick is null) { all.AddRange(elements); continue; }
+            return (elements.First(f => f.Element == pick), w, elements, anchorWindow);
+        }
+        return (null, window, all, anchorWindow);
+    }
+
     /// <summary>
     /// A thing said by where it is ("the small box near Grades posting"): the element of that kind by those words, from
     /// the window's controls and the page's; when none fits, a look at the screen (the vision model's best guess).
+    /// "The small box" with no words next to it: the boxes on screen, the first shown and the others named.
     /// </summary>
-    private async Task<ToolResult> PointRelativeAsync(Jarvis.Core.Screen.RelativeAsk ask, string thing, WindowInfo window, CancellationToken ct)
+    private async Task<ToolResult> PointRelativeAsync(Jarvis.Core.Screen.RelativeAsk ask, string thing, WindowInfo window, CancellationToken ct, bool named = false)
     {
-        var where = $"{ask.Relation} \"{ask.Anchor}\"{(ask.Anchor2 is null ? "" : $" and \"{ask.Anchor2}\"")}";
-        // The window in front first, then the others he can see (he talks to JARVIS with Claude in front and Brave beside it).
-        var all = new List<Uia.Found>();
-        Uia.Found? found = null;
-        WindowInfo? anchorWindow = null;
-        var anchorKey = Jarvis.Core.Screen.UiElements.NameKey(ask.Anchor);
-        foreach (var w in SearchOrder(window).Take(4))
-        {
-            var elements = await ElementsInAsync(w, ct).ConfigureAwait(false);
-            if (anchorWindow is null && elements.Any(f => Jarvis.Core.Screen.UiElements.NameKey(f.Element.Name).Contains(anchorKey, StringComparison.Ordinal))) anchorWindow = w;
-            var pick = Jarvis.Core.Screen.RelativeThing.Pick(elements.Select(f => f.Element).ToList(), ask);
-            if (pick is null) { all.AddRange(elements); continue; }
-            (all, found, window) = (elements, elements.First(f => f.Element == pick), w);
-            break;
-        }
+        _lastBoxAsk = (thing, DateTime.UtcNow);
+        if (ask.NoAnchor) return await PointBoxesAsync(ask, window, named, ct).ConfigureAwait(false);
+        var where = $"{ask.Relation} \"{ask.Anchor}\"{(ask.Anchor2 is null ? "" : $" and \"{ask.Anchor2}\"")}{(ask.Side is null ? "" : $" on the {ask.Side}")}";
+        var (found, foundWindow, all, anchorWindow) = await FindRelativeAsync(ask, window, named, ct).ConfigureAwait(false);
         if (found is not null)
         {
-            if (_pc!.Desktop.Foreground() is { } front && front.Handle != window.Handle && Covers(front, found.Element.Rect))
-            {
-                _pc.Desktop.Focus(window); // behind the window in front: brought up so he can see what's pointed at
-                await Task.Delay(300, ct).ConfigureAwait(false);
-            }
-            _log.Write($"Point at: the {ask.Kind} {where} is {found.Element.Kind} \"{found.Element.Name}\" in {window.App}.");
-            _pc!.NoteApp(window.App);
-            await OnUi(() =>
-            {
-                EndGuide();
-                _guidePointOnly = true;
-                _guideWindow = (IntPtr)window.Handle;
-                _guideStep = 1;
-                var canDo = found.Element.CanDo && !Risky(found.Element.Name);
-                ShowGuide(new GuideStep(1, $"The {ask.Kind} is here", canDo ? "Click it, or tap me and I'll do it." : "Click it.",
-                    found.Element.Rect, canDo, Approximate: false, Heading: $"Here it is · {window.App}", Single: true), found);
-                return true;
-            }).ConfigureAwait(false);
-            _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = window.App }, true, found.Element.Name);
-            return ToolResult.Done($"Pointing at the {ask.Kind} {where}: {found.Element.Kind} \"{found.Element.Name}\" in {window.App}.", "Here it is.");
+            _log.Write($"Point at: the {ask.Kind} {where} is {found.Element.Kind} \"{found.Element.Name}\" in {foundWindow.App}.");
+            var boxes = Jarvis.Core.Screen.RelativeThing.Boxes(all.Select(f => f.Element).ToList());
+            var list = boxes.Select(b => all.First(f => f.Element == b)).ToList();
+            var at = list.FindIndex(f => f.Element == found.Element);
+            if (at >= 0) _boxesShown = (list, all.Select(f => f.Element).ToList(), foundWindow, at, DateTime.UtcNow);
+            return await ShowFoundAsync(found, all.Select(f => f.Element).ToList(), foundWindow, $"the {ask.Kind} {where}", thing, ct).ConfigureAwait(false);
         }
         // Nothing with those words anywhere: the window he was just shown something in (or used last), not the one he talks from.
         window = anchorWindow ?? (_pc!.LastApp is { } lastApp && PickWindow(lastApp) is { } lastWindow ? lastWindow : window);
@@ -566,6 +596,120 @@ internal sealed partial class JarvisApp
         return looked.Ok ? looked
             : ToolResult.Fail($"I can't find a {ask.Kind} {where} in {window.App}. Is it on screen? Scroll to it and ask again.",
                 $"I can't find a {ask.Kind} there. Is it on screen?");
+    }
+
+    /// <summary>"The small box", "a clickable box on the right": the boxes on screen, top first; the others are named so he can pick.</summary>
+    private async Task<ToolResult> PointBoxesAsync(Jarvis.Core.Screen.RelativeAsk ask, WindowInfo window, bool named, CancellationToken ct)
+    {
+        foreach (var w in BoxWindows(window, named))
+        {
+            var elements = await ElementsInAsync(w, ct).ConfigureAwait(false);
+            var plain = elements.Select(f => f.Element).ToList();
+            var boxes = Jarvis.Core.Screen.RelativeThing.Boxes(plain, ask.Side);
+            if (boxes.Count == 0) continue;
+            var list = boxes.Select(b => elements.First(f => f.Element == b)).ToList();
+            _log.Write($"Point at: {list.Count} box(es) in {w.App}{(ask.Side is null ? "" : $" on the {ask.Side}")}: " +
+                       string.Join(" | ", list.Take(6).Select(f => Jarvis.Core.Screen.RelativeThing.LabelOf(f.Element, plain))));
+            return await ShowBoxAsync(list, plain, w, 0, ct).ConfigureAwait(false);
+        }
+        var look = _pc!.LastApp is { } lastApp && PickWindow(lastApp) is { } lastWindow ? lastWindow : window;
+        _log.Write($"Point at: no checkboxes among the controls of {string.Join(", ", BoxWindows(window, named).Select(w => w.App))}; looking at {look.App} on screen.");
+        var looked = await PointAsync($"the small clickable checkbox{(ask.Side is null ? "" : $" on the {ask.Side} side")}", "The box, I think", look.App, ct).ConfigureAwait(false);
+        return looked.Ok ? looked : ToolResult.Fail($"I can't see a checkbox in {look.App}. Is it on screen? Tell me the words next to it.",
+            "I can't see a box there. Tell me the words next to it.");
+    }
+
+    /// <summary>Shows box number <paramref name="index"/> of the boxes on screen and says what it's next to, and the others.</summary>
+    private async Task<ToolResult> ShowBoxAsync(List<Uia.Found> boxes, IReadOnlyList<Jarvis.Core.Screen.UiElement> all, WindowInfo window, int index, CancellationToken ct)
+    {
+        _boxesShown = (boxes, all, window, index, DateTime.UtcNow);
+        var box = boxes[index];
+        var label = Jarvis.Core.Screen.RelativeThing.LabelOf(box.Element, all);
+        var result = await ShowFoundAsync(box, all, window, "a box", label, ct, quiet: true).ConfigureAwait(false);
+        if (!result.Ok) return result;
+        var state = IsChecked(box) switch { true => " It's ticked.", false => " It isn't ticked.", _ => "" };
+        string say;
+        if (boxes.Count == 1) say = $"Here it is, next to {label}.{state}";
+        else
+        {
+            var others = boxes.Where((_, i) => i != index).Take(3).Select(b => Jarvis.Core.Screen.RelativeThing.LabelOf(b.Element, all)).ToList();
+            var more = boxes.Count - 1 > others.Count ? $", and {boxes.Count - 1 - others.Count} more" : "";
+            say = $"I see {boxes.Count} boxes. This one is next to {label}.{state} The others are next to {Join(others)}{more}.";
+        }
+        return ToolResult.Done($"Pointing at box {index + 1} of {boxes.Count} in {window.App}: \"{box.Element.Name}\" (label: {label}).", say);
+    }
+
+    private static string Join(IReadOnlyList<string> items) => items.Count switch
+    {
+        0 => "",
+        1 => items[0],
+        _ => string.Join(", ", items.Take(items.Count - 1)) + " and " + items[^1],
+    };
+
+    private static bool? IsChecked(Uia.Found box) => Jarvis.Core.Screen.RelativeThing.CheckedFromName(box.Element.Name) ?? Uia.IsOn(box);
+
+    /// <summary>Brings the window up if the thing is hidden behind another, and points at it (no click).</summary>
+    private async Task<ToolResult> ShowFoundAsync(Uia.Found found, IReadOnlyList<Jarvis.Core.Screen.UiElement> all, WindowInfo window, string what, string thing, CancellationToken ct, bool quiet = false)
+    {
+        if (_pc!.Desktop.Foreground() is { } front && front.Handle != window.Handle && Covers(front, found.Element.Rect))
+        {
+            _pc.Desktop.Focus(window); // behind the window in front: brought up so he can see what's pointed at
+            await Task.Delay(300, ct).ConfigureAwait(false);
+        }
+        _pc.NoteApp(window.App);
+        var isBox = found.Element.Kind == "checkbox";
+        var label = isBox ? Jarvis.Core.Screen.RelativeThing.LabelOf(found.Element, all) : found.Element.Name;
+        await OnUi(() =>
+        {
+            EndGuide();
+            _guidePointOnly = true;
+            _guideWindow = (IntPtr)window.Handle;
+            _guideStep = 1;
+            var canDo = found.Element.CanDo && !Risky(found.Element.Name);
+            ShowGuide(new GuideStep(1, isBox ? "The box is here" : $"{found.Element.Name} is here", canDo ? "Click it, or tap me and I'll do it." : "Click it.",
+                found.Element.Rect, canDo, Approximate: false, Heading: $"Here it is · {window.App}", Single: true), found);
+            return true;
+        }).ConfigureAwait(false);
+        _actions.Write("point_at", new JsonObject { ["thing"] = thing, ["app"] = window.App }, true, found.Element.Name);
+        if (quiet) return ToolResult.Done("shown");
+        var state = isBox ? IsChecked(found) switch { true => " It's ticked.", false => " It isn't ticked.", _ => "" } : "";
+        return ToolResult.Done($"Pointing at {what}: {found.Element.Kind} \"{found.Element.Name}\" in {window.App}.",
+            isBox ? $"Here it is, the box for {label}.{state}" : "Here it is.");
+    }
+
+    /// <summary>"Read me the ones not checked": the boxes on screen by their labels, ticked or not. Reads only.</summary>
+    private async Task<ToolResult> ListBoxesAsync(string state, string? app, CancellationToken ct)
+    {
+        if (NamedAppMissing(app) is { } missing) return ToolResult.Fail(missing);
+        var start = PickWindow(app is not null && PickWindow(app) is not null ? app : _pc!.LastApp ?? app);
+        if (start is null) return ToolResult.Fail("I can't see a window with boxes in it.");
+        foreach (var w in BoxWindows(start, app is not null && PickWindow(app) is not null))
+        {
+            var elements = await ElementsInAsync(w, ct).ConfigureAwait(false);
+            var plain = elements.Select(f => f.Element).ToList();
+            var boxes = Jarvis.Core.Screen.RelativeThing.Boxes(plain).Select(b => elements.First(f => f.Element == b)).ToList();
+            if (boxes.Count == 0) continue;
+            var read = boxes.Select(b => (Label: Jarvis.Core.Screen.RelativeThing.LabelOf(b.Element, plain), On: IsChecked(b))).ToList();
+            _log.Write($"Boxes in {w.App}: " + string.Join(" | ", read.Select(r => $"{r.Label} [{r.On switch { true => "x", false => " ", _ => "?" }}]")));
+            var full = string.Join("\n", read.Select(r => $"- {r.Label}: {r.On switch { true => "ticked", false => "not ticked", _ => "can't tell" }}"));
+            if (state == "all")
+                return ToolResult.Done($"{read.Count} boxes in {w.App}:\n{full}", $"{read.Count} boxes: {Join(read.Select(r => r.Label + (r.On is true ? ", ticked" : "")).ToList())}.");
+            var want = state == "checked";
+            var known = read.Where(r => r.On is not null).ToList();
+            if (known.Count == 0)
+                return ToolResult.Done($"{read.Count} boxes in {w.App}, but none says whether it's ticked:\n{full}",
+                    $"I can't tell which are ticked. The boxes are next to {Join(read.Take(5).Select(r => r.Label).ToList())}.");
+            var match = known.Where(r => r.On == want).Select(r => r.Label).ToList();
+            var word = want ? "ticked" : "not ticked";
+            var spoken = match.Count switch
+            {
+                0 => $"None of them. All {known.Count} are {(want ? "not ticked" : "ticked")}.",
+                1 => $"One is {word}: {match[0]}.",
+                _ => $"{match.Count} are {word}: {Join(match)}.",
+            };
+            return ToolResult.Done($"Boxes in {w.App} ({word} asked):\n{full}", spoken);
+        }
+        return ToolResult.Fail("I can't see any checkboxes in the windows on screen. Is the list showing?", "I can't see any boxes on screen. Is the list showing?");
     }
 
     private async Task<ToolResult> ClickNamedAsync(string control, string? app, string? position, CancellationToken ct)
@@ -590,7 +734,14 @@ internal sealed partial class JarvisApp
         Uia.Found found;
         WindowInfo window;
         var place = PositionOf(control, position);
-        if (place is { } pl)
+        // "Click the box near Grades posting": the box found by the words next to it, then pressed.
+        if (place is null && Jarvis.Core.Screen.RelativeThing.Parse(control) is { NoAnchor: false } relative && PickWindow(app) is { } start
+            && await FindRelativeAsync(relative, start, app is not null, ct).ConfigureAwait(false) is { Found: { } near } rel)
+        {
+            (found, window) = (near, rel.Window);
+            _log.Write($"Click: the {relative.Kind} {relative.Relation} \"{relative.Anchor}\" is {near.Element.Kind} \"{near.Element.Name}\" in {window.App}.");
+        }
+        else if (place is { } pl)
         {
             var (nth, nthWindow, _, problem) = await LocateNthAsync(pl.Kind, pl.Position, app, ct).ConfigureAwait(false);
             if (nth is null || nthWindow is null) return ToolResult.Fail(problem ?? $"I can't find the {Positions.Say(pl.Position)} {pl.Kind}.");
@@ -803,7 +954,18 @@ internal sealed partial class JarvisApp
         }
 
         var index = AppTabs.Pick(tabs.Select(t => (t.Found.Element, t.Selected)).ToList(), which, AppTabs.SpokenName(request));
-        if (index is not { } i) return ToolResult.Fail($"I can't tell which {window.App} tab you mean. Name it, or say the next or the previous one.");
+        if (index is not { } i)
+        {
+            // "Switch to the dashboard tab" with File Explorer in front (9 Dec): no Explorer tab by that name, so Brave's.
+            if (op == "switch" && namedApp is null && which is not ("next" or "previous" or "last")
+                && !System.Text.RegularExpressions.Regex.IsMatch(which, @"^\d+$")
+                && _pc!.Desktop.Windows().Any(w => w.App == "Brave" && w.State != WindowState.Minimized))
+            {
+                _log.Write($"No {window.App} tab called \"{which}\": looking in Brave.");
+                return null;
+            }
+            return ToolResult.Fail($"I can't tell which {window.App} tab you mean. Name it, or say the next or the previous one.");
+        }
         var target = tabs[i].Found;
         _pc!.NoteApp(window.App);
         if (op == "switch")

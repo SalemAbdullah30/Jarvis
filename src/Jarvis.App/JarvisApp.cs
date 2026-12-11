@@ -815,6 +815,24 @@ internal sealed partial class JarvisApp : IDisposable
         }
         _promise = null;
         _currentRequest = speech.Text; // what he actually said: tools check it (e.g. "send" only when he said send)
+        // A box he talks about ("the box near Grades posting"), even in words that go to the conversation: "show it to me"
+        // next means it. A box said by its words isn't replaced by a later "the small box".
+        if (Jarvis.Core.Screen.RelativeThing.Find(speech.Text) is { } boxSaid
+            && (Jarvis.Core.Screen.RelativeThing.Parse(boxSaid) is { NoAnchor: false } || _lastBoxAsk is not { } priorBox
+                || DateTime.UtcNow - priorBox.At > TimeSpan.FromMinutes(3) || Jarvis.Core.Screen.RelativeThing.Parse(priorBox.Thing) is not { NoAnchor: false }))
+            _lastBoxAsk = (boxSaid, DateTime.UtcNow);
+        // "Show it to me", "where is it?" right after asking about a box: that box (9 Dec: the model pointed at "box" in
+        // Claude, then at Search settings). Otherwise "it" stays the model's to work out from the talk.
+        else if (_lastBoxAsk is { } recentBox && DateTime.UtcNow - recentBox.At < TimeSpan.FromMinutes(3)
+                 && System.Text.RegularExpressions.Regex.IsMatch(speech.Text.Trim().TrimEnd('.', '!', '?'),
+                     @"^(?:(?:okay|ok|so|now|then|and|well|jarvis)[, ]+)*(?:show (?:it|that) to me|show me (?:it|that|where it is)|show it|show me|where is it|where's it|point (?:at|to) it|can you show (?:it to )?me|do you see it|can you see it)(?:[, ]+(?:then|now|please|jarvis))*$",
+                     System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            _log.Write($"\"{speech.Text}\": the box he just asked about, \"{recentBox.Thing}\".");
+            speech = speech with { Text = $"Show me {recentBox.Thing}." };
+            _currentRequest = speech.Text;
+            _lastBoxAsk = (recentBox.Thing, DateTime.UtcNow);
+        }
         _personality.Heard(speech.Text, now); // notices "still not working" (no jokes for a while) and repeats
         if (await TryQuickAsync(speech.Text, now, started, ct).ConfigureAwait(false) is { } quickOutcome) return quickOutcome;
         // In a game, words that ask for nothing are him talking to his team, not to JARVIS (9 Dec, Call of Duty).
@@ -877,6 +895,15 @@ internal sealed partial class JarvisApp : IDisposable
         {
             _deepThinking = false;
         }
+        // "I'll call the right tool now." with no tool called (9 Dec): once more, told to call it this time.
+        if (reply.Ok && reply.Steps.Count == 0 && Promises.Promised(reply.Text) && TalkKind.AsksToDo(speech.Text))
+        {
+            _log.Write($"The model only said it would (\"{Short(reply.Text)}\"): asking again, to call the tool this time.");
+            var nudged = messages.Append(new ChatMessage("assistant", reply.Text))
+                .Append(new ChatMessage("user", "You only said you would. Call the tool now, then say in a few words what happened.")).ToList();
+            var again = await agent.RunAsync(nudged, keepAlive, tokens, ct, offered).ConfigureAwait(false);
+            if (again.Ok && again.Steps.Count > 0) reply = again;
+        }
         NoteTools(reply.Steps.Select(st => st.Tool));
         // One thing done by the model ("make yourself tiny"): "again" and "smaller" mean that, not an older plain command.
         if (reply.Steps is [{ Result.Ok: true } only] && Repeatable(new QuickCommand(only.Tool, only.Arguments)))
@@ -916,6 +943,7 @@ internal sealed partial class JarvisApp : IDisposable
         var talk = "This is conversation, not a command. You have no tools in this reply, so don't say you did anything on the PC. " +
                    "Talk with him the way the films' JARVIS talks with Tony: react to what he actually said, have a view of your own, " +
                    "and when it fits, ask one natural follow-up question. Two or three spoken sentences at most. " +
+                   "You can't see the screen in this reply: never say what's on it, what you see or don't see, or read anything off it. " +
                    $"If he is really asking you to do something on the PC or to look something up, reply with exactly {TalkKind.ActionMarker} and nothing else.";
         var lessons = LessonsFor(text);
         if (lessons.Length > 0) extra += (extra.Length > 0 ? "\n" : "") + lessons;

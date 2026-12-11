@@ -35,7 +35,7 @@ public static partial class Promises
         return Regex.Replace(t, @"\s+", " ").Trim();
     }
 
-    private const string Verbs = "open|close|launch|start|play|pause|resume|click|press|move|resize|minimi[sz]e|maximi[sz]e|switch|scroll|type|send|paste|search|show|point|arrange|tidy|delete|remove|mute|unmute|set|turn|take|save|create|copy|focus|restart|update|install|download|bring|put|check|fix|run|handle|change|clear|drag|swap|center|organi[sz]e|sort|do it|do that";
+    private const string Verbs = "call|use|look|read|find|open|close|launch|start|play|pause|resume|click|press|move|resize|minimi[sz]e|maximi[sz]e|switch|scroll|type|send|paste|search|show|point|arrange|tidy|delete|remove|mute|unmute|set|turn|take|save|create|copy|focus|restart|update|install|download|bring|put|check|fix|run|handle|change|clear|drag|swap|center|organi[sz]e|sort|do it|do that";
 
     [GeneratedRegex(@"^(?:(?:yes|yeah|of course|certainly|sure|right away|absolutely|very well|understood|okay|ok|alright|all right|on it)\s*(?:sir\s*)?)+")]
     private static partial Regex Opening();

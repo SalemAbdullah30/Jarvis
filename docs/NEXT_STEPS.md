@@ -1,5 +1,26 @@
 # Next steps
 
+## 2026-12-09 (18:15): the box by voice, and reading which boxes aren't ticked
+
+- **The same box asked by voice** (18:01-18:06): typed, "Do you see the box near the great posting?" worked; spoken,
+  the words came out as "In price, do you see the little box near Great's posting?", "I'm looking for a small box,
+  do you see it?", "Focus Brave and look for a small box, clickable box", "Collectible box near principle of
+  biology", "DC the box near grades of posting", "Show me where the clickable box is near principle of biology on
+  the right side". Only the exact typed shape was understood, so the rest went to the conversation ("I don't see a
+  box"), the guide ("Click Dashboard", "Click Address and search bar", "Search for collectible box") or "Open search
+  settings" in Claude. Now a box phrase is found anywhere in the sentence, with any of the words people put before
+  "box" (small, little, clickable and its mishearings), "is" before "near", and a side ("on the right side") that
+  picks between the course card on the left and the to-do on the right. "DC" is "do you see".
+- **"The small box", "the clickable box"** with nothing next to it said: the boxes on screen (Claude's window last),
+  the top one shown, the others named ("I see 3 boxes. This one is next to … The others are next to …"), and whether
+  it's ticked. "That's not the clickable box" shows the next one. "Show it to me" / "where is it?" within 3 minutes
+  means the box just asked about. "Click the box near X" clicks the box found by those words.
+- **"And not checked, can you read me the bullet points?"**: the conversation made up three bullet points ("Enable
+  search suggestions…") and then said "I'll call the right tool now" and called none. Now: `list_boxes` reads the
+  boxes on screen by their labels, ticked or not (Canvas says it in the label; Windows' toggle state otherwise);
+  "read me the bullet points" goes to the vision model; the conversation is told it can't see the screen; a reply
+  that only promises ("I'll call the right tool now") is asked once more to call it.
+
 ## 2026-12-09 (17:55): "the small box near Grades posting", and questions about the screen
 
 - **A thing said by where it is** (17:41-17:43, Canvas dashboard): "do you see the box near Grades posting?", "show

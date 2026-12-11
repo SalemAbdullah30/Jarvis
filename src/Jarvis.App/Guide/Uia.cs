@@ -364,6 +364,20 @@ internal sealed class Uia
         }
     }
 
+    /// <summary>Whether a checkbox is ticked (its toggle state); null when Windows doesn't say (a page's box, a half-ticked one).</summary>
+    public static bool? IsOn(Found found)
+    {
+        try
+        {
+            return found.Native is { } native && Pattern<IUIAutomationTogglePattern>(native, TogglePattern) is { } p
+                   && p.get_CurrentToggleState(out var state) == 0 && state is 0 or 1 ? state == 1 : null;
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
+
     private static bool HasAction(IUIAutomationElement e) =>
         new[] { InvokePattern, SelectionItemPattern, TogglePattern, ExpandCollapsePattern }.Any(p => e.GetCurrentPattern(p, out var o) == 0 && o is not null);
 
@@ -451,6 +465,7 @@ internal sealed class Uia
     private interface IUIAutomationTogglePattern
     {
         [PreserveSig] int Toggle();
+        [PreserveSig] int get_CurrentToggleState(out int state);
     }
 
     [ComImport, Guid("A94CD8B1-0844-4CD6-9D2D-640537AB39E9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
