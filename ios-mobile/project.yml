@@ -1,0 +1,59 @@
+# JARVIS Mobile: the assistant that controls the iPhone itself (apps, messages, calendar, reminders, alarms).
+# GitHub's Mac machines turn this into an Xcode project (XcodeGen) and build an unsigned .ipa for ESign, Sideloadly
+# or AltStore. Needs iOS 26 (AlarmKit, Apple's on-device model). See ios-mobile/README.md.
+name: JARVISMobile
+options:
+  bundleIdPrefix: com.salemabdullah
+  deploymentTarget:
+    iOS: "26.0"
+packages:
+  JarvisMobileCore:
+    path: Core
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    ENABLE_BITCODE: "NO"
+targets:
+  JARVISMobile:
+    type: application
+    platform: iOS
+    sources:
+      - JARVIS
+    dependencies:
+      - package: JarvisMobileCore
+    settings:
+      base:
+        PRODUCT_NAME: JARVISMobile
+        PRODUCT_BUNDLE_IDENTIFIER: com.salemabdullah.jarvis.mobile
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: "NO"
+    info:
+      path: JARVIS/Info.plist
+      properties:
+        CFBundleDisplayName: JARVIS
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIUserInterfaceStyle: Dark
+        UIRequiresFullScreen: true
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: com.salemabdullah.jarvis.mobile
+            CFBundleURLSchemes:
+              - jarvismobile
+        NSMicrophoneUsageDescription: JARVIS listens after you press the Action Button or tap his ring, so you can tell him what to do.
+        NSSpeechRecognitionUsageDescription: Your words are turned into text on this iPhone so JARVIS knows what you asked.
+        NSCalendarsFullAccessUsageDescription: JARVIS adds, reads and deletes calendar events when you ask him to.
+        NSRemindersFullAccessUsageDescription: JARVIS adds reminders when you ask him to.
+        NSContactsUsageDescription: JARVIS looks up who to call or message when you say their name.
+        NSAlarmKitUsageDescription: JARVIS sets, stops and deletes alarms and timers when you ask him to.
+        NSCameraUsageDescription: JARVIS turns the flashlight on and off when you ask.

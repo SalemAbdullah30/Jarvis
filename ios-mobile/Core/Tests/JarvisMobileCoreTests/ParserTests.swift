@@ -154,6 +154,18 @@ final class TimeTests: XCTestCase {
         XCTAssertEqual(resolve(.day(.offset(1))), date(12, 0))
     }
 
+    func testMatching() {
+        let now = friday(10)
+        func fits(_ when: When, _ date: Date) -> Bool { TimeParser.matches(when, date, now: now, calendar: calendar) }
+        XCTAssertTrue(fits(.clock(.unspecified, hour: 7, minute: 0, meridiem: .am), date(12, 7)))
+        XCTAssertTrue(fits(.clock(.unspecified, hour: 7, minute: 0, meridiem: .unknown), friday(19)))
+        XCTAssertFalse(fits(.clock(.unspecified, hour: 7, minute: 0, meridiem: .am), friday(19)))
+        XCTAssertFalse(fits(.clock(.unspecified, hour: 7, minute: 0, meridiem: .am), date(12, 7, 30)))
+        XCTAssertTrue(fits(.day(.offset(1)), date(12, 21)))
+        XCTAssertFalse(fits(.clock(.offset(1), hour: 7, minute: 0, meridiem: .am), date(13, 7)))
+        XCTAssertTrue(fits(.day(.weekday(2)), date(14, 9)))
+    }
+
     func testSaying() {
         let now = friday(10)
         XCTAssertEqual(Spoken.time(friday(19), now: now, calendar: calendar), "7 PM")

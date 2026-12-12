@@ -123,6 +123,29 @@ public enum TimeParser {
         }
     }
 
+    /// Whether a date fits what was said: "the 7 am alarm" fits 7:00 on any day, "tomorrow's" fits any time tomorrow,
+    /// "7" with no am/pm fits 7:00 and 19:00.
+    public static func matches(_ when: When, _ date: Date, now: Date, calendar: Calendar = .current) -> Bool {
+        func sameDay(_ day: Day) -> Bool {
+            guard day != .unspecified, let start = resolve(.day(day), now: now, calendar: calendar, preferMorning: true) else {
+                return true
+            }
+            if case .weekday(let weekday) = day { return calendar.component(.weekday, from: date) == weekday }
+            return calendar.isDate(date, inSameDayAs: start)
+        }
+        switch when {
+        case .after(let seconds):
+            return abs(date.timeIntervalSince(now.addingTimeInterval(TimeInterval(seconds)))) < 90
+        case .day(let day):
+            return sameDay(day)
+        case .clock(let day, let hour, let minute, let meridiem):
+            let parts = calendar.dateComponents([.hour, .minute], from: date)
+            let hours = meridiem == .unknown && (1...11).contains(hour) ? [hour, hour + 12]
+                : candidates(hour, meridiem, preferMorning: true)
+            return parts.minute == minute && hours.contains(parts.hour ?? -1) && sameDay(day)
+        }
+    }
+
     // MARK: - Pieces
 
     static func normalize(_ text: String) -> String {

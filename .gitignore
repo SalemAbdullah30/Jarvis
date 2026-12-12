@@ -31,3 +31,10 @@ ios/build/
 ios/Payload/
 ios/*.ipa
 ios/*.ipa.sha256
+ios-mobile/*.xcodeproj/
+ios-mobile/build/
+ios-mobile/Payload/
+ios-mobile/*.ipa
+ios-mobile/*.ipa.sha256
+ios-mobile/Core/.build/
+ios-mobile/Core/.swiftpm/
