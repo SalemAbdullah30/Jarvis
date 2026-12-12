@@ -1,0 +1,103 @@
+# Every action is pinned to a full commit SHA (the version is in the comment). To update one, change both together.
+# JARVIS Mobile: the iPhone app that controls the iPhone itself. Tests its command parser on a Mac (swift test),
+# builds the app with Xcode 26 without signing, and publishes JARVIS-Mobile.ipa on the "mobile" pre-release (never the
+# latest release, so friends' JARVIS.zip link is untouched). Sign it on the phone with ESign, Sideloadly or AltStore.
+name: JARVIS Mobile (iPhone)
+
+on:
+  push:
+    branches: [main, 'mobile-dev']
+    paths: ['ios-mobile/**', '.github/workflows/ios-mobile.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and build JARVIS-Mobile.ipa (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - name: Use Xcode 26 (iOS 26 SDK, for AlarmKit and Apple's on-device model)
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)
+          test -n "$xcode" || { echo "No Xcode 26 on this runner"; exit 1; }
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
+
+      - name: Test the command parser
+        run: cd ios-mobile/Core && swift test 2>&1 | tail -n 80; exit ${PIPESTATUS[0]}
+
+      - name: Make the Xcode project
+        run: |
+          brew install xcodegen
+          cd ios-mobile && xcodegen generate
+
+      - name: Build for iPhone, unsigned
+        run: |
+          cd ios-mobile
+          set -o pipefail
+          xcodebuild -project JARVISMobile.xcodeproj -scheme JARVISMobile -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build \
+            | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" | grep -v "appintentsmetadataprocessor" | head -n 120
+          test -d build/Build/Products/Release-iphoneos/JARVISMobile.app
+
+      - name: Pack the .ipa
+        run: |
+          cd ios-mobile
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/JARVISMobile.app Payload/
+          zip -qry JARVIS-Mobile.ipa Payload
+          ls -l JARVIS-Mobile.ipa
+          shasum -a 256 JARVIS-Mobile.ipa | tee JARVIS-Mobile.ipa.sha256
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: JARVIS-Mobile
+          path: |
+            ios-mobile/JARVIS-Mobile.ipa
+            ios-mobile/JARVIS-Mobile.ipa.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Put the .ipa on the "mobile" pre-release
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: JARVIS-Mobile
+          path: ipa
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
+        with:
+          tag_name: mobile
+          target_commitish: ${{ github.sha }}
+          name: JARVIS Mobile for iPhone (test build)
+          prerelease: true
+          make_latest: false
+          draft: false
+          overwrite_files: true
+          body: |
+            JARVIS Mobile: the assistant that controls your iPhone itself. Needs an iPhone 15 Pro or newer on iOS 26
+            (for Apple's on-device AI and alarms). It's **unsigned**: sign it on your phone with ESign, Sideloadly or
+            AltStore.
+
+            1. On the iPhone, download **JARVIS-Mobile.ipa** below, open it in ESign, sign and install it.
+            2. Open JARVIS Mobile once and allow what it asks (mic, speech, calendar, reminders, contacts, alarms).
+            3. Settings > Action Button > Shortcut > JARVIS Mobile > **Talk to JARVIS**. Press it and talk.
+
+            Full guide: https://github.com/SalemAbdullah30/Jarvis/blob/main/ios-mobile/README.md
+
+            Built from ${{ github.sha }}. This build is replaced each time the app changes.
+          files: |
+            ipa/JARVIS-Mobile.ipa
+            ipa/JARVIS-Mobile.ipa.sha256
