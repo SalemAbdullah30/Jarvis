@@ -29,7 +29,7 @@ targets:
     info:
       path: JARVIS/Info.plist
       properties:
-        CFBundleDisplayName: JARVIS
+        CFBundleDisplayName: JARVIS PC
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:

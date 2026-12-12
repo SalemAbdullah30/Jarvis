@@ -6,7 +6,7 @@ name: JARVIS Mobile (iPhone)
 
 on:
   push:
-    branches: [main, 'mobile-dev']
+    branches: [main]
     paths: ['ios-mobile/**', '.github/workflows/ios-mobile.yml']
   workflow_dispatch:
 
@@ -53,6 +53,10 @@ jobs:
           cd ios-mobile
           rm -rf Payload && mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/JARVISMobile.app Payload/
+          app=Payload/JARVISMobile.app
+          /usr/libexec/PlistBuddy -c Print "$app/Info.plist" | grep -E "CFBundleIdentifier|CFBundleDisplayName|MinimumOSVersion|NSAlarmKit"
+          test -d "$app/Metadata.appintents" && echo "App Intents (Action Button, Siri, Shortcuts): present"
+          lipo -info "$app/JARVISMobile"
           zip -qry JARVIS-Mobile.ipa Payload
           ls -l JARVIS-Mobile.ipa
           shasum -a 256 JARVIS-Mobile.ipa | tee JARVIS-Mobile.ipa.sha256

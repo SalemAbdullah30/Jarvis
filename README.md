@@ -123,6 +123,15 @@ Most problems go away by **double-clicking Setup JARVIS.cmd again**: it only add
 | **Free space** | 10 GB | 20 GB with the optional screen help |
 | **Microphone** | any | a headset |
 
+## On your iPhone (test builds)
+
+| App | What it does | Get it |
+| --- | --- | --- |
+| **JARVIS** (green) | Controls the iPhone itself: press the Action Button and talk to open apps, write WhatsApp messages, set alarms and timers, use your calendar and reminders. iPhone 15 Pro or newer, iOS 26. | [JARVIS-Mobile.ipa](https://github.com/SalemAbdullah30/Jarvis/releases/download/mobile/JARVIS-Mobile.ipa) · [guide](ios-mobile/README.md) |
+| **JARVIS PC** (blue) | A remote for JARVIS on your PC, on your home Wi-Fi. | [JARVIS-iPhone.ipa](https://github.com/SalemAbdullah30/Jarvis/releases/download/iphone/JARVIS-iPhone.ipa) · [guide](ios/README.md) |
+
+Both are unsigned: sign them on the phone with ESign, Sideloadly or AltStore.
+
 ---
 
 <details>

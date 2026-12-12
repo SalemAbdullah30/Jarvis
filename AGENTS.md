@@ -8,8 +8,9 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
 
 ## Stack (decided 2026-11-25)
 
-- One language we write: **C#**. No Rust, C++ or TypeScript of our own. The one exception is the iPhone app in `ios/`,
-  which is Swift (owner's choice, 2026-12-11): it only talks to the PC over the signed phone link.
+- One language we write: **C#**. No Rust, C++ or TypeScript of our own. The exceptions are the iPhone apps, which are Swift
+  (owner's choice, 2026-12-11): `ios/` only talks to the PC over the signed phone link, and `ios-mobile/` (JARVIS
+  Mobile) runs on the iPhone alone. Their pure logic lives in `ios-mobile/Core` with tests (`swift test`).
 - Model: the existing local server (Ollama, `qwen3:8b`), as a separate process JARVIS loads and unloads.
 - Speech-to-text: whisper.cpp. Voice: Kokoro (bm_fable) through ONNX Runtime. Memory: SQLite.
 - `src/Jarvis.Core`: pure logic, no Windows APIs, **no NuGet packages**. Everything testable lives here.

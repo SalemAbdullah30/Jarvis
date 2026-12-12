@@ -1,5 +1,28 @@
 # Next steps
 
+## 2026-12-12 (00:40): JARVIS Mobile, the iPhone app that controls the iPhone
+
+Salem wanted a JARVIS that controls the phone itself (open, switch and close apps, type in WhatsApp or any text box,
+calendar, alarms), woken by the Action Button or Back Tap, on his iPhone 15 Pro / iOS 26.
+
+- **ios-mobile/Core** (Swift package, no iPhone APIs): CommandParser (open/close apps, home, WhatsApp and Messages
+  drafts, type, alarms, timers, calendar, reminders, call, flashlight, brightness, shortcuts, search, help),
+  TimeParser (times, days, durations, resolving to dates, matching alarms to "the 7 am one"), AppCatalog (about 60
+  app links + the owner's own), PhoneNumbers (country codes for WhatsApp links). 11 XCTest tests.
+- **ios-mobile/JARVIS** (iOS 26): on-device speech recognition that stops when you stop talking; AlarmKit alarms and
+  timers (set, stop, delete one, delete all, list; checked against AlarmKit after each change); EventKit events,
+  calendars and reminders (each save checked); Contacts lookup; WhatsApp/Messages drafts by link; clipboard "type";
+  torch; brightness; Shortcuts by name; home screen. Apple's Foundation Models with 12 tools for anything the parser
+  doesn't catch; when a tool ran, JARVIS says the tool's real result. App Intents: "Talk to JARVIS" (Action Button,
+  Back Tap via a shortcut, Siri) and "Ask JARVIS" (text). Bundle id com.salemabdullah.jarvis.mobile, so it installs
+  next to the PC-remote app (renamed JARVIS PC on the home screen).
+- **iOS limits told to Salem:** no app can close other apps, press buttons or type inside them, or change Clock app
+  alarms. "Close X" goes to the home screen; messages open ready to send; "type" copies for Paste.
+- **Verified:** `swift test` (11 tests) and the unsigned Release build with Xcode 26.3 pass on GitHub's macos-15
+  runner (.github/workflows/ios-mobile.yml); the .ipa is published on the "mobile" pre-release.
+- NOT RUN: anything on a real iPhone (ESign signing, permissions, AlarmKit ringing, Apple's model and its tool
+  calls, the Action Button, contacts and WhatsApp links, the torch staying on in the background).
+
 ## 2026-12-11 (16:00): JARVIS for iPhone (phone link + Swift app)
 
 - **PC side:** `Jarvis.Core/Phone` (pairing code: 6 digits, 3 minutes, one phone, 5 tries; HMAC-SHA256 signed requests

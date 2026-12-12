@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **JARVIS Mobile (test build):** a second iPhone app that controls the iPhone itself. Press the Action Button (or
+  Back Tap, or "Hey Siri, talk to JARVIS") and talk: he opens apps, writes WhatsApp and text messages ready to send,
+  copies text to paste anywhere, sets, stops and deletes alarms and timers (real AlarmKit alarms), reads, adds and
+  deletes calendar events, adds reminders, calls contacts, and turns the flashlight on. Apple's on-device model
+  understands free-form requests (iPhone 15 Pro or newer, iOS 26); set phrases work without it. Unsigned .ipa on the
+  "mobile" pre-release: see `ios-mobile/README.md`.
+- The PC-remote iPhone app is now called **JARVIS PC** on the home screen, so the two apps are easy to tell apart.
 - **JARVIS for iPhone (test build):** hold the ring on your iPhone and talk (or type); JARVIS on your PC does it, and
   his answer shows on the phone and is read out. Home Wi-Fi only. Pair with a 6-digit code from the PC (Voice & mic >
   iPhone app); every request is signed with the phone's secret. The phone link is off until you turn it on. The app is

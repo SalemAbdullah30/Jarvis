@@ -1,7 +1,8 @@
-# JARVIS for iPhone
+# JARVIS for iPhone (JARVIS PC)
 
 Talk to JARVIS on your PC from your iPhone, on your home Wi-Fi: hold the ring and talk (or type), and his answer
-shows on the phone and is read out.
+shows on the phone and is read out. On the home screen it's called **JARVIS PC**. (Want JARVIS to control the
+iPhone itself instead? That's [JARVIS Mobile](../ios-mobile/README.md).)
 
 **Get it:** [JARVIS-iPhone.ipa](https://github.com/SalemAbdullah30/Jarvis/releases/download/iphone/JARVIS-iPhone.ipa)
 (the "iphone" test release). It's unsigned: sign and install it with your own certificate in ESign, Sideloadly,
