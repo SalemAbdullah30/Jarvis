@@ -6472,6 +6472,8 @@ t.Test("11 Dec: the iPhone link pairs with a one-off code and only takes signed,
     t.Equal("Bob iPhone", PhoneStore.CleanName("Bob <iPhone>"));
 });
 
+ServerTests.Add(t);
+
 return await t.Finish();
 
 namespace Jarvis.Tests

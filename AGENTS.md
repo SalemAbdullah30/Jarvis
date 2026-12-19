@@ -15,12 +15,17 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
 - Speech-to-text: whisper.cpp. Voice: Kokoro (bm_fable) through ONNX Runtime. Memory: SQLite.
 - `src/Jarvis.Core`: pure logic, no Windows APIs, **no NuGet packages**. Everything testable lives here.
 - `src/Jarvis.App`: the Windows exe. Win32 through P/Invoke (no WinForms/WPF) to keep idle RAM low.
+- `src/Jarvis.Server`: JARVIS on the owner's Ubuntu home server (owner's request, 2026-12-19): the brain, ears and voice
+  around the clock, a room mic with no wake word, Wake-on-LAN, the iPhone link, and the PC's brain over the network.
+  Linux only, no NuGet packages; the sherpa-onnx voice code is linked from `Jarvis.App/Speech` (no copies). Its logic
+  (listen gate, routing, health parsing, brain routes) lives in `Jarvis.Core/Server` with tests. Installed by
+  `scripts/install-linux.sh`; guide in `docs/LINUX_SERVER.md`.
 - `tests/Jarvis.Tests`: a dependency-free test runner.
 
 ## Hard limits (never changed by a voice command or a config file)
 
 1. **No synthetic input.** Never move or click the mouse, never type, never steal focus. No SendInput, keybd_event, mouse_event, SetCursorPos, Alt+Tab, or keyboard/mouse hooks that change input. Push-to-talk reads input with Raw Input only.
-2. **Local first.** No cloud model or API call unless the owner opts in for that feature. `model.ollama_url` must be a local address (enforced in `JarvisConfig.Validate`).
+2. **Local first.** No cloud model or API call unless the owner opts in for that feature. `model.ollama_url` must be a local address (enforced in `JarvisConfig.Validate`). The one other place the model may run is the owner's own home server, paired with `scripts\pair-server.ps1`, on the home network or Tailscale only (enforced in `BrainLink.AllowedServer` and on every connection).
 3. **No new models without the owner's yes.** No downloading or installing models, and no changing the production model (`qwen3:8b`).
 4. **No claim without a check.** Every action returns a real outcome. "Started" is not "done".
 5. **Quiet while gaming.** While a game runs, JARVIS uses as little RAM, CPU and VRAM as it can, says nothing unprompted, and unloads the model.
@@ -35,6 +40,10 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1   # build + tests
 powershell -ExecutionPolicy Bypass -File scripts\run.ps1     # start JARVIS (tray orb)
 dotnet run --project tests\Jarvis.Tests                      # tests only
 ```
+
+Home server (Linux): `dotnet build src/Jarvis.Server`, then `JARVIS_HOME=<folder> jarvis-server run` / `check`.
+The room mic, the speaker, Kokoro and whisper with real models are live checks: NOT RUN until the owner runs them on
+the server.
 
 ## Definition of done
 

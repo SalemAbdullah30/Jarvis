@@ -1,0 +1,192 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Jarvis.Core.Server;
+
+/// <summary>
+/// Settings for JARVIS on the home server (Linux): /etc/jarvis/server.json. The server is JARVIS's brain, ears and
+/// voice: the model, speech-to-text and the Kokoro voice run there, around the clock, so they never load on the
+/// gaming PC. The window and app control stays on the PC.
+/// </summary>
+public sealed partial class ServerConfig
+{
+    public string OwnerName { get; set; } = Jarvis.Core.Config.Owner.DefaultName;
+    public ServerListenSettings Listen { get; set; } = new();
+    public ServerModelSettings Model { get; set; } = new();
+    public ServerSpeechSettings Speech { get; set; } = new();
+    public ServerVoiceSettings Voice { get; set; } = new();
+    public ServerLinkSettings Link { get; set; } = new();
+    public ServerPcSettings Pc { get; set; } = new();
+    /// <summary>"Your voice only": once he has recorded his voice (jarvis enroll), other voices and the TV can't give orders.</summary>
+    public Jarvis.Core.Config.VoiceOnlySettings VoiceOnly { get; set; } = new() { Model = "models/speaker/wespeaker_en_voxceleb_resnet34_LM.onnx" };
+
+    public static ServerConfig Parse(string json) =>
+        JsonSerializer.Deserialize<ServerConfig>(json, Jarvis.Core.Config.JarvisConfig.JsonOptions) ?? new ServerConfig();
+
+    /// <summary>Reads the file. A missing or broken file gives the defaults plus a plain reason.</summary>
+    public static ServerConfig LoadOrDefault(string path, out string? problem)
+    {
+        problem = null;
+        if (!File.Exists(path))
+        {
+            problem = $"No settings at {path}; using defaults.";
+            return new ServerConfig();
+        }
+        try
+        {
+            return Parse(File.ReadAllText(path));
+        }
+        catch (JsonException ex)
+        {
+            problem = $"{path} could not be read (line {ex.LineNumber + 1}): {ex.Message}. Using defaults.";
+            return new ServerConfig();
+        }
+    }
+
+    /// <summary>Plain-language problems. Empty means the settings are usable as written.</summary>
+    public IReadOnlyList<string> Validate()
+    {
+        var problems = new List<string>();
+        if (!Jarvis.Core.Config.Owner.Valid(OwnerName))
+            problems.Add("owner_name must be a name of letters (up to 40), e.g. \"Sir\" or \"Salem\".");
+        if (Listen.Mode is not ("addressed" or "name" or "off"))
+            problems.Add($"listen.mode \"{Listen.Mode}\" must be addressed (no wake word), name or off.");
+        if (VoiceOnly.Threshold is < 0.2 or > 0.8)
+            problems.Add("voice_only.threshold must be between 0.2 and 0.8.");
+        if (Listen.FollowUpSeconds is < 0 or > 120)
+            problems.Add("listen.follow_up_seconds must be between 0 and 120.");
+        if (Listen.SilenceStopSeconds is < 0.3 or > 5)
+            problems.Add("listen.silence_stop_seconds must be between 0.3 and 5.");
+        if (Listen.MaxSeconds is < 3 or > 60)
+            problems.Add("listen.max_seconds must be between 3 and 60.");
+        if (Listen.SpeechThreshold is < 0.001f or > 0.5f)
+            problems.Add("listen.speech_threshold must be between 0.001 and 0.5.");
+        if (!DeviceName().IsMatch(Listen.Microphone) || !DeviceName().IsMatch(Listen.Speaker))
+            problems.Add("listen.microphone and listen.speaker must be ALSA device names like \"default\", \"plughw:1,0\" or \"pulse\".");
+        if (!Uri.TryCreate(Model.OllamaUrl, UriKind.Absolute, out var url) || (url.Scheme != "http" && url.Scheme != "https"))
+            problems.Add($"model.ollama_url \"{Model.OllamaUrl}\" is not a valid http address.");
+        else if (!url.IsLoopback)
+            problems.Add($"model.ollama_url must point at this server (local first); \"{url.Host}\" is not local.");
+        if (string.IsNullOrWhiteSpace(Model.Name))
+            problems.Add("model.name is empty.");
+        if (Model.KeepWarmMinutes is < 0 or > 1440)
+            problems.Add("model.keep_warm_minutes must be between 0 and 1440 (0 = unload right after each reply).");
+        if (Model.MaxReplyTokens is < 32 or > 4096)
+            problems.Add("model.max_reply_tokens must be between 32 and 4096.");
+        if (Model.ContextTokens is < 2048 or > 65536)
+            problems.Add("model.context_tokens must be between 2048 and 65536.");
+        if (Model.TimeoutSeconds is < 5 or > 300)
+            problems.Add("model.timeout_seconds must be between 5 and 300.");
+        if (Speech.Port is < 1024 or > 65535)
+            problems.Add("speech.port must be between 1024 and 65535.");
+        if (Speech.Threads is < 0 or > 32)
+            problems.Add("speech.threads must be between 0 and 32 (0 = automatic).");
+        if (!Jarvis.Core.Speech.KokoroVoices.TryGetId(Voice.KokoroVoice, out _))
+            problems.Add($"voice.kokoro_voice \"{Voice.KokoroVoice}\" isn't a Kokoro voice (try bm_fable, bm_george, bm_lewis or bm_daniel).");
+        if (Voice.Speed is < 0.5 or > 2.0)
+            problems.Add("voice.speed must be between 0.5 and 2.0.");
+        if (Link.Port is < 1024 or > 65535)
+            problems.Add("link.port must be between 1024 and 65535 (47830 is the default).");
+        if (Link.Port == Speech.Port)
+            problems.Add("link.port and speech.port must be different.");
+        if (!string.IsNullOrWhiteSpace(Pc.Mac) && !WakeOnLan.TryParseMac(Pc.Mac, out _))
+            problems.Add($"pc.mac \"{Pc.Mac}\" isn't a network card address like \"A8:A1:59:12:34:56\".");
+        if (!string.IsNullOrWhiteSpace(Pc.Address) && (!System.Net.IPAddress.TryParse(Pc.Address, out var pcIp) || !HomeNetwork.IsHome(pcIp, Link.AllowTailscale)))
+            problems.Add($"pc.address \"{Pc.Address}\" must be the PC's address on your home network, like \"192.168.1.20\".");
+        if (!System.Net.IPAddress.TryParse(Pc.Broadcast, out _))
+            problems.Add($"pc.broadcast \"{Pc.Broadcast}\" must be an address like \"255.255.255.255\" or \"192.168.1.255\".");
+        if (Pc.PhonePort is < 1024 or > 65535)
+            problems.Add("pc.phone_port must be between 1024 and 65535 (the PC's Phone link port, 47830 by default).");
+        if (Pc.BootWaitSeconds is < 10 or > 600)
+            problems.Add("pc.boot_wait_seconds must be between 10 and 600.");
+        return problems;
+    }
+
+    [GeneratedRegex(@"^[A-Za-z0-9_:,.=\-]{1,64}$")]
+    private static partial Regex DeviceName();
+}
+
+/// <summary>How the server listens in the room.</summary>
+public sealed class ServerListenSettings
+{
+    /// <summary>
+    /// "addressed" (the default, no wake word): he acts on requests said to him ("can you open Steam on my second
+    /// monitor?"), keeps a conversation going for follow_up_seconds, and stays silent for talk between people.
+    /// Saying "Jarvis" always counts. "name": only sentences with "Jarvis" in them (and follow-ups). "off": muted, the
+    /// room mic is closed (the phone and the PC still work).
+    /// </summary>
+    public string Mode { get; set; } = "addressed";
+    public double FollowUpSeconds { get; set; } = 20;
+    /// <summary>ALSA capture device: "default", "plughw:1,0" (card 1), "pulse" … `arecord -L` lists them.</summary>
+    public string Microphone { get; set; } = "default";
+    /// <summary>ALSA playback device: `aplay -L` lists them.</summary>
+    public string Speaker { get; set; } = "default";
+    public double SilenceStopSeconds { get; set; } = 0.8;
+    public double MaxSeconds { get; set; } = 20;
+    /// <summary>Loudness that counts as speech when the Silero voice detector isn't there (0..1).</summary>
+    public float SpeechThreshold { get; set; } = 0.015f;
+    public string VadModel { get; set; } = "models/vad/silero_vad.onnx";
+    /// <summary>A short tone when he hears his name, so you know he's listening.</summary>
+    public bool Tones { get; set; } = true;
+    public float ToneVolume { get; set; } = 0.2f;
+}
+
+public sealed class ServerModelSettings
+{
+    /// <summary>Ollama on this server. Only local addresses are accepted.</summary>
+    public string OllamaUrl { get; set; } = "http://127.0.0.1:11434";
+    public string Name { get; set; } = "qwen3:8b";
+    /// <summary>The server has no game to make room for, so the model stays loaded for an hour after use.</summary>
+    public int KeepWarmMinutes { get; set; } = 60;
+    public int MaxReplyTokens { get; set; } = 300;
+    public int ContextTokens { get; set; } = 8192;
+    public int TimeoutSeconds { get; set; } = 90;
+    public int MemoryTurns { get; set; } = 6;
+    public double ForgetAfterMinutes { get; set; } = 5;
+}
+
+public sealed class ServerSpeechSettings
+{
+    public string ServerExe { get; set; } = "tools/whisper/whisper-server";
+    public string Model { get; set; } = "models/ggml-small.en.bin";
+    public int Port { get; set; } = 8178;
+    public int Threads { get; set; }
+    public string Language { get; set; } = "en";
+    public Dictionary<string, string> Corrections { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string Vocabulary { get; set; } = "Jarvis, Salem, PC, Steam, Brave, ChatGPT, Claude, KuwaitGates, Resumes Flow, WhatsApp, monitor.";
+
+    /// <summary>0 = automatic: the server's processor count minus two, from 2 to 8.</summary>
+    public int ThreadsFor(int processors) => Threads > 0 ? Threads : Math.Clamp(processors - 2, 2, 8);
+}
+
+public sealed class ServerVoiceSettings
+{
+    public bool Enabled { get; set; } = true;
+    public string KokoroVoice { get; set; } = "bm_fable";
+    public string KokoroFolder { get; set; } = "models/kokoro";
+    public string NativeFolder { get; set; } = "tools/sherpa";
+    public double Speed { get; set; } = 1.0;
+}
+
+/// <summary>The door other devices use: the iPhone app and the Windows JARVIS.</summary>
+public sealed class ServerLinkSettings
+{
+    /// <summary>Same port as the PC's phone link, so the iPhone app needs only the server's address.</summary>
+    public int Port { get; set; } = 47830;
+    /// <summary>Also accept Tailscale addresses (100.64.0.0/10). Off: home network only.</summary>
+    public bool AllowTailscale { get; set; }
+}
+
+/// <summary>The gaming PC: how to wake it and how to reach the JARVIS running on it.</summary>
+public sealed class ServerPcSettings
+{
+    public string Name { get; set; } = "PC";
+    /// <summary>The PC's wired network card address, for Wake-on-LAN ("Jarvis, turn on my PC").</summary>
+    public string Mac { get; set; } = "";
+    public string Broadcast { get; set; } = "255.255.255.255";
+    /// <summary>The PC's address on the home network (its Phone link), e.g. 192.168.1.20.</summary>
+    public string Address { get; set; } = "";
+    public int PhonePort { get; set; } = 47830;
+    /// <summary>How long to wait for JARVIS on the PC to answer after waking it.</summary>
+    public int BootWaitSeconds { get; set; } = 150;
+}

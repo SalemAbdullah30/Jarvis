@@ -24,6 +24,7 @@ internal static partial class SherpaNative
     public static string Why(Exception ex)
     {
         var reason = LoadError ?? ex.Message;
+        if (!OperatingSystem.IsWindows()) return $"sherpa-onnx couldn't load ({reason}).";
         if (reason.Contains("Application Control", StringComparison.OrdinalIgnoreCase) || reason.Contains("blocked", StringComparison.OrdinalIgnoreCase))
             return "Windows blocked sherpa-onnx (Smart App Control). Turn Smart App Control off in Windows Security, App & browser control, then restart JARVIS.";
         var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
@@ -32,12 +33,21 @@ internal static partial class SherpaNative
         return $"sherpa-onnx couldn't load ({reason}).";
     }
 
+    /// <summary>How to add a missing file: Setup JARVIS.cmd on Windows, the installer on the home server.</summary>
+    public static string Rerun => OperatingSystem.IsWindows() ? "Run Setup JARVIS.cmd again: it adds only what's missing."
+        : "Run the installer again: it adds only what's missing.";
+
+    /// <summary>The library files: sherpa-onnx-c-api.dll and onnxruntime.dll on Windows, lib….so on Linux (the home server).</summary>
+    private static string LibFile => OperatingSystem.IsWindows() ? Dll + ".dll" : "lib" + Dll + ".so";
+    private static string RuntimeFile => OperatingSystem.IsWindows() ? "onnxruntime.dll" : "libonnxruntime.so";
+
     /// <summary>Points the loader at tools\sherpa. Returns null when the DLLs are there, or a reason.</summary>
     public static string? Prepare(string folder)
     {
-        var dll = Path.Combine(folder, Dll + ".dll");
-        if (!File.Exists(dll)) return $"{dll} is missing. Run Setup JARVIS.cmd again: it adds only what's missing.";
-        if (!File.Exists(Path.Combine(folder, "onnxruntime.dll"))) return $"onnxruntime.dll is missing from {folder}.";
+        var dll = Path.Combine(folder, LibFile);
+        if (!File.Exists(dll))
+            return $"{dll} is missing. {Rerun}";
+        if (!File.Exists(Path.Combine(folder, RuntimeFile))) return $"{RuntimeFile} is missing from {folder}.";
         lock (typeof(SherpaNative))
         {
             _folder = folder;
@@ -47,10 +57,10 @@ internal static partial class SherpaNative
             {
                 if (name != Dll || _folder is null) return IntPtr.Zero;
                 // onnxruntime.dll first, by full path, so sherpa's DLL finds it already loaded.
-                NativeLibrary.TryLoad(Path.Combine(_folder, "onnxruntime.dll"), out _);
-                if (NativeLibrary.TryLoad(Path.Combine(_folder, Dll + ".dll"), out var handle)) return handle;
+                NativeLibrary.TryLoad(Path.Combine(_folder, RuntimeFile), out _);
+                if (NativeLibrary.TryLoad(Path.Combine(_folder, LibFile), out var handle)) return handle;
                 // Why it didn't load, in Windows' words (11 Dec: on friends' PCs it was only "unable to load DLL").
-                try { NativeLibrary.Free(NativeLibrary.Load(Path.Combine(_folder, Dll + ".dll"))); }
+                try { NativeLibrary.Free(NativeLibrary.Load(Path.Combine(_folder, LibFile))); }
                 catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException) { LoadError = ex.Message; }
                 return IntPtr.Zero;
             });

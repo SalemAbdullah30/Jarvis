@@ -1,0 +1,53 @@
+# Every action is pinned to a full commit SHA (the version is in the comment). To update one, change both together.
+# Builds and tests JARVIS for the home server (Linux): the server, the shared C# tests, the installer's script check,
+# and a start-up of the real server against stand-ins for Ollama and the PC. Publishes nothing.
+name: Linux server build and tests
+
+on:
+  push:
+    paths: ['src/**', 'tests/**', 'scripts/install-linux.sh', 'scripts/linux/**', 'config/**', '.github/workflows/linux-server.yml']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (Ubuntu)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4.3.1
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build everything (Release; warnings are errors)
+        run: dotnet build Jarvis.slnx -c Release
+
+      - name: C# tests
+        run: dotnet run --project tests/Jarvis.Tests -c Release --no-build
+
+      - name: Installer script check (shellcheck)
+        run: shellcheck -S warning scripts/install-linux.sh scripts/linux/jarvis
+
+      - name: The server starts, answers and refuses what it should
+        run: |
+          set -e
+          J=$RUNNER_TEMP/jarvis
+          mkdir -p $J/config $J/data
+          cp config/persona.md config/server-persona.md config/kokoro-words.txt $J/config/
+          printf '{ "listen": { "mode": "off" } }' > $J/config/server.json
+          dotnet publish src/Jarvis.Server -c Release -o $J/app --nologo -v quiet
+          JARVIS_HOME=$J $J/app/jarvis-server run > $J/server.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:47830/status > /dev/null && break; sleep 1; done
+          curl -fs http://127.0.0.1:47830/status | tee $J/status.json
+          grep -q '"jarvis":"server"' $J/status.json
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:47830/phone/state)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' http://127.0.0.1:47830/local/pair)" = 403
+          JARVIS_HOME=$J $J/app/jarvis-server pair | tee $J/pair.txt
+          grep -Eq 'Pairing code: +[0-9]{6}' $J/pair.txt
+          JARVIS_HOME=$J $J/app/jarvis-server ask "Is my PC on?" | tee $J/ask.txt
+          grep -q "PcStatus" $J/ask.txt
+          cat $J/server.log

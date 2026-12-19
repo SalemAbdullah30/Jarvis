@@ -96,8 +96,14 @@ public sealed class ModelCoordinator(IModelServer server, string model, int keep
 
     public string Model => model;
 
+    /// <summary>
+    /// The model runs on the home server (brain), not on this PC: it takes nothing from a game, so gaming and standby
+    /// don't unload it, and every request keeps it warm there.
+    /// </summary>
+    public bool OnServer { get; init; }
+
     /// <summary>The keep_alive value a request should carry in this mode (used once replies are wired in).</summary>
-    public JsonNode KeepAliveFor(ModePolicy policy) => policy.Model switch
+    public JsonNode KeepAliveFor(ModePolicy policy) => OnServer ? JsonValue.Create($"{keepWarmMinutes}m") : policy.Model switch
     {
         ModelResidency.OnDemand => JsonValue.Create(0),
         ModelResidency.KeepWarm => JsonValue.Create($"{keepWarmMinutes}m"),
@@ -106,6 +112,7 @@ public sealed class ModelCoordinator(IModelServer server, string model, int keep
 
     public async Task<ModelResult> ApplyAsync(ModePolicy policy, CancellationToken ct = default)
     {
+        if (OnServer) return new ModelResult(true, $"{model} runs on the home server; nothing to load or unload on this PC.");
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {

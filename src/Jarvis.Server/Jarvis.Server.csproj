@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    JARVIS on the home server (Linux): the brain, ears and voice, around the clock. No Windows APIs and no NuGet
+    packages. The voice, the voice detector and "your voice only" are the same code as the Windows app (linked
+    below), run through sherpa-onnx's Linux library.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>jarvis-server</AssemblyName>
+    <RootNamespace>Jarvis.Server</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Jarvis.Core\Jarvis.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Jarvis.App\Speech\SherpaNative.cs" Link="Shared\SherpaNative.cs" />
+    <Compile Include="..\Jarvis.App\Speech\KokoroEngine.cs" Link="Shared\KokoroEngine.cs" />
+    <Compile Include="..\Jarvis.App\Speech\SileroVad.cs" Link="Shared\SileroVad.cs" />
+    <Compile Include="..\Jarvis.App\Speech\SpeakerCheck.cs" Link="Shared\SpeakerCheck.cs" />
+  </ItemGroup>
+</Project>

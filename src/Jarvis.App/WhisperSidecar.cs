@@ -19,17 +19,20 @@ internal sealed class WhisperSidecar : IDisposable
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly IntPtr _job;
+    private readonly bool _remote;
     private Process? _process;
 
-    public WhisperSidecar(SpeechSettings settings, string exe, string model, Action<string> log)
+    /// <param name="remote">The home server's speech-to-text (brain): nothing is started on this PC, its whisper is used.</param>
+    public WhisperSidecar(SpeechSettings settings, string exe, string model, Action<string> log, HttpClient? remote = null)
     {
         _settings = settings;
         _exe = exe;
         _model = model;
         _log = log;
-        _http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{settings.Port}/"), Timeout = TimeSpan.FromSeconds(60) };
+        _remote = remote is not null;
+        _http = remote ?? new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{settings.Port}/"), Timeout = TimeSpan.FromSeconds(60) };
         Client = new WhisperClient(_http);
-        _job = CreateKillOnCloseJob();
+        _job = _remote ? IntPtr.Zero : CreateKillOnCloseJob();
     }
 
     public WhisperClient Client { get; }
@@ -37,13 +40,17 @@ internal sealed class WhisperSidecar : IDisposable
 
     /// <summary>Plain reason if speech-to-text can't run at all, otherwise null.</summary>
     public string? MissingFiles() =>
-        !File.Exists(_exe) ? $"the speech program is missing ({_exe})."
+        _remote ? null
+        : !File.Exists(_exe) ? $"the speech program is missing ({_exe})."
         : !File.Exists(_model) ? "the speech model isn't downloaded yet. Run Setup JARVIS.cmd again: it adds only what's missing."
         : null;
 
     /// <summary>Starts the server if needed and waits until its model is loaded. Returns null or a reason.</summary>
     public async Task<string?> EnsureReadyAsync(CancellationToken ct)
     {
+        if (_remote)
+            return await Client.IsReadyAsync(ct).ConfigureAwait(false) ? null
+                : "the home server's speech-to-text isn't answering (is the server on? jarvis status there says more).";
         if (MissingFiles() is { } missing) return missing;
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try

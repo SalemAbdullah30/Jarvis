@@ -134,15 +134,24 @@ internal sealed partial class JarvisApp : IDisposable
         PerformanceModes.TryParse(config.StartMode, out _chosenMode);
         _mode = _chosenMode;
 
-        _http = new HttpClient
+        // The home server as the brain (paired with scripts\pair-server.ps1): the model and speech-to-text run there,
+        // so nothing loads on this PC. Without a pairing, or with brain.enabled off, everything stays local as before.
+        var brain = config.Brain.Enabled ? LoadBrainLink(paths, log) : null;
+        _http = brain is not null && config.Brain.Model
+            ? brain.Client("model", TimeSpan.FromSeconds(config.Model.TimeoutSeconds))
+            : new HttpClient
+            {
+                BaseAddress = new Uri(config.Model.OllamaUrl.TrimEnd('/') + "/"),
+                Timeout = TimeSpan.FromSeconds(config.Model.TimeoutSeconds),
+            };
+        _models = new ModelCoordinator(new OllamaServer(_http, config.Model.ContextTokens), config.Model.Name, config.Model.KeepWarmMinutes)
         {
-            BaseAddress = new Uri(config.Model.OllamaUrl.TrimEnd('/') + "/"),
-            Timeout = TimeSpan.FromSeconds(config.Model.TimeoutSeconds),
+            OnServer = brain is not null && config.Brain.Model,
         };
-        _models = new ModelCoordinator(new OllamaServer(_http, config.Model.ContextTokens), config.Model.Name, config.Model.KeepWarmMinutes);
         _chat = new OllamaChat(_http, config.Model.Name, defaultThink: false, contextTokens: config.Model.ContextTokens);
         _conversation = new Conversation(LoadPersona(), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
-        _whisper = new WhisperSidecar(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model), _log.Write);
+        _whisper = new WhisperSidecar(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model), _log.Write,
+            brain is not null && config.Brain.Speech ? brain.Client("speech", TimeSpan.FromSeconds(60)) : null);
         _voice = new VoiceOut(config.Voice, paths, _log.Write);
         _wake = new WakeListener(config.WakeWord, paths, paths.Resolve(config.Voice.NativeFolder), _log.Write,
             keyword => PostMessageW(_window, WakeMessage, IntPtr.Zero, IntPtr.Zero));
@@ -1260,6 +1269,40 @@ internal sealed partial class JarvisApp : IDisposable
     {
         var line = text.Replace('\n', ' ');
         return line.Length > 300 ? line[..300] + "…" : line;
+    }
+
+    /// <summary>
+    /// data\brain.json from scripts\pair-server.ps1: the home server's address and this PC's pairing, its secret sealed
+    /// for this Windows account. Null (everything local) when it's missing, unreadable, or not on the home network.
+    /// </summary>
+    private static Jarvis.Core.Server.BrainLink? LoadBrainLink(AppPaths paths, EventLog log)
+    {
+        var file = Path.Combine(paths.Data, "brain.json");
+        if (!File.Exists(file)) return null;
+        var link = Jarvis.Core.Server.BrainLink.Parse(File.ReadAllText(file));
+        if (link is null)
+        {
+            log.Write("Brain: data\\brain.json couldn't be read; using this PC for the model and speech.");
+            return null;
+        }
+        if (!Jarvis.Core.Server.BrainLink.AllowedServer(link.Server))
+        {
+            log.Write($"Brain: {link.Server} isn't on your home network or Tailscale; using this PC (local first).");
+            return null;
+        }
+        try
+        {
+            if (Dpapi.Unprotect(Convert.FromBase64String(link.Token)) is { } plain)
+            {
+                log.Write($"Brain: the home server at {link.Server}:{link.Port} (model and speech-to-text run there).");
+                return link with { Token = System.Text.Encoding.UTF8.GetString(plain) };
+            }
+        }
+        catch (FormatException)
+        {
+        }
+        log.Write("Brain: the pairing in data\\brain.json was made by another Windows account or is damaged; pair again with scripts\\pair-server.ps1.");
+        return null;
     }
 
     private string LoadPersona()

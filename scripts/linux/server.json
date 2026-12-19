@@ -1,0 +1,57 @@
+// JARVIS home server settings. After changing this file: sudo systemctl restart jarvis
+// "jarvis check" tells you if anything here is wrong. Paths are relative to /opt/jarvis.
+{
+  "owner_name": "Salem",
+
+  "listen": {
+    // "addressed": no wake word. He answers requests said to him ("can you open Steam on my second monitor?") and
+    //   keeps a conversation going for follow_up_seconds; talk between people is ignored. "Jarvis" always counts.
+    // "name": only sentences with "Jarvis" in them (and follow-ups).   "off": the room mic is closed.
+    "mode": "addressed",
+    "follow_up_seconds": 20,
+    // ALSA devices. "arecord -L" and "aplay -L" list them; e.g. "plughw:1,0" for a USB mic on card 1.
+    "microphone": "default",
+    "speaker": "default",
+    "silence_stop_seconds": 0.8,
+    "max_seconds": 20,
+    "tones": true,
+    "tone_volume": 0.2
+  },
+
+  // "Your voice only": once you've run "jarvis enroll", other voices (guests, the TV) can't give orders.
+  "voice_only": { "enabled": true, "threshold": 0.45, "model": "models/speaker/wespeaker_en_voxceleb_resnet34_LM.onnx" },
+
+  "model": {
+    // Ollama on this server (local addresses only). JARVIS never downloads a model by himself.
+    "ollama_url": "http://127.0.0.1:11434",
+    "name": "qwen3:8b",
+    "keep_warm_minutes": 60,
+    "context_tokens": 8192
+  },
+
+  "speech": {
+    // whisper.cpp on the CPU, so the GPU stays free for the model.
+    "server_exe": "tools/whisper/whisper-server",
+    "model": "models/ggml-small.en.bin",
+    "port": 8178,
+    "threads": 0,
+    // Words whisper keeps getting wrong: heard → meant.
+    "corrections": { "chat gbt": "ChatGPT", "chat gpt": "ChatGPT", "jarvis gpt": "ChatGPT", "kuwait gates": "KuwaitGates" }
+  },
+
+  "voice": { "enabled": true, "kokoro_voice": "bm_fable", "speed": 1.0 },
+
+  // The door for the iPhone app and the Windows JARVIS. Tailscale is allowed when the installer finds it.
+  "link": { "port": 47830, "allow_tailscale": false },
+
+  "pc": {
+    // "Jarvis, turn on my PC": the PC's wired network card address (Windows: ipconfig /all, "Physical Address"),
+    // with Wake-on-LAN turned on in its BIOS and network card settings.
+    "mac": "",
+    "broadcast": "255.255.255.255",
+    // Filled in by "jarvis pair-pc"; set it here only if the PC's address changes.
+    "address": "",
+    "phone_port": 47830,
+    "boot_wait_seconds": 150
+  }
+}

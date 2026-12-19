@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Jarvis.App/Jarvis.App.csproj" />
     <Project Path="src/Jarvis.Core/Jarvis.Core.csproj" />
+    <Project Path="src/Jarvis.Server/Jarvis.Server.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Jarvis.Tests/Jarvis.Tests.csproj" />

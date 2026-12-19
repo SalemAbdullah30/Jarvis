@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# JARVIS home server: install or update on Ubuntu (24.04 or newer), in one go.
+#
+#   curl -fsSL https://raw.githubusercontent.com/SalemAbdullah30/Jarvis/main/scripts/install-linux.sh | sudo bash
+#   (a branch:  ... | sudo bash -s -- BRANCH)        later updates:  jarvis update
+#
+# What it does, and only adds what's missing:
+#   1. Ubuntu packages: .NET 10 SDK, ALSA tools, build tools (from Ubuntu's own repositories)
+#   2. a "jarvis" system account (in the audio group) and /opt/jarvis
+#   3. the JARVIS code from GitHub, built here
+#   4. whisper.cpp's server, built here from its source (v1.9.6), CPU only
+#   5. downloads, each checked against a known SHA-256 before it's kept: sherpa-onnx 2.0.3 (Linux library),
+#      the Kokoro voice, the Silero voice detector, the "your voice only" model, the Whisper small.en model.
+#      These are the same files the Windows JARVIS uses. Nothing else is downloaded.
+#   6. the jarvis service (systemd) and the "jarvis" command
+# It never downloads an AI model (Ollama) without asking you first, and never changes your settings file once it exists.
+set -euo pipefail
+
+REPO="https://github.com/SalemAbdullah30/Jarvis"
+ROOT=/opt/jarvis
+SRC="$ROOT/src"
+WHISPER_TAG=v1.9.6
+GH=https://github.com/k2-fsa/sherpa-onnx/releases/download
+SHERPA_WHEEL_URL=https://files.pythonhosted.org/packages/44/a8/339ae6e5edd700c0e3a5a5dbfa64136d186bf1c1c795295fab0df2b57bf7/sherpa_onnx_core-2.0.3-py3-none-manylinux2014_x86_64.whl
+SHERPA_WHEEL_SHA=3c4e54ed9ac03ef8cc9b7340dc18a1203017bdd0e4ecc9923562560006d881e0
+KOKORO_SHA=72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653
+VAD_SHA=9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6
+SPEAKER_SHA=e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012
+SPEAKER_NEW_SHA=ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b
+
+say()  { printf '\n\033[1;36m%s\033[0m\n' "$*"; }
+ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+die()  { printf '\n\033[31mStopped: %s\033[0m\n' "$*" >&2; exit 1; }
+# A yes/no question on the terminal, even when this script comes through a pipe. No terminal: the answer is no.
+ask()  { local answer=""; if [ -r /dev/tty ]; then read -r -p "  $1 [y/N] " answer < /dev/tty || true; fi; [[ "$answer" =~ ^[Yy] ]]; }
+
+[ "$(id -u)" -eq 0 ] || die "run it with sudo:  curl -fsSL .../install-linux.sh | sudo bash"
+[ "$(uname -m)" = x86_64 ] || die "this installer is for 64-bit Intel/AMD servers (found $(uname -m))."
+command -v apt-get >/dev/null || die "this installer needs Ubuntu (apt)."
+
+BRANCH="${1:-${JARVIS_BRANCH:-}}"
+if [ -z "$BRANCH" ]; then
+  BRANCH=$(git -C "$SRC" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)
+fi
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+# fetch URL FILE SHA: downloads to FILE only if it matches SHA; an existing matching file is kept.
+fetch() {
+  local url=$1 file=$2 sha=$3
+  if [ -f "$file" ] && [ "$(sha_of "$file")" = "$sha" ]; then return 0; fi
+  curl -fL --retry 3 --progress-bar -o "$file.download" "$url" || { rm -f "$file.download"; die "download failed: $url"; }
+  if [ "$(sha_of "$file.download")" != "$sha" ]; then rm -f "$file.download"; die "$(basename "$file") failed its checksum. Nothing was kept."; fi
+  mv -f "$file.download" "$file"
+}
+
+say "1/6  Ubuntu packages"
+apt-get update -qq
+apt-get install -y -qq git curl ca-certificates alsa-utils build-essential cmake bzip2 unzip python3 >/dev/null
+if ! command -v dotnet >/dev/null || ! dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
+  apt-get install -y -qq dotnet-sdk-10.0 >/dev/null 2>&1 \
+    || die ".NET 10 isn't in this Ubuntu's repositories. JARVIS needs Ubuntu 24.04 or newer (or Microsoft's .NET packages)."
+fi
+ok "packages ready ($(dotnet --version 2>/dev/null | head -1) .NET SDK)"
+
+say "2/6  The jarvis account and $ROOT"
+if ! id jarvis >/dev/null 2>&1; then
+  useradd --system --home-dir "$ROOT" --shell /usr/sbin/nologin jarvis
+fi
+usermod -aG audio jarvis
+mkdir -p "$ROOT"/{app,config,data,tools/sherpa,tools/whisper,models/kokoro,models/vad,models/speaker}
+ok "account jarvis (audio group), folder $ROOT"
+
+say "3/6  JARVIS from GitHub ($BRANCH) and building it"
+if [ -d "$SRC/.git" ]; then
+  git -C "$SRC" fetch -q --depth 1 origin "$BRANCH"
+  git -C "$SRC" checkout -q -B "$BRANCH" FETCH_HEAD
+else
+  rm -rf "$SRC"
+  git clone -q --depth 1 --branch "$BRANCH" "$REPO" "$SRC"
+fi
+ok "code at $(git -C "$SRC" log -1 --format='%h %s' | cut -c1-70)"
+export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+dotnet publish "$SRC/src/Jarvis.Server/Jarvis.Server.csproj" -c Release -o "$TMP/app" --nologo -v quiet >"$TMP/build.log" 2>&1 \
+  || { tail -30 "$TMP/build.log"; die "the build failed (log above)."; }
+rm -rf "$ROOT/app" && mv "$TMP/app" "$ROOT/app"
+cp "$SRC/config/persona.md" "$SRC/config/server-persona.md" "$SRC/config/kokoro-words.txt" "$ROOT/config/"
+install -m 0755 "$SRC/scripts/linux/jarvis" /usr/local/bin/jarvis
+ok "built $ROOT/app/jarvis-server and the jarvis command"
+
+say "4/6  whisper.cpp (speech-to-text), built for this CPU"
+if [ ! -x "$ROOT/tools/whisper/whisper-server" ] || [ "$(cat "$ROOT/tools/whisper/VERSION" 2>/dev/null)" != "$WHISPER_TAG" ]; then
+  git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp "$TMP/whisper"
+  cmake -S "$TMP/whisper" -B "$TMP/whisper/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+        -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=ON >"$TMP/whisper.log" 2>&1 \
+    && cmake --build "$TMP/whisper/build" -j "$(nproc)" --target whisper-server >>"$TMP/whisper.log" 2>&1 \
+    || { tail -30 "$TMP/whisper.log"; die "whisper.cpp didn't build (log above)."; }
+  install -m 0755 "$TMP/whisper/build/bin/whisper-server" "$ROOT/tools/whisper/whisper-server"
+  echo "$WHISPER_TAG" > "$ROOT/tools/whisper/VERSION"
+fi
+ok "whisper-server $WHISPER_TAG"
+
+say "5/6  Voice, voice detector, voice check and speech model (checked downloads)"
+# sherpa-onnx's Linux C library (the same version as the Windows DLLs), from its official PyPI package
+if [ ! -f "$ROOT/tools/sherpa/libsherpa-onnx-c-api.so" ]; then
+  fetch "$SHERPA_WHEEL_URL" "$TMP/sherpa.whl" "$SHERPA_WHEEL_SHA"
+  unzip -q -o -j "$TMP/sherpa.whl" 'sherpa_onnx/lib/libsherpa-onnx-c-api.so' 'sherpa_onnx/lib/libonnxruntime.so' -d "$ROOT/tools/sherpa"
+fi
+ok "sherpa-onnx 2.0.3"
+if [ ! -f "$ROOT/models/kokoro/model.int8.onnx" ]; then
+  fetch "$GH/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2" "$TMP/kokoro.tar.bz2" "$KOKORO_SHA"
+  tar -xjf "$TMP/kokoro.tar.bz2" -C "$TMP"
+  k="$TMP/kokoro-int8-multi-lang-v1_0"
+  cp "$k/model.int8.onnx" "$k/voices.bin" "$k/tokens.txt" "$k/lexicon-gb-en.txt" "$k/LICENSE" "$k/README.md" "$ROOT/models/kokoro/"
+  # words the British list lacks, from the American list (as on Windows)
+  awk 'NR==FNR { gb[$1]=1; next } !($1 in gb)' "$k/lexicon-gb-en.txt" "$k/lexicon-us-en.txt" > "$ROOT/models/kokoro/lexicon-us-extra.txt"
+fi
+ok "Kokoro voice (bm_fable)"
+fetch "$GH/asr-models/silero_vad.onnx" "$ROOT/models/vad/silero_vad.onnx" "$VAD_SHA"
+ok "Silero voice detector"
+speaker="$ROOT/models/speaker/wespeaker_en_voxceleb_resnet34_LM.onnx"
+if ! { [ -f "$speaker" ] && [ "$(sha_of "$speaker")" = "$SPEAKER_SHA" ]; }; then
+  curl -fL --retry 3 --progress-bar -o "$speaker.download" "$GH/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx" || die "download failed: voice check model"
+  # Since Dec 2026 the same file comes with one setting appended (39 bytes); the first 26,530,550 bytes are the checked file.
+  if [ "$(sha_of "$speaker.download")" = "$SPEAKER_NEW_SHA" ]; then truncate -s 26530550 "$speaker.download"; fi
+  [ "$(sha_of "$speaker.download")" = "$SPEAKER_SHA" ] || { rm -f "$speaker.download"; die "the voice check model failed its checksum. Nothing was kept."; }
+  mv -f "$speaker.download" "$speaker"
+fi
+ok "voice check model"
+whisper_model="$ROOT/models/ggml-small.en.bin"
+if [ ! -f "$whisper_model" ]; then
+  oid=$(curl -fsSL https://huggingface.co/api/models/ggerganov/whisper.cpp/tree/main \
+        | python3 -c 'import json,sys; print(next((f["lfs"]["oid"] for f in json.load(sys.stdin) if f.get("path")=="ggml-small.en.bin" and f.get("lfs")), ""))')
+  [ -n "$oid" ] || die "Hugging Face's file list has no checksum for ggml-small.en.bin; not downloading."
+  echo "  Whisper small.en (about 466 MB):"
+  fetch "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin" "$whisper_model" "$oid"
+fi
+ok "Whisper small.en"
+
+say "6/6  Settings and the jarvis service"
+if [ ! -f "$ROOT/config/server.json" ]; then
+  cp "$SRC/scripts/linux/server.json" "$ROOT/config/server.json"
+  if command -v tailscale >/dev/null && tailscale ip -4 >/dev/null 2>&1; then
+    sed -i 's/"allow_tailscale": false/"allow_tailscale": true/' "$ROOT/config/server.json"
+    ok "Tailscale found ($(tailscale ip -4 | head -1)): paired devices may also reach JARVIS through it"
+  fi
+  ok "settings: $ROOT/config/server.json (new)"
+else
+  ok "settings: $ROOT/config/server.json (kept as you left it)"
+fi
+chown -R jarvis:jarvis "$ROOT"
+chmod 0700 "$ROOT/data"
+install -m 0644 "$SRC/scripts/linux/jarvis.service" /etc/systemd/system/jarvis.service
+systemctl daemon-reload
+systemctl enable -q jarvis
+systemctl restart jarvis
+if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
+  for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10; do ufw allow from "$net" to any port 47830 proto tcp comment 'JARVIS (home network only)' >/dev/null; done
+  ok "firewall: port 47830 open to the home network and Tailscale only"
+fi
+sleep 3
+systemctl is-active -q jarvis && ok "the jarvis service is running" || warn "the jarvis service didn't start: journalctl -u jarvis -n 40"
+
+say "The AI model"
+if curl -fs --max-time 3 http://127.0.0.1:11434/api/tags -o "$TMP/tags.json"; then
+  if grep -q '"qwen3:8b"' "$TMP/tags.json"; then ok "Ollama has qwen3:8b"
+  else
+    warn "Ollama is running but doesn't have qwen3:8b (about 5 GB)."
+    if ask "Download qwen3:8b into Ollama now?"; then ollama pull qwen3:8b && ok "qwen3:8b ready"; else echo "  Later:  ollama pull qwen3:8b"; fi
+  fi
+else
+  warn "Ollama isn't answering on 127.0.0.1:11434. Conversation needs it; waking the PC and passing requests to it don't."
+  echo "  If Ollama runs in Docker, publish it on 127.0.0.1:11434. To install it directly: https://ollama.com/download/linux"
+fi
+
+say "Done. Next:"
+cat <<EOF
+  jarvis status                      how everything is
+  jarvis pair-pc PC-IP CODE          link to JARVIS on your PC (PC: HUD > Voice & mic > Phone > Pair a phone)
+  jarvis enroll                      record your voice, so guests and the TV can't give orders
+  jarvis pair                        a code for the iPhone app, or for the Windows JARVIS (scripts\\pair-server.ps1)
+  sudo nano $ROOT/config/server.json  set pc.mac for "Jarvis, turn on my PC", pick the mic and speaker
+  jarvis say "Good evening, sir."    test the speaker
+EOF

@@ -1,5 +1,53 @@
 # Next steps
 
+## 2026-12-19 (16:10): JARVIS on the home server (Linux), and the server as the PC's brain
+
+Salem's request: JARVIS working on his Ubuntu home server (salem-1). He chose the server brain, a one-command
+install, and a mic and speaker on the server plus the iPhone app. His whiteboard (19 Dec) made **no wake word**
+non-negotiable: "Talk to a friend, 'Can you open Steam on my second monitor?', action, return to conversation."
+
+- **Jarvis.Core/Server** (tested): `ServerConfig` (/opt/jarvis/config/server.json), `ListenGate` ("am I being
+  addressed?": his name anywhere, a request said to him, or a follow-up; another voice once enrolled, talk between
+  people and long stretches about someone else are dropped), `ServerRouter` (wake the PC, is it on, server status,
+  stop, stand by; PC work to the PC; questions and chat to the model), `WakeOnLan`, `HomeNetwork`, `BrainRoutes`
+  (only chat/generate/tags/ps/show/embed/version and whisper health/inference; never pull/create/delete),
+  `ServerHealth` (/proc and /sys parsing), `ServerPersona` (persona.md without the PC tool rules + server-persona.md),
+  `BrainLink`/`BrainSigner` (the PC's signed client, home addresses only, checked again on every connection).
+- **Jarvis.Server** (Linux exe `jarvis-server`): the door on port 47830 (/phone/* like the PC, so the iPhone app pairs
+  with it unchanged; /brain/* for a paired PC; /status for the TV dashboard, health only; /local/* for the `jarvis`
+  command, loopback + control key); room mic (arecord) → Silero VAD → whisper.cpp → voice check → gate → brain → Kokoro
+  → aplay; PC link (pairs with the PC's Phone link as "Home server", signed asks with pc_quiet, waits for the reply);
+  Wake-on-LAN with "Shall I turn it on?" and carrying out the request once the PC answers; audit log
+  data/audit-YYYY-MM.log (0600); `jarvis mute` closes the mic. Linked, not copied: SherpaNative, KokoroEngine,
+  SileroVad, SpeakerCheck (SherpaNative now loads lib….so on Linux; Windows paths unchanged).
+- **Windows**: `brain` settings + `data\brain.json` from `scripts\pair-server.ps1` (DPAPI-sealed token). When paired,
+  the Ollama client and WhisperSidecar go to the server (signed), the sidecar starts nothing locally, and
+  ModelCoordinator.OnServer keeps the server's model loaded in gaming/standby. No pairing: nothing changes.
+- **Installer** `scripts/install-linux.sh` (Ubuntu 24.04+): apt packages incl. dotnet-sdk-10.0, `jarvis` system account
+  (audio group), code from GitHub built on the server, whisper.cpp v1.9.6 built from source (CPU), checked downloads
+  (sherpa-onnx-core 2.0.3 wheel from PyPI pinned SHA-256; Kokoro, Silero VAD, wespeaker with the Windows script's
+  pinned hashes; Whisper small.en against Hugging Face's listed hash), systemd unit (ProtectSystem=strict, only data/
+  writable), `jarvis` wrapper, ufw rule for private ranges + Tailscale if ufw is active, allow_tailscale when Tailscale
+  is found. Asks before `ollama pull qwen3:8b`.
+
+Verified (Linux sandbox): `dotnet build Jarvis.slnx` 0 warnings (Windows app included); 344 C# tests passed (20 new).
+Live in the sandbox against stand-ins (Python fakes for Ollama, whisper and the PC's Phone link, which checks the HMAC
+with its own code): the real Silero VAD through sherpa-onnx 2.0.3's Linux library cut espeak speech into sentences;
+"Can you open Steam on my second monitor?" was taken without a wake word and "We had a lovely dinner…" was ignored;
+pair-pc (wrong then right code), the request passed to the PC and its reply returned; PC off → "Shall I turn it on?"
+→ yes → three correct magic packets → the PC came back → the request was carried out; "no thanks"; chat with the
+persona and the situation line; server status; phone pairing, signed ask/state, replayed request refused, a phone
+refused /brain, model pull refused; the Windows OllamaChat, OllamaServer and WhisperClient through BrainLink against
+the server; a wrong token and a public address refused; chunked bodies and the size limit; mute/unmute; the
+installer (shellcheck clean) run end to end except the GitHub-release/Hugging Face downloads and systemd, then the
+installed service run as the jarvis account; whisper.cpp v1.9.6's whisper-server built with the installer's flags.
+
+NOT RUN: anything on salem-1 (the one-line install, systemd, the real mic and speaker, Kokoro speaking, whisper with
+the real model, `jarvis enroll` with a real voice, Wake-on-LAN waking the real PC); `scripts\pair-server.ps1` and the
+PC using the server as its brain on Windows; the iPhone app paired with the server. The PC's voice still runs on the
+PC (the server's POST /brain/voice is ready; the Windows VoiceOut doesn't use it yet). No echo cancelling yet: the
+mic is ignored while he talks, so "stop" can't interrupt him by voice in the room.
+
 ## 2026-12-12 (00:40): JARVIS Mobile, the iPhone app that controls the iPhone
 
 Salem wanted a JARVIS that controls the phone itself (open, switch and close apps, type in WhatsApp or any text box,

@@ -1,0 +1,368 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Jarvis.App.Speech;
+using Jarvis.Core.Chat;
+using Jarvis.Core.Hud;
+using Jarvis.Core.Infrastructure;
+using Jarvis.Core.Phone;
+using Jarvis.Core.Server;
+
+namespace Jarvis.Server;
+
+/// <summary>
+/// JARVIS on the home server, put together: the door (LinkServer), the brain, the room mic and speaker, whisper,
+/// the Kokoro voice and the link to the PC. Runs until systemd stops it.
+/// </summary>
+internal sealed class ServerApp : IDisposable
+{
+    public const string ControlHeader = "X-Jarvis-Control";
+    private readonly ServerConfig _config;
+    private readonly AppPaths _paths;
+    private readonly DeviceStore _devices;
+    private readonly PhonePairing _pairing = new();
+    private readonly PhoneAuth _auth = new();
+    private readonly HttpClient _ollama;
+    private readonly WhisperProcess _whisper;
+    private readonly RoomSpeaker _speaker;
+    private readonly RoomVoice _voice;
+    private readonly SpeakerCheck _voiceOnly;
+    private readonly PcLink _pc;
+    private readonly ServerBrain _brain;
+    private readonly string _controlKey;
+    private VoiceLoop? _loop;
+    private LinkServer? _link;
+
+    public ServerApp(ServerConfig config, AppPaths paths)
+    {
+        _config = config;
+        _paths = paths;
+        Directory.CreateDirectory(paths.Data);
+        _devices = new DeviceStore(Path.Combine(paths.Data, "devices.json"));
+        _devices.Load();
+        _ollama = new HttpClient { BaseAddress = new Uri(config.Model.OllamaUrl.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(config.Model.TimeoutSeconds) };
+        _whisper = new WhisperProcess(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model));
+        _speaker = new RoomSpeaker(config.Listen.Speaker);
+        _voice = new RoomVoice(config.Voice, paths, _speaker);
+        _voiceOnly = new SpeakerCheck(config.VoiceOnly, paths, paths.Resolve(config.Voice.NativeFolder), Log.Write);
+        _pc = new PcLink(config.Pc, Path.Combine(paths.Data, "pc-link.json"));
+        var persona = ServerPersona.Build(ReadOr(ServerPaths.PersonaFile(paths), "You are JARVIS, Salem's assistant. Short, natural spoken English."),
+            ReadOr(ServerPaths.ServerNotesFile(paths), ""));
+        var conversation = new Conversation(Jarvis.Core.Config.Owner.Fill(persona), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
+        var model = new OllamaChat(_ollama, config.Model.Name, defaultThink: false, contextTokens: config.Model.ContextTokens);
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice);
+        _brain.UseTones(_speaker.PlayWavAsync);
+        _controlKey = LoadControlKey();
+    }
+
+    private static string ReadOr(string file, string fallback)
+    {
+        try { return File.Exists(file) ? File.ReadAllText(file) : fallback; }
+        catch (IOException) { return fallback; }
+    }
+
+    private string LoadControlKey()
+    {
+        var file = ServerPaths.ControlKeyFile(_paths);
+        if (File.Exists(file) && File.ReadAllText(file).Trim() is { Length: >= 32 } existing) return existing;
+        var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+        ServerPaths.WritePrivate(file, key);
+        return key;
+    }
+
+    public async Task<int> RunAsync()
+    {
+        Log.Write($"JARVIS server {Version} starting in {_paths.Root}.");
+        _link = new LinkServer(_config.Link.Port, _config.Link.AllowTailscale, HandleAsync);
+        if (_link.Start() is { } problem)
+        {
+            Log.Write($"Link: {problem} JARVIS can't run without it.");
+            return 1;
+        }
+        Log.Write($"Link on port {_config.Link.Port}: {string.Join(", ", Addresses())}. {_devices.All.Count} device(s) paired.");
+        Log.Write(_whisper.MissingFiles() is { } noEars ? $"Speech-to-text not ready: {noEars}" : "Speech-to-text ready (whisper.cpp on the CPU).");
+        Log.Write(_voice.MissingFiles() is { } noVoice ? $"Voice not ready: {noVoice}" : $"Voice ready (Kokoro {_config.Voice.KokoroVoice}).");
+        Log.Write(_voiceOnly.Active ? $"Your voice only: on ({_voiceOnly.Print.Samples} recordings)." :
+            _voiceOnly.MissingFiles() is { } noPrint ? $"Your voice only: off ({noPrint})." : "Your voice only: not recorded yet. Run: jarvis enroll");
+        Log.Write(_pc.Paired ? $"PC link: paired with {_pc.PcName}." : "PC link: not paired yet. Run: jarvis pair-pc");
+        if (!_pc.CanWake) Log.Write("Wake-on-LAN: off until pc.mac is set in config/server.json.");
+        _ = Task.Run(CheckModelAsync);
+        _ = Task.Run(_voice.WarmAsync);
+        if (_config.Listen.Mode != "off") StartMic();
+        else Log.Write("Room mic: off (listen.mode is off).");
+
+        var stopped = new TaskCompletionSource();
+        using var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c => { c.Cancel = true; stopped.TrySetResult(); });
+        using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, c => { c.Cancel = true; stopped.TrySetResult(); });
+        await stopped.Task.ConfigureAwait(false);
+        Log.Write("JARVIS server stopping.");
+        return 0;
+    }
+
+    private void StartMic()
+    {
+        if (_loop is not null) return;
+        _ = Task.Run(() => _whisper.EnsureReadyAsync(CancellationToken.None));
+        _loop = new VoiceLoop(_config, _brain, _speaker, _whisper, _voiceOnly, _paths.Resolve(_config.Listen.VadModel), _paths.Resolve(_config.Voice.NativeFolder));
+        _loop.Start();
+        Log.Write(_config.Listen.Mode == "addressed"
+            ? "Listening in the room: no wake word; requests said to JARVIS and follow-ups are answered, other talk is ignored."
+            : "Listening in the room: only sentences with \"Jarvis\" in them (and follow-ups).");
+    }
+
+    private void StopMic()
+    {
+        _loop?.Dispose();
+        _loop = null;
+    }
+
+    private async Task CheckModelAsync()
+    {
+        try
+        {
+            var tags = JsonNode.Parse(await _ollama.GetStringAsync("api/tags").ConfigureAwait(false));
+            var names = (tags?["models"] as JsonArray)?.Select(m => m?["name"]?.GetValue<string>()).OfType<string>().ToList() ?? [];
+            Log.Write(names.Any(n => n == _config.Model.Name || n == _config.Model.Name + ":latest")
+                ? $"Model ready: {_config.Model.Name} in Ollama."
+                : $"Model: {_config.Model.Name} isn't in Ollama yet. JARVIS never downloads models by himself; to add it: ollama pull {_config.Model.Name}");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            Log.Write($"Model: Ollama isn't answering at {_config.Model.OllamaUrl}. Conversation needs it; waking the PC and passing requests to it don't.");
+        }
+    }
+
+    private static string Version => typeof(ServerApp).Assembly.GetName().Version?.ToString(3) ?? "?";
+
+    /// <summary>This server's addresses on the home network (what the iPhone app and the PC are given).</summary>
+    public static List<string> Addresses() =>
+        NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Select(a => a.Address)
+            .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a) && HomeNetwork.IsHome(a, allowTailscale: true)
+                        && !a.ToString().StartsWith("169.254.", StringComparison.Ordinal) && !a.ToString().StartsWith("172.17.", StringComparison.Ordinal))
+            .Select(a => a.ToString()).Distinct().ToList();
+
+    // ------------------------------------------------------------ requests
+
+    private async Task<Reply> HandleAsync(HttpRequestHead request, byte[] body, IPAddress remote, CancellationToken ct)
+    {
+        if (request is { Method: "GET", Path: "/status" }) return Reply.Json(200, await PublicStatusAsync(ct).ConfigureAwait(false));
+        JsonObject? json = null;
+        var isJson = !request.Path.StartsWith(BrainRoutes.ModelPrefix, StringComparison.Ordinal) && !request.Path.StartsWith(BrainRoutes.SpeechPrefix, StringComparison.Ordinal);
+        if (isJson && body.Length > 0)
+        {
+            try { json = JsonNode.Parse(Encoding.UTF8.GetString(body)) as JsonObject; }
+            catch (System.Text.Json.JsonException) { }
+            if (json is null) return Reply.Error(400, "body must be a JSON object");
+        }
+        string? S(string name) => json?[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+        if (request.Path.StartsWith("/local/", StringComparison.Ordinal)) return await LocalAsync(request, remote, json, S, ct).ConfigureAwait(false);
+
+        if (request is { Method: "POST", Path: "/phone/pair" })
+        {
+            var outcome = _pairing.Try(S("code"), DateTime.UtcNow);
+            if (outcome != PairOutcome.Paired)
+            {
+                Log.Write($"Pairing refused from {remote}: {outcome}.");
+                return Reply.Error(403, outcome switch
+                {
+                    PairOutcome.NoCode => "No pairing code is open. On the server, run: jarvis pair",
+                    PairOutcome.TooManyTries => "Too many wrong codes. Make a new one on the server: jarvis pair",
+                    _ => "That code isn't right. Check the code on the server.",
+                });
+            }
+            var kind = S("kind") == "pc" ? "pc" : "phone";
+            var device = _devices.Add(S("name") ?? (kind == "pc" ? "PC" : "iPhone"), kind);
+            Log.Write($"Paired: {device.Name} ({device.Kind}, {device.Id}) from {remote}.");
+            return Reply.Json(200, new JsonObject
+            {
+                ["id"] = device.Id, ["token"] = device.Token, ["pc"] = "Home server", ["owner"] = _config.OwnerName, ["server"] = true,
+            });
+        }
+
+        var who = _devices.Find(request.Headers.GetValueOrDefault(PhoneAuth.IdHeader));
+        var refused = _auth.Check(who?.AsPhone(), request.Method, request.Path, request.Headers.GetValueOrDefault(PhoneAuth.TimeHeader),
+            request.Headers.GetValueOrDefault(PhoneAuth.NonceHeader), request.Headers.GetValueOrDefault(PhoneAuth.SignHeader), body, DateTime.UtcNow);
+        if (refused is not null)
+        {
+            Log.Write($"Refused {request.Method} {request.Path} from {remote}: {refused}.");
+            return Reply.Error(401, refused);
+        }
+
+        if (request.Path.StartsWith("/brain/", StringComparison.Ordinal))
+        {
+            if (who!.Kind != "pc") return Reply.Error(403, "only a paired PC can use the server as its brain");
+            return BrainRoutes.Route(request.Method, request.Path) switch
+            {
+                ("model", var path) => await ProxyAsync(_ollama, request, path, body, "Ollama", ct).ConfigureAwait(false),
+                ("speech", var path) => await _whisper.EnsureReadyAsync(ct).ConfigureAwait(false) is { } noEars
+                    ? Reply.Error(503, noEars)
+                    : await ProxyAsync(_whisper.Http, request, path, body, "speech-to-text", ct).ConfigureAwait(false),
+                ("voice", _) => await VoiceAsync(S("text"), S("voice"), json?["speed"]?.GetValue<double>(), ct).ConfigureAwait(false),
+                _ => Reply.Error(404, "not a brain call the server makes"),
+            };
+        }
+
+        switch (request.Method, request.Path)
+        {
+            case ("GET", "/phone/state"):
+                return Reply.Json(200, PhoneState());
+            case ("POST", "/phone/ask"):
+                var text = S("text")?.Trim();
+                if (string.IsNullOrEmpty(text) || text.Length > 2000) return Reply.Error(400, "Say or type something first.");
+                var after = _brain.Turns;
+                var quiet = json?["pc_quiet"] is JsonValue q && q.TryGetValue<bool>(out var b) && b;
+                Log.Write($"Phone ({who!.Name}): \"{text}\"");
+                _ = Task.Run(() => _brain.HandleAsync(text, From.Phone, speak: !quiet, CancellationToken.None), CancellationToken.None);
+                return Reply.Json(200, new JsonObject { ["after"] = after });
+            case ("POST", "/phone/stop"):
+                _voice.Stop();
+                return Reply.Json(200, new JsonObject { ["ok"] = true });
+            default:
+                return Reply.Error(404, "not found");
+        }
+    }
+
+    private JsonObject PhoneState() => new()
+    {
+        ["state"] = _brain.ListenMode == "off" ? "paused" : _brain.Busy ? "thinking" : _voice.Speaking ? "speaking" : "ready",
+        ["turn"] = _brain.Turns,
+        ["owner"] = _config.OwnerName,
+        ["pc"] = "Home server",
+        ["mode"] = _brain.ListenMode == "off" ? "Muted" : "Home server",
+        ["gaming"] = false,
+        ["last"] = new JsonObject
+        {
+            ["heard"] = _brain.LastHeard, ["reply"] = _brain.LastReply, ["problem"] = _brain.LastProblem,
+            ["at"] = _brain.LastAt == DateTime.MinValue ? null : _brain.LastAt.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture),
+        },
+    };
+
+    /// <summary>For the TV dashboard: how the server and JARVIS are doing. Nothing private (no words heard or said).</summary>
+    private async Task<JsonObject> PublicStatusAsync(CancellationToken ct) => new()
+    {
+        ["jarvis"] = "server",
+        ["version"] = Version,
+        ["state"] = PhoneState()["state"]!.GetValue<string>(),
+        ["listen_mode"] = _brain.ListenMode,
+        ["mic"] = _loop?.MicRunning ?? false,
+        ["voice_ready"] = _voice.MissingFiles() is null,
+        ["speech_ready"] = _whisper.MissingFiles() is null,
+        ["model"] = _config.Model.Name,
+        ["pc"] = new JsonObject { ["linked"] = _pc.Paired, ["online"] = _pc.Paired && await _pc.OnlineAsync(ct).ConfigureAwait(false), ["can_wake"] = _pc.CanWake },
+        ["health"] = (await HealthReader.ReadAsync(ct).ConfigureAwait(false)).ToJson(),
+    };
+
+    private static async Task<Reply> ProxyAsync(HttpClient http, HttpRequestHead request, string path, byte[] body, string what, CancellationToken ct)
+    {
+        using var message = new HttpRequestMessage(new HttpMethod(request.Method), path);
+        if (request.Method == "POST")
+        {
+            message.Content = new ByteArrayContent(body);
+            if (request.Headers.GetValueOrDefault("Content-Type") is { } type) message.Content.Headers.TryAddWithoutValidation("Content-Type", type);
+        }
+        try
+        {
+            using var response = await http.SendAsync(message, ct).ConfigureAwait(false);
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            return new Reply((int)response.StatusCode, response.Content.Headers.ContentType?.ToString() ?? "application/json", bytes);
+        }
+        catch (HttpRequestException)
+        {
+            return Reply.Error(502, $"{what} isn't running on the server.");
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Reply.Error(504, $"{what} on the server took too long.");
+        }
+    }
+
+    private async Task<Reply> VoiceAsync(string? text, string? voice, double? speed, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 4000) return Reply.Error(400, "no text to say");
+        var (wav, problem) = await _voice.RenderAsync(text, voice, speed, ct).ConfigureAwait(false);
+        return wav is null ? Reply.Error(503, problem ?? "the voice made no sound") : new Reply(200, "audio/wav", wav);
+    }
+
+    // ------------------------------------------------------------ the server's own command line (jarvis …)
+
+    private async Task<Reply> LocalAsync(HttpRequestHead request, IPAddress remote, JsonObject? json, Func<string, string?> s, CancellationToken ct)
+    {
+        var given = request.Headers.GetValueOrDefault(ControlHeader, "");
+        if (!IPAddress.IsLoopback(remote) || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(_controlKey)))
+            return Reply.Error(403, "only the server's own command line can do that");
+        switch (request.Method, request.Path)
+        {
+            case ("GET", "/local/status"):
+                var status = await PublicStatusAsync(ct).ConfigureAwait(false);
+                status["addresses"] = new JsonArray(Addresses().Select(a => (JsonNode)a).ToArray());
+                status["port"] = _config.Link.Port;
+                status["devices"] = new JsonArray(_devices.All.Select(d => (JsonNode)new JsonObject { ["id"] = d.Id, ["name"] = d.Name, ["kind"] = d.Kind }).ToArray());
+                status["voice_only"] = _voiceOnly.Active ? $"on ({_voiceOnly.Print.Samples} recordings)" : "not recorded";
+                status["last"] = PhoneState()["last"]!.DeepClone();
+                return Reply.Json(200, status);
+            case ("POST", "/local/pair"):
+                var code = _pairing.NewCode(DateTime.UtcNow);
+                Log.Write("Pairing code made (good for 3 minutes, one device).");
+                return Reply.Json(200, new JsonObject
+                {
+                    ["code"] = code, ["seconds"] = (int)PhonePairing.Lifetime.TotalSeconds, ["port"] = _config.Link.Port,
+                    ["addresses"] = new JsonArray(Addresses().Select(a => (JsonNode)a).ToArray()),
+                });
+            case ("POST", "/local/ask"):
+                var text = s("text")?.Trim();
+                if (string.IsNullOrEmpty(text)) return Reply.Error(400, "nothing to ask");
+                var speak = json?["speak"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
+                var result = await _brain.HandleAsync(text, From.Console, speak, ct).ConfigureAwait(false);
+                return Reply.Json(200, new JsonObject { ["act"] = result.Act.ToString(), ["reply"] = result.Reply, ["problem"] = result.Problem });
+            case ("POST", "/local/say"):
+                var say = s("text");
+                if (string.IsNullOrWhiteSpace(say)) return Reply.Error(400, "nothing to say");
+                var voiceProblem = await _voice.SayAsync(say, ct).ConfigureAwait(false);
+                return Reply.Json(voiceProblem is null ? 200 : 503, new JsonObject { ["ok"] = voiceProblem is null, ["problem"] = voiceProblem });
+            case ("POST", "/local/pair-pc"):
+                var address = s("address")?.Trim() ?? "";
+                var port = json?["port"] is JsonValue pv && pv.TryGetValue<int>(out var p) ? p : _config.Pc.PhonePort;
+                var pairProblem = await _pc.PairAsync(address, port, s("code") ?? "", ct).ConfigureAwait(false);
+                if (pairProblem is null) Log.Write($"PC link: paired with {_pc.PcName} at {address}.");
+                return Reply.Json(pairProblem is null ? 200 : 400, new JsonObject { ["ok"] = pairProblem is null, ["problem"] = pairProblem, ["pc"] = _pc.PcName });
+            case ("POST", "/local/listen"):
+                var mode = s("mode");
+                if (mode is not ("addressed" or "name" or "off")) return Reply.Error(400, "mode must be addressed, name or off");
+                _brain.ListenMode = mode;
+                if (mode != "off") StartMic();
+                else StopMic(); // muted means the mic is closed, not just ignored
+                Log.Write(mode == "off" ? "Muted: the room mic is ignored until unmuted." : $"Listening again ({mode}).");
+                return Reply.Json(200, new JsonObject { ["mode"] = mode });
+            case ("POST", "/local/enroll"):
+                if (_voiceOnly.MissingFiles() is { } missing) return Reply.Json(503, new JsonObject { ["problem"] = missing });
+                StartMic();
+                var seconds = Math.Clamp(json?["seconds"] is JsonValue secs && secs.TryGetValue<int>(out var n) ? n : 6, 3, 15);
+                var audio = await _loop!.CaptureAsync(TimeSpan.FromSeconds(seconds)).WaitAsync(TimeSpan.FromSeconds(seconds + 10), ct).ConfigureAwait(false);
+                var (samples, enrollProblem) = await _voiceOnly.EnrollAsync(audio, MicStream.SampleRate).ConfigureAwait(false);
+                return Reply.Json(enrollProblem is null ? 200 : 400, new JsonObject { ["samples"] = samples, ["ready"] = _voiceOnly.Print.Ready, ["problem"] = enrollProblem });
+            case ("POST", "/local/forget"):
+                var id = s("id") ?? "";
+                return Reply.Json(200, new JsonObject { ["forgotten"] = _devices.Forget(id) });
+            default:
+                return Reply.Error(404, "not found");
+        }
+    }
+
+    public void Dispose()
+    {
+        _link?.Dispose();
+        _loop?.Dispose();
+        _voice.Dispose();
+        _voiceOnly.Dispose();
+        _whisper.Dispose();
+        _ollama.Dispose();
+    }
+}

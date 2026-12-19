@@ -143,6 +143,14 @@
     "enabled": false,
     "port": 47830
   },
+  "brain": {
+    // The home server as JARVIS's brain: once paired (scripts\pair-server.ps1), the model and speech-to-text run
+    // there, so nothing loads on this PC while you play. Only a server on your home network or Tailscale is used.
+    // Without a pairing (data\brain.json) everything stays on this PC, as before.
+    "enabled": true,
+    "model": true,     // the model (Ollama) on the server
+    "speech": true     // speech-to-text (whisper) on the server
+  },
   "wake_word": {
     // Say "Jarvis" (or "Hey Jarvis") to start a conversation: after each answer he listens again by
     // himself, until you say "stand by" (or a game starts). Checked on this PC only and thrown away;

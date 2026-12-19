@@ -1,0 +1,270 @@
+using System.Net.Http.Json;
+using System.Runtime.Versioning;
+using System.Text;
+using System.Text.Json.Nodes;
+using Jarvis.Core.Server;
+using Jarvis.Server;
+
+[assembly: SupportedOSPlatform("linux")]
+
+// jarvis-server run          the service (systemd starts it)
+// jarvis-server <command>    talks to the running service from the server's own command line (the "jarvis" wrapper)
+var paths = ServerPaths.Find();
+var command = args.Length == 0 ? "help" : args[0].ToLowerInvariant();
+var rest = args.Skip(1).ToArray();
+
+if (command is "run" or "check")
+{
+    var config = ServerConfig.LoadOrDefault(ServerPaths.ConfigFile(paths), out var problem);
+    Jarvis.Core.Config.Owner.Name = config.OwnerName;
+    if (problem is not null) Log.Write($"Settings: {problem}");
+    var problems = config.Validate();
+    foreach (var p in problems) Log.Write($"Settings: {p}");
+    if (command == "check") return await Cli.CheckAsync(config, paths, problems.Count);
+    if (problems.Count > 0)
+    {
+        Log.Write($"Fix {ServerPaths.ConfigFile(paths)} and restart (sudo systemctl restart jarvis).");
+        return 2;
+    }
+    using var app = new ServerApp(config, paths);
+    return await app.RunAsync();
+}
+return await Cli.RunAsync(command, rest, paths);
+
+namespace Jarvis.Server
+{
+    /// <summary>The "jarvis" command on the server: plain words in, plain words out.</summary>
+    internal static class Cli
+    {
+        private const string Help = """
+            JARVIS home server
+
+              jarvis status              how JARVIS and the server are doing
+              jarvis pair                a 6-digit code to pair the iPhone app or the Windows JARVIS
+              jarvis pair-pc IP CODE     link to JARVIS on your PC (code from the PC's HUD: Voice & mic > Phone > Pair a phone)
+              jarvis enroll              record your voice (3 times) so only you can give orders
+              jarvis ask "open Steam"    type a request (add --speak to hear the reply)
+              jarvis say "hello"         test the speaker and the voice
+              jarvis mute | unmute       close or reopen the room mic (until the next restart)
+              jarvis devices             paired devices;  jarvis forget ID  to remove one
+              jarvis check               check the settings and files without the service
+              jarvis logs                follow the log (journalctl)
+            """;
+
+        public static async Task<int> RunAsync(string command, string[] args, Jarvis.Core.Infrastructure.AppPaths paths)
+        {
+            switch (command)
+            {
+                case "help" or "--help" or "-h":
+                    Console.WriteLine(Help);
+                    return 0;
+                case "--version" or "version":
+                    Console.WriteLine(typeof(Cli).Assembly.GetName().Version?.ToString(3));
+                    return 0;
+                case "logs":
+                    Console.WriteLine("journalctl -u jarvis -f");
+                    return 0;
+            }
+            var config = ServerConfig.LoadOrDefault(ServerPaths.ConfigFile(paths), out _);
+            string key;
+            try
+            {
+                key = File.ReadAllText(ServerPaths.ControlKeyFile(paths)).Trim();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Console.WriteLine("Can't read JARVIS's control key. Use the \"jarvis\" command (it runs as the jarvis account), and check the service runs: sudo systemctl status jarvis");
+                return 1;
+            }
+            using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{config.Link.Port}/"), Timeout = TimeSpan.FromMinutes(3) };
+            http.DefaultRequestHeaders.Add(ServerApp.ControlHeader, key);
+            try
+            {
+                return command switch
+                {
+                    "status" => Status(await Get(http, "local/status")),
+                    "pair" or "pair-phone" => Pair(await Post(http, "local/pair", new JsonObject()), config.Link.Port),
+                    "pair-pc" => await PairPcAsync(http, args),
+                    "enroll" => await EnrollAsync(http),
+                    "ask" => Ask(await Post(http, "local/ask", new JsonObject { ["text"] = string.Join(' ', args.Where(a => a != "--speak")), ["speak"] = args.Contains("--speak") })),
+                    "say" => Said(await Post(http, "local/say", new JsonObject { ["text"] = string.Join(' ', args) })),
+                    "mute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = "off" })),
+                    "unmute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = config.Listen.Mode == "off" ? "addressed" : config.Listen.Mode })),
+                    "devices" => Devices(await Get(http, "local/status")),
+                    "forget" when args.Length == 1 => Forgot(await Post(http, "local/forget", new JsonObject { ["id"] = args[0] })),
+                    _ => Unknown(command),
+                };
+            }
+            catch (HttpRequestException)
+            {
+                Console.WriteLine("JARVIS isn't running. Start it: sudo systemctl start jarvis   (why it stopped: journalctl -u jarvis -n 50)");
+                return 1;
+            }
+        }
+
+        private static async Task<JsonNode> Get(HttpClient http, string path) =>
+            JsonNode.Parse(await http.GetStringAsync(path)) ?? new JsonObject();
+
+        private static async Task<JsonNode> Post(HttpClient http, string path, JsonObject body)
+        {
+            using var response = await http.PostAsync(path, new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
+            return JsonNode.Parse(await response.Content.ReadAsStringAsync()) ?? new JsonObject();
+        }
+
+        private static string S(JsonNode? node, string name) => node?[name]?.ToString() ?? "";
+
+        private static int Unknown(string command)
+        {
+            Console.WriteLine($"\"{command}\" isn't a jarvis command.\n");
+            Console.WriteLine(Help);
+            return 2;
+        }
+
+        private static int Status(JsonNode s)
+        {
+            var pc = s["pc"];
+            var h = s["health"];
+            Console.WriteLine($"""
+                JARVIS server {S(s, "version")}: {S(s, "state")}
+                  Listening:   {S(s, "listen_mode") switch { "addressed" => "no wake word (requests said to him)", "name" => "only with \"Jarvis\"", "off" => "muted", var m => m }}, room mic {(s["mic"]?.GetValue<bool>() == true ? "on" : "off")}
+                  Your voice:  {S(s, "voice_only")}
+                  Voice:       {(s["voice_ready"]?.GetValue<bool>() == true ? "ready" : "not set up")}    Speech-to-text: {(s["speech_ready"]?.GetValue<bool>() == true ? "ready" : "not set up")}    Model: {S(s, "model")}
+                  PC:          {(pc?["linked"]?.GetValue<bool>() != true ? "not linked (jarvis pair-pc)" : pc?["online"]?.GetValue<bool>() == true ? "on" : "off")}{(pc?["can_wake"]?.GetValue<bool>() == true ? "" : ", Wake-on-LAN not set (pc.mac)")}
+                  Server:      CPU {S(h, "cpu_percent")}%, memory {S(h, "mem_used_gb")} of {S(h, "mem_total_gb")} GB, disk {S(h, "disk_free_gb")} GB free{(h?["cpu_temp_c"] is null ? "" : $", {S(h, "cpu_temp_c")} °C")}
+                  Address:     {string.Join(", ", (s["addresses"] as JsonArray ?? []).Select(a => a?.ToString()))} port {S(s, "port")}
+                  Devices:     {(s["devices"] as JsonArray)?.Count ?? 0} paired
+                """);
+            if (S(s["last"], "heard") is { Length: > 0 } heard) Console.WriteLine($"  Last:        \"{heard}\" → \"{S(s["last"], "reply")}\"");
+            return 0;
+        }
+
+        private static int Pair(JsonNode s, int port)
+        {
+            var addresses = (s["addresses"] as JsonArray ?? []).Select(a => a?.ToString()).ToList();
+            Console.WriteLine($"""
+
+                Pairing code:   {S(s, "code")}      (good for 3 minutes, one device)
+
+                In the JARVIS iPhone app, enter this server's address and the code:
+                  {string.Join("  or  ", addresses)}   (port {port})
+                For the Windows JARVIS, run in PowerShell in the Jarvis folder:
+                  scripts\pair-server.ps1 -Server {addresses.FirstOrDefault() ?? "SERVER-IP"} -Code {S(s, "code")}
+
+                """);
+            return 0;
+        }
+
+        private static async Task<int> PairPcAsync(HttpClient http, string[] args)
+        {
+            if (args.Length < 2)
+            {
+                Console.WriteLine("""
+                    Usage: jarvis pair-pc PC-IP CODE
+                      1. On the PC, open the JARVIS HUD > Voice & mic > Phone, turn the Phone link on, press "Pair a phone".
+                      2. Run this with the PC's address and the 6-digit code it shows, e.g.  jarvis pair-pc 192.168.1.20 123456
+                    """);
+                return 2;
+            }
+            var result = await Post(http, "local/pair-pc", new JsonObject { ["address"] = args[0], ["code"] = args[1] });
+            Console.WriteLine(result["ok"]?.GetValue<bool>() == true
+                ? $"Linked to JARVIS on {S(result, "pc")}. Try: jarvis ask \"what's open on my PC?\""
+                : $"Not linked: {S(result, "problem")}");
+            return result["ok"]?.GetValue<bool>() == true ? 0 : 1;
+        }
+
+        private static async Task<int> EnrollAsync(HttpClient http)
+        {
+            Console.WriteLine("Your voice only: JARVIS learns your voice from three short recordings on the room mic.");
+            Console.WriteLine("Speak normally, from where you usually sit, for about 6 seconds each time (read anything aloud).\n");
+            for (var i = 1; i <= 3; i++)
+            {
+                Console.Write($"Recording {i} of 3 starts in 2 seconds... ");
+                await Task.Delay(2000);
+                Console.WriteLine("talk now.");
+                var result = await Post(http, "local/enroll", new JsonObject { ["seconds"] = 6 });
+                if (S(result, "problem") is { Length: > 0 } problem)
+                {
+                    Console.WriteLine($"  That one didn't work: {problem}");
+                    i--;
+                    Console.Write("  Try again? [Y/n] ");
+                    if ((Console.ReadLine() ?? "").Trim().StartsWith('n')) return 1;
+                    continue;
+                }
+                Console.WriteLine($"  Got it ({S(result, "samples")} recordings so far).");
+            }
+            Console.WriteLine("\nDone. From now on only your voice can give JARVIS orders in the room (the TV and guests can't).");
+            return 0;
+        }
+
+        private static int Ask(JsonNode s)
+        {
+            Console.WriteLine($"JARVIS ({S(s, "act")}): {S(s, "reply")}");
+            if (S(s, "problem") is { Length: > 0 } problem) Console.WriteLine($"  problem: {problem}");
+            return S(s, "problem").Length == 0 ? 0 : 1;
+        }
+
+        private static int Said(JsonNode s)
+        {
+            Console.WriteLine(s["ok"]?.GetValue<bool>() == true ? "Said it on the room speaker." : $"Couldn't say it: {S(s, "problem")}");
+            return s["ok"]?.GetValue<bool>() == true ? 0 : 1;
+        }
+
+        private static int Listen(JsonNode s)
+        {
+            Console.WriteLine(S(s, "mode") == "off" ? "Muted: JARVIS ignores the room mic until you run jarvis unmute (or restart him)." : "Listening again.");
+            return 0;
+        }
+
+        private static int Devices(JsonNode s)
+        {
+            var devices = s["devices"] as JsonArray ?? [];
+            if (devices.Count == 0) Console.WriteLine("No devices paired. Run: jarvis pair");
+            foreach (var d in devices) Console.WriteLine($"  {S(d, "id")}  {S(d, "kind"),-6} {S(d, "name")}");
+            return 0;
+        }
+
+        private static int Forgot(JsonNode s)
+        {
+            Console.WriteLine(s["forgotten"]?.GetValue<bool>() == true ? "Forgotten: it has to pair again to use JARVIS." : "No device with that ID (jarvis devices lists them).");
+            return 0;
+        }
+
+        /// <summary>"jarvis check": the settings, the files and the tools, without starting anything.</summary>
+        public static async Task<int> CheckAsync(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, int settingProblems)
+        {
+            var bad = settingProblems;
+            void Line(bool ok, string what, string detail)
+            {
+                if (!ok) bad++;
+                Console.WriteLine($"  {(ok ? "OK  " : "FIX ")} {what}: {detail}");
+            }
+            Console.WriteLine($"JARVIS server check ({paths.Root})");
+            Line(settingProblems == 0, "settings", settingProblems == 0 ? ServerPaths.ConfigFile(paths) : $"{settingProblems} problem(s) above");
+            Line(File.Exists(paths.Resolve(config.Speech.ServerExe)), "speech program", paths.Resolve(config.Speech.ServerExe));
+            Line(File.Exists(paths.Resolve(config.Speech.Model)), "speech model", paths.Resolve(config.Speech.Model));
+            var native = paths.Resolve(config.Voice.NativeFolder);
+            Line(File.Exists(Path.Combine(native, "libsherpa-onnx-c-api.so")), "sherpa-onnx", native);
+            Line(File.Exists(Path.Combine(paths.Resolve(config.Voice.KokoroFolder), "voices.bin")), "Kokoro voice", paths.Resolve(config.Voice.KokoroFolder));
+            Line(File.Exists(paths.Resolve(config.Listen.VadModel)), "voice detector", paths.Resolve(config.Listen.VadModel));
+            Line(File.Exists(paths.Resolve(config.VoiceOnly.Model)), "voice check model", paths.Resolve(config.VoiceOnly.Model));
+            Line(Which("arecord") && Which("aplay"), "ALSA tools", Which("arecord") ? "arecord and aplay found" : "sudo apt install alsa-utils");
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+                var tags = await http.GetFromJsonAsync<JsonObject>(config.Model.OllamaUrl.TrimEnd('/') + "/api/tags");
+                var has = (tags?["models"] as JsonArray)?.Any(m => S(m, "name") is var n && (n == config.Model.Name || n == config.Model.Name + ":latest")) == true;
+                Line(has, "model", has ? $"{config.Model.Name} in Ollama" : $"{config.Model.Name} missing: ollama pull {config.Model.Name}");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+            {
+                Line(false, "model", $"Ollama isn't answering at {config.Model.OllamaUrl}");
+            }
+            Line(WakeOnLan.TryParseMac(config.Pc.Mac, out _), "Wake-on-LAN", string.IsNullOrEmpty(config.Pc.Mac) ? "set pc.mac to wake the PC by voice" : config.Pc.Mac);
+            Console.WriteLine(bad == 0 ? "\nAll good." : $"\n{bad} thing(s) to fix. The installer adds missing files: rerun it.");
+            return bad == 0 ? 0 : 1;
+        }
+
+        private static bool Which(string tool) =>
+            (Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin").Split(':').Any(d => File.Exists(Path.Combine(d, tool)));
+    }
+}

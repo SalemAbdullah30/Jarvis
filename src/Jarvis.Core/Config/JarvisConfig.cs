@@ -33,6 +33,8 @@ public sealed class JarvisConfig
     public NotesSettings Notes { get; set; } = new();
     public CommandSettings Commands { get; set; } = new();
     public PhoneSettings Phone { get; set; } = new();
+    /// <summary>The home server as JARVIS's brain (model and speech-to-text there), once paired with scripts\pair-server.ps1.</summary>
+    public Jarvis.Core.Server.BrainSettings Brain { get; set; } = new();
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {

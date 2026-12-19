@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **JARVIS on a home server (Linux):** one command installs JARVIS on an Ubuntu server (`scripts/install-linux.sh`). It
+  runs around the clock with a mic and speaker in the room and **no wake word**: requests said to him are answered,
+  talk between people is ignored, and he goes quiet again after doing something. "Jarvis, turn on my PC" wakes the PC
+  (Wake-on-LAN); things to do on the PC are passed to the JARVIS there, and if the PC is off he offers to turn it on
+  first. Once you record your voice (`jarvis enroll`), guests and the TV can't give orders. The iPhone app can pair
+  with the server too. Guide: `docs/LINUX_SERVER.md`.
+- **The server as the PC's brain:** pair the PC with `scripts\pair-server.ps1` and its model and speech-to-text run on
+  the server, so nothing loads on the PC while you play. Home network or Tailscale only; every request is signed.
+  Without a pairing nothing changes.
 - **JARVIS Mobile (test build):** a second iPhone app that controls the iPhone itself. Press the Action Button (or
   Back Tap, or "Hey Siri, talk to JARVIS") and talk: he opens apps, writes WhatsApp and text messages ready to send,
   copies text to paste anywhere, sets, stops and deletes alarms and timers (real AlarmKit alarms), reads, adds and

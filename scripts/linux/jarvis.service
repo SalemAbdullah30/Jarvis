@@ -1,0 +1,25 @@
+[Unit]
+Description=JARVIS home server (brain, ears and voice)
+Documentation=https://github.com/SalemAbdullah30/Jarvis
+After=network-online.target sound.target ollama.service
+Wants=network-online.target
+
+[Service]
+User=jarvis
+Group=jarvis
+SupplementaryGroups=audio
+Environment=JARVIS_HOME=/opt/jarvis
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+Environment=DOTNET_NOLOGO=1
+ExecStart=/opt/jarvis/app/jarvis-server run
+Restart=on-failure
+RestartSec=5
+# Only data/ is writable; the program, models and settings can't be changed by the service itself.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/jarvis/data
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+#!/bin/sh
+# The "jarvis" command on the home server. It talks to the running service as the jarvis account.
+#   jarvis status | pair | pair-pc IP CODE | enroll | ask "..." | say "..." | mute | unmute | devices | check
+#   jarvis logs      follow the log
+#   jarvis update    get the newest version from GitHub and restart
+case "$1" in
+  logs) exec journalctl -u jarvis -f ;;
+  update) exec sudo bash /opt/jarvis/src/scripts/install-linux.sh ;;
+  restart) exec sudo systemctl restart jarvis ;;
+esac
+if [ "$(id -un)" = jarvis ]; then
+  exec env JARVIS_HOME=/opt/jarvis /opt/jarvis/app/jarvis-server "$@"
+fi
+exec sudo -u jarvis env JARVIS_HOME=/opt/jarvis /opt/jarvis/app/jarvis-server "$@"

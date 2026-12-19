@@ -132,6 +132,18 @@ Most problems go away by **double-clicking Setup JARVIS.cmd again**: it only add
 
 Both are unsigned: sign them on the phone with ESign, Sideloadly or AltStore.
 
+## On a home server (Linux)
+
+JARVIS can live on an always-on Ubuntu box too: a mic and speaker in the room, **no wake word** ("Can you open Steam
+on my second monitor?" just works, talk between people is ignored), "Jarvis, turn on my PC" by Wake-on-LAN, and the
+model and speech-to-text running there instead of on your gaming PC. One command on the server:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SalemAbdullah30/Jarvis/main/scripts/install-linux.sh | sudo bash
+```
+
+Ubuntu 24.04 or newer, with Ollama. Then `jarvis status`. Full guide: [docs/LINUX_SERVER.md](docs/LINUX_SERVER.md).
+
 ---
 
 <details>
