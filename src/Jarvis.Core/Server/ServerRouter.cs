@@ -39,6 +39,8 @@ public static partial class ServerRouter
         if (ServerStatus().IsMatch(t)) return ServerAct.ServerStatus;
         // The time and date are on the server's own clock (the model is given it), so they don't need the PC.
         if (Clock().IsMatch(t)) return ServerAct.Chat;
+        // Talk about the server itself ("you're on my home server, can you see it?") is for the server's model.
+        if (AboutServer().IsMatch(t) && !Pc().IsMatch(t)) return ServerAct.Chat;
         // Anything TalkKind doesn't call conversation is work for the PC ("shut down the computer" names no PC word,
         // but starts with an action); a bare "yes" or "no" is an answer in the conversation, not an order.
         if (!TalkKind.IsChat(request) && !BareAnswer().IsMatch(t)) return ServerAct.ToPc;
@@ -62,6 +64,12 @@ public static partial class ServerRouter
 
     [GeneratedRegex(@"^(?:what(?:'s| is)?\s+(?:the\s+)?(?:time|date)(?:\s+(?:now|today|it is))?|what time is it(?:\s+now)?|what day is (?:it|today)|what(?:'s| is) today(?:'s date)?|what(?:'s| is) the date today)$")]
     private static partial Regex Clock();
+
+    [GeneratedRegex(@"\bservers?\b")]
+    private static partial Regex AboutServer();
+
+    [GeneratedRegex(@"\b(?:pc|computer|desktop|monitor|screen|steam|brave|window|windows)\b")]
+    private static partial Regex Pc();
 
     [GeneratedRegex(@"\b(?:server|home server)\b.*\b(?:status|health|doing|running|ram|memory|cpu|processor|disk|storage|space|temperature|temp|hot|uptime|load)\b|\b(?:how(?:'s| is| are)\s+(?:the\s+)?(?:server|you running))\b|\bserver status\b|\bsystem status\b")]
     private static partial Regex ServerStatus();

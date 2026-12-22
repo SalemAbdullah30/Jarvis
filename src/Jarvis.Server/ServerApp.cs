@@ -240,7 +240,9 @@ internal sealed class ServerApp : IDisposable
         ["gaming"] = false,
         ["last"] = new JsonObject
         {
-            ["heard"] = _brain.LastHeard, ["reply"] = _brain.LastReply, ["problem"] = _brain.LastProblem,
+            // The app shows "problem" in place of the reply, so it gets his full sentence, never an internal code.
+            ["heard"] = _brain.LastHeard, ["reply"] = _brain.LastReply,
+            ["problem"] = _brain.LastProblem is null ? null : _brain.LastReply.Length > 0 ? _brain.LastReply : _brain.LastProblem,
             ["at"] = _brain.LastAt == DateTime.MinValue ? null : _brain.LastAt.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture),
         },
     };

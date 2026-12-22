@@ -131,7 +131,12 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             case ServerAct.ServerStatus:
                 return new TurnResult(act, (await HealthReader.ReadAsync(ct).ConfigureAwait(false)).Spoken(), null);
             case ServerAct.ToPc:
-                if (!pc.Paired) return new TurnResult(act, "That's one for your PC, and I'm not linked to it yet. On the server, run jarvis pair-pc.", "not paired");
+                if (!pc.Paired)
+                {
+                    // A question can still get an answer from here (the model knows the PC isn't linked); an order can't.
+                    if (TalkKind.IsQuestion(request)) return await ChatAsync(request, from, ct).ConfigureAwait(false);
+                    return new TurnResult(act, "I can't reach your PC yet: it isn't linked to me. With the PC on, run jarvis pair-pc on the server.", "not paired");
+                }
                 if (await pc.OnlineAsync(ct).ConfigureAwait(false))
                 {
                     var (reply, problem) = await pc.AskAsync(request, ct).ConfigureAwait(false);

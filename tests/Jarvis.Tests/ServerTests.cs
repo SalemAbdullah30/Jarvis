@@ -197,6 +197,10 @@ internal static class ServerTests
             t.Equal(ServerAct.EndConversation, ServerRouter.Route("Thanks, that's all."));
             t.Equal(ServerAct.Attention, ServerRouter.Route(""));
             t.Equal(ServerAct.Chat, ServerRouter.Route("Yes."));
+            t.Equal(ServerAct.Chat, ServerRouter.Route("You are connected to my event server can you see it"));
+            t.Equal(ServerAct.Chat, ServerRouter.Route("What's running on the server?"));
+            t.Equal(ServerAct.ToPc, ServerRouter.Route("Copy this file from the server to my PC"));
+            t.Equal(ServerAct.ToPc, ServerRouter.Route("See my desktop"));
             t.Equal(ServerAct.Chat, ServerRouter.Route("No thanks"));
         });
 
