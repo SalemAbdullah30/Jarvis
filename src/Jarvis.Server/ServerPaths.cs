@@ -24,7 +24,7 @@ internal static class ServerPaths
     public static string PersonaFile(AppPaths paths) => Path.Combine(paths.Root, "config", "persona.md");
     public static string ServerNotesFile(AppPaths paths) => Path.Combine(paths.Root, "config", "server-persona.md");
     public static string ControlKeyFile(AppPaths paths) => Path.Combine(paths.Data, "control.key");
-    /// <summary>The desktop helper's key: readable by the jarvis account and the desktop's user (group jarvis), nobody else.</summary>
+    /// <summary>The desktop helper's key: owned by the desktop's user, readable by group jarvis (the service), nobody else.</summary>
     public static string DesktopKeyFile(AppPaths paths) => Path.Combine(paths.Root, "desktop.key");
 
     /// <summary>Writes a file only this account can read (secrets: paired devices, the control key).</summary>

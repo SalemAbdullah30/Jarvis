@@ -17,7 +17,7 @@
 set -euo pipefail
 
 # Raised whenever this script gains a step, so an update re-runs itself with the newest copy (see step 3).
-INSTALLER_VERSION=2
+INSTALLER_VERSION=3
 REPO="https://github.com/SalemAbdullah30/Jarvis"
 ROOT=/opt/jarvis
 SRC="$ROOT/src"
@@ -209,8 +209,9 @@ if [ -z "$DESKTOP_USER" ] || [ "$DESKTOP_USER" = root ]; then
 fi
 if [ -n "$DESKTOP_USER" ] && id "$DESKTOP_USER" >/dev/null 2>&1 && command -v gnome-shell >/dev/null; then
   if [ ! -s "$ROOT/desktop.key" ]; then head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$ROOT/desktop.key"; fi
-  chown root:jarvis "$ROOT/desktop.key"; chmod 0640 "$ROOT/desktop.key"
-  usermod -aG jarvis "$DESKTOP_USER"
+  # Owned by the desktop user (the helper) and readable by group jarvis (the service): nobody else. Not through a new
+  # group for the user: that only applies once every session of theirs has ended, and SSH or tmux keep one going.
+  chown "$DESKTOP_USER":jarvis "$ROOT/desktop.key"; chmod 0640 "$ROOT/desktop.key"
   rm -rf "/usr/share/gnome-shell/extensions/$UUID"
   cp -r "$SRC/scripts/linux/gnome-extension/$UUID" /usr/share/gnome-shell/extensions/
   chmod -R a+rX "/usr/share/gnome-shell/extensions/$UUID"

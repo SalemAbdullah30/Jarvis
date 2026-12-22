@@ -22,7 +22,7 @@ if (command == "desktop")
     try { key = File.ReadAllText(ServerPaths.DesktopKeyFile(paths)).Trim(); }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
-        Log.Write($"Desktop helper: can't read {ServerPaths.DesktopKeyFile(paths)} ({ex.Message}). Log out and back in once after installing, so you're in the jarvis group.");
+        Log.Write($"Desktop helper: can't read {ServerPaths.DesktopKeyFile(paths)} ({ex.Message}). It should belong to you (sudo chown $USER:jarvis /opt/jarvis/desktop.key) or run the installer again.");
         return 1;
     }
     if (key.Length < 32) { Log.Write("Desktop helper: the key is too short; run the installer again."); return 1; }
