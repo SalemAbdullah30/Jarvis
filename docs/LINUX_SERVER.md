@@ -19,6 +19,12 @@ On the server (Ubuntu 24.04 or newer, x86-64), over SSH or at its keyboard:
 curl -fsSL https://raw.githubusercontent.com/SalemAbdullah30/Jarvis/main/scripts/install-linux.sh | sudo bash
 ```
 
+Until the server is merged into `main`, install from its branch:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SalemAbdullah30/Jarvis/linux-server/scripts/install-linux.sh | sudo bash -s -- linux-server
+```
+
 It takes 5–15 minutes the first time (it builds whisper.cpp for your CPU and downloads about 650 MB of voice and
 speech models, each checked against a known SHA-256). Running it again adds only what's missing and updates JARVIS;
 `jarvis update` does the same later. It **never downloads an AI model without asking**, and never changes

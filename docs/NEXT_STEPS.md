@@ -1,5 +1,13 @@
 # Next steps
 
+## 2026-12-22 (08:50): desktop control confirmed on salem-1; next home is server 2
+
+Salem ran the update on salem-1 (GNOME 50, Wayland), logged out and in, and reports desktop control works. The one
+fix it needed: his SSH/tmux sessions kept his user's systemd alive, so the new jarvis group never applied and the
+helper couldn't read /opt/jarvis/desktop.key; the key is now owned by the desktop user and readable by group jarvis
+(installer v3). He won't use JARVIS on home server 1: he'll install Ubuntu on home server 2 in the US and run it there,
+with the command in docs/LINUX_SERVER.md (branch linux-server until it's merged into main).
+
 ## 2026-12-22 (09:00): JARVIS controls the Ubuntu desktop (salem-1)
 
 Salem's request: everything on his Ubuntu home server, "close this, open this, switch to this"; later the same over
