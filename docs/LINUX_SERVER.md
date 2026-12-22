@@ -57,6 +57,32 @@ conversation; "stop" stops him talking.
 Stricter: `"mode": "name"` (only sentences with "Jarvis"). Muted: `jarvis mute` closes the room mic until
 `jarvis unmute`.
 
+## Controlling the Ubuntu desktop (the TV)
+
+JARVIS controls the desktop he runs on. Say it to the room mic or the phone:
+
+| You say | He does |
+| --- | --- |
+| "Open Firefox", "open Jellyfin", "launch the terminal" | opens it and brings it to the front |
+| "Switch to Jellyfin", "go back to Firefox" | brings it to the front (opens it if it isn't) |
+| "Close this", "close Firefox" | closes the window in front, or that app |
+| "Make it full screen", "exit full screen", "minimize it", "maximize it" | the window in front, or the one you name |
+| "Pause", "play", "next episode", "previous" | whatever is playing (Jellyfin, Firefox…) |
+| "Volume up", "turn it down", "volume to 30", "mute", "unmute" | the TV's sound |
+| "Type hello", "press F11", "press ctrl plus t", "scroll down" | into the window in front |
+| "What's open?", "take a screenshot" | tells you; saves to Pictures/Screenshots |
+| "How are my containers?", "is WCS running?" | checks Docker and tells you |
+| "Restart the WCS web container", "how much space is left?" | asks "Shall I run: …?" and runs it only after your yes |
+
+Anything else, or several steps at once ("open Firefox and make it full screen"), goes to the model, which uses the
+same tools one step at a time.
+
+How it works: GNOME on Wayland lets only its own extensions control windows, so the installer adds a small GNOME
+extension (JARVIS desktop control) and a helper that runs as you when you log in (`jarvis-desktop`, a user service).
+**After installing or updating, log out of Ubuntu and back in once**; `jarvis status` then shows `Desktop: ready`.
+The JARVIS service talks to the helper on 127.0.0.1 only, with a key only the two of them can read. Commands run as
+you, never with sudo, and only the exact command you said yes to.
+
 ## Private by design
 
 - Audio lives in memory for one sentence and is never written to disk. Sentences that weren't for him are dropped

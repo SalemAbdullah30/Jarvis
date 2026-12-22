@@ -19,7 +19,8 @@ internal sealed record Reply(int Status, string ContentType, byte[] Body)
 /// dashboard's read-only /status, and the server's own command line (/local/…, from 127.0.0.1 with the control key).
 /// Home network only; one request per connection; bodies limited per door. Who may do what is decided by the handler.
 /// </summary>
-internal sealed class LinkServer(int port, bool allowTailscale, Func<HttpRequestHead, byte[], IPAddress, CancellationToken, Task<Reply>> handle) : IDisposable
+internal sealed class LinkServer(int port, bool allowTailscale, Func<HttpRequestHead, byte[], IPAddress, CancellationToken, Task<Reply>> handle,
+    IPAddress? only = null) : IDisposable
 {
     private const int MaxHead = 16 * 1024;
     private readonly CancellationTokenSource _stop = new();
@@ -29,6 +30,13 @@ internal sealed class LinkServer(int port, bool allowTailscale, Func<HttpRequest
     {
         try
         {
+            if (only is not null)
+            {
+                _listener = new TcpListener(only, port); // the desktop helper: this machine only
+                _listener.Start();
+                _ = Task.Run(Loop);
+                return null;
+            }
             try
             {
                 _listener = new TcpListener(IPAddress.IPv6Any, port);

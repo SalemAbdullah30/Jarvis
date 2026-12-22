@@ -32,6 +32,7 @@ internal sealed class ServerApp : IDisposable
     private readonly RoomVoice _voice;
     private readonly SpeakerCheck _voiceOnly;
     private readonly PcLink _pc;
+    private readonly DesktopLink _desktop;
     private readonly ServerBrain _brain;
     private readonly string _controlKey;
     private VoiceLoop? _loop;
@@ -54,7 +55,8 @@ internal sealed class ServerApp : IDisposable
             ReadOr(ServerPaths.ServerNotesFile(paths), ""));
         var conversation = new Conversation(Jarvis.Core.Config.Owner.Fill(persona), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
         var model = new OllamaChat(_ollama, config.Model.Name, defaultThink: false, contextTokens: config.Model.ContextTokens);
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice);
+        _desktop = new DesktopLink(config.Desktop, ServerPaths.DesktopKeyFile(paths));
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop);
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -91,6 +93,9 @@ internal sealed class ServerApp : IDisposable
         Log.Write(_pc.Paired ? $"PC link: paired with {_pc.PcName}." : "PC link: not paired yet. Run: jarvis pair-pc");
         if (!_pc.CanWake) Log.Write("Wake-on-LAN: off until pc.mac is set in config/server.json.");
         _ = Task.Run(CheckModelAsync);
+        _ = Task.Run(async () => Log.Write(!_config.Desktop.Enabled ? "Desktop control: off (desktop.enabled)."
+            : await _desktop.ReadyAsync(CancellationToken.None) ? "Desktop control: ready (the Ubuntu desktop on the TV)."
+            : "Desktop control: not reachable yet. Log out of Ubuntu and back in once, so the helper and the GNOME extension start."));
         _ = Task.Run(_voice.WarmAsync);
         if (_config.Listen.Mode != "off") StartMic();
         else Log.Write("Room mic: off (listen.mode is off).");
@@ -259,6 +264,7 @@ internal sealed class ServerApp : IDisposable
         ["speech_ready"] = _whisper.MissingFiles() is null,
         ["model"] = _config.Model.Name,
         ["pc"] = new JsonObject { ["linked"] = _pc.Paired, ["online"] = _pc.Paired && await _pc.OnlineAsync(ct).ConfigureAwait(false), ["can_wake"] = _pc.CanWake },
+        ["desktop"] = _config.Desktop.Enabled && await _desktop.ReadyAsync(ct).ConfigureAwait(false),
         ["health"] = (await HealthReader.ReadAsync(ct).ConfigureAwait(false)).ToJson(),
     };
 

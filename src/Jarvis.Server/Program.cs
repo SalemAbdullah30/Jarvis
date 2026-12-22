@@ -13,6 +13,22 @@ var paths = ServerPaths.Find();
 var command = args.Length == 0 ? "help" : args[0].ToLowerInvariant();
 var rest = args.Skip(1).ToArray();
 
+if (command == "desktop")
+{
+    // The desktop helper: started by the user's own systemd (jarvis-desktop.service) inside the Ubuntu desktop session.
+    var config = ServerConfig.LoadOrDefault(ServerPaths.ConfigFile(paths), out _);
+    Jarvis.Core.Config.Owner.Name = config.OwnerName;
+    string key;
+    try { key = File.ReadAllText(ServerPaths.DesktopKeyFile(paths)).Trim(); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Log.Write($"Desktop helper: can't read {ServerPaths.DesktopKeyFile(paths)} ({ex.Message}). Log out and back in once after installing, so you're in the jarvis group.");
+        return 1;
+    }
+    if (key.Length < 32) { Log.Write("Desktop helper: the key is too short; run the installer again."); return 1; }
+    return await new DesktopHelper(config, key).RunAsync();
+}
+
 if (command is "run" or "check")
 {
     var config = ServerConfig.LoadOrDefault(ServerPaths.ConfigFile(paths), out var problem);
@@ -48,6 +64,7 @@ namespace Jarvis.Server
               jarvis mute | unmute       close or reopen the room mic (until the next restart)
               jarvis devices             paired devices;  jarvis forget ID  to remove one
               jarvis check               check the settings and files without the service
+              jarvis desktop             (started for you at login: lets JARVIS control this desktop)
               jarvis logs                follow the log (journalctl)
             """;
 
@@ -129,6 +146,7 @@ namespace Jarvis.Server
                   Listening:   {S(s, "listen_mode") switch { "addressed" => "no wake word (requests said to him)", "name" => "only with \"Jarvis\"", "off" => "muted", var m => m }}, room mic {(s["mic"]?.GetValue<bool>() == true ? "on" : "off")}
                   Your voice:  {S(s, "voice_only")}
                   Voice:       {(s["voice_ready"]?.GetValue<bool>() == true ? "ready" : "not set up")}    Speech-to-text: {(s["speech_ready"]?.GetValue<bool>() == true ? "ready" : "not set up")}    Model: {S(s, "model")}
+                  Desktop:     {(s["desktop"]?.GetValue<bool>() == true ? "ready (JARVIS can control the TV desktop)" : "not reachable: log out of Ubuntu and back in once")}
                   PC:          {(pc?["linked"]?.GetValue<bool>() != true ? "not linked (jarvis pair-pc)" : pc?["online"]?.GetValue<bool>() == true ? "on" : "off")}{(pc?["can_wake"]?.GetValue<bool>() == true ? "" : ", Wake-on-LAN not set (pc.mac)")}
                   Server:      CPU {S(h, "cpu_percent")}%, memory {S(h, "mem_used_gb")} of {S(h, "mem_total_gb")} GB, disk {S(h, "disk_free_gb")} GB free{(h?["cpu_temp_c"] is null ? "" : $", {S(h, "cpu_temp_c")} °C")}
                   Address:     {string.Join(", ", (s["addresses"] as JsonArray ?? []).Select(a => a?.ToString()))} port {S(s, "port")}

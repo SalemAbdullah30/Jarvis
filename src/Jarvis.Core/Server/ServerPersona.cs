@@ -18,5 +18,5 @@ public static class ServerPersona
     public static string Situation(bool pcOnline, bool pcLinked, string heardFrom) =>
         $"You are answering {heardFrom}. " +
         (!pcLinked ? "The server isn't linked to the PC yet." : pcOnline ? "The PC is on and JARVIS is running there." : "The PC is off (or JARVIS isn't running on it).") +
-        " Requests to do things on the PC are passed to the PC by the server before you see them, so you only get questions and conversation.";
+        " Requests that name his PC are passed to the PC before you see them; everything on this Ubuntu server is yours, through your tools.";
 }

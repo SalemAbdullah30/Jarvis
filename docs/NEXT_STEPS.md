@@ -1,5 +1,40 @@
 # Next steps
 
+## 2026-12-22 (09:00): JARVIS controls the Ubuntu desktop (salem-1)
+
+Salem's request: everything on his Ubuntu home server, "close this, open this, switch to this"; later the same over
+Tailscale on home server 2 (JARVIS's brain) and his PC, with the ears moving to his headset when the PC is on. He
+chose: apps and windows, media and volume, seeing the screen, server services; clicking and typing on Ubuntu; any
+command after his yes. salem-1 is GNOME 50 on Wayland (no X11 session), so window control needs a GNOME extension.
+
+- `scripts/linux/gnome-extension/jarvis-desktop@…` (JavaScript, GNOME 46-50): D-Bus org.jarvis.Desktop on the
+  session bus: Windows, Apps, App(id, activate/new/quit), Window(id, focus/close/minimize/maximize/restore/
+  fullscreen/unfullscreen/monitor:N), Screenshot(path), Input(click/move/scroll/keys/text through Clutter virtual
+  devices), Notify. "this" is only the window in front; keys and text refuse when nothing has focus.
+- `jarvis-server desktop` (C#, user service jarvis-desktop): 127.0.0.1:47832 with /opt/jarvis/desktop.key (root:jarvis
+  0640, the desktop user added to group jarvis). Opens apps (waits for the window and focuses it), switch/close/
+  window states, playerctl media, wpctl volume, typing and keys, list windows, screenshots, and commands via bash as
+  the user.
+- Core: `DesktopCommands` (plain orders, two-step sentences left to the model), `AppMatcher`, `DesktopSpeech`,
+  `DesktopToolActions`; routing: requests naming the PC go to the PC, plain desktop orders run at once, everything
+  else goes to the model with tools desktop / containers / run_command (run_command only asks; the command runs after
+  his yes, as him, then the model sums up the output).
+- Installer: playerctl, the extension (system-wide, enabled for the desktop user), the user service, the key; tells
+  him to log out and back in once. Updates now continue with the newest installer (INSTALLER_VERSION).
+
+Verified: build 0 warnings, 349 tests. A headless GNOME Shell 46 in the sandbox with the extension: every D-Bus call
+(windows, apps, focus, full screen, maximize, minimize, restore, screenshot, click, scroll, keys, typing, notify,
+quit), checked on screenshots (typed text and a selection visible). End to end through the JARVIS service, the helper
+and the extension with Text Editor and Files: open (focused), type (the window's title took the typed words), full
+screen, exit, minimize, switch, close-this refusing when nothing's in front, a two-step request done by the model's
+tools (stand-in model), "Shall I run …?" then yes (ran, summed up) and no (cancelled). Found and fixed on the way:
+typing into an unfocused new window reported "Typed." but went nowhere; FirstOrDefault on a struct gave an empty
+window. The installer's hand-over to a newer copy checked (v1 → v2).
+
+NOT RUN: GNOME 50 on salem-1 (the extension tries both forms where GNOME changed a call); wpctl, playerctl and docker
+from the helper (the sandbox has none); qwen3:8b choosing the tools; seeing the screen with a vision model (needs a
+model download, not asked yet); home server 2, the PC, and the ears moving to the headset.
+
 ## 2026-12-22 (07:55): first run on salem-1, and the bug it found
 
 Live on salem-1 (Ubuntu, i5-10400F, GTX 1660 Super; Ollama in Docker; TV on HDMI): the one-line install ran end to

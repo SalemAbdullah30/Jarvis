@@ -20,11 +20,16 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
   Linux only, no NuGet packages; the sherpa-onnx voice code is linked from `Jarvis.App/Speech` (no copies). Its logic
   (listen gate, routing, health parsing, brain routes) lives in `Jarvis.Core/Server` with tests. Installed by
   `scripts/install-linux.sh`; guide in `docs/LINUX_SERVER.md`.
+  It controls its own Ubuntu desktop (owner's request, 22 Dec: "close this, open this, switch to this"): the
+  desktop helper (`jarvis-server desktop`, runs as the signed-in user) drives the GNOME Shell extension in
+  `scripts/linux/gnome-extension`, which is **JavaScript** because GNOME extensions can only be JavaScript (the third
+  exception to C#, owner's choice). Keep it a thin D-Bus layer; all logic stays in C#. Tested on GNOME 46 headless;
+  the owner runs GNOME 50.
 - `tests/Jarvis.Tests`: a dependency-free test runner.
 
 ## Hard limits (never changed by a voice command or a config file)
 
-1. **No synthetic input.** Never move or click the mouse, never type, never steal focus. No SendInput, keybd_event, mouse_event, SetCursorPos, Alt+Tab, or keyboard/mouse hooks that change input. Push-to-talk reads input with Raw Input only.
+1. **No synthetic input.** Never move or click the mouse, never type, never steal focus. No SendInput, keybd_event, mouse_event, SetCursorPos, Alt+Tab, or keyboard/mouse hooks that change input. Push-to-talk reads input with Raw Input only. This is the Windows PC's rule. On his Ubuntu home servers the owner allowed JARVIS to click, type and bring windows to the front (22 Dec: "he controls everything"), through the GNOME extension only.
 2. **Local first.** No cloud model or API call unless the owner opts in for that feature. `model.ollama_url` must be a local address (enforced in `JarvisConfig.Validate`). The one other place the model may run is the owner's own home server, paired with `scripts\pair-server.ps1`, on the home network or Tailscale only (enforced in `BrainLink.AllowedServer` and on every connection).
 3. **No new models without the owner's yes.** No downloading or installing models, and no changing the production model (`qwen3:8b`).
 4. **No claim without a check.** Every action returns a real outcome. "Started" is not "done".

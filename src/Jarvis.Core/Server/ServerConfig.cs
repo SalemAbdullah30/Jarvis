@@ -17,6 +17,8 @@ public sealed partial class ServerConfig
     public ServerVoiceSettings Voice { get; set; } = new();
     public ServerLinkSettings Link { get; set; } = new();
     public ServerPcSettings Pc { get; set; } = new();
+    /// <summary>The Ubuntu desktop on this machine (the TV): the helper that opens, closes and arranges apps for JARVIS.</summary>
+    public ServerDesktopSettings Desktop { get; set; } = new();
     /// <summary>"Your voice only": once he has recorded his voice (jarvis enroll), other voices and the TV can't give orders.</summary>
     public Jarvis.Core.Config.VoiceOnlySettings VoiceOnly { get; set; } = new() { Model = "models/speaker/wespeaker_en_voxceleb_resnet34_LM.onnx" };
 
@@ -97,6 +99,10 @@ public sealed partial class ServerConfig
             problems.Add($"pc.broadcast \"{Pc.Broadcast}\" must be an address like \"255.255.255.255\" or \"192.168.1.255\".");
         if (Pc.PhonePort is < 1024 or > 65535)
             problems.Add("pc.phone_port must be between 1024 and 65535 (the PC's Phone link port, 47830 by default).");
+        if (Desktop.Port is < 1024 or > 65535 || Desktop.Port == Link.Port || Desktop.Port == Speech.Port)
+            problems.Add("desktop.port must be between 1024 and 65535 and differ from link.port and speech.port.");
+        if (Desktop.CommandSeconds is < 5 or > 3600)
+            problems.Add("desktop.command_seconds must be between 5 and 3600.");
         if (Pc.BootWaitSeconds is < 10 or > 600)
             problems.Add("pc.boot_wait_seconds must be between 10 and 600.");
         return problems;
@@ -175,6 +181,15 @@ public sealed class ServerLinkSettings
     public int Port { get; set; } = 47830;
     /// <summary>Also accept Tailscale addresses (100.64.0.0/10). Off: home network only.</summary>
     public bool AllowTailscale { get; set; }
+}
+
+/// <summary>The desktop helper: runs as the desktop's user, listens on 127.0.0.1 only, and needs the key in desktop.key.</summary>
+public sealed class ServerDesktopSettings
+{
+    public bool Enabled { get; set; } = true;
+    public int Port { get; set; } = 47832;
+    /// <summary>The longest a command he runs for you may take, in seconds.</summary>
+    public int CommandSeconds { get; set; } = 120;
 }
 
 /// <summary>The gaming PC: how to wake it and how to reach the JARVIS running on it.</summary>

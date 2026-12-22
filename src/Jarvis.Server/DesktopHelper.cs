@@ -1,0 +1,304 @@
+using System.Diagnostics;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Jarvis.Core.Hud;
+using Jarvis.Core.Server;
+
+namespace Jarvis.Server;
+
+/// <summary>
+/// The desktop helper ("jarvis-server desktop"): runs as the person signed in to the Ubuntu desktop, in their session
+/// (a systemd user service), because only that session may control its windows, sound and media. It listens on
+/// 127.0.0.1 only and answers only the JARVIS service, which proves itself with the key in /opt/jarvis/desktop.key.
+/// Windows, screenshots, clicks and keys go through the JARVIS GNOME extension; volume through wpctl; media
+/// through playerctl; commands through bash, as this user, after Salem said yes to that exact command.
+/// </summary>
+internal sealed class DesktopHelper(ServerConfig config, string key)
+{
+    public const string KeyHeader = "X-Jarvis-Desktop";
+
+    public async Task<int> RunAsync()
+    {
+        using var link = new LinkServer(config.Desktop.Port, false, HandleAsync, IPAddress.Loopback);
+        if (link.Start() is { } problem)
+        {
+            Log.Write($"Desktop helper: {problem}");
+            return 1;
+        }
+        var shell = await GnomeShell.CallAsync("Version", CancellationToken.None);
+        Log.Write(shell?["ok"]?.GetValue<bool>() == true
+            ? $"Desktop helper on 127.0.0.1:{config.Desktop.Port} for {Environment.UserName}; GNOME Shell {shell["shell"]}, JARVIS extension {shell["version"]}."
+            : $"Desktop helper on 127.0.0.1:{config.Desktop.Port}, but the JARVIS GNOME extension isn't answering yet: log out and back in once.");
+        var stopped = new TaskCompletionSource();
+        using var term = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, c => { c.Cancel = true; stopped.TrySetResult(); });
+        await stopped.Task;
+        return 0;
+    }
+
+    private async Task<Reply> HandleAsync(HttpRequestHead request, byte[] body, IPAddress remote, CancellationToken ct)
+    {
+        var given = request.Headers.GetValueOrDefault(KeyHeader, "");
+        if (!IPAddress.IsLoopback(remote) || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(key)))
+            return Reply.Error(403, "only JARVIS on this machine can use the desktop helper");
+        JsonObject json;
+        try { json = body.Length == 0 ? [] : JsonNode.Parse(body) as JsonObject ?? []; }
+        catch (System.Text.Json.JsonException) { return Reply.Error(400, "body must be a JSON object"); }
+        string S(string name) => json[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+        switch (request.Method, request.Path)
+        {
+            case ("GET", "/desktop/status"):
+                var version = await GnomeShell.CallAsync("Version", ct);
+                return Reply.Json(200, new JsonObject
+                {
+                    ["user"] = Environment.UserName, ["extension"] = version?["ok"]?.GetValue<bool>() == true, ["shell"] = version?["shell"]?.DeepClone(),
+                    ["playerctl"] = Tool.Exists("playerctl"), ["wpctl"] = Tool.Exists("wpctl"),
+                });
+            case ("GET", "/desktop/windows"):
+                return Reply.Json(200, await GnomeShell.CallAsync("Windows", ct) ?? new JsonObject { ["ok"] = false, ["error"] = Desktop.NoExtension });
+            case ("POST", "/desktop/do"):
+                if (!Enum.TryParse<DesktopKind>(S("kind"), true, out var kind)) return Reply.Error(400, "unknown kind");
+                var (ok, say) = await new Desktop().DoAsync(new DesktopCommand(kind, S("target"), S("value")), ct);
+                return Reply.Json(200, new JsonObject { ["ok"] = ok, ["say"] = say });
+            case ("POST", "/desktop/run"):
+                var command = S("command");
+                if (command.Trim().Length == 0) return Reply.Error(400, "no command");
+                Log.Write($"Running for {config.OwnerName}: {command}");
+                var result = await Tool.RunAsync("bash", ["-lc", command], TimeSpan.FromSeconds(config.Desktop.CommandSeconds), ct);
+                return Reply.Json(200, new JsonObject { ["exit"] = result.Exit, ["output"] = result.Output, ["timed_out"] = result.TimedOut });
+            case ("POST", "/desktop/notify"):
+                return Reply.Json(200, await GnomeShell.CallAsync("Notify", ct, "ss", S("title"), S("body")) ?? new JsonObject { ["ok"] = false });
+            default:
+                return Reply.Error(404, "not found");
+        }
+    }
+}
+
+/// <summary>Carries out a desktop command on this session's desktop and says what happened.</summary>
+internal sealed class Desktop
+{
+    public const string NoExtension = "the JARVIS desktop extension isn't running: log out of Ubuntu and back in once";
+
+    public async Task<(bool Ok, string Say)> DoAsync(DesktopCommand c, CancellationToken ct)
+    {
+        switch (c.Kind)
+        {
+            case DesktopKind.Open:
+            {
+                var apps = await AppsAsync(ct);
+                if (apps is null) return (false, Cap(NoExtension));
+                var app = AppMatcher.Best(c.Target, apps);
+                if (app is null) return (false, $"I can't find an app called {c.Target} on this machine.");
+                var r = await GnomeShell.CallAsync("App", ct, "ss", app.Id, "activate");
+                if (r?["ok"]?.GetValue<bool>() != true) return Said(r, "");
+                // A new window doesn't always get the keyboard; wait for it and bring it in front, so "type …" lands there.
+                for (var i = 0; i < 20; i++)
+                {
+                    var w = (await WindowsAsync(ct))?.Where(x => x.AppId == app.Id).Select(x => (OpenWindow?)x).FirstOrDefault();
+                    if (w is { } found)
+                    {
+                        if (!found.Focused) await GnomeShell.CallAsync("Window", ct, "ss", found.Id, "focus");
+                        return (true, $"{app.Name} is open.");
+                    }
+                    await Task.Delay(300, ct);
+                }
+                return (true, $"Opening {app.Name}.");
+            }
+            case DesktopKind.SwitchTo:
+            {
+                var windows = await WindowsAsync(ct);
+                if (windows is null) return (false, Cap(NoExtension));
+                var w = Pick(windows, c.Target);
+                if (w is not null) return Said(await GnomeShell.CallAsync("Window", ct, "ss", w.Value.Id, "focus"), $"{w.Value.App}.");
+                return await DoAsync(c with { Kind = DesktopKind.Open }, ct); // not open yet: open it
+            }
+            case DesktopKind.Close:
+            {
+                if (c.OnThis) return Said(await GnomeShell.CallAsync("Window", ct, "ss", "active", "close"), "Closed.");
+                var windows = await WindowsAsync(ct);
+                if (windows is null) return (false, Cap(NoExtension));
+                var w = Pick(windows, c.Target);
+                if (w is null) return (false, $"{Cap(c.Target)} isn't open.");
+                var r = w.Value.AppId.Length > 0
+                    ? await GnomeShell.CallAsync("App", ct, "ss", w.Value.AppId, "quit")
+                    : await GnomeShell.CallAsync("Window", ct, "ss", w.Value.Id, "close");
+                return Said(r, $"Closed {w.Value.App}.");
+            }
+            case DesktopKind.Fullscreen or DesktopKind.ExitFullscreen or DesktopKind.Minimize or DesktopKind.Maximize or DesktopKind.Restore:
+            {
+                var action = c.Kind switch
+                {
+                    DesktopKind.Fullscreen => "fullscreen", DesktopKind.ExitFullscreen => "unfullscreen", DesktopKind.Minimize => "minimize",
+                    DesktopKind.Maximize => "maximize", _ => "restore",
+                };
+                var id = "active";
+                var name = "";
+                if (!c.OnThis)
+                {
+                    var windows = await WindowsAsync(ct);
+                    if (windows is null) return (false, Cap(NoExtension));
+                    var w = Pick(windows, c.Target);
+                    if (w is null) return (false, $"{Cap(c.Target)} isn't open.");
+                    (id, name) = (w.Value.Id, w.Value.App);
+                }
+                var done = c.Kind switch
+                {
+                    DesktopKind.Fullscreen => "Full screen.", DesktopKind.ExitFullscreen => "Out of full screen.", DesktopKind.Minimize => "Minimized.",
+                    DesktopKind.Maximize => "Maximized.", _ => "Restored.",
+                };
+                return Said(await GnomeShell.CallAsync("Window", ct, "ss", id, action), name.Length > 0 ? $"{name}: {done.ToLowerInvariant()}" : done);
+            }
+            case DesktopKind.PlayPause or DesktopKind.Play or DesktopKind.Pause or DesktopKind.Next or DesktopKind.Previous:
+            {
+                if (!Tool.Exists("playerctl")) return (false, "I need playerctl for that: run the JARVIS installer again.");
+                var verb = c.Kind switch
+                {
+                    DesktopKind.Play => "play", DesktopKind.Pause => "pause", DesktopKind.Next => "next", DesktopKind.Previous => "previous", _ => "play-pause",
+                };
+                var r = await Tool.RunAsync("playerctl", [verb], TimeSpan.FromSeconds(5), ct);
+                if (r.Exit != 0) return (false, "Nothing's playing that I can control.");
+                return (true, c.Kind switch { DesktopKind.Play => "Playing.", DesktopKind.Pause => "Paused.", DesktopKind.Next => "Next.", DesktopKind.Previous => "Previous.", _ => "Done." });
+            }
+            case DesktopKind.VolumeUp or DesktopKind.VolumeDown or DesktopKind.VolumeSet or DesktopKind.Mute or DesktopKind.Unmute:
+            {
+                if (!Tool.Exists("wpctl")) return (false, "I can't reach the sound settings (wpctl is missing).");
+                const string sink = "@DEFAULT_AUDIO_SINK@";
+                var args = c.Kind switch
+                {
+                    DesktopKind.VolumeUp => new[] { "set-volume", "-l", "1.0", sink, "10%+" },
+                    DesktopKind.VolumeDown => ["set-volume", sink, "10%-"],
+                    DesktopKind.Mute => ["set-mute", sink, "1"],
+                    DesktopKind.Unmute => ["set-mute", sink, "0"],
+                    _ => DesktopCommands.Percent(c.Value) is { } n ? ["set-volume", "-l", "1.0", sink, $"{n}%"] : [],
+                };
+                if (args.Length == 0) return (false, $"\"{c.Value}\" isn't a volume I can set. Say a number up to a hundred.");
+                var r = await Tool.RunAsync("wpctl", args, TimeSpan.FromSeconds(5), ct);
+                if (r.Exit != 0) return (false, "The sound settings didn't take that.");
+                var now = DesktopSpeech.Volume((await Tool.RunAsync("wpctl", ["get-volume", sink], TimeSpan.FromSeconds(5), ct)).Output);
+                return (true, c.Kind is DesktopKind.Mute ? "Muted." : now is { } v ? (v.Muted ? $"Volume {v.Percent}, muted." : $"Volume {v.Percent}.") : "Done.");
+            }
+            case DesktopKind.Type:
+                return Said(await GnomeShell.CallAsync("Input", ct, "s", new JsonObject { ["type"] = "text", ["text"] = c.Value }.ToJsonString()), "Typed.");
+            case DesktopKind.Press:
+            {
+                var keys = DesktopSpeech.Keys(c.Value);
+                var r = await GnomeShell.CallAsync("Input", ct, "s", new JsonObject { ["type"] = "keys", ["keys"] = new JsonArray(keys.Select(k => (JsonNode)k).ToArray()) }.ToJsonString());
+                return Said(r, $"Pressed {string.Join(" plus ", keys)}.");
+            }
+            case DesktopKind.ScrollUp or DesktopKind.ScrollDown:
+                return Said(await GnomeShell.CallAsync("Input", ct, "s",
+                    new JsonObject { ["type"] = "scroll", ["direction"] = c.Kind == DesktopKind.ScrollUp ? "up" : "down", ["steps"] = 5 }.ToJsonString()), "Scrolled.");
+            case DesktopKind.ListWindows:
+            {
+                var windows = await WindowsAsync(ct);
+                return windows is null ? (false, Cap(NoExtension)) : (true, DesktopSpeech.OpenWindows(windows.Select(w => (w.App, w.Focused)).ToList()));
+            }
+            case DesktopKind.Screenshot:
+            {
+                var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Pictures", "Screenshots");
+                Directory.CreateDirectory(folder);
+                var file = Path.Combine(folder, $"JARVIS {DateTime.Now:yyyy-MM-dd HH-mm-ss}.png");
+                return Said(await GnomeShell.CallAsync("Screenshot", ct, "s", file), "Screenshot saved in Pictures, Screenshots.");
+            }
+            default:
+                return (false, "I can't do that on the desktop yet.");
+        }
+    }
+
+    private static (bool, string) Said(JsonNode? result, string onSuccess) =>
+        result is null ? (false, Cap(NoExtension))
+        : result["ok"]?.GetValue<bool>() == true ? (true, onSuccess)
+        : (false, Cap(result["error"]?.ToString() ?? "that didn't work") + ".");
+
+    private static string Cap(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
+    private static async Task<List<DesktopApp>?> AppsAsync(CancellationToken ct) =>
+        (await GnomeShell.CallAsync("Apps", ct))?["apps"] is JsonArray apps
+            ? apps.Select(a => new DesktopApp(a?["id"]?.ToString() ?? "", a?["name"]?.ToString() ?? "")).ToList()
+            : null;
+
+    internal readonly record struct OpenWindow(string Id, string Title, string App, string AppId, bool Focused);
+
+    private static async Task<List<OpenWindow>?> WindowsAsync(CancellationToken ct) =>
+        (await GnomeShell.CallAsync("Windows", ct))?["windows"] is JsonArray list
+            ? list.Select(w => new OpenWindow(w?["id"]?.ToString() ?? "", w?["title"]?.ToString() ?? "", w?["app"]?.ToString() ?? "",
+                w?["app_id"]?.ToString() ?? "", w?["focused"]?.GetValue<bool>() == true)).ToList()
+            : null;
+
+    /// <summary>The window he means: by app name first ("firefox"), then by its title ("the movie").</summary>
+    private static OpenWindow? Pick(List<OpenWindow> windows, string spoken)
+    {
+        var byApp = AppMatcher.Best(spoken, windows.Select(w => new DesktopApp(w.Id, w.App)).ToList());
+        if (byApp is not null) return windows.First(w => w.Id == byApp.Id);
+        var byTitle = AppMatcher.Best(spoken, windows.Select(w => new DesktopApp(w.Id, w.Title)).ToList());
+        return byTitle is null ? null : windows.First(w => w.Id == byTitle.Id);
+    }
+}
+
+/// <summary>The JARVIS GNOME extension, called with busctl (systemd's D-Bus tool, which answers in JSON).</summary>
+internal static class GnomeShell
+{
+    /// <summary>The extension's JSON answer, or null when it isn't there (not installed, or not loaded until the next login).</summary>
+    public static async Task<JsonNode?> CallAsync(string method, CancellationToken ct, string? signature = null, params string[] args)
+    {
+        var argv = new List<string> { "--user", "--json=short", "call", "org.gnome.Shell", "/org/jarvis/Desktop", "org.jarvis.Desktop", method };
+        if (signature is not null) { argv.Add(signature); argv.AddRange(args); }
+        var r = await Tool.RunAsync("busctl", argv, TimeSpan.FromSeconds(20), ct);
+        if (r.Exit != 0) return null;
+        try
+        {
+            var text = JsonNode.Parse(r.Output)?["data"]?[0]?.GetValue<string>();
+            return text is null ? null : JsonNode.Parse(text);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>Runs a program without a shell (except bash -lc for his own commands), with a time limit and the output kept short.</summary>
+internal static class Tool
+{
+    public sealed record Result(int Exit, string Output, bool TimedOut);
+    private const int MaxOutput = 16 * 1024;
+
+    public static bool Exists(string tool) =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin").Split(':').Any(d => File.Exists(Path.Combine(d, tool)));
+
+    public static async Task<Result> RunAsync(string program, IEnumerable<string> args, TimeSpan limit, CancellationToken ct)
+    {
+        var info = new ProcessStartInfo(program) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+        foreach (var a in args) info.ArgumentList.Add(a);
+        Process? process;
+        try { process = Process.Start(info); }
+        catch (System.ComponentModel.Win32Exception ex) { return new Result(127, $"{program} isn't installed ({ex.Message}).", false); }
+        if (process is null) return new Result(127, $"{program} didn't start.", false);
+        using var _ = process;
+        process.StandardInput.Close();
+        var output = new StringBuilder();
+        void Add(string? line)
+        {
+            if (line is null) return;
+            lock (output) if (output.Length < MaxOutput) output.AppendLine(line);
+        }
+        process.OutputDataReceived += (_, e) => Add(e.Data);
+        process.ErrorDataReceived += (_, e) => Add(e.Data);
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(limit);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            return new Result(-1, output.ToString().TrimEnd(), true);
+        }
+        process.WaitForExit(); // let the last output lines arrive
+        lock (output) return new Result(process.ExitCode, output.ToString().TrimEnd(), false);
+    }
+}

@@ -16,6 +16,8 @@
 # It never downloads an AI model (Ollama) without asking you first, and never changes your settings file once it exists.
 set -euo pipefail
 
+# Raised whenever this script gains a step, so an update re-runs itself with the newest copy (see step 3).
+INSTALLER_VERSION=2
 REPO="https://github.com/SalemAbdullah30/Jarvis"
 ROOT=/opt/jarvis
 SRC="$ROOT/src"
@@ -64,7 +66,7 @@ fetch() {
 
 say "1/6  Ubuntu packages"
 apt-get update -qq
-apt-get install -y -qq git curl ca-certificates alsa-utils build-essential cmake bzip2 unzip python3 >/dev/null
+apt-get install -y -qq git curl ca-certificates alsa-utils build-essential cmake bzip2 unzip python3 playerctl >/dev/null
 if ! command -v dotnet >/dev/null || ! dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
   apt-get install -y -qq dotnet-sdk-10.0 >/dev/null 2>&1 \
     || die ".NET 10 isn't in this Ubuntu's repositories. JARVIS needs Ubuntu 24.04 or newer (or Microsoft's .NET packages)."
@@ -89,6 +91,12 @@ else
 fi
 chown -R root:root "$SRC"   # the code stays root's; the service never needs to change it
 echo "$BRANCH" > "$ROOT/branch"
+# "jarvis update" starts the copy of this script that was already here; if GitHub's copy has new steps, continue with it.
+NEW_VERSION=$(grep -m1 -oE '^INSTALLER_VERSION=[0-9]+' "$SRC/scripts/install-linux.sh" | cut -d= -f2 || echo 0)
+if [ -z "${JARVIS_REEXEC:-}" ] && [ "${NEW_VERSION:-0}" -gt "$INSTALLER_VERSION" ]; then
+  ok "a newer installer came with the update; continuing with it"
+  JARVIS_REEXEC=1 exec bash "$SRC/scripts/install-linux.sh" "$BRANCH"
+fi
 ok "code at $(gsrc log -1 --format='%h %s' | cut -c1-70)"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 dotnet publish "$SRC/src/Jarvis.Server/Jarvis.Server.csproj" -c Release -o "$TMP/app" --nologo -v quiet >"$TMP/build.log" 2>&1 \
@@ -190,6 +198,42 @@ for line in sys.stdin:
 sys.exit(0 if ok else 1)'
 }
 
+say "The desktop on this machine"
+# JARVIS controls the Ubuntu desktop through a small GNOME extension (GNOME lets only its own extensions control
+# windows, take screenshots, click and type) and a helper that runs as the person signed in. The helper and the
+# service share a key that only they can read (group jarvis).
+UUID=jarvis-desktop@salemabdullah30.github.io
+DESKTOP_USER="${SUDO_USER:-}"
+if [ -z "$DESKTOP_USER" ] || [ "$DESKTOP_USER" = root ]; then
+  DESKTOP_USER=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$4=="seat0" && $3!="gdm" {print $3; exit}')
+fi
+if [ -n "$DESKTOP_USER" ] && id "$DESKTOP_USER" >/dev/null 2>&1 && command -v gnome-shell >/dev/null; then
+  if [ ! -s "$ROOT/desktop.key" ]; then head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$ROOT/desktop.key"; fi
+  chown root:jarvis "$ROOT/desktop.key"; chmod 0640 "$ROOT/desktop.key"
+  usermod -aG jarvis "$DESKTOP_USER"
+  rm -rf "/usr/share/gnome-shell/extensions/$UUID"
+  cp -r "$SRC/scripts/linux/gnome-extension/$UUID" /usr/share/gnome-shell/extensions/
+  chmod -R a+rX "/usr/share/gnome-shell/extensions/$UUID"
+  install -m 0644 "$SRC/scripts/linux/jarvis-desktop.service" /etc/systemd/user/jarvis-desktop.service
+  uid=$(id -u "$DESKTOP_USER")
+  as_user() { sudo -u "$DESKTOP_USER" env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$@"; }
+  # Turn the extension on for that user (it loads at their next login: GNOME on Wayland can't load new extensions live).
+  current=$(as_user gsettings get org.gnome.shell enabled-extensions 2>/dev/null || echo "@as []")
+  if ! grep -q "$UUID" <<<"$current"; then
+    updated=$(python3 -c 'import ast,sys; c=sys.argv[1].replace("@as ",""); l=ast.literal_eval(c) if c.strip() else []; l.append(sys.argv[2]); print(str(l))' "$current" "$UUID")
+    as_user gsettings set org.gnome.shell enabled-extensions "$updated" || warn "couldn't turn the extension on; it can be turned on in the Extensions app"
+  fi
+  as_user systemctl --user daemon-reload 2>/dev/null || true
+  as_user systemctl --user enable jarvis-desktop.service >/dev/null 2>&1 || warn "couldn't set the desktop helper to start at login"
+  as_user systemctl --user restart jarvis-desktop.service >/dev/null 2>&1 || true
+  ok "desktop control for $DESKTOP_USER: GNOME extension and helper installed"
+  if ! as_user busctl --user call org.gnome.Shell /org/jarvis/Desktop org.jarvis.Desktop Version >/dev/null 2>&1; then
+    DESKTOP_RELOGIN=1
+  fi
+else
+  warn "no desktop session found (or no GNOME), so desktop control is skipped; run the installer again from your desktop user with sudo"
+fi
+
 say "The AI model"
 if curl -fs --max-time 3 http://127.0.0.1:11434/api/tags -o "$TMP/tags.json"; then
   if grep -q '"qwen3:8b"' "$TMP/tags.json"; then ok "Ollama has qwen3:8b"
@@ -205,6 +249,12 @@ if curl -fs --max-time 3 http://127.0.0.1:11434/api/tags -o "$TMP/tags.json"; th
 else
   warn "Ollama isn't answering on 127.0.0.1:11434. Conversation needs it; waking the PC and passing requests to it don't."
   echo "  If Ollama runs in Docker, publish it on 127.0.0.1:11434. To install it directly: https://ollama.com/download/linux"
+fi
+
+if [ "${DESKTOP_RELOGIN:-0}" = 1 ]; then
+  say "One more step for desktop control"
+  echo "  Log out of Ubuntu and back in once (on the TV), so GNOME loads JARVIS's desktop extension."
+  echo "  After that: jarvis status  should say  Desktop: ready."
 fi
 
 say "Done. Next:"

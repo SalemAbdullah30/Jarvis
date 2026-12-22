@@ -1,0 +1,8 @@
+{
+  "uuid": "jarvis-desktop@salemabdullah30.github.io",
+  "name": "JARVIS desktop control",
+  "description": "Lets JARVIS (running on this machine) open, close and arrange windows, take screenshots, and click and type, through a D-Bus interface only his desktop helper uses. Nothing is sent anywhere.",
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "url": "https://github.com/SalemAbdullah30/Jarvis",
+  "version": 1
+}

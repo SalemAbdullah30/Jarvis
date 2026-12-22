@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **JARVIS controls the Ubuntu server's desktop:** "close this", "open Firefox", "switch to Jellyfin", "make it full
+  screen", "pause", "volume up", "type …", "press F11", "what's open?", and any terminal command after he asks "Shall
+  I run …?" and you say yes. Docker containers checked on request. Works with GNOME's Wayland through a small GNOME
+  extension and a helper that runs as you; log out and back in once after installing.
 - **JARVIS on a home server (Linux):** one command installs JARVIS on an Ubuntu server (`scripts/install-linux.sh`). It
   runs around the clock with a mic and speaker in the room and **no wake word**: requests said to him are answered,
   talk between people is ignored, and he goes quiet again after doing something. "Jarvis, turn on my PC" wakes the PC

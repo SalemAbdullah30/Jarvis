@@ -56,7 +56,7 @@ public sealed partial class ListenGate(string mode, TimeSpan followUp)
         var t = Regex.Replace(text.ToLowerInvariant(), @"[^\w\s']", " ");
         t = Regex.Replace(t, @"\s+", " ").Trim();
         var route = ServerRouter.Route(text);
-        if (route is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus) return true;
+        if (route is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus or ServerAct.Desktop) return true;
         var rest = LeadIn().Replace(t, "");
         if (rest.Length == 0) return false;
         if (Verb().IsMatch(rest)) return true;

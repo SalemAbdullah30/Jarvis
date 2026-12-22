@@ -183,12 +183,16 @@ internal static class ServerTests
             t.Equal(ServerAct.WakePc, ServerRouter.Route("Boot the gaming PC"));
             t.Equal(ServerAct.WakePc, ServerRouter.Route("switch on my pc please"));
             t.Equal(ServerAct.ToPc, ServerRouter.Route("Turn off my PC."));
-            t.Equal(ServerAct.ToPc, ServerRouter.Route("Shut down the computer."));
+            t.Equal(ServerAct.Chat, ServerRouter.Route("Shut down the computer."));
             t.Equal(ServerAct.PcStatus, ServerRouter.Route("Is my PC on?"));
             t.Equal(ServerAct.ServerStatus, ServerRouter.Route("How's the server doing?"));
             t.Equal(ServerAct.ServerStatus, ServerRouter.Route("What's the server's temperature?"));
-            t.Equal(ServerAct.ToPc, ServerRouter.Route("Can you open Steam on my second monitor?"));
-            t.Equal(ServerAct.ToPc, ServerRouter.Route("Move Brave to monitor 2."));
+            t.Equal(ServerAct.Desktop, ServerRouter.Route("Can you open Steam on my second monitor?"));
+            t.Equal(ServerAct.ToPc, ServerRouter.Route("Can you open Steam on my PC?"));
+            t.Equal(ServerAct.Desktop, ServerRouter.Route("Close this."));
+            t.Equal(ServerAct.Desktop, ServerRouter.Route("Jarvis, make it full screen"));
+            t.Equal(ServerAct.Chat, ServerRouter.Route("Move Brave to monitor 2."));
+            t.Equal(ServerAct.ToPc, ServerRouter.Route("Move Brave to monitor 2 on my PC."));
             t.Equal(ServerAct.Chat, ServerRouter.Route("What time is it?"));
             t.Equal(ServerAct.Chat, ServerRouter.Route("How are you today?"));
             t.Equal(ServerAct.Stop, ServerRouter.Route("Stop."));
@@ -200,7 +204,7 @@ internal static class ServerTests
             t.Equal(ServerAct.Chat, ServerRouter.Route("You are connected to my event server can you see it"));
             t.Equal(ServerAct.Chat, ServerRouter.Route("What's running on the server?"));
             t.Equal(ServerAct.ToPc, ServerRouter.Route("Copy this file from the server to my PC"));
-            t.Equal(ServerAct.ToPc, ServerRouter.Route("See my desktop"));
+            t.Equal(ServerAct.Chat, ServerRouter.Route("See my desktop"));
             t.Equal(ServerAct.Chat, ServerRouter.Route("No thanks"));
         });
 
@@ -263,6 +267,124 @@ internal static class ServerTests
             t.False(built.Contains("tools for windows"));
             t.Contains("The PC is off", ServerPersona.Situation(false, true, "in the room"));
             t.Contains("isn't linked", ServerPersona.Situation(false, false, "in the room"));
+        });
+
+        t.Test("Ubuntu desktop: plain orders are understood without the model", () =>
+        {
+            void Is(string said, DesktopKind kind, string target = "", string value = "")
+            {
+                var c = DesktopCommands.Parse(said);
+                t.True(c is not null, said);
+                t.Equal(kind, c!.Kind, said);
+                t.Equal(target, c.Target, said + " (target)");
+                t.Equal(value, c.Value, said + " (value)");
+            }
+            Is("Close this.", DesktopKind.Close, "this");
+            Is("close it", DesktopKind.Close, "this");
+            Is("Close Firefox", DesktopKind.Close, "firefox");
+            Is("Can you close the Home Server app?", DesktopKind.Close, "home server");
+            Is("Open Firefox", DesktopKind.Open, "firefox");
+            Is("open up jellyfin please", DesktopKind.Open, "jellyfin");
+            Is("Launch the terminal.", DesktopKind.Open, "terminal");
+            Is("Switch to Jellyfin.", DesktopKind.SwitchTo, "jellyfin");
+            Is("go back to firefox", DesktopKind.SwitchTo, "firefox");
+            Is("bring up the dashboard", DesktopKind.SwitchTo, "dashboard");
+            Is("Make it full screen.", DesktopKind.Fullscreen, "this");
+            Is("full screen", DesktopKind.Fullscreen, "");
+            Is("make firefox full screen", DesktopKind.Fullscreen, "firefox");
+            Is("exit full screen", DesktopKind.ExitFullscreen, "");
+            Is("minimize this", DesktopKind.Minimize, "this");
+            Is("hide jellyfin", DesktopKind.Minimize, "jellyfin");
+            Is("maximize it", DesktopKind.Maximize, "this");
+            Is("Pause.", DesktopKind.Pause);
+            Is("pause the movie", DesktopKind.Pause);
+            Is("resume", DesktopKind.Play);
+            Is("next episode", DesktopKind.Next);
+            Is("skip this song", DesktopKind.Next);
+            Is("previous track", DesktopKind.Previous);
+            Is("Turn it up.", DesktopKind.VolumeUp);
+            Is("volume down a bit", DesktopKind.VolumeDown);
+            Is("set the volume to 40", DesktopKind.VolumeSet, value: "40");
+            Is("volume to fifty percent", DesktopKind.VolumeSet, value: "fifty");
+            Is("mute", DesktopKind.Mute);
+            Is("unmute the tv", DesktopKind.Unmute);
+            Is("Type Hello, World!", DesktopKind.Type, value: "Hello, World!");
+            Is("press F11", DesktopKind.Press, value: "f11");
+            Is("hit ctrl plus t", DesktopKind.Press, value: "ctrl plus t");
+            Is("press space", DesktopKind.Press, value: "space");
+            Is("scroll down", DesktopKind.ScrollDown);
+            Is("scroll up a bit", DesktopKind.ScrollUp);
+            Is("What's open?", DesktopKind.ListWindows);
+            Is("what apps are running", DesktopKind.ListWindows);
+            Is("take a screenshot", DesktopKind.Screenshot);
+        });
+
+        t.Test("Ubuntu desktop: talk that only sounds like an order is not one", () =>
+        {
+            foreach (var said in new[]
+                     {
+                         "I closed the door", "she opened her shop yesterday", "shut down the server", "open a new tab",
+                         "open the door", "I need to close the deal", "how are you", "the volume of the box is big",
+                         "open it", "switch to", "start", "open the editor then full screen it", "open firefox and make it full screen",
+                     })
+                t.True(DesktopCommands.Parse(said) is null, $"{said} => {DesktopCommands.Parse(said)}");
+            t.Equal(50, DesktopCommands.Percent("fifty"));
+            t.Equal(45, DesktopCommands.Percent("forty five"));
+            t.Equal(30, DesktopCommands.Percent("30 percent"));
+            t.Equal(100, DesktopCommands.Percent("max"));
+            t.Null(DesktopCommands.Percent("150"));
+            t.Null(DesktopCommands.Percent("loud"));
+        });
+
+        t.Test("Ubuntu desktop: the app he means, from how he says it", () =>
+        {
+            var apps = new List<DesktopApp>
+            {
+                new("firefox_firefox.desktop", "Firefox"), new("org.gnome.Nautilus.desktop", "Files"),
+                new("org.gnome.Ptyxis.desktop", "Terminal"), new("jellyfin-media-player.desktop", "Jellyfin Media Player"),
+                new("home-server.desktop", "Home Server"), new("org.gnome.Settings.desktop", "Settings"),
+                new("org.gnome.TextEditor.desktop", "Text Editor"),
+            };
+            t.Equal("Firefox", AppMatcher.Best("firefox", apps)?.Name);
+            t.Equal("Firefox", AppMatcher.Best("fire fox", apps)?.Name);
+            t.Equal("Firefox", AppMatcher.Best("the browser", apps)?.Name ?? AppMatcher.Best("browser", apps)?.Name);
+            t.Equal("Jellyfin Media Player", AppMatcher.Best("jellyfin", apps)?.Name);
+            t.Equal("Jellyfin Media Player", AppMatcher.Best("jelly fin", apps)?.Name);
+            t.Equal("Home Server", AppMatcher.Best("home server", apps)?.Name);
+            t.Equal("Home Server", AppMatcher.Best("dashboard", apps)?.Name);
+            t.Equal("Files", AppMatcher.Best("file manager", apps)?.Name);
+            t.Equal("Terminal", AppMatcher.Best("terminal", apps)?.Name);
+            t.Equal("Text Editor", AppMatcher.Best("text editor", apps)?.Name);
+            t.Null(AppMatcher.Best("photoshop", apps));
+            t.Null(AppMatcher.Best("", apps));
+        });
+
+        t.Test("Ubuntu desktop: key names, the volume and what's open, in words", () =>
+        {
+            t.Equal("ctrl,t", string.Join(",", DesktopSpeech.Keys("ctrl plus t")));
+            t.Equal("ctrl,shift,t", string.Join(",", DesktopSpeech.Keys("ctrl+shift+t")));
+            t.Equal("ctrl,t", string.Join(",", DesktopSpeech.Keys("control t")));
+            t.Equal("page down", string.Join(",", DesktopSpeech.Keys("page down")));
+            t.Equal("f11", string.Join(",", DesktopSpeech.Keys("f11")));
+            t.Equal("alt,f4", string.Join(",", DesktopSpeech.Keys("alt and f4")));
+            t.Equal((40, false), DesktopSpeech.Volume("Volume: 0.40\n"));
+            t.Equal((35, true), DesktopSpeech.Volume("Volume: 0.35 [MUTED]"));
+            t.Null(DesktopSpeech.Volume("nothing"));
+            t.Equal("Open: Firefox, Jellyfin and Files. Firefox is in front.",
+                DesktopSpeech.OpenWindows([("Jellyfin", false), ("Firefox", true), ("Files", false), ("Firefox", false)]));
+            t.Equal("Open: Firefox.", DesktopSpeech.OpenWindows([("Firefox", true)]));
+            t.Equal("Nothing's open on the desktop.", DesktopSpeech.OpenWindows([]));
+        });
+
+        t.Test("Ubuntu desktop: the model's desktop tool maps onto the same commands", () =>
+        {
+            t.Equal(new DesktopCommand(DesktopKind.Close, "this"), DesktopToolActions.Command("close", "active", null));
+            t.Equal(new DesktopCommand(DesktopKind.Open, "jellyfin"), DesktopToolActions.Command("open", "jellyfin", ""));
+            t.Equal(new DesktopCommand(DesktopKind.VolumeSet, "", "30"), DesktopToolActions.Command("volume_set", null, " 30 "));
+            t.Equal(new DesktopCommand(DesktopKind.Press, "", "ctrl+t"), DesktopToolActions.Command("PRESS", "", "ctrl+t"));
+            t.Null(DesktopToolActions.Command("format_disk", "", ""));
+            t.Null(DesktopToolActions.Command(null, "", ""));
+            t.True(DesktopToolActions.Names.Count == Enum.GetValues<DesktopKind>().Length, "every desktop command has a tool name");
         });
 
         t.Test("server health: CPU, memory, uptime and temperature read from Linux's files", () =>

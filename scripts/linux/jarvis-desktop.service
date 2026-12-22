@@ -1,0 +1,17 @@
+[Unit]
+Description=JARVIS desktop helper (lets JARVIS control this desktop)
+Documentation=https://github.com/SalemAbdullah30/Jarvis
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+Environment=JARVIS_HOME=/opt/jarvis
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+Environment=DOTNET_NOLOGO=1
+ExecStart=/opt/jarvis/app/jarvis-server desktop
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

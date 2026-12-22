@@ -16,12 +16,14 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem);
 /// audit log (data/audit-YYYY-MM.log) with what he did and whether it worked.
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, IChatModel model, Conversation conversation,
-    PcLink pc, RoomVoice voice)
+    PcLink pc, RoomVoice voice, DesktopLink desktop)
 {
     private readonly SemaphoreSlim _one = new(1, 1);
     private ListenGate _gate = new(config.Listen.Mode, TimeSpan.FromSeconds(config.Listen.FollowUpSeconds));
     private string _listenMode = config.Listen.Mode;
     private string? _pendingForPc;
+    private string? _pendingCommand;
+    private DateTime _pendingCommandUntil;
     private DateTime _pendingUntil;
     private string _lastReply = "";
 
@@ -97,6 +99,15 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private async Task<TurnResult> DecideAsync(string request, From from, CancellationToken ct)
     {
+        // "Shall I run: docker restart wcs-final-web?" … "Yes." → run exactly that, as him, and say how it went.
+        if (_pendingCommand is { } command && DateTime.UtcNow < _pendingCommandUntil)
+        {
+            _pendingCommand = null;
+            if (Offers.Accept("Shall I run it?", request) is not null) return await RunConfirmedAsync(command, ct).ConfigureAwait(false);
+            if (No(request)) return new TurnResult(ServerAct.Chat, "Very well, I won't run it.", null);
+        }
+        _pendingCommand = null;
+
         // "Your PC is off. Shall I turn it on?" … "Yes." → wake it, then do what he asked once it's up.
         if (_pendingForPc is { } pending && DateTime.UtcNow < _pendingUntil)
         {
@@ -146,6 +157,11 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 _pendingForPc = request;
                 _pendingUntil = DateTime.UtcNow.AddSeconds(45);
                 return new TurnResult(act, $"Your {PcWord} is off. Shall I turn it on?", "pc off");
+            case ServerAct.Desktop when DesktopCommands.Parse(request) is { } order:
+            {
+                var (ok, say) = await desktop.DoAsync(order, ct).ConfigureAwait(false);
+                return new TurnResult(act, say, ok ? null : "desktop");
+            }
             default:
                 return await ChatAsync(request, from, ct).ConfigureAwait(false);
         }
@@ -153,18 +169,81 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private string PcWord => "PC";
 
+    private JsonNode Keep => JsonValue.Create(config.Model.KeepWarmMinutes == 0 ? "0" : $"{config.Model.KeepWarmMinutes}m");
+
+    /// <summary>
+    /// The model, with tools for this Ubuntu desktop: "desktop" (the same orders as the quick commands), "containers"
+    /// (Docker, read only) and "run_command" (never runs: it asks Salem first, and runs only after his yes). Up to
+    /// four rounds of tools, then his reply.
+    /// </summary>
     private async Task<TurnResult> ChatAsync(string request, From from, CancellationToken ct)
     {
         var online = pc.Paired && await pc.OnlineAsync(ct).ConfigureAwait(false);
         var heardFrom = from switch { From.Room => "out loud, in the room, through the server's speaker", From.Phone => "on his iPhone", _ => "typed on the server" };
-        var messages = conversation.Build(request, DateTime.Now, ServerPersona.Situation(online, pc.Paired, heardFrom));
-        var keep = JsonValue.Create(config.Model.KeepWarmMinutes == 0 ? "0" : $"{config.Model.KeepWarmMinutes}m");
-        var answer = await model.AskAsync(messages, keep, config.Model.MaxReplyTokens, ct, think: false).ConfigureAwait(false);
-        if (!answer.Ok) return new TurnResult(ServerAct.Chat, Plain(answer.Error), answer.Error);
-        var reply = answer.Text;
-        if (TalkKind.SaysAction(reply)) reply = "That's one for your PC. Say it again as an order and I'll pass it on.";
-        conversation.Record(request, reply, DateTime.Now, chat: true);
-        return new TurnResult(ServerAct.Chat, reply, null);
+        var desktopReady = desktop.Enabled && await desktop.ReadyAsync(ct).ConfigureAwait(false);
+        var situation = ServerPersona.Situation(online, pc.Paired, heardFrom) + (desktopReady
+            ? " The Ubuntu desktop (the TV) is ready for your tools."
+            : " The Ubuntu desktop isn't reachable right now (he needs to log out of Ubuntu and back in once); say so if he asks you to do something on it.");
+        var messages = conversation.Build(request, DateTime.Now, situation).ToList();
+        var tools = desktopReady ? DesktopTools.Specs() : null;
+        var trace = new List<ChatMessage>();
+        for (var round = 0; round < 4; round++)
+        {
+            var answer = await model.AskAsync(messages, Keep, config.Model.MaxReplyTokens, ct, tools, think: false).ConfigureAwait(false);
+            if (!answer.Ok) return new TurnResult(ServerAct.Chat, Plain(answer.Error), answer.Error);
+            var calls = answer.Calls.Count > 0 ? answer.Calls : ToolCallText.Looks(answer.Text) ? ToolCallText.Extract(answer.Text).Calls : [];
+            if (calls.Count == 0 || tools is null)
+            {
+                var reply = answer.Text.Trim();
+                if (reply.Length == 0) reply = "Done.";
+                conversation.Record(request, reply, DateTime.Now, trace, chat: trace.Count == 0);
+                return new TurnResult(ServerAct.Chat, reply, null);
+            }
+            var assistant = new ChatMessage("assistant", answer.Text, calls);
+            messages.Add(assistant);
+            trace.Add(assistant);
+            foreach (var call in calls)
+            {
+                var args = new Jarvis.Core.Tools.ToolArgs(call.Arguments);
+                if (call.Name == "run_command")
+                {
+                    // Never run by the model: ask Salem, and run only this exact command after his yes.
+                    var command = (args.Text("command") ?? "").Trim();
+                    if (command.Length == 0) continue;
+                    _pendingCommand = command;
+                    _pendingCommandUntil = DateTime.UtcNow.AddSeconds(90);
+                    _ = desktop.NotifyAsync("JARVIS wants to run a command", command, CancellationToken.None);
+                    var ask = $"Shall I run: {command}?";
+                    conversation.Record(request, ask, DateTime.Now, trace);
+                    return new TurnResult(ServerAct.Chat, ask, null);
+                }
+                var result = await DesktopTools.RunAsync(call.Name, args, desktop, ct).ConfigureAwait(false);
+                var toolMessage = new ChatMessage("tool", result, ToolName: call.Name);
+                messages.Add(toolMessage);
+                trace.Add(toolMessage);
+            }
+        }
+        conversation.Record(request, "Done.", DateTime.Now, trace);
+        return new TurnResult(ServerAct.Chat, "Done.", null);
+    }
+
+    /// <summary>Runs the command Salem said yes to, as him, and tells him how it went in a sentence or two.</summary>
+    private async Task<TurnResult> RunConfirmedAsync(string command, CancellationToken ct)
+    {
+        var run = await desktop.RunAsync(command, ct).ConfigureAwait(false);
+        if (run is not { } r) return new TurnResult(ServerAct.Chat, DesktopLink.NotRunning, "desktop");
+        var output = r.Output.Length > 3000 ? r.Output[..3000] + "\n…" : r.Output;
+        if (r.TimedOut) return new TurnResult(ServerAct.Chat, $"It was still running after {config.Desktop.CommandSeconds} seconds, so I stopped it.", "timed out");
+        if (output.Trim().Length == 0) return new TurnResult(ServerAct.Chat, r.Exit == 0 ? "Done." : $"It failed (exit code {r.Exit}) without saying why.", r.Exit == 0 ? null : "failed");
+        var summary = await model.AskAsync(
+        [
+            new ChatMessage("system", Jarvis.Core.Config.Owner.Fill("You are JARVIS. You just ran a command on Salem's Ubuntu server, with his permission. " +
+                "Tell him the result in one or two short spoken sentences: the answer he wanted, or what went wrong. No markdown, no code blocks, no reading out long lists.")),
+            new ChatMessage("user", $"Command: {command}\nExit code: {r.Exit}\nOutput:\n{output}"),
+        ], Keep, 200, ct, think: false).ConfigureAwait(false);
+        var say = summary.Ok && summary.Text.Trim().Length > 0 ? summary.Text.Trim()
+            : r.Exit == 0 ? $"Done. {output.Split('\n')[0]}" : $"It failed: {output.Split('\n')[0]}";
+        return new TurnResult(ServerAct.Chat, say, r.Exit == 0 ? null : "failed");
     }
 
     /// <summary>Wakes the PC and, once JARVIS answers there, passes on what he asked for.</summary>
