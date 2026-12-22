@@ -39,10 +39,15 @@ ask()  { local answer=""; if [ -r /dev/tty ]; then read -r -p "  $1 [y/N] " answ
 [ "$(uname -m)" = x86_64 ] || die "this installer is for 64-bit Intel/AMD servers (found $(uname -m))."
 command -v apt-get >/dev/null || die "this installer needs Ubuntu (apt)."
 
+# git in JARVIS's own copy of the code. The exception is given here, on the command line, because older installs left
+# that folder owned by the jarvis account and git refuses to work in it as root ("dubious ownership").
+gsrc() { git -c safe.directory="$SRC" -C "$SRC" "$@"; }
+
+# Which branch: the one given (… | sudo bash -s -- BRANCH), else the one installed last time, else main.
 BRANCH="${1:-${JARVIS_BRANCH:-}}"
-if [ -z "$BRANCH" ]; then
-  BRANCH=$(git -C "$SRC" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)
-fi
+if [ -z "$BRANCH" ] && [ -s "$ROOT/branch" ]; then BRANCH=$(cat "$ROOT/branch"); fi
+if [ -z "$BRANCH" ] && [ -d "$SRC/.git" ]; then BRANCH=$(gsrc rev-parse --abbrev-ref HEAD 2>/dev/null || true); fi
+BRANCH="${BRANCH:-main}"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -76,13 +81,15 @@ ok "account jarvis (audio group), folder $ROOT"
 
 say "3/6  JARVIS from GitHub ($BRANCH) and building it"
 if [ -d "$SRC/.git" ]; then
-  git -C "$SRC" fetch -q --depth 1 origin "$BRANCH"
-  git -C "$SRC" checkout -q -B "$BRANCH" FETCH_HEAD
+  gsrc fetch -q --depth 1 origin "$BRANCH"
+  gsrc checkout -q -f -B "$BRANCH" FETCH_HEAD
 else
   rm -rf "$SRC"
   git clone -q --depth 1 --branch "$BRANCH" "$REPO" "$SRC"
 fi
-ok "code at $(git -C "$SRC" log -1 --format='%h %s' | cut -c1-70)"
+chown -R root:root "$SRC"   # the code stays root's; the service never needs to change it
+echo "$BRANCH" > "$ROOT/branch"
+ok "code at $(gsrc log -1 --format='%h %s' | cut -c1-70)"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 dotnet publish "$SRC/src/Jarvis.Server/Jarvis.Server.csproj" -c Release -o "$TMP/app" --nologo -v quiet >"$TMP/build.log" 2>&1 \
   || { tail -30 "$TMP/build.log"; die "the build failed (log above)."; }
@@ -152,7 +159,8 @@ if [ ! -f "$ROOT/config/server.json" ]; then
 else
   ok "settings: $ROOT/config/server.json (kept as you left it)"
 fi
-chown -R jarvis:jarvis "$ROOT"
+chown jarvis:jarvis "$ROOT"
+chown -R jarvis:jarvis "$ROOT"/{app,config,data,tools,models}
 chmod 0700 "$ROOT/data"
 install -m 0644 "$SRC/scripts/linux/jarvis.service" /etc/systemd/system/jarvis.service
 systemctl daemon-reload
