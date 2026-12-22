@@ -14,8 +14,16 @@ internal sealed class MicStream(string device, Action<byte[]> onAudio) : IDispos
     private readonly CancellationTokenSource _stop = new();
     private Process? _process;
     private string? _lastProblem;
+    private string? _lastAudioError;
 
-    public bool Running => _process is { HasExited: false };
+    public bool Running
+    {
+        get
+        {
+            try { return _process is { HasExited: false }; }
+            catch (InvalidOperationException) { return false; }
+        }
+    }
 
     public void Start() => _ = Task.Run(Loop);
 
@@ -64,7 +72,16 @@ internal sealed class MicStream(string device, Action<byte[]> onAudio) : IDispos
                     Log.Write($"Room mic on ({device}).");
                     _lastProblem = null;
                 }
-                onAudio((byte[])buffer.Clone());
+                try
+                {
+                    onAudio((byte[])buffer.Clone());
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    var what = $"{ex.GetType().Name}: {ex.Message}";
+                    if (what != _lastAudioError) Log.Write($"Room mic: a piece of audio failed ({what}); still listening.");
+                    _lastAudioError = what;
+                }
                 got = 0;
             }
         }
@@ -76,6 +93,8 @@ internal sealed class MicStream(string device, Action<byte[]> onAudio) : IDispos
         }
         Kill();
         var why = (await errors.ConfigureAwait(false)).Trim();
+        _process.Dispose();
+        _process = null;
         return why.Length > 0 ? $"the mic \"{device}\" stopped: {why.Split('\n')[0]}." : $"the mic \"{device}\" stopped.";
     }
 
@@ -104,7 +123,14 @@ internal sealed class RoomSpeaker(string device)
 
     public bool Speaking
     {
-        get { lock (_gate) return _playing is { HasExited: false }; }
+        get
+        {
+            lock (_gate)
+            {
+                try { return _playing is { HasExited: false }; }
+                catch (InvalidOperationException) { return false; } // a player that's already been cleaned up
+            }
+        }
     }
 
     /// <summary>True while he's talking and for a moment after, so the mic doesn't take his own voice for a request.</summary>
@@ -123,7 +149,16 @@ internal sealed class RoomSpeaker(string device)
             process.ErrorDataReceived += (_, _) => { };
             process.BeginErrorReadLine();
             lock (_gate) _playing = process;
-            return new Playback(process, () => { lock (_gate) _quietSince = DateTime.UtcNow; });
+            return new Playback(process, () =>
+            {
+                lock (_gate)
+                {
+                    // Forget it before it's cleaned up (22 Dec on salem-1: asking a cleaned-up player whether it had
+                    // finished threw, which broke the phone link and the room mic after his first spoken reply).
+                    if (ReferenceEquals(_playing, process)) _playing = null;
+                    _quietSince = DateTime.UtcNow;
+                }
+            });
         }
         catch (System.ComponentModel.Win32Exception)
         {

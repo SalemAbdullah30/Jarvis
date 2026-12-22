@@ -1,5 +1,23 @@
 # Next steps
 
+## 2026-12-22 (07:55): first run on salem-1, and the bug it found
+
+Live on salem-1 (Ubuntu, i5-10400F, GTX 1660 Super; Ollama in Docker; TV on HDMI): the one-line install ran end to
+end (whisper.cpp v1.9.6 built there, all checked downloads passed, the service started); `jarvis status` ready;
+`jarvis say` came out of the TV (speaker plughw:1,3); `jarvis ask "What time is it?"` answered with qwen3:8b; the
+iPhone app (JARVIS PC) paired with the server at 192.168.1.94.
+
+Fixed on the way: the installer's model download now goes through Ollama's API (Ollama in Docker has no `ollama`
+command on the host); `jarvis update` failed with git's "dubious ownership" in /opt/jarvis/src (now safe.directory on
+git's command line, the code folder root-owned, the branch remembered in /opt/jarvis/branch); and after his first
+spoken reply every phone request failed with "the server hit a problem" and the room mic loop died: RoomSpeaker kept
+a cleaned-up aplay process and asking it HasExited threw. Now the finished player is forgotten, Speaking never
+throws, and an error while handling mic audio is logged once without stopping the mic. Reproduced and checked with a
+stand-in aplay; build 0 warnings, 344 tests.
+
+NOT RUN yet on salem-1: the phone asking after the fix, the room mic (no mic connected to the server yet), `jarvis
+enroll`, pair-pc, Wake-on-LAN, the PC using the server as its brain.
+
 ## 2026-12-19 (16:10): JARVIS on the home server (Linux), and the server as the PC's brain
 
 Salem's request: JARVIS working on his Ubuntu home server (salem-1). He chose the server brain, a one-command
