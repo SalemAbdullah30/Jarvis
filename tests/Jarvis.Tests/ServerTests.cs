@@ -128,6 +128,11 @@ internal static class ServerTests
             t.Equal("Turn on my PC.", end.Request);
             t.Equal("", gate.Judge("Jarvis?", now).Request);
             t.Equal("Open steam", gate.Judge("hey jarvis open steam", now).Request);
+            // the phone and the command line use the same clean-up: just his name is "Yes, sir?"
+            t.Equal(ServerAct.Attention, ServerRouter.Route(ListenGate.StripName("Hey Jarvis")));
+            t.Equal(ServerAct.Attention, ServerRouter.Route(ListenGate.StripName("Jarvis")));
+            t.Equal(ServerAct.WakePc, ServerRouter.Route(ListenGate.StripName("Jarvis, turn on my PC")));
+            t.Equal("How are you", ListenGate.StripName("How are you"));
         });
 
         t.Test("no wake word: a conversation continues without the name, then closes after the follow-up time", () =>
