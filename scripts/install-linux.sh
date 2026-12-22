@@ -93,7 +93,8 @@ ok "built $ROOT/app/jarvis-server and the jarvis command"
 
 say "4/6  whisper.cpp (speech-to-text), built for this CPU"
 if [ ! -x "$ROOT/tools/whisper/whisper-server" ] || [ "$(cat "$ROOT/tools/whisper/VERSION" 2>/dev/null)" != "$WHISPER_TAG" ]; then
-  git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp "$TMP/whisper"
+  git -c advice.detachedHead=false clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp "$TMP/whisper" 2>"$TMP/whisper.log" \
+    || { cat "$TMP/whisper.log"; die "couldn't get whisper.cpp $WHISPER_TAG from GitHub."; }
   cmake -S "$TMP/whisper" -B "$TMP/whisper/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
         -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=ON >"$TMP/whisper.log" 2>&1 \
     && cmake --build "$TMP/whisper/build" -j "$(nproc)" --target whisper-server >>"$TMP/whisper.log" 2>&1 \
@@ -164,12 +165,34 @@ fi
 sleep 3
 systemctl is-active -q jarvis && ok "the jarvis service is running" || warn "the jarvis service didn't start: journalctl -u jarvis -n 40"
 
+# pull_model NAME: asks Ollama (on 127.0.0.1:11434) to download a model, showing progress every 10%.
+pull_model() {
+  curl -fsSN --max-time 7200 http://127.0.0.1:11434/api/pull -d "{\"model\":\"$1\"}" | python3 -c '
+import json, sys
+last, ok = -10, False
+for line in sys.stdin:
+    try: m = json.loads(line)
+    except ValueError: continue
+    if m.get("error"): print("  " + m["error"]); sys.exit(1)
+    total, done = m.get("total") or 0, m.get("completed") or 0
+    if total > 100_000_000:
+        pct = int(done * 100 / total)
+        if pct >= last + 10: print(f"  {pct}% of {total / 1e9:.1f} GB", flush=True); last = pct
+    ok = m.get("status") == "success"
+sys.exit(0 if ok else 1)'
+}
+
 say "The AI model"
 if curl -fs --max-time 3 http://127.0.0.1:11434/api/tags -o "$TMP/tags.json"; then
   if grep -q '"qwen3:8b"' "$TMP/tags.json"; then ok "Ollama has qwen3:8b"
   else
     warn "Ollama is running but doesn't have qwen3:8b (about 5 GB)."
-    if ask "Download qwen3:8b into Ollama now?"; then ollama pull qwen3:8b && ok "qwen3:8b ready"; else echo "  Later:  ollama pull qwen3:8b"; fi
+    # Through Ollama's own API, so it works whether Ollama is installed here or runs in Docker.
+    if ask "Download qwen3:8b into Ollama now?"; then
+      if pull_model qwen3:8b; then ok "qwen3:8b ready"; else warn "the download didn't finish; try again: jarvis update"; fi
+    else
+      echo "  Later:  curl http://127.0.0.1:11434/api/pull -d '{\"model\":\"qwen3:8b\"}'"
+    fi
   fi
 else
   warn "Ollama isn't answering on 127.0.0.1:11434. Conversation needs it; waking the PC and passing requests to it don't."
