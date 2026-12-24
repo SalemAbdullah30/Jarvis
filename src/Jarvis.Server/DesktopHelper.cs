@@ -57,10 +57,14 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
                 });
             case ("GET", "/desktop/windows"):
                 return Reply.Json(200, await GnomeShell.CallAsync("Windows", ct) ?? new JsonObject { ["ok"] = false, ["error"] = Desktop.NoExtension });
+            case ("GET", "/desktop/state"):
+                return Reply.Json(200, await Desktop.StateAsync(ct) ?? new JsonObject { ["ok"] = false, ["error"] = Desktop.NoExtension });
             case ("POST", "/desktop/do"):
                 if (!Enum.TryParse<DesktopKind>(S("kind"), true, out var kind)) return Reply.Error(400, "unknown kind");
-                var (ok, say) = await new Desktop().DoAsync(new DesktopCommand(kind, S("target"), S("value")), ct);
-                return Reply.Json(200, new JsonObject { ["ok"] = ok, ["say"] = say });
+                var sound = kind is DesktopKind.VolumeUp or DesktopKind.VolumeDown or DesktopKind.VolumeSet or DesktopKind.Mute or DesktopKind.Unmute
+                    ? DesktopSpeech.Volume((await Tool.RunAsync("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], TimeSpan.FromSeconds(5), ct)).Output) : null;
+                var (ok, say) = await new Desktop().DoAsync(new DesktopCommand(kind, S("target"), S("value"), S("window"), S("app")), ct);
+                return Reply.Json(200, new JsonObject { ["ok"] = ok, ["say"] = say, ["volume_before"] = sound?.Percent, ["muted_before"] = sound?.Muted });
             case ("POST", "/desktop/run"):
                 var command = S("command");
                 if (command.Trim().Length == 0) return Reply.Error(400, "no command");
@@ -80,8 +84,37 @@ internal sealed class Desktop
 {
     public const string NoExtension = "the JARVIS desktop extension isn't running: log out of Ubuntu and back in once";
 
+    /// <summary>What's really there now: the windows with how each one stands, the installed apps and the number of screens.</summary>
+    public static async Task<JsonNode?> StateAsync(CancellationToken ct)
+    {
+        var windows = GnomeShell.CallAsync("Windows", ct);
+        var apps = _apps is { } kept && DateTime.UtcNow - _appsAt < TimeSpan.FromMinutes(1) ? null : GnomeShell.CallAsync("Apps", ct);
+        if (await windows is not JsonObject state || state["windows"] is not JsonArray) return null;
+        if (apps is not null && (await apps)?["apps"] is JsonArray list) (_apps, _appsAt) = (list, DateTime.UtcNow);
+        state["apps"] = _apps?.DeepClone();
+        return state;
+    }
+
+    // Installed apps hardly change, and the state is read several times for every order.
+    private static JsonArray? _apps;
+    private static DateTime _appsAt;
+
+    /// <summary>One exact window or app, already worked out by the service. Whether it took is checked there, on the real state.</summary>
+    private static async Task<(bool Ok, string Say)> ExactAsync(DesktopCommand c, CancellationToken ct)
+    {
+        await GnomeShell.CloseOverviewAsync(ct);
+        if (c.Kind == DesktopKind.Open) return Said(await GnomeShell.CallAsync("App", ct, "ss", c.AppId, "activate"), $"Opening {c.Target}.");
+        var action = c.Kind switch
+        {
+            DesktopKind.SwitchTo => "focus", DesktopKind.Close => "close", DesktopKind.Minimize => "minimize", DesktopKind.Maximize => "maximize",
+            DesktopKind.Restore => "restore", DesktopKind.Fullscreen => "fullscreen", DesktopKind.ExitFullscreen => "unfullscreen", _ => $"monitor:{c.Value}",
+        };
+        return Said(await GnomeShell.CallAsync("Window", ct, "ss", c.WindowId, action), "Done.");
+    }
+
     public async Task<(bool Ok, string Say)> DoAsync(DesktopCommand c, CancellationToken ct)
     {
+        if (ContextOrders.TakesWindow(c.Kind) && (c.WindowId.Length > 0 || c.Kind == DesktopKind.Open && c.AppId.Length > 0)) return await ExactAsync(c, ct);
         switch (c.Kind)
         {
             case DesktopKind.Open:

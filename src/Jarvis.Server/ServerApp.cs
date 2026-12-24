@@ -58,7 +58,7 @@ internal sealed class ServerApp : IDisposable
         var model = new OllamaChat(_ollama, config.Model.Name, defaultThink: false, contextTokens: config.Model.ContextTokens);
         _desktop = new DesktopLink(config.Desktop, ServerPaths.DesktopKeyFile(paths));
         _memory = new LongTermMemory(Path.Combine(paths.Data, "memory.json"));
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory);
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, new ActionMemory(Path.Combine(paths.Data, "actions.json")));
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -253,7 +253,7 @@ internal sealed class ServerApp : IDisposable
                 if (string.IsNullOrEmpty(text) || text.Length > 2000) return Reply.Error(400, "Say or type something first.");
                 var after = _brain.Turns;
                 var quiet = json?["pc_quiet"] is JsonValue q && q.TryGetValue<bool>(out var b) && b;
-                Log.Write($"Phone ({who!.Name}): \"{text}\"");
+                Log.Write($"Phone ({who!.Name}): \"{ServerBrain.Loggable(text)}\"");
                 _ = Task.Run(() => _brain.HandleAsync(text, From.Phone, speak: !quiet, CancellationToken.None), CancellationToken.None);
                 return Reply.Json(200, new JsonObject { ["after"] = after });
             case ("POST", "/phone/stop"):

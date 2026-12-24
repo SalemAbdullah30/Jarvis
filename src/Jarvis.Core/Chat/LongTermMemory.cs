@@ -35,25 +35,39 @@ public sealed partial class LongTermMemory
         lock (_lock) return _facts.ToList();
     }
 
+    /// <summary>Whether the words hold a password, key, code or card number: never kept, and never written to a log.</summary>
+    public static bool HasSecret(string text) => Secret().IsMatch(text);
+
     public (bool Ok, string Message) Add(string text, DateTime now)
     {
+        var (ok, message, _, _) = Put(text, now);
+        return (ok, message);
+    }
+
+    /// <summary>Like <see cref="Add"/>, and says which fact it is and which one it replaced, so it can be taken back.</summary>
+    public (bool Ok, string Message, MemoryFact? Fact, MemoryFact? Replaced) Put(string text, DateTime now)
+    {
         var fact = Tidy(text);
-        if (fact.Length < 3) return (false, "There's nothing to remember there.");
-        if (fact.Length > 300) return (false, "That's too long to remember as one fact; say it shorter.");
-        if (Secret().IsMatch(fact)) return (false, "I won't keep passwords, keys, codes or card numbers. Use a password manager for those.");
+        if (fact.Length < 3) return (false, "There's nothing to remember there.", null, null);
+        if (fact.Length > 300) return (false, "That's too long to remember as one fact; say it shorter.", null, null);
+        if (Secret().IsMatch(fact)) return (false, "I won't keep passwords, keys, codes or card numbers. Use a password manager for those.", null, null);
         lock (_lock)
         {
             var same = _facts.FirstOrDefault(f => string.Equals(f.Text, fact, StringComparison.OrdinalIgnoreCase));
-            if (same is not null) return (true, $"I already know that: {same.Text}");
+            if (same is not null) return (true, $"I already know that: {same.Text}", same, null);
             // A newer fact about the same thing replaces the older one ("my main game is X" → "… is Y").
             var replaced = _facts.FirstOrDefault(f => SameSubject(f.Text, fact));
             if (replaced is not null) _facts.Remove(replaced);
             if (_facts.Count >= MaxFacts) _facts.RemoveAt(0);
-            _facts.Add(new MemoryFact(Guid.NewGuid().ToString("N")[..10], fact, now));
+            var added = new MemoryFact(Guid.NewGuid().ToString("N")[..10], fact, now);
+            _facts.Add(added);
             Save();
-            return (true, replaced is null ? $"Remembered: {fact}" : $"Updated: {fact} (was: {replaced.Text})");
+            return (true, replaced is null ? $"Remembered: {fact}" : $"Updated: {fact} (was: {replaced.Text})", added, replaced);
         }
     }
+
+    /// <summary>What a fact is about, as its first words: "My favourite colour is teal" → "My favourite colour is". Null: no single value.</summary>
+    public static string? SubjectOf(string fact) => Subject().Match(fact) is { Success: true } m ? m.Value.Trim() : null;
 
     /// <summary>Removes the facts that match. Returns what was removed.</summary>
     public IReadOnlyList<MemoryFact> Forget(string what)
@@ -89,7 +103,7 @@ public sealed partial class LongTermMemory
         {
             if (_facts.Count <= max) return _facts.ToList();
             var words = Words(request);
-            return _facts.Select(f => (Fact: f, Score: Score(f.Text, words) + Meaning(f, query)))
+            return _facts.Select(f => (Fact: f, Score: Score(f.Text, words) + Meaning(f, query) + (Instruction().IsMatch(f.Text) ? 0.5 : 0)))
                 .Where(x => x.Score > 0)
                 .OrderByDescending(x => x.Score).ThenByDescending(x => x.Fact.Created)
                 .Take(max).Select(x => x.Fact).ToList();
@@ -170,12 +184,19 @@ public sealed partial class LongTermMemory
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-            File.WriteAllText(_file, JsonSerializer.Serialize(_facts, new JsonSerializerOptions { WriteIndented = true }));
+            // Written beside it and moved into place: a power cut halfway can't leave an empty memory.
+            var temp = _file + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(_facts, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, _file, overwrite: true);
         }
         catch (IOException)
         {
         }
     }
+
+    // How he wants things done bears on every request, whatever it's about.
+    [GeneratedRegex(@"^(?:from now on|in (?:the )?future|always|never|whenever|every time|call me|address me|i prefer)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Instruction();
 
     private static string Tidy(string text)
     {
@@ -211,10 +232,10 @@ public sealed partial class LongTermMemory
     [GeneratedRegex(@"^(?:(?:please|jarvis|okay|ok|hey)[\s,]+)*(?:remember|note|keep in mind|don't forget)(?:\s+that)?[\s,:]+", RegexOptions.IgnoreCase)]
     private static partial Regex Leading();
 
-    [GeneratedRegex(@"\b(?:password|passcode|passwd|pin code|pin number|api key|secret key|private key|access token|auth token|recovery code|seed phrase|social security|ssn|credit card|card number|cvv|bank account|routing number)\b|\b\d{12,19}\b|\b(?:sk|pk|ghp|xox[bp])[-_][A-Za-z0-9]{10,}", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:passwords?|passcodes?|passphrase|passwd|pin code|pin number|pin is|credentials?|iban|cvc|(?:security|verification|login|access|door|gate|alarm|garage|safe|locker|wi-?fi|wifi|router) (?:code|key|pin)|one[- ]time code|api key|secret key|private key|access token|auth token|recovery code|seed phrase|social security|ssn|credit card|card number|cvv|bank account|routing number)\b|\b\d{12,19}\b|\b(?:sk|pk|ghp|xox[bp])[-_][A-Za-z0-9]{10,}", RegexOptions.IgnoreCase)]
     private static partial Regex Secret();
 
-    [GeneratedRegex(@"^(my\s+[\w\s']{2,40}?)\s+(?:is|are|=)\s+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(my\s+[\w\s']{2,40}?|i\s+(?:live\s+in|work\s+(?:at|for|as)|study\s+at)|call\s+me)(?:\s+(?:is|are|=))?(?<=\b(?:is|are|=|in|at|for|as|me))\s+", RegexOptions.IgnoreCase)]
     private static partial Regex Subject();
 
     [GeneratedRegex(@"[a-z0-9']+")]

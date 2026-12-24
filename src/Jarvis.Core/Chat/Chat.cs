@@ -130,6 +130,27 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
         }
     }
 
+    /// <summary>A short question whose answer must fit a JSON schema (Ollama keeps the model to it). Null when there's no answer.</summary>
+    public async Task<string?> AskJsonAsync(string system, string user, JsonObject schema, JsonNode keepAlive, int maxTokens, CancellationToken ct = default)
+    {
+        var payload = new JsonObject
+        {
+            ["model"] = model, ["stream"] = false, ["think"] = false, ["keep_alive"] = keepAlive.DeepClone(), ["format"] = schema.DeepClone(),
+            ["messages"] = new JsonArray(new ChatMessage("system", system).ToJson(), new ChatMessage("user", user).ToJson()),
+            ["options"] = new JsonObject { ["num_predict"] = maxTokens, ["temperature"] = 0, ["num_ctx"] = contextTokens },
+        };
+        try
+        {
+            using var response = await http.PostAsJsonAsync("api/chat", payload, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            return JsonNode.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false))?["message"]?["content"]?.GetValue<string>();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException || ex is TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
     public static IReadOnlyList<ToolCall> ParseToolCalls(JsonArray? calls)
     {
         if (calls is null) return [];

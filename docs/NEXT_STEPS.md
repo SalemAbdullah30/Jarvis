@@ -1,5 +1,23 @@
 # Next steps
 
+## 2026-12-24 (22:00): context on the server: "bring it back", "undo that", and lasting memory
+
+Salem's report: Jarvis minimized the browser, then failed at "Bring it back". Every order was read alone, "it" only meant the window in
+front, results weren't checked, and words the rules didn't know went to a model that promised and did nothing.
+
+- `ContextOrders`: an order's structure (verb, particle, what it points at) instead of a list of phrases. Several orders in one sentence work.
+- `ContextResolver`: what "it", "that one", "the previous one", "both", "the one you closed" stand for, from the action memory and the
+  real windows. Two equally likely ones: he asks.
+- `ActionMemory` (data/actions.json, the last 40): what, which window, before, result. Typed text, commands and window titles aren't written.
+- `DesktopDialog`: does it, watches the desktop until it shows (else says it didn't happen), records, undoes, repeats. One for the room
+  mic, the phone and typed requests. Odd wording goes to the model with a fixed list of actions and windows; closing on a guess asks first.
+- `MemoryTalk`: keeps lasting preferences, instructions and facts he mentions, in his words; "no, it's blue", "change my X to Y", "forget that".
+- A reply that claims something no tool did isn't spoken. Requests holding a password or code aren't logged, kept or given to the model.
+- Don't put desktop results in the model's history: qwen3:1.7b answered everything with "Firefox: minimized." It gets them as facts, when relevant.
+
+Verified in a temporary copy on the real desktop: 368 tests; 31 turns with the phone's protocol, including a restart in the middle.
+NOT RUN: a room mic (only the listening rules are tested), a second screen (one is connected; tested with a pretend desktop), pair-pc.
+
 ## 2026-12-24 (21:15): the iPhone app (JARVIS PC) works with home server 2 through Tailscale
 
 - The installed app needed no rebuild. It's paired with the address `jarvis:47830`. With `its 100.x address` it said it couldn't

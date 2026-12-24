@@ -31,6 +31,14 @@ public sealed partial class ListenGate(string mode, TimeSpan followUp)
 
     public void Close() => _openUntil = DateTime.MinValue;
 
+    private DateTime _didUntil = DateTime.MinValue;
+
+    /// <summary>
+    /// He just did something here: for two minutes "bring it back" or "undo that" is for him, name or no name. Without that, such
+    /// words are people talking to each other.
+    /// </summary>
+    public void Did(DateTime now) => _didUntil = now + ContextResolver.Fresh;
+
     /// <param name="ownerVoice">True: his voice. False: another voice. Null: no voiceprint yet (or too short to tell).</param>
     public Heard Judge(string transcript, DateTime now, bool? ownerVoice = null)
     {
@@ -42,6 +50,7 @@ public sealed partial class ListenGate(string mode, TimeSpan followUp)
         if (Overheard.Likely(text)) return new Heard(false, text, "talk about someone else");
         if (Open(now)) return new Heard(true, text, "follow-up");
         if (mode == "name") return new Heard(false, text, "no name");
+        if (now < _didUntil && ContextOrders.ParseAll(text).Any(o => o.NeedsContext)) return new Heard(true, text, "about what he just did");
         if (IsRequest(text)) return new Heard(true, text, "a request");
         return new Heard(false, text, "not said to JARVIS");
     }
@@ -56,7 +65,7 @@ public sealed partial class ListenGate(string mode, TimeSpan followUp)
         var t = Regex.Replace(text.ToLowerInvariant(), @"[^\w\s']", " ");
         t = Regex.Replace(t, @"\s+", " ").Trim();
         var route = ServerRouter.Route(text);
-        if (route is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus or ServerAct.Desktop) return true;
+        if (route is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus || DesktopCommands.Parse(text) is not null) return true;
         var rest = LeadIn().Replace(t, "");
         if (rest.Length == 0) return false;
         if (Verb().IsMatch(rest)) return true;

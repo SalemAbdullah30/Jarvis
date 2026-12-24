@@ -46,7 +46,7 @@ public static partial class ServerRouter
         // The time and date are on the server's own clock (the model is given it), so they don't need the PC.
         if (Clock().IsMatch(t)) return ServerAct.Chat;
         if (NamesPc().IsMatch(t)) return ServerAct.ToPc;
-        if (DesktopCommands.Parse(request) is not null) return ServerAct.Desktop;
+        if (DesktopDialog.AsksWhatWasDone(request) || ContextOrders.ParseAll(request).Count > 0) return ServerAct.Desktop;
         return ServerAct.Chat;
     }
 

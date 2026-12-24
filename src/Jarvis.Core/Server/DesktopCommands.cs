@@ -8,14 +8,15 @@ public enum DesktopKind
     Open, Close, SwitchTo, Fullscreen, ExitFullscreen, Minimize, Maximize, Restore,
     PlayPause, Play, Pause, Next, Previous,
     VolumeUp, VolumeDown, VolumeSet, Mute, Unmute,
-    Type, Press, ScrollUp, ScrollDown, ListWindows, Screenshot,
+    Type, Press, ScrollUp, ScrollDown, ListWindows, Screenshot, MoveTo,
 }
 
 /// <summary>
 /// A quick desktop command on an Ubuntu machine: what to do, and to what. <see cref="Target"/> is an app or window
-/// name, "this" for the window in front, or empty; <see cref="Value"/> is a number (volume) or text (type, press).
+/// name, "this" for the window in front, or empty; <see cref="Value"/> is a number (volume, screen) or text (type, press).
+/// <see cref="WindowId"/> and <see cref="AppId"/> name the exact window or app, once it's known which one he means.
 /// </summary>
-public sealed record DesktopCommand(DesktopKind Kind, string Target = "", string Value = "")
+public sealed record DesktopCommand(DesktopKind Kind, string Target = "", string Value = "", string WindowId = "", string AppId = "")
 {
     public bool OnThis => Target is "" or "this";
 }
@@ -340,7 +341,7 @@ public static class DesktopToolActions
         ["volume_up"] = DesktopKind.VolumeUp, ["volume_down"] = DesktopKind.VolumeDown, ["volume_set"] = DesktopKind.VolumeSet,
         ["mute"] = DesktopKind.Mute, ["unmute"] = DesktopKind.Unmute, ["type"] = DesktopKind.Type, ["press"] = DesktopKind.Press,
         ["scroll_up"] = DesktopKind.ScrollUp, ["scroll_down"] = DesktopKind.ScrollDown, ["list_windows"] = DesktopKind.ListWindows,
-        ["screenshot"] = DesktopKind.Screenshot,
+        ["screenshot"] = DesktopKind.Screenshot, ["move_to_screen"] = DesktopKind.MoveTo,
     };
 
     /// <summary>The command for the model's call, or null when the action isn't one of the names.</summary>

@@ -230,7 +230,7 @@ internal static class ServerTests
             t.Equal(ServerAct.ToPc, ServerRouter.Route("Can you open Steam on my PC?"));
             t.Equal(ServerAct.Desktop, ServerRouter.Route("Close this."));
             t.Equal(ServerAct.Desktop, ServerRouter.Route("Jarvis, make it full screen"));
-            t.Equal(ServerAct.Chat, ServerRouter.Route("Move Brave to monitor 2."));
+            t.Equal(ServerAct.Desktop, ServerRouter.Route("Move Brave to monitor 2."));
             t.Equal(ServerAct.ToPc, ServerRouter.Route("Move Brave to monitor 2 on my PC."));
             t.Equal(ServerAct.Chat, ServerRouter.Route("What time is it?"));
             t.Equal(ServerAct.Chat, ServerRouter.Route("How are you today?"));

@@ -15,9 +15,18 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem);
 /// conversation go to the model here. One request at a time. Every request that reaches him is written to the
 /// audit log (data/audit-YYYY-MM.log) with what he did and whether it worked.
 /// </summary>
-internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, IChatModel model, Conversation conversation,
-    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory)
+internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
+    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions)
 {
+    // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
+    private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => model.AskJsonAsync(system, user, schema, $"{Math.Max(config.Model.KeepWarmMinutes, 1)}m", 60, ct));
+    private readonly MemoryTalk _memoryTalk = new(memory, actions);
+    private bool _lastWasTalk;
+    private string _lastRequest = "";
+
+    /// <summary>A request as it may be written to a log: never one with a password or code in it.</summary>
+    public static string Loggable(string text) => LongTermMemory.HasSecret(text) ? "(private, not logged)" : text;
+
     private readonly SemaphoreSlim _one = new(1, 1);
     private ListenGate _gate = new(config.Listen.Mode, TimeSpan.FromSeconds(config.Listen.FollowUpSeconds));
     private string _listenMode = config.Listen.Mode;
@@ -54,27 +63,34 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             Log.Write($"Room mic: ignored a sentence ({judged.Why}).");
             return;
         }
-        Log.Write($"Heard ({judged.Why}): \"{judged.Request}\"");
+        Log.Write($"Heard ({judged.Why}): \"{Loggable(judged.Request)}\"");
         if (judged.Why == "named" && config.Listen.Tones && !voice.Speaking)
             _ = Task.Run(() => SoundsAsync(Jarvis.Core.Audio.ToneGenerator.Start(config.Listen.ToneVolume)));
-        await HandleAsync(judged.Request, From.Room, speak: true, ct).ConfigureAwait(false);
+        await HandleAsync(judged.Request, From.Room, speak: true, ct, ownerVoice == true).ConfigureAwait(false);
     }
 
     private Func<byte[], Task>? _tone;
     public void UseTones(Func<byte[], Task> play) => _tone = play;
     private Task SoundsAsync(byte[] wav) => _tone?.Invoke(wav) ?? Task.CompletedTask;
 
-    public async Task<TurnResult> HandleAsync(string request, From from, bool speak, CancellationToken ct)
+    public async Task<TurnResult> HandleAsync(string request, From from, bool speak, CancellationToken ct, bool? owner = null)
     {
         await _one.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            LastHeard = request;
+            LastHeard = Loggable(request);
             // "Hey Jarvis" typed or said on the phone: his name is taken off, like the room mic does, so it gets
             // "Yes, sir?" rather than the model, and "Jarvis, turn on my PC" is the same as "turn on my PC".
             var clean = from == From.Room ? request.Trim() : ListenGate.StripName(request);
-            var result = await DecideAsync(clean, from, ct).ConfigureAwait(false);
+            var before = actions.Last?.Id;
+            var result = await DecideAsync(clean, from, owner ?? from != From.Room, ct).ConfigureAwait(false);
+            // What he read out can be asked about ("is that a lot?"). Desktop orders don't go in: a small model starts answering everything
+            // with "Firefox: minimized."; it gets them as facts beside the request instead (DesktopDialog.NoteFor).
+            if (result.Act is ServerAct.Memory or ServerAct.ServerStatus && result.Problem is null && !LongTermMemory.HasSecret(clean)) conversation.Record(clean, result.Reply, DateTime.Now, chat: true);
+            _lastWasTalk = result.Act == ServerAct.Chat && actions.Last?.Id == before;
+            if (actions.Last is { } did && did.Id != before) _gate.Did(DateTime.UtcNow);
             _lastReply = result.Reply;
+            _lastRequest = clean;
             LastProblem = result.Problem;
             LastAt = DateTime.Now;
             Turns++;
@@ -98,7 +114,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         }
     }
 
-    private async Task<TurnResult> DecideAsync(string request, From from, CancellationToken ct)
+    private async Task<TurnResult> DecideAsync(string request, From from, bool his, CancellationToken ct)
     {
         // "Shall I run: docker restart wcs-final-web?" … "Yes." → run exactly that, as him, and say how it went.
         if (_pendingCommand is { } command && DateTime.UtcNow < _pendingCommandUntil)
@@ -128,10 +144,27 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         }
         if (forgetAsked && No(request)) return new TurnResult(ServerAct.Memory, "Very well, I'll keep it.", null);
 
+        // "Do you mean Firefox or Calculator?" … "The calculator."
+        if (await _dialog.AnswerAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } chosen) return Did(chosen);
+        // "Forget that", "no, it's blue": about the fact just kept or read back.
+        if (_memoryTalk.Handle(request, DateTime.Now) is { } fix) return new TurnResult(ServerAct.Memory, fix.Say, fix.Ok ? null : "not kept");
+
         // "Run the command …" doesn't wait for the model to choose its tool: a small one often only talks about it.
         if (ServerRouter.CommandIn(request) is { } asked) return new TurnResult(ServerAct.Chat, AskToRun(asked), null);
 
         var act = ServerRouter.Route(request);
+        if (act == ServerAct.Desktop && ContextOrders.Parse(request) is { } said)
+        {
+            if (said.Verb == OrderVerb.Repeat)
+            {
+                // "Say that again" is about his words; a command is asked again, never just run again.
+                if (_lastWasTalk && _lastReply.Length > 0) return new TurnResult(ServerAct.Chat, _lastReply, null);
+                if (actions.Last is { Kind: ActionMemory.Command } ran)
+                    return ran.Value.Length > 0 ? new TurnResult(ServerAct.Chat, AskToRun(ran.Value), null) : new TurnResult(act, "I don't keep commands after a restart, so tell me it again.", "nothing to repeat");
+            }
+            // Mid-way through something on the PC, "minimize it" is for the JARVIS there, who knows what "it" is.
+            if (said.NeedsContext && actions.Last is { Device: "pc" } onPc && DateTime.Now - onPc.At < ContextResolver.Fresh && pc.Paired) act = ServerAct.ToPc;
+        }
         switch (act)
         {
             case ServerAct.Attention:
@@ -156,7 +189,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             case ServerAct.ServerStatus:
                 return new TurnResult(act, (await HealthReader.ReadAsync(ct).ConfigureAwait(false)).Spoken(), null);
             case ServerAct.Memory when MemoryOrders.Parse(request) is { } order:
-                return Remembering(order);
+                return Remembering(order, request);
             case ServerAct.ToPc:
                 if (!pc.Paired)
                 {
@@ -167,32 +200,41 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 if (await pc.OnlineAsync(ct).ConfigureAwait(false))
                 {
                     var (reply, problem) = await pc.AskAsync(request, ct).ConfigureAwait(false);
+                    actions.Add(new ActionRecord(DateTime.Now, ActionMemory.OnPc, request, problem is null, reply ?? "") { Device = "pc" });
                     return new TurnResult(act, reply ?? Plain(problem), problem);
                 }
                 if (!pc.CanWake) return new TurnResult(act, $"Your {PcWord} is off, and I can't wake it until its network card address is set.", "pc off");
                 _pendingForPc = request;
                 _pendingUntil = DateTime.UtcNow.AddSeconds(45);
                 return new TurnResult(act, $"Your {PcWord} is off. Shall I turn it on?", "pc off");
-            case ServerAct.Desktop when DesktopCommands.Parse(request) is { } desktopOrder:
-            {
-                var (ok, say) = await desktop.DoAsync(desktopOrder, ct).ConfigureAwait(false);
-                return new TurnResult(act, say, ok ? null : "desktop");
-            }
+            case ServerAct.Desktop when await _dialog.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } reply:
+                return Did(reply);
+            // "My wifi password is …": not for the model, the history or a log.
+            case ServerAct.Chat when LongTermMemory.HasSecret(request) && !TalkKind.IsQuestion(request):
+                return new TurnResult(ServerAct.Memory, "I won't keep passwords, keys, codes or card numbers. Use a password manager for those.", "not kept");
+            // A lasting preference, instruction or fact he mentions is kept without being told to. Only his own, never a guest's.
+            case ServerAct.Chat when his && MemoryTalk.Lasting(request) is { } fact && memory.All().All(f => !f.Text.Equals(fact, StringComparison.OrdinalIgnoreCase)):
+                var (noted, kept) = _memoryTalk.Remember(fact, request, DateTime.Now);
+                return new TurnResult(ServerAct.Memory, noted, kept ? null : "not kept");
             default:
+                if (await _dialog.InterpretAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } understood) return Did(understood);
                 return await ChatAsync(request, from, ct).ConfigureAwait(false);
         }
     }
 
-    private TurnResult Remembering(MemoryOrder order)
+    private static TurnResult Did(DialogReply reply) => new(ServerAct.Desktop, reply.Say, reply.Ok ? null : "desktop");
+
+    private TurnResult Remembering(MemoryOrder order, string request)
     {
         switch (order.Kind)
         {
             case MemoryOrderKind.Remember:
-                var (ok, said) = memory.Add(order.Text, DateTime.Now);
-                return new TurnResult(ServerAct.Memory, ok ? "I'll remember that." : said, ok ? null : "not kept");
+                var (said, ok) = _memoryTalk.Remember(order.Text, request, DateTime.Now);
+                return new TurnResult(ServerAct.Memory, said, ok ? null : "not kept");
             case MemoryOrderKind.Recall:
                 var facts = order.Text.Length == 0 ? memory.All() : memory.Matching(order.Text);
                 if (facts.Count == 0) return new TurnResult(ServerAct.Memory, order.Text.Length == 0 ? "You haven't asked me to remember anything yet." : "Nothing about that, I'm afraid.", null);
+                if (facts.Count == 1) _memoryTalk.Talked(facts[0], request, DateTime.Now); // "forget that", "no, it's blue"
                 var some = facts.TakeLast(8).Select(f => f.Text);
                 return new TurnResult(ServerAct.Memory, $"You told me: {string.Join("; ", some)}.{(facts.Count > 8 ? $" And {facts.Count - 8} more." : "")}", null);
             case MemoryOrderKind.ForgetAll:
@@ -206,6 +248,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                     : new TurnResult(ServerAct.Memory, $"Forgotten: {string.Join("; ", gone.Select(f => f.Text))}.", null);
         }
     }
+
+    private static bool Remembers(string reply) => System.Text.RegularExpressions.Regex.IsMatch(reply, @"\bi(?:'ll| will|'ve| have) (?:remember|noted?|remind)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     private string PcWord => "PC";
 
@@ -224,10 +268,14 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         var situation = ServerPersona.Situation(online, pc.Paired, heardFrom) + (desktopReady
             ? " The Ubuntu desktop (the TV) is ready for your tools."
             : " The Ubuntu desktop isn't reachable right now (he needs to log out of Ubuntu and back in once); say so if he asks you to do something on it.");
+        // What changes from one request to the next goes with the request, not in the system prompt: the prompt and the tools
+        // stay as the model has them cached, which on this processor is the difference between one second and six.
+        var context = desktopReady ? await _dialog.NoteForAsync(request, DateTime.Now, ct).ConfigureAwait(false) : null;
         if (memory.Note(request) is { } remembered) situation += "\n" + Jarvis.Core.Config.Owner.Fill(remembered);
-        var messages = conversation.Build(request, DateTime.Now, situation).ToList();
+        var messages = conversation.Build(context is null ? request : $"(Facts about the desktop: {context})\n\n{request}", DateTime.Now, situation).ToList();
         var tools = desktopReady ? DesktopTools.Specs() : null;
         var trace = new List<ChatMessage>();
+        var fresh = false;
         for (var round = 0; round < 4; round++)
         {
             var answer = await model.AskAsync(messages, Keep, config.Model.MaxReplyTokens, ct, tools, think: false).ConfigureAwait(false);
@@ -236,7 +284,21 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             if (calls.Count == 0 || tools is null)
             {
                 var reply = answer.Text.Trim();
+                // Word for word what he said last time, to something else: the model is stuck on its own words. Once more, without them.
+                if (round == 0 && !fresh && reply.Length > 0 && reply == _lastReply && !string.Equals(request, _lastRequest, StringComparison.OrdinalIgnoreCase))
+                {
+                    fresh = true;
+                    conversation.Forget();
+                    messages = conversation.Build(request, DateTime.Now, situation).ToList();
+                    continue;
+                }
                 if (reply.Length == 0) reply = "Done.";
+                // A small model likes to promise ("I'll bring it back shortly"). With nothing done, that's a lie: say what's true.
+                if (trace.All(m => m.Role != "tool") && !TalkKind.IsQuestion(request) && MemoryTalk.Lasting(request) is null && (Jarvis.Core.Tools.ClaimCheck.BareYes(reply) && TalkKind.AsksToDo(request) || Promises.ClaimsDone(reply) || Promises.Promised(reply) || Remembers(reply)))
+                {
+                    Log.Write($"The model claimed something it didn't do: \"{reply}\"");
+                    return new TurnResult(ServerAct.Chat, "I haven't done that: I'm not sure what you'd like me to do. Say it another way, with the name of the app if it's about one.", "not understood");
+                }
                 conversation.Record(request, reply, DateTime.Now, trace, chat: trace.Count == 0);
                 return new TurnResult(ServerAct.Chat, reply, null);
             }
@@ -255,7 +317,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                     conversation.Record(request, ask, DateTime.Now, trace);
                     return new TurnResult(ServerAct.Chat, ask, null);
                 }
-                var result = await DesktopTools.RunAsync(call.Name, args, desktop, ct).ConfigureAwait(false);
+                var result = await DesktopTools.RunAsync(call.Name, args, desktop, _dialog, request, ct).ConfigureAwait(false);
                 var toolMessage = new ChatMessage("tool", result, ToolName: call.Name);
                 messages.Add(toolMessage);
                 trace.Add(toolMessage);
@@ -279,6 +341,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     {
         var run = await desktop.RunAsync(command, ct).ConfigureAwait(false);
         if (run is not { } r) return new TurnResult(ServerAct.Chat, DesktopLink.NotRunning, "desktop");
+        actions.Add(new ActionRecord(DateTime.Now, ActionMemory.Command, "(a command you confirmed)", r.Exit == 0 && !r.TimedOut, $"exit code {r.Exit}") { Value = command });
         var output = r.Output.Length > 3000 ? r.Output[..3000] + "\n…" : r.Output;
         if (r.TimedOut) return new TurnResult(ServerAct.Chat, $"It was still running after {config.Desktop.CommandSeconds} seconds, so I stopped it.", "timed out");
         if (output.Trim().Length == 0) return new TurnResult(ServerAct.Chat, r.Exit == 0 ? "Done." : $"It failed (exit code {r.Exit}) without saying why.", r.Exit == 0 ? null : "failed");
@@ -345,7 +408,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             {
                 ["at"] = DateTime.Now.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
                 ["from"] = from.ToString().ToLowerInvariant(),
-                ["request"] = request,
+                ["request"] = Loggable(request),
                 ["act"] = result.Act.ToString(),
                 ["ok"] = result.Problem is null,
                 ["reply"] = result.Reply,

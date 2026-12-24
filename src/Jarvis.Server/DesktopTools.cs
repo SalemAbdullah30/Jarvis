@@ -55,7 +55,7 @@ internal static class DesktopTools
     }
 
     /// <summary>Runs a desktop or containers call and says what happened, for the model.</summary>
-    public static async Task<string> RunAsync(string name, ToolArgs args, DesktopLink desktop, CancellationToken ct)
+    public static async Task<string> RunAsync(string name, ToolArgs args, DesktopLink desktop, DesktopDialog dialog, string request, CancellationToken ct)
     {
         switch (name)
         {
@@ -63,8 +63,8 @@ internal static class DesktopTools
                 if (DesktopToolActions.Command(args.Text("action"), args.Text("target"), args.Text("value")) is not { } command)
                     return $"\"{args.Text("action")}\" isn't a desktop action. Use one of: {string.Join(", ", DesktopToolActions.Names.Keys)}.";
                 if (command.Kind == DesktopKind.ListWindows) return await desktop.WindowsTextAsync(ct).ConfigureAwait(false);
-                var (ok, say) = await desktop.DoAsync(command, ct).ConfigureAwait(false);
-                return ok ? $"Done: {say}" : $"Failed: {say}";
+                var done = await dialog.ToolAsync(command, request, DateTime.Now, ct).ConfigureAwait(false);
+                return done.Say.EndsWith('?') ? $"Not done yet. Ask him: {done.Say}" : done.Ok ? $"Done: {done.Say}" : $"Failed: {done.Say}";
             case "containers":
                 var run = await desktop.RunAsync("docker ps -a --format '{{.Names}}: {{.Status}}'", ct).ConfigureAwait(false);
                 return run is not { } r ? DesktopLink.NotRunning : r.Exit == 0 ? (r.Output.Length > 0 ? r.Output : "No containers.") : $"docker failed: {r.Output}";

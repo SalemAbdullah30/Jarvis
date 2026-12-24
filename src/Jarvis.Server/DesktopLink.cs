@@ -8,11 +8,11 @@ namespace Jarvis.Server;
 /// The JARVIS service's way to the desktop helper on this machine (127.0.0.1, with the key in /opt/jarvis/desktop.key).
 /// The service runs as the jarvis account and can't touch the desktop itself; the helper runs as the person signed in.
 /// </summary>
-internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile)
+internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile) : IDesktop
 {
     private readonly HttpClient _http = new() { BaseAddress = new Uri($"http://127.0.0.1:{settings.Port}/"), Timeout = TimeSpan.FromSeconds(settings.CommandSeconds + 15) };
 
-    public const string NotRunning = "I can't reach the desktop yet. Log out of Ubuntu and back in once, so it can start.";
+    public const string NotRunning = DesktopDialog.Unreachable;
 
     public bool Enabled => settings.Enabled;
 
@@ -46,10 +46,27 @@ internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile
     public async Task<bool> ReadyAsync(CancellationToken ct) =>
         (await SendAsync(HttpMethod.Get, "desktop/status", null, ct).ConfigureAwait(false))?["extension"]?.GetValue<bool>() == true;
 
-    public async Task<(bool Ok, string Say)> DoAsync(DesktopCommand c, CancellationToken ct)
+    public async Task<DesktopOutcome> DoAsync(DesktopCommand c, CancellationToken ct)
     {
-        var r = await SendAsync(HttpMethod.Post, "desktop/do", new JsonObject { ["kind"] = c.Kind.ToString(), ["target"] = c.Target, ["value"] = c.Value }, ct).ConfigureAwait(false);
-        return r is null ? (false, NotRunning) : (r["ok"]?.GetValue<bool>() == true, r["say"]?.ToString() ?? "Done.");
+        var r = await SendAsync(HttpMethod.Post, "desktop/do", new JsonObject
+        {
+            ["kind"] = c.Kind.ToString(), ["target"] = c.Target, ["value"] = c.Value, ["window"] = c.WindowId, ["app"] = c.AppId,
+        }, ct).ConfigureAwait(false);
+        return r is null ? new(false, NotRunning)
+            : new(r["ok"]?.GetValue<bool>() == true, r["say"]?.ToString() ?? r["error"]?.ToString() ?? "Done.", r["volume_before"]?.GetValue<int>(), r["muted_before"]?.GetValue<bool>());
+    }
+
+    public async Task<DesktopState?> StateAsync(CancellationToken ct)
+    {
+        var r = await SendAsync(HttpMethod.Get, "desktop/state", null, ct).ConfigureAwait(false);
+        if (r?["windows"] is not JsonArray windows) return null;
+        static string S(JsonNode? n, string name) => n?[name]?.ToString() ?? "";
+        static bool B(JsonNode? n, string name) => n?[name]?.GetValue<bool>() == true;
+        return new DesktopState(
+            windows.Select(w => new WindowInfo(S(w, "id"), S(w, "app"), S(w, "app_id"), S(w, "title"), B(w, "focused"), B(w, "minimized"), B(w, "maximized"), B(w, "fullscreen"),
+                w?["monitor"]?.GetValue<int>() ?? 0)).ToList(),
+            (r["apps"] as JsonArray ?? []).Select(a => new DesktopApp(S(a, "id"), S(a, "name"))).ToList(),
+            r["screen"]?["monitors"]?.GetValue<int>() ?? 1);
     }
 
     /// <summary>What's open, for the model: app, title, which is in front.</summary>
