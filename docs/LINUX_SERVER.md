@@ -68,7 +68,7 @@ new hardware: copy `/opt/jarvis/data` and `/opt/jarvis/config/server.json`.
 | "Jarvis, turn on my PC" | Put the PC's wired network card address in `pc.mac` (Windows: `ipconfig /all`, "Physical Address"), and turn Wake-on-LAN on in the PC's BIOS and network card settings |
 | Your voice only | `jarvis enroll` (three 6-second recordings). After this, guests and the TV can't give orders |
 | The PC uses the server as its brain | Server: `jarvis pair`. PC, in the Jarvis folder: `powershell -ExecutionPolicy Bypass -File scripts\pair-server.ps1 -Server 192.168.1.50 -Code 123456`, then restart JARVIS |
-| The iPhone app talks to the server | Server: `jarvis pair`. In the app, enter the server's address and the code |
+| The iPhone app talks to the server | Server: `jarvis pair`. In the app, enter the address it shows and the code. Through Tailscale that's the server's **name** (`jarvis:47830`), not its 100.x address: iOS blocks plain HTTP to 100.x, and the app then says it can't reach JARVIS |
 
 ## Talking to him in the room
 

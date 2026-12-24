@@ -298,14 +298,24 @@ internal static class ServerTests
 
         t.Test("server persona: JARVIS's character from persona.md without the PC tool rules, plus the server notes", () =>
         {
-            var pc = "You are JARVIS, Salem's personal assistant on his Windows PC. Short replies.\n\nConversation:\n- Talk back.\n\nUsing the PC:\n- You have tools for windows.";
+            var pc = "You are JARVIS, Salem's personal assistant on his Windows PC. Short replies.\n- Examples of the tone: \"Your sixth tab.\"\n\nConversation:\n- Talk back.\n\nUsing the PC:\n- You have tools for windows.";
             var built = ServerPersona.Build(pc, "Where you are:\n- The home server.");
             t.Contains("running on his home server", built);
             t.Contains("Talk back.", built);
             t.Contains("The home server.", built);
             t.False(built.Contains("tools for windows"));
+            t.False(built.Contains("sixth tab"), "a small model recites the examples as answers");
             t.Contains("The PC is off", ServerPersona.Situation(false, true, "in the room"));
             t.Contains("isn't linked", ServerPersona.Situation(false, false, "in the room"));
+        });
+
+        t.Test("server: \"run the command …\" is taken word for word, without the model", () =>
+        {
+            t.Equal("df -h /", ServerRouter.CommandIn("Run the command df -h /"));
+            t.Equal("uptime", ServerRouter.CommandIn("Jarvis, can you run the command uptime."));
+            t.Equal("ls ~/Documents/..", ServerRouter.CommandIn("run this command: ls ~/Documents/.."));
+            t.Null(ServerRouter.CommandIn("Run the calculator"));
+            t.Null(ServerRouter.CommandIn("Who is in command of the ship?"));
         });
 
         t.Test("Ubuntu desktop: plain orders are understood without the model", () =>

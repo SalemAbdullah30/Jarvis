@@ -90,6 +90,7 @@ internal sealed class Desktop
                 if (apps is null) return (false, Cap(NoExtension));
                 var app = AppMatcher.Best(c.Target, apps);
                 if (app is null) return (false, $"I can't find an app called {c.Target} on this machine.");
+                await GnomeShell.CloseOverviewAsync(ct);
                 var r = await GnomeShell.CallAsync("App", ct, "ss", app.Id, "activate");
                 if (r?["ok"]?.GetValue<bool>() != true) return Said(r, "");
                 // A new window doesn't always get the keyboard; wait for it and bring it in front, so "type …" lands there.
@@ -110,7 +111,11 @@ internal sealed class Desktop
                 var windows = await WindowsAsync(ct);
                 if (windows is null) return (false, Cap(NoExtension));
                 var w = Pick(windows, c.Target);
-                if (w is not null) return Said(await GnomeShell.CallAsync("Window", ct, "ss", w.Value.Id, "focus"), $"{w.Value.App}.");
+                if (w is not null)
+                {
+                    await GnomeShell.CloseOverviewAsync(ct);
+                    return Said(await GnomeShell.CallAsync("Window", ct, "ss", w.Value.Id, "focus"), $"{w.Value.App}.");
+                }
                 return await DoAsync(c with { Kind = DesktopKind.Open }, ct); // not open yet: open it
             }
             case DesktopKind.Close:
@@ -239,6 +244,10 @@ internal sealed class Desktop
 /// <summary>The JARVIS GNOME extension, called with busctl (systemd's D-Bus tool, which answers in JSON).</summary>
 internal static class GnomeShell
 {
+    /// <summary>GNOME shows its overview after every login, and no window gets the keyboard while it's up.</summary>
+    public static Task CloseOverviewAsync(CancellationToken ct) =>
+        Tool.RunAsync("busctl", ["--user", "set-property", "org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive", "b", "false"], TimeSpan.FromSeconds(5), ct);
+
     /// <summary>The extension's JSON answer, or null when it isn't there (not installed, or not loaded until the next login).</summary>
     public static async Task<JsonNode?> CallAsync(string method, CancellationToken ct, string? signature = null, params string[] args)
     {

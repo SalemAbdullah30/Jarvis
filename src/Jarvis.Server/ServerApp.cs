@@ -264,13 +264,16 @@ internal sealed class ServerApp : IDisposable
         }
     }
 
+    /// <summary>Muted by "jarvis mute". A server with no room mic (listen.mode off) isn't paused: the phone works as usual.</summary>
+    private bool Muted => _brain.ListenMode == "off" && _config.Listen.Mode != "off";
+
     private JsonObject PhoneState() => new()
     {
-        ["state"] = _brain.ListenMode == "off" ? "paused" : _brain.Busy ? "thinking" : _voice.Speaking ? "speaking" : "ready",
+        ["state"] = Muted ? "paused" : _brain.Busy ? "thinking" : _voice.Speaking ? "speaking" : "ready",
         ["turn"] = _brain.Turns,
         ["owner"] = _config.OwnerName,
         ["pc"] = "Home server",
-        ["mode"] = _brain.ListenMode == "off" ? "Muted" : "Home server",
+        ["mode"] = Muted ? "Muted" : "Home server",
         ["gaming"] = false,
         ["last"] = new JsonObject
         {

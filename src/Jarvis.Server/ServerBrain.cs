@@ -128,6 +128,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         }
         if (forgetAsked && No(request)) return new TurnResult(ServerAct.Memory, "Very well, I'll keep it.", null);
 
+        // "Run the command …" doesn't wait for the model to choose its tool: a small one often only talks about it.
+        if (ServerRouter.CommandIn(request) is { } asked) return new TurnResult(ServerAct.Chat, AskToRun(asked), null);
+
         var act = ServerRouter.Route(request);
         switch (act)
         {
@@ -248,10 +251,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                     // Never run by the model: ask Salem, and run only this exact command after his yes.
                     var command = (args.Text("command") ?? "").Trim();
                     if (command.Length == 0) continue;
-                    _pendingCommand = command;
-                    _pendingCommandUntil = DateTime.UtcNow.AddSeconds(90);
-                    _ = desktop.NotifyAsync("JARVIS wants to run a command", command, CancellationToken.None);
-                    var ask = $"Shall I run: {command}?";
+                    var ask = AskToRun(command);
                     conversation.Record(request, ask, DateTime.Now, trace);
                     return new TurnResult(ServerAct.Chat, ask, null);
                 }
@@ -263,6 +263,15 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         }
         conversation.Record(request, "Done.", DateTime.Now, trace);
         return new TurnResult(ServerAct.Chat, "Done.", null);
+    }
+
+    /// <summary>Never runs anything: remembers this exact command for 90 seconds, for his yes.</summary>
+    private string AskToRun(string command)
+    {
+        _pendingCommand = command;
+        _pendingCommandUntil = DateTime.UtcNow.AddSeconds(90);
+        _ = desktop.NotifyAsync("JARVIS wants to run a command", command, CancellationToken.None);
+        return $"Shall I run: {command}?";
     }
 
     /// <summary>Runs the command Salem said yes to, as him, and tells him how it went in a sentence or two.</summary>

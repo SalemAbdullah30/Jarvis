@@ -50,6 +50,19 @@ public static partial class ServerRouter
         return ServerAct.Chat;
     }
 
+    /// <summary>"Run the command df -h /" → "df -h /", exactly as said, or null. He is still asked before it runs.</summary>
+    public static string? CommandIn(string request)
+    {
+        if (RunCommand().Match(request.Trim()) is not { Success: true } m) return null;
+        var command = m.Groups["command"].Value.Trim();
+        // The full stop speech-to-text adds to a sentence; "ls ." and "ls .." keep theirs.
+        if (command.Length > 1 && command[^1] == '.' && char.IsLetterOrDigit(command[^2])) command = command[..^1];
+        return command.Length == 0 ? null : command;
+    }
+
+    [GeneratedRegex(@"^(?:(?:hey|ok|okay|please|jarvis|can you|could you|would you)[\s,]+)*(?:run|execute)\s+(?:the\s+|this\s+|a\s+)?(?:(?:terminal|shell)\s+)?command\s*[:,]?\s+(?<command>\S.*)$", RegexOptions.IgnoreCase)]
+    private static partial Regex RunCommand();
+
     [GeneratedRegex(@"^(?:please\s+)?(?:stop|stop talking|quiet|be quiet|shut up|enough|cancel|hush|silence)(?:\s+(?:please|now|sir|jarvis))*$")]
     private static partial Regex Stop();
 

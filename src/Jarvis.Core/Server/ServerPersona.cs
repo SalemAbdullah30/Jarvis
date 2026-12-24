@@ -11,6 +11,8 @@ public static class ServerPersona
         var cut = pcPersona.IndexOf("\nUsing the PC:", StringComparison.Ordinal);
         var character = (cut >= 0 ? pcPersona[..cut] : pcPersona).Trim();
         character = character.Replace("personal assistant on his Windows PC", "personal assistant, running on his home server", StringComparison.Ordinal);
+        // A small model recites the example quips as answers ("Brave is using four gigabytes" to a question about Tokyo).
+        character = string.Join('\n', character.Split('\n').Where(line => !line.StartsWith("- Examples of the tone:", StringComparison.Ordinal)));
         return character + "\n\n" + serverNotes.Trim();
     }
 

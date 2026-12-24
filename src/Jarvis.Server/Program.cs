@@ -159,13 +159,18 @@ namespace Jarvis.Server
 
         private static int Pair(JsonNode s, int port)
         {
-            var addresses = (s["addresses"] as JsonArray ?? []).Select(a => a?.ToString()).ToList();
+            // iOS lets the iPhone app use plain HTTP to 192.168.x.x and to short names, but not to Tailscale's 100.x
+            // addresses, so for Tailscale the app is given this server's name (MagicDNS finds it).
+            var all = (s["addresses"] as JsonArray ?? []).Select(a => a?.ToString() ?? "").ToList();
+            var addresses = all.Where(a => !a.StartsWith("100.", StringComparison.Ordinal)).ToList();
+            var forPhone = addresses.Select(a => $"{a}:{port}   (home Wi-Fi only)").ToList();
+            if (all.Count > addresses.Count) forPhone.Insert(0, $"{Environment.MachineName.ToLowerInvariant()}:{port}   (from anywhere, with Tailscale on)");
             Console.WriteLine($"""
 
                 Pairing code:   {S(s, "code")}      (good for 3 minutes, one device)
 
                 In the JARVIS iPhone app, enter this server's address and the code:
-                  {string.Join("  or  ", addresses)}   (port {port})
+                  {string.Join("\n  ", forPhone)}
                 For the Windows JARVIS, run in PowerShell in the Jarvis folder:
                   scripts\pair-server.ps1 -Server {addresses.FirstOrDefault() ?? "SERVER-IP"} -Code {S(s, "code")}
 

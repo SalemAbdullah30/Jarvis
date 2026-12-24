@@ -1,5 +1,19 @@
 # Next steps
 
+## 2026-12-24 (21:15): the iPhone app (JARVIS PC) works with home server 2 through Tailscale
+
+- The installed app needed no rebuild. It's paired with the address `jarvis:47830`. With `its 100.x address` it said it couldn't
+  reach the PC and nothing reached the server: most likely iOS (NSAllowsLocalNetworking only) blocks plain HTTP to 100.64.0.0/10,
+  while short names are allowed. `jarvis pair` now shows the name.
+- Server: the persona's example quips are left out (qwen3:1.7b recited them as answers); "run the command ..." goes straight to
+  "Shall I run ...?"; the GNOME overview is closed before an app opens (it's up after every login and no window gets focus); the
+  phone sees "ready", not "paused", when the server simply has no room mic. The TV is Ubuntu's default sound output (wpctl).
+
+Verified on the live service: 352 tests; a client with the app's own protocol over its Tailscale address (chat, follow-up, memory across a
+service restart, desktop, a command after yes); the real iPhone paired and got "Yes, sir?" to "Hey Jarvis".
+NOT RUN: the iPhone on 4G/5G (it was on the home network), a reboot with this build, a room mic, pair-pc.
+`jarvis update` installs GitHub's linux-server branch: push first, or it brings back the older build.
+
 ## 2026-12-24 (20:30): home server 2, on its own, on temporary hardware
 
 Salem's request: JARVIS independent of home server 1, light models for now, everything configurable for later (16 GB RAM
