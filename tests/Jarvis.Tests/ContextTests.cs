@@ -158,6 +158,22 @@ internal static class ContextTests
             t.Equal("Closed Calculator.", c.Say("no, the calculator"));
         });
 
+        t.Test("context: everything: closed only after a yes (25 Dec)", () =>
+        {
+            var c = new Talk(open: ["firefox", "calculator", "files"]);
+            t.Equal("That closes 3 windows: Files, Calculator, Firefox. Shall I?", c.Say("Close everything"));
+            t.Equal("Very well, I'll leave it.", c.Say("no"));
+            t.Equal(3, c.Desk.Windows.Count);
+            c.Say("Minimize all the windows");
+            t.True(c.Desk.Windows.All(w => w.Minimized));
+            t.Contains("Shall I?", c.Say("close all my apps"));
+            c.Say("yes");
+            t.Equal(0, c.Desk.Windows.Count);
+            t.Equal("Nothing is open.", c.Say("close everything"));
+            c.Say("open firefox");
+            t.Equal("Closed Firefox.", c.Say("close all windows")); // only one: nothing to ask
+        });
+
         t.Test("context: undo puts back exactly what was, one step at a time", () =>
         {
             var c = new Talk(open: "firefox");

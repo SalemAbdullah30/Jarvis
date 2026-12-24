@@ -15,6 +15,7 @@ Verified in a temporary copy against both real servers: 397 tests; the conversat
 real incidents (server 1's swap with its cause, a page switched off and on, processor load on server 2) with their notifications: encrypted, through Mozilla's push service to a real
 browser, shown, confirmed back, and the recovery too. The encryption also matches RFC 8291's example. About 0.4 percent of one core.
 Home server 1's helper (`monitor/install.sh`) runs since 24 Dec: graphics card, 33 containers by name, and the key can do nothing else.
+"Close everything" (failed on 25 Dec at 0:14) names the windows and closes them after his yes; "minimize everything" does it at once.
 NOT RUN: delivery to the iPhone (Apple's service answered a made-up address as expected), a container of server 1 really stopping (never done on purpose; tested with made-up readings),
 high temperatures, disks and graphics load for real, the main PC.
 Limits: when home server 2 itself is off or offline, nobody tells him. Failed units and containers are seen within about 5 minutes, pages within 3.

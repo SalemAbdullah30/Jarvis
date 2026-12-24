@@ -133,6 +133,7 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
     public bool Arrived(string id)
     {
         if (id.Length != 24 || !incidents.Arrived(id, DateTime.Now)) return false;
+        incidents.Save();
         Log.Write($"Notification arrived on the phone: {incidents.Notices.FirstOrDefault(n => n.Id == id)?.Title}");
         return true;
     }

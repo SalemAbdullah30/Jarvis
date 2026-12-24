@@ -107,6 +107,12 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
             // Something named that isn't here. A plain "open X" says so; anything looser may not be about the desktop at all.
             return DesktopCommands.Parse(request) is { OnThis: false } plain && ContextOrders.TakesWindow(plain.Kind)
                 ? new($"I can't find {(plain.Kind is DesktopKind.Open or DesktopKind.SwitchTo ? "an app" : "a window")} called {plain.Target} on this machine.", false) : null;
+        // Unsaved work may be in any of them, so more than one is asked about first.
+        if (order is { Kind: DesktopKind.Close, Target.Kind: RefKind.All } && found.Subjects.Count > 1)
+        {
+            _pending = (order, request, found.Subjects, true, now + AnswerWithin);
+            return new($"That closes {found.Subjects.Count} windows: {string.Join(", ", found.Subjects.Select(s => s.App).Distinct())}. Shall I?", true);
+        }
         return await RunAsync(order, found.Subjects, request, now, ct).ConfigureAwait(false);
     }
 

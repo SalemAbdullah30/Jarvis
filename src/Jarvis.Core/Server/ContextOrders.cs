@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Jarvis.Core.Server;
 
 /// <summary>How he pointed at something: by name, with a word that leans on what came before, or not at all.</summary>
-public enum RefKind { None, This, It, Previous, Both, ByAction, Named }
+public enum RefKind { None, This, It, Previous, Both, All, ByAction, Named }
 
 /// <param name="Name">The app he named; for <see cref="RefKind.ByAction"/>, the kind of action ("the one you closed" → Close).</param>
 public sealed record TargetRef(RefKind Kind, string Name = "");
@@ -21,7 +21,7 @@ public enum OrderVerb
 public sealed record ContextOrder(OrderVerb Verb, DesktopKind Kind, TargetRef Target, string Value = "")
 {
     /// <summary>It only means something next to what was just said or done.</summary>
-    public bool NeedsContext => Verb != OrderVerb.Act || Target.Kind is RefKind.It or RefKind.Previous or RefKind.Both or RefKind.ByAction;
+    public bool NeedsContext => Verb != OrderVerb.Act || Target.Kind is RefKind.It or RefKind.Previous or RefKind.Both or RefKind.All or RefKind.ByAction;
 }
 
 /// <summary>
@@ -167,6 +167,7 @@ public static partial class ContextOrders
         if (PointsIt().IsMatch(p)) return new(RefKind.It);
         if (PointsPrevious().IsMatch(p)) return new(RefKind.Previous);
         if (PointsBoth().IsMatch(p)) return new(RefKind.Both);
+        if (PointsAll().IsMatch(p)) return new(RefKind.All);
         p = Noun().Replace(Article().Replace(p, ""), "").Trim();
         return p.Length == 0 ? new(RefKind.It) : new(RefKind.Named, p);
     }
@@ -246,6 +247,9 @@ public static partial class ContextOrders
 
     [GeneratedRegex(@"^(?:both|both of them|them|them both|those|these|the two(?: of them)?|the two (?:windows|apps))$")]
     private static partial Regex PointsBoth();
+
+    [GeneratedRegex(@"^(?:everything|all|all of (?:them|it)|(?:all\s+)?(?:the |my |your )?(?:open )?(?:windows|apps|programs)|every (?:window|app|program))(?: that is open| there)?$")]
+    private static partial Regex PointsAll();
 
     [GeneratedRegex(@"^(?:(?:the|a|an|my|our|that|this|up)\s+)+(?=\S)")]
     private static partial Regex Article();

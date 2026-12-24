@@ -56,6 +56,12 @@ public static class ContextResolver
                 if (two.Count < 2 && desk.Windows.Count == 2) two = desk.Windows.Select(Subject.Of).ToList();
                 return two.Count == 2 ? new(two) : new([], Say: "I'm not sure which two you mean. Tell me their names.");
             }
+            case RefKind.All:
+            {
+                if (kind is not (DesktopKind.Close or DesktopKind.Minimize)) return Resolution.NotMine;
+                var all = desk.Windows.OrderByDescending(w => w.Focused).Select(Subject.Of).Where(s => Possible(kind, s)).ToList();
+                return all.Count > 0 ? new(all) : new([], Say: kind == DesktopKind.Close ? "Nothing is open." : "There's nothing left to minimize.");
+            }
             case RefKind.Previous:
             {
                 // The one before the one we're on: never the latest subject, nor the window in front.
