@@ -54,6 +54,45 @@ internal static class ServerTests
             t.Equal(0, config.Validate().Count, string.Join("; ", config.Validate()));
         });
 
+        t.Test("server memory: remember, recall and forget are understood without the model, and other talk isn't", () =>
+        {
+            void Is(string said, MemoryOrderKind kind, string text)
+            {
+                var o = MemoryOrders.Parse(said);
+                t.True(o is not null, said);
+                t.Equal(kind, o!.Kind, said);
+                t.Equal(text, o.Text, said);
+                t.Equal(ServerAct.Memory, ServerRouter.Route(said), said);
+            }
+            Is("Remember that my PC is upstairs.", MemoryOrderKind.Remember, "my PC is upstairs");
+            Is("please remember my favourite team is Kazma", MemoryOrderKind.Remember, "my favourite team is Kazma");
+            Is("What do you remember?", MemoryOrderKind.Recall, "");
+            Is("What do you remember about my PC?", MemoryOrderKind.Recall, "my PC");
+            Is("Forget about my favourite team", MemoryOrderKind.Forget, "my favourite team");
+            Is("Forget everything", MemoryOrderKind.ForgetAll, "");
+            foreach (var other in new[] { "Remember to call mum", "Remember when we went to Dubai?", "Forget it", "Forget about that", "Do you remember him?", "Turn on my PC", "Open Firefox" })
+                t.True(MemoryOrders.Parse(other) is null, other);
+        });
+
+        t.Test("server memory: a topic gives only its own facts, and they survive a restart", () =>
+        {
+            var file = Path.Combine(Path.GetTempPath(), "jarvis-test-" + Guid.NewGuid().ToString("N"), "memory.json");
+            try
+            {
+                var m = new Jarvis.Core.Chat.LongTermMemory(file);
+                m.Add("my PC is upstairs", now);
+                m.Add("my favourite team is Kazma", now);
+                var again = new Jarvis.Core.Chat.LongTermMemory(file);
+                t.Equal(2, again.All().Count);
+                t.Equal(1, again.Matching("favourite team").Count);
+                t.Equal(0, again.Matching("holiday").Count);
+            }
+            finally
+            {
+                if (Directory.Exists(Path.GetDirectoryName(file))) Directory.Delete(Path.GetDirectoryName(file)!, true);
+            }
+        });
+
         t.Test("wake-on-LAN: card addresses in any common form, and the magic packet is FF×6 then the address ×16", () =>
         {
             t.True(WakeOnLan.TryParseMac("A8:A1:59:12:34:56", out var mac));
@@ -215,7 +254,7 @@ internal static class ServerTests
             t.Equal(47830, link!.Port);
             t.Null(BrainLink.Parse("""{ "server": "", "port": 47830, "id": "a", "token": "b" }"""));
             t.Null(BrainLink.Parse("not json"));
-            foreach (var ok in new[] { "192.168.1.50", "10.0.0.2", "100.81.199.61", "salem-1.tailef2dd0.ts.net", "salem-1.local", "server.lan", "box.home.arpa", "fd7a:115c:a1e0::762f:c73e" })
+            foreach (var ok in new[] { "192.168.1.50", "10.0.0.2", "100.101.102.103", "server.example.ts.net", "salem-1.local", "server.lan", "box.home.arpa", "fd7a:115c:a1e0::1" })
                 t.True(BrainLink.AllowedServer(ok), ok);
             foreach (var bad in new[] { "8.8.8.8", "example.com", "salem-1", "evil.ts.net.example.com", "api.openai.com", "" })
                 t.False(BrainLink.AllowedServer(bad), bad);

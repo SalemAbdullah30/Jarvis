@@ -145,7 +145,8 @@ namespace Jarvis.Server
                 JARVIS server {S(s, "version")}: {S(s, "state")}
                   Listening:   {S(s, "listen_mode") switch { "addressed" => "no wake word (requests said to him)", "name" => "only with \"Jarvis\"", "off" => "muted", var m => m }}, room mic {(s["mic"]?.GetValue<bool>() == true ? "on" : "off")}
                   Your voice:  {S(s, "voice_only")}
-                  Voice:       {(s["voice_ready"]?.GetValue<bool>() == true ? "ready" : "not set up")}    Speech-to-text: {(s["speech_ready"]?.GetValue<bool>() == true ? "ready" : "not set up")}    Model: {S(s, "model")}
+                  Voice:       {(s["voice_ready"]?.GetValue<bool>() == true ? "ready" : "not set up")}    Speech-to-text: {(s["speech_ready"]?.GetValue<bool>() == true ? "ready" : "not set up")}    Model: {S(s, "model")}{(s["model_ready"]?.GetValue<bool>() == true ? "" : " (not ready: Ollama or the model is missing)")}
+                  Memory:      {S(s, "memory_facts")} fact(s)    Dashboard: http://127.0.0.1:{S(s, "port")}/
                   Desktop:     {(s["desktop"]?.GetValue<bool>() == true ? "ready (JARVIS can control the TV desktop)" : "not reachable: log out of Ubuntu and back in once")}
                   PC:          {(pc?["linked"]?.GetValue<bool>() != true ? "not linked (jarvis pair-pc)" : pc?["online"]?.GetValue<bool>() == true ? "on" : "off")}{(pc?["can_wake"]?.GetValue<bool>() == true ? "" : ", Wake-on-LAN not set (pc.mac)")}
                   Server:      CPU {S(h, "cpu_percent")}%, memory {S(h, "mem_used_gb")} of {S(h, "mem_total_gb")} GB, disk {S(h, "disk_free_gb")} GB free{(h?["cpu_temp_c"] is null ? "" : $", {S(h, "cpu_temp_c")} °C")}

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **The home server remembers:** "remember that my PC is upstairs", "what do you remember about my PC?" and "forget about
+  my PC" work without the model, are kept in `/opt/jarvis/data/memory.json`, and are given to the model with a request
+  they bear on. "Forget everything" asks first. Passwords, keys and card numbers are refused, as on the PC.
+- **A dashboard for the home server:** `http://SERVER:47830/` shows how JARVIS and the server are doing. Read-only, home
+  network (and Tailscale) only, and never what was heard or said.
+- **JARVIS on a small server of its own:** `scripts/linux/setup-standalone.sh` installs Ollama with a small model
+  (`qwen3:1.7b`) and light settings. The installer now uses the model named in `server.json`.
 - **JARVIS controls the Ubuntu server's desktop:** "close this", "open Firefox", "switch to Jellyfin", "make it full
   screen", "pause", "volume up", "type …", "press F11", "what's open?", and any terminal command after he asks "Shall
   I run …?" and you say yes. Docker containers checked on request. Works with GNOME's Wayland through a small GNOME

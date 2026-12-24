@@ -1,5 +1,26 @@
 # Next steps
 
+## 2026-12-24 (20:30): home server 2, on its own, on temporary hardware
+
+Salem's request: JARVIS independent of home server 1, light models for now, everything configurable for later (16 GB RAM
+and a GTX 1660 Super are planned). Now: i5-10500, 8 GB RAM, GTX 1050 Ti, Ubuntu 26.04, GNOME 50, no microphone.
+
+- Memory on the server: `MemoryOrders` (remember, recall, forget, by fixed rules) on the shared `LongTermMemory`, kept in
+  data/memory.json and given to the model. "Forget everything" asks first.
+- Dashboard: GET / serves `hud/server.html` (built into the program), which reads only /status. /status gained
+  model_ready and memory_facts.
+- `scripts/linux/setup-standalone.sh` and `ollama.service`: Ollama v0.40.25 (checked), qwen3:1.7b (owner asked for light
+  models here; the project's default stays qwen3:8b), mic off, then the installer, then this checkout's build.
+- The installer offers the model named in server.json.
+
+Verified on server 2, in a temporary folder: build 0 warnings, 351 tests; ask/remember/recall/forget, a fact surviving a
+restart, a secret refused, unsigned and keyless requests refused; the dashboard at two widths; real conversation with
+qwen3:1.7b. First reply 13 s (model loading), then 2 to 4 s, on the processor; through nouveau's Vulkan it was 53 s and
+14 s, so Vulkan is off. The model takes about 1.9 GB of RAM while loaded.
+
+NOT RUN: setup-standalone.sh itself (needs sudo), the services after a reboot, Kokoro, whisper, a microphone, desktop
+control on server 2, NVIDIA's driver. qwen3:1.7b is weak: it answered "which team do I support?" as if it were its own team.
+
 ## 2026-12-22 (08:50): desktop control confirmed on salem-1; next home is server 2
 
 Salem ran the update on salem-1 (GNOME 50, Wayland), logged out and in, and reports desktop control works. The one
@@ -48,7 +69,7 @@ model download, not asked yet); home server 2, the PC, and the ears moving to th
 Live on salem-1 (Ubuntu, i5-10400F, GTX 1660 Super; Ollama in Docker; TV on HDMI): the one-line install ran end to
 end (whisper.cpp v1.9.6 built there, all checked downloads passed, the service started); `jarvis status` ready;
 `jarvis say` came out of the TV (speaker plughw:1,3); `jarvis ask "What time is it?"` answered with qwen3:8b; the
-iPhone app (JARVIS PC) paired with the server at 192.168.1.94.
+iPhone app (JARVIS PC) paired with the server at its home address.
 
 Fixed on the way: the installer's model download now goes through Ollama's API (Ollama in Docker has no `ollama`
 command on the host); `jarvis update` failed with git's "dubious ownership" in /opt/jarvis/src (now safe.directory on

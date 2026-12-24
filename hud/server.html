@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:">
+<link rel="icon" href="data:,">
+<title>JARVIS server</title>
+<style>
+/* The HUD's colours (hud.css, Graphite & Ice). Read-only: this page shows /status, never words heard or said. */
+:root { --bg:#07090c; --card:#0e1217; --well:#0a0d11; --line:#1a222b; --text:#dde6ee; --dim:#8a97a6; --cyan:#7fdbff; --mint:#5be3a8; --coral:#ff8a73; --amber:#ffd27a; color-scheme:dark }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 "Segoe UI",Ubuntu,system-ui,sans-serif }
+main { max-width:1080px; margin:0 auto; padding:clamp(20px,4vw,48px) 16px }
+header { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; margin-bottom:24px }
+h1 { font-size:32px; margin:0; font-weight:600 }
+#state { font-size:20px; color:var(--cyan) }
+#state.bad { color:var(--coral) }
+#version { color:var(--dim); margin-left:auto }
+.cols { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)) }
+section { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:20px }
+h2 { font-size:16px; font-weight:600; margin:0 0 12px }
+dl { margin:0 } dl div { display:flex; justify-content:space-between; gap:16px; padding:8px 0; border-top:1px solid var(--line) }
+dl div:first-child { border-top:0 } dt { color:var(--dim) } dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+.ok { color:var(--mint) } .off { color:var(--dim) } .bad { color:var(--coral) }
+.meter { margin-bottom:16px } .meter p { display:flex; justify-content:space-between; margin:0 0 6px } .meter span:first-child { color:var(--dim) }
+.bar { height:8px; background:var(--well); border-radius:4px; overflow:hidden } .bar i { display:block; height:100%; width:0; background:var(--cyan) } .bar i.high { background:var(--amber) }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>JARVIS</h1><span id="state" role="status">Connecting…</span><span id="version"></span></header>
+  <div class="cols">
+    <section><h2>Assistant</h2><dl id="parts"></dl></section>
+    <section><h2>This server</h2><div id="meters"></div><dl id="facts"></dl></section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+function row(list, name, text, look) {
+  const d = document.createElement('div'), t = document.createElement('dt'), v = document.createElement('dd');
+  t.textContent = name; v.textContent = text; if (look) v.className = look; d.append(t, v); list.append(d);
+}
+function meter(name, percent, text) {
+  const m = document.createElement('div'); m.className = 'meter';
+  const p = document.createElement('p'), a = document.createElement('span'), b = document.createElement('span');
+  a.textContent = name; b.textContent = text; p.append(a, b);
+  const bar = document.createElement('div'), fill = document.createElement('i'); bar.className = 'bar';
+  fill.style.width = Math.min(100, Math.max(0, percent)) + '%'; if (percent >= 85) fill.className = 'high';
+  bar.append(fill); m.append(p, bar); $('meters').append(m);
+}
+function uptime(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + ' d ' : '') + (d || h ? h + ' h ' : '') + m + ' min'; }
+function show(s) {
+  const names = { ready: 'Ready', thinking: 'Thinking', speaking: 'Speaking', paused: 'Room mic muted' };
+  $('state').textContent = names[s.state] || s.state; $('state').className = '';
+  $('version').textContent = 'Version ' + s.version;
+  for (const id of ['parts', 'meters', 'facts']) $(id).replaceChildren();
+  const p = $('parts'), yes = (ok, good, bad) => [ok ? good : bad, ok ? 'ok' : 'bad'];
+  row(p, 'Language model', ...yes(s.model_ready, s.model, s.model + ' not available'));
+  row(p, 'Speech to text', ...yes(s.speech_ready, 'Ready', 'Not set up'));
+  row(p, 'Voice', ...yes(s.voice_ready, 'Ready', 'Not set up'));
+  row(p, 'Room microphone', s.mic ? 'On' : s.listen_mode === 'off' ? 'Muted' : 'No sound coming in', s.mic ? 'ok' : s.listen_mode === 'off' ? 'off' : 'bad');
+  row(p, 'Desktop control', ...yes(s.desktop, 'Ready', 'Not connected'));
+  row(p, 'Windows PC', !s.pc.linked ? 'Not linked' : s.pc.online ? 'On' : 'Off', s.pc.online ? 'ok' : 'off');
+  row(p, 'Remembered facts', String(s.memory_facts));
+  const h = s.health;
+  meter('Processor', h.cpu_percent, Math.round(h.cpu_percent) + '%');
+  meter('Memory', 100 * h.mem_used_gb / h.mem_total_gb, h.mem_used_gb.toFixed(1) + ' of ' + h.mem_total_gb.toFixed(1) + ' GB');
+  meter('Disk', 100 * (1 - h.disk_free_gb / h.disk_total_gb), Math.round(h.disk_free_gb) + ' GB free of ' + Math.round(h.disk_total_gb));
+  if (h.cpu_temp_c != null) row($('facts'), 'Processor temperature', Math.round(h.cpu_temp_c) + ' °C');
+  if (h.gpu_temp_c != null) row($('facts'), 'Graphics card temperature', Math.round(h.gpu_temp_c) + ' °C');
+  row($('facts'), 'Running for', uptime(h.uptime_seconds));
+}
+async function refresh() {
+  if (!document.hidden) {
+    try { const r = await fetch('/status', { cache: 'no-store' }); if (!r.ok) throw 0; show(await r.json()); }
+    catch { $('state').textContent = 'Not answering. Trying again…'; $('state').className = 'bad'; }
+  }
+  setTimeout(refresh, 5000);
+}
+refresh();
+</script>
+</body>
+</html>

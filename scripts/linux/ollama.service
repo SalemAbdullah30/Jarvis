@@ -1,0 +1,21 @@
+[Unit]
+Description=Ollama (the language model server for JARVIS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ollama
+Group=ollama
+# This machine only; one model at a time, one request at a time, so a small server isn't filled up.
+Environment=OLLAMA_HOST=127.0.0.1:11434
+Environment=OLLAMA_MAX_LOADED_MODELS=1
+Environment=OLLAMA_NUM_PARALLEL=1
+# Ubuntu's basic graphics driver (nouveau) keeps the card slow: replies took 4 times longer on it than on the processor.
+# NVIDIA's own driver uses CUDA, which this doesn't turn off.
+Environment=OLLAMA_VULKAN=0
+ExecStart=/usr/local/bin/ollama serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

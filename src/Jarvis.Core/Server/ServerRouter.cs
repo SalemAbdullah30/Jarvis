@@ -13,6 +13,8 @@ public enum ServerAct
     WakePc,
     PcStatus,
     ServerStatus,
+    /// <summary>"Remember that …", "what do you remember?", "forget …": kept in data/memory.json on this server.</summary>
+    Memory,
     /// <summary>Something to do on the PC (he named it): passed to the JARVIS running there.</summary>
     ToPc,
     /// <summary>A plain order for this Ubuntu desktop ("close this", "open Firefox", "pause"): done at once.</summary>
@@ -36,6 +38,8 @@ public static partial class ServerRouter
         if (t.Length == 0) return ServerAct.Attention;
         if (ListenGate.EndsListening(request)) return ServerAct.EndConversation;
         if (Stop().IsMatch(t)) return ServerAct.Stop;
+        // Before the PC: "remember that my PC is upstairs" is a fact, not something to do there.
+        if (MemoryOrders.Parse(request) is not null) return ServerAct.Memory;
         if (PcStatus().IsMatch(t)) return ServerAct.PcStatus;
         if (WakePc().IsMatch(t) && !Off().IsMatch(t)) return ServerAct.WakePc;
         if (ServerStatus().IsMatch(t)) return ServerAct.ServerStatus;

@@ -33,6 +33,30 @@ speech models, each checked against a known SHA-256). Running it again adds only
 What must already be there: Ubuntu with `sudo`, internet, and **Ollama** on `127.0.0.1:11434` with `qwen3:8b` (the
 installer offers `ollama pull qwen3:8b` if it's missing). Ollama in Docker works if it's published on 127.0.0.1:11434.
 
+### A small server of its own (home server 2)
+
+From a checkout of the project, this installs Ollama with a small model, light settings, and then JARVIS as above:
+
+```bash
+sudo bash ~/jarvis/scripts/linux/setup-standalone.sh
+```
+
+The room mic starts off, so no speech-to-text process runs until there's a microphone. To grow later, change
+`/opt/jarvis/config/server.json` and run `jarvis restart`:
+
+| When | Change |
+| --- | --- |
+| A microphone is connected | `listen.mode` to `"addressed"`, `listen.microphone` to its device (`arecord -l`) |
+| 16 GB RAM and a 6 GB card | the NVIDIA driver, then `ollama pull qwen3:4b` and `model.name` to `"qwen3:4b"` |
+| More than that | `model.name` `"qwen3:8b"`, `context_tokens` 8192, `keep_warm_minutes` 60 (the normal settings) |
+
+## Dashboard and memory
+
+`http://SERVER:47830/` shows how JARVIS and the server are doing (read-only, home network only, no words heard or said).
+
+"Remember that …", "what do you remember (about …)?" and "forget …" are kept in `/opt/jarvis/data/memory.json`. Moving to
+new hardware: copy `/opt/jarvis/data` and `/opt/jarvis/config/server.json`.
+
 ## Then, once
 
 | Step | Command |

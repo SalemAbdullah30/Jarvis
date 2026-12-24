@@ -16,6 +16,9 @@
     <ProjectReference Include="..\Jarvis.Core\Jarvis.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\..\hud\server.html" LogicalName="dashboard.html" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="..\Jarvis.App\Speech\SherpaNative.cs" Link="Shared\SherpaNative.cs" />
     <Compile Include="..\Jarvis.App\Speech\KokoroEngine.cs" Link="Shared\KokoroEngine.cs" />
     <Compile Include="..\Jarvis.App\Speech\SileroVad.cs" Link="Shared\SileroVad.cs" />

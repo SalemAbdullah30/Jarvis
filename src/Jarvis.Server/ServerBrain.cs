@@ -16,7 +16,7 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem);
 /// audit log (data/audit-YYYY-MM.log) with what he did and whether it worked.
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, IChatModel model, Conversation conversation,
-    PcLink pc, RoomVoice voice, DesktopLink desktop)
+    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory)
 {
     private readonly SemaphoreSlim _one = new(1, 1);
     private ListenGate _gate = new(config.Listen.Mode, TimeSpan.FromSeconds(config.Listen.FollowUpSeconds));
@@ -25,6 +25,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     private string? _pendingCommand;
     private DateTime _pendingCommandUntil;
     private DateTime _pendingUntil;
+    private DateTime _pendingForgetUntil;
     private string _lastReply = "";
 
     /// <summary>addressed, name or off ("jarvis mute" / "jarvis unmute" change it until the next restart).</summary>
@@ -117,6 +118,16 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         }
         _pendingForPc = null;
 
+        // "That erases all 12 things. Shall I?" … "Yes." → only then.
+        var forgetAsked = DateTime.UtcNow < _pendingForgetUntil;
+        _pendingForgetUntil = default;
+        if (forgetAsked && Offers.Accept("Shall I forget it all?", request) is not null)
+        {
+            memory.Forget("everything");
+            return new TurnResult(ServerAct.Memory, "Done. I've forgotten all of it.", null);
+        }
+        if (forgetAsked && No(request)) return new TurnResult(ServerAct.Memory, "Very well, I'll keep it.", null);
+
         var act = ServerRouter.Route(request);
         switch (act)
         {
@@ -141,6 +152,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 return new TurnResult(act, $"Waking your {PcWord} now.", null);
             case ServerAct.ServerStatus:
                 return new TurnResult(act, (await HealthReader.ReadAsync(ct).ConfigureAwait(false)).Spoken(), null);
+            case ServerAct.Memory when MemoryOrders.Parse(request) is { } order:
+                return Remembering(order);
             case ServerAct.ToPc:
                 if (!pc.Paired)
                 {
@@ -157,13 +170,37 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 _pendingForPc = request;
                 _pendingUntil = DateTime.UtcNow.AddSeconds(45);
                 return new TurnResult(act, $"Your {PcWord} is off. Shall I turn it on?", "pc off");
-            case ServerAct.Desktop when DesktopCommands.Parse(request) is { } order:
+            case ServerAct.Desktop when DesktopCommands.Parse(request) is { } desktopOrder:
             {
-                var (ok, say) = await desktop.DoAsync(order, ct).ConfigureAwait(false);
+                var (ok, say) = await desktop.DoAsync(desktopOrder, ct).ConfigureAwait(false);
                 return new TurnResult(act, say, ok ? null : "desktop");
             }
             default:
                 return await ChatAsync(request, from, ct).ConfigureAwait(false);
+        }
+    }
+
+    private TurnResult Remembering(MemoryOrder order)
+    {
+        switch (order.Kind)
+        {
+            case MemoryOrderKind.Remember:
+                var (ok, said) = memory.Add(order.Text, DateTime.Now);
+                return new TurnResult(ServerAct.Memory, ok ? "I'll remember that." : said, ok ? null : "not kept");
+            case MemoryOrderKind.Recall:
+                var facts = order.Text.Length == 0 ? memory.All() : memory.Matching(order.Text);
+                if (facts.Count == 0) return new TurnResult(ServerAct.Memory, order.Text.Length == 0 ? "You haven't asked me to remember anything yet." : "Nothing about that, I'm afraid.", null);
+                var some = facts.TakeLast(8).Select(f => f.Text);
+                return new TurnResult(ServerAct.Memory, $"You told me: {string.Join("; ", some)}.{(facts.Count > 8 ? $" And {facts.Count - 8} more." : "")}", null);
+            case MemoryOrderKind.ForgetAll:
+                var all = memory.All().Count;
+                if (all == 0) return new TurnResult(ServerAct.Memory, "There's nothing to forget.", null);
+                _pendingForgetUntil = DateTime.UtcNow.AddSeconds(45);
+                return new TurnResult(ServerAct.Memory, $"That erases everything you've told me, {all} in all. Shall I?", null);
+            default:
+                var gone = memory.Forget(order.Text);
+                return gone.Count == 0 ? new TurnResult(ServerAct.Memory, "I don't have anything remembered about that.", "nothing matched")
+                    : new TurnResult(ServerAct.Memory, $"Forgotten: {string.Join("; ", gone.Select(f => f.Text))}.", null);
         }
     }
 
@@ -184,6 +221,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         var situation = ServerPersona.Situation(online, pc.Paired, heardFrom) + (desktopReady
             ? " The Ubuntu desktop (the TV) is ready for your tools."
             : " The Ubuntu desktop isn't reachable right now (he needs to log out of Ubuntu and back in once); say so if he asks you to do something on it.");
+        if (memory.Note(request) is { } remembered) situation += "\n" + Jarvis.Core.Config.Owner.Fill(remembered);
         var messages = conversation.Build(request, DateTime.Now, situation).ToList();
         var tools = desktopReady ? DesktopTools.Specs() : null;
         var trace = new List<ChatMessage>();

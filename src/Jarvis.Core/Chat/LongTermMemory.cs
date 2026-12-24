@@ -69,6 +69,16 @@ public sealed partial class LongTermMemory
         }
     }
 
+    /// <summary>The facts about a topic, and only those (unlike <see cref="Relevant"/>, which gives them all while there are few).</summary>
+    public IReadOnlyList<MemoryFact> Matching(string topic)
+    {
+        lock (_lock)
+        {
+            var words = Words(topic);
+            return _facts.Where(f => Score(f.Text, words) >= Math.Max(1, words.Count * 0.6)).ToList();
+        }
+    }
+
     /// <summary>
     /// The facts worth giving the model for this request (all of them while there are only a few).
     /// With a query embedding, meaning counts too: "where are my games" finds "Steam library is on D:".

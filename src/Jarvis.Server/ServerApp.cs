@@ -33,6 +33,7 @@ internal sealed class ServerApp : IDisposable
     private readonly SpeakerCheck _voiceOnly;
     private readonly PcLink _pc;
     private readonly DesktopLink _desktop;
+    private readonly LongTermMemory _memory;
     private readonly ServerBrain _brain;
     private readonly string _controlKey;
     private VoiceLoop? _loop;
@@ -56,7 +57,8 @@ internal sealed class ServerApp : IDisposable
         var conversation = new Conversation(Jarvis.Core.Config.Owner.Fill(persona), config.Model.MemoryTurns, TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes));
         var model = new OllamaChat(_ollama, config.Model.Name, defaultThink: false, contextTokens: config.Model.ContextTokens);
         _desktop = new DesktopLink(config.Desktop, ServerPaths.DesktopKeyFile(paths));
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop);
+        _memory = new LongTermMemory(Path.Combine(paths.Data, "memory.json"));
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory);
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -92,6 +94,7 @@ internal sealed class ServerApp : IDisposable
             _voiceOnly.MissingFiles() is { } noPrint ? $"Your voice only: off ({noPrint})." : "Your voice only: not recorded yet. Run: jarvis enroll");
         Log.Write(_pc.Paired ? $"PC link: paired with {_pc.PcName}." : "PC link: not paired yet. Run: jarvis pair-pc");
         if (!_pc.CanWake) Log.Write("Wake-on-LAN: off until pc.mac is set in config/server.json.");
+        Log.Write($"Memory: {_memory.All().Count} fact(s) kept in data/memory.json.");
         _ = Task.Run(CheckModelAsync);
         _ = Task.Run(async () => Log.Write(!_config.Desktop.Enabled ? "Desktop control: off (desktop.enabled)."
             : await _desktop.ReadyAsync(CancellationToken.None) ? "Desktop control: ready (the Ubuntu desktop on the TV)."
@@ -141,6 +144,31 @@ internal sealed class ServerApp : IDisposable
         }
     }
 
+    /// <summary>The dashboard page (GET /): built into the program, reads only /status.</summary>
+    private static readonly Lazy<byte[]> DashboardPage = new(() =>
+    {
+        using var page = typeof(ServerApp).Assembly.GetManifestResourceStream("dashboard.html")!;
+        using var copy = new MemoryStream();
+        page.CopyTo(copy);
+        return copy.ToArray();
+    });
+
+    /// <summary>Whether Ollama answers and has the model. Quick: the dashboard asks every few seconds.</summary>
+    private async Task<bool> ModelReadyAsync(CancellationToken ct)
+    {
+        using var quick = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        quick.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            var tags = JsonNode.Parse(await _ollama.GetStringAsync("api/tags", quick.Token).ConfigureAwait(false));
+            return (tags?["models"] as JsonArray)?.Any(m => m?["name"]?.GetValue<string>() is { } n && (n == _config.Model.Name || n == _config.Model.Name + ":latest")) == true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
     private static string Version => typeof(ServerApp).Assembly.GetName().Version?.ToString(3) ?? "?";
 
     /// <summary>This server's addresses on the home network (what the iPhone app and the PC are given).</summary>
@@ -158,6 +186,7 @@ internal sealed class ServerApp : IDisposable
     private async Task<Reply> HandleAsync(HttpRequestHead request, byte[] body, IPAddress remote, CancellationToken ct)
     {
         if (request is { Method: "GET", Path: "/status" }) return Reply.Json(200, await PublicStatusAsync(ct).ConfigureAwait(false));
+        if (request is { Method: "GET", Path: "/" or "/dashboard" }) return new Reply(200, "text/html; charset=utf-8", DashboardPage.Value);
         JsonObject? json = null;
         var isJson = !request.Path.StartsWith(BrainRoutes.ModelPrefix, StringComparison.Ordinal) && !request.Path.StartsWith(BrainRoutes.SpeechPrefix, StringComparison.Ordinal);
         if (isJson && body.Length > 0)
@@ -263,6 +292,8 @@ internal sealed class ServerApp : IDisposable
         ["voice_ready"] = _voice.MissingFiles() is null,
         ["speech_ready"] = _whisper.MissingFiles() is null,
         ["model"] = _config.Model.Name,
+        ["model_ready"] = await ModelReadyAsync(ct).ConfigureAwait(false),
+        ["memory_facts"] = _memory.All().Count,
         ["pc"] = new JsonObject { ["linked"] = _pc.Paired, ["online"] = _pc.Paired && await _pc.OnlineAsync(ct).ConfigureAwait(false), ["can_wake"] = _pc.CanWake },
         ["desktop"] = _config.Desktop.Enabled && await _desktop.ReadyAsync(ct).ConfigureAwait(false),
         ["health"] = (await HealthReader.ReadAsync(ct).ConfigureAwait(false)).ToJson(),

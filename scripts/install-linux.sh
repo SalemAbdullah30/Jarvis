@@ -236,15 +236,18 @@ else
 fi
 
 say "The AI model"
+# The model named in server.json (a small one on a small machine), not a fixed one.
+MODEL=$(grep -v '^ *//' "$ROOT/config/server.json" | grep -oE '"name": *"[^"]+"' | head -1 | cut -d'"' -f4)
+MODEL="${MODEL:-qwen3:8b}"
 if curl -fs --max-time 3 http://127.0.0.1:11434/api/tags -o "$TMP/tags.json"; then
-  if grep -q '"qwen3:8b"' "$TMP/tags.json"; then ok "Ollama has qwen3:8b"
+  if grep -qF "\"$MODEL\"" "$TMP/tags.json"; then ok "Ollama has $MODEL"
   else
-    warn "Ollama is running but doesn't have qwen3:8b (about 5 GB)."
+    warn "Ollama is running but doesn't have $MODEL."
     # Through Ollama's own API, so it works whether Ollama is installed here or runs in Docker.
-    if ask "Download qwen3:8b into Ollama now?"; then
-      if pull_model qwen3:8b; then ok "qwen3:8b ready"; else warn "the download didn't finish; try again: jarvis update"; fi
+    if ask "Download $MODEL into Ollama now?"; then
+      if pull_model "$MODEL"; then ok "$MODEL ready"; else warn "the download didn't finish; try again: jarvis update"; fi
     else
-      echo "  Later:  curl http://127.0.0.1:11434/api/pull -d '{\"model\":\"qwen3:8b\"}'"
+      echo "  Later:  curl http://127.0.0.1:11434/api/pull -d '{\"model\":\"$MODEL\"}'"
     fi
   fi
 else
