@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **JARVIS can look into and restart what you approve on your servers:** "show me the logs of wcs-web", "restart it", "undo that". Each machine keeps its
+  own list of what's approved, changes need a yes to that exact action, and the result is checked. Guide: `docs/LINUX_SERVER.md`.
+- **The model no longer has a way to propose terminal commands** on the server. "Run the command …", said by you, still asks and runs.
+- **First answers after a pause are quick:** the model is loaded and has read its instructions by the time the app is open.
 - **The home server watches his machines** and tells his iPhone when something important goes wrong, why, and what he'd do,
   and when it's over. "What happened?", "why is the swap so high?", "maintenance on Server One for two hours".
   Notifications are Web Push, encrypted for the phone; settings in `config/watch.example.json`.

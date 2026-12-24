@@ -21,6 +21,19 @@ public sealed class DeviceReportSettings
     public string HostKey { get; set; } = "";
 }
 
+/// <summary>The way to a machine's list of approved actions (scripts/linux/control). Without it, JARVIS can only look at the machine.</summary>
+public sealed class DeviceControlSettings
+{
+    /// <summary>"ssh" (another Linux machine), or "local" (this one, through its own socket). A PC gets a kind of its own when it's there.</summary>
+    public string Via { get; set; } = "ssh";
+    public string Host { get; set; } = "";
+    public string User { get; set; } = "jarvis-control";
+    public int Port { get; set; } = 22;
+    /// <summary>The machine's own SSH key ("ssh-ed25519 AAAA…"): anything else answering there is refused.</summary>
+    public string HostKey { get; set; } = "";
+    public string Socket { get; set; } = "/run/jarvis-control.sock";
+}
+
 /// <summary>One machine JARVIS knows. A new one is a new entry in config/devices.json, not new code.</summary>
 public sealed class Device
 {
@@ -41,6 +54,7 @@ public sealed class Device
     /// <summary>Netdata's own id for the machine. An answer with another id isn't this machine, so it isn't used.</summary>
     public string MachineId { get; set; } = "";
     public DeviceReportSettings? Report { get; set; }
+    public DeviceControlSettings? Control { get; set; }
     public List<DeviceService> Services { get; set; } = [];
     /// <summary>Alarms of its monitoring that he knows about and doesn't want to hear ("Memory inventory loss" while a stick is lent out).</summary>
     public List<string> IgnoreAlarms { get; set; } = [];
@@ -95,6 +109,8 @@ public sealed partial class DeviceRegistry(IReadOnlyList<Device> devices)
             // These end up in ssh's arguments: nothing that could be read as an option or a command.
             if (d.Report is { } r && (!HostName().IsMatch(r.Host) || !UserName().IsMatch(r.User) || !HostKey().IsMatch(r.HostKey)))
                 return $"{d.Id}: report needs a plain host, user and host_key (ssh-ed25519 …)";
+            if (d.Control is { } c && (c.Via is not ("ssh" or "local") || c.Via == "local" != d.IsSelf || c.Via == "ssh" && (!HostName().IsMatch(c.Host) || !UserName().IsMatch(c.User) || !HostKey().IsMatch(c.HostKey))))
+                return $"{d.Id}: control needs via \"local\" on this machine, or \"ssh\" with a plain host, user and host_key on another";
         }
         return null;
     }

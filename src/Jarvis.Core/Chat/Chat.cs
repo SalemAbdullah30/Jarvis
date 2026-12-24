@@ -130,6 +130,17 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
         }
     }
 
+    /// <summary>
+    /// Has Ollama load the model, and nothing else; a moment when it's loaded already. Ollama doesn't notice a cancelled request while it
+    /// loads, and then answers it in full with the next one waiting (25 Dec: 20 seconds for "the capital of France").
+    /// </summary>
+    public async Task LoadAsync(JsonNode keepAlive, CancellationToken ct)
+    {
+        var payload = new JsonObject { ["model"] = model, ["stream"] = false, ["keep_alive"] = keepAlive.DeepClone(), ["options"] = new JsonObject { ["num_ctx"] = contextTokens } };
+        try { using var _ = await http.PostAsJsonAsync("api/generate", payload, ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException && !ct.IsCancellationRequested) { } // the question itself will say so
+    }
+
     /// <summary>A short question whose answer must fit a JSON schema (Ollama keeps the model to it). Null when there's no answer.</summary>
     public async Task<string?> AskJsonAsync(string system, string user, JsonObject schema, JsonNode keepAlive, int maxTokens, CancellationToken ct = default)
     {
@@ -208,7 +219,7 @@ public sealed partial class OllamaChat(HttpClient http, string model, bool? defa
 /// Short-term memory for follow-ups ("and the other one?"). Forgets after a few quiet minutes, so an
 /// old topic never leaks into a new request. Every turn carries the real time read from the clock.
 /// </summary>
-public sealed class Conversation(string persona, int maxTurns, TimeSpan forgetAfter)
+public sealed partial class Conversation(string persona, int maxTurns, TimeSpan forgetAfter)
 {
     private const int MaxToolTextInHistory = 400;
     private readonly List<List<ChatMessage>> _turns = [];
@@ -220,15 +231,22 @@ public sealed class Conversation(string persona, int maxTurns, TimeSpan forgetAf
     /// <summary>Every finished turn (what the owner said, what JARVIS said, when): kept in the history he can ask about later.</summary>
     public event Action<string, string, DateTime>? Recorded;
 
-    public IReadOnlyList<ChatMessage> Build(string userText, DateTime nowLocal, string situation)
+    /// <param name="steady">Only the date is in the instructions; the time goes with a request that's about time. The instructions then stay word for word the same, so the
+    /// model keeps them as read. (With every request, a small model drags the date into its answer.) On a processor without a graphics card, reading them again every new minute took 5 to 14 seconds.</param>
+    public IReadOnlyList<ChatMessage> Build(string userText, DateTime nowLocal, string situation, bool steady = false)
     {
         // A command's context goes stale fast; a conversation is kept longer (three times as long), so
         // "and what about tomorrow?" after a pause still means something.
         if (nowLocal - _lastTurn > (_lastWasChat ? forgetAfter * 3 : forgetAfter)) _turns.Clear();
         var clock = nowLocal.ToString("dddd d MMMM yyyy, h:mm tt", CultureInfo.InvariantCulture);
+        if (steady) return [new ChatMessage("system", Jarvis.Core.Config.Owner.Fill($"{persona.Trim()}\n\nToday is {nowLocal.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture)}.\n{situation}")), .. _turns.SelectMany(t => t),
+            new ChatMessage("user", AboutTime().IsMatch(userText) ? $"(The clock says {nowLocal.ToString("h:mm tt", CultureInfo.InvariantCulture)}.)\n{userText}" : userText)];
         var system = $"{persona.Trim()}\n\nCurrent local time (read from the PC clock): {clock}.\n{situation}";
         return [new ChatMessage("system", Jarvis.Core.Config.Owner.Fill(system)), .. _turns.SelectMany(t => t), new ChatMessage("user", userText)];
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(?:time|clock|now|tonight|morning|afternoon|evening|late|early|midnight|noon|until|hours? (?:left|ago|from))\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex AboutTime();
 
     /// <summary>
     /// Keeps the whole turn, tool calls and their real results included. A small model copies what it

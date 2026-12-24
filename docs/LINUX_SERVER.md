@@ -154,12 +154,39 @@ request (phone, typed, room) → DeviceTalk (which machine, what about it; remem
 
 - **The list** is `/opt/jarvis/config/devices.json` (example: `config/devices.example.json`). A new machine is a new entry. `jarvis servers` prints everything measured now.
   A machine with Netdata, Windows included, needs no new code; another kind of source is one more method in `DeviceMonitor`.
-- **Read only.** "Restart Server One" is refused, and "run the command … on Server One" never runs here instead.
+- **Measuring is read only.** What may be changed is a separate thing, below. "Run the command … on Server One" is refused, and never runs here instead.
 - **Who can read Netdata:** any device on the tailnet, because Netdata has no login of its own there. Tailscale is what lets JARVIS in; no port is public.
 - **The report** (`scripts/linux/monitor/install.sh`, run on the other machine): an account without password, sudo or Docker access, whose key is limited to JARVIS's
   Tailscale address and to one report. A separate service without network runs `docker ps` every 15 seconds for it. `--remove` takes it all away.
   JARVIS's key is `/opt/jarvis/data/monitor/key`: readable by the service only, never in a log, the memory or a prompt.
 - What isn't measured is said to be missing. A machine that doesn't answer is said not to, and one that answers with another identity isn't used.
+
+## Changing things on his machines
+
+"Show me the logs of wcs-web on Server One", "any errors in its logs?", "restart it", "stop the container …", "close Firefox on Server One", "undo that",
+"what did you just do?", "what can you control on Server One?".
+
+```
+request → ControlDialog (rules only, no model) → looking: at once
+                                               → a change: "Shall I restart the container wcs-web on Server One?" → his yes → done once → looked at again → told, remembered
+   → RemoteHands: this machine's own socket, or SSH to the account jarvis-control (over Tailscale; the machine's host key must match)
+   → on the machine: /usr/local/lib/jarvis-control/act, which checks everything again against /etc/jarvis-control/allowed
+```
+
+- **Install** on JARVIS's own server: `sudo bash scripts/linux/control/install.sh local`. On another machine: `sudo bash install.sh "KEY" ADDRESS` with JARVIS's
+  key (`/opt/jarvis/data/control/key.pub`) and Tailscale address. Then `control` in `devices.json` (example: `config/devices.example.json`). `--remove` takes it all away.
+- **Approving** is done on the machine itself, by its owner: `sudo jarvis-control allow container wcs-web restart`, `allow service nmbd logs restart`, `allow app firefox close`, `deny …`, `list`.
+  At first JARVIS may read the containers' logs and nothing else, and the main switch is off: `sudo jarvis-control changes on [MACHINE…]`. The machines named there must
+  not be able to reach this one's SSH; it asks Tailscale for the rules in force and stays off when they can. `changes off` works at once.
+- **What can go over the line** is a fixed verb, a kind and a plain name. There's no command, shell, sudo or Docker socket in it anywhere, and the model has no tool for any of this (it lost `run_command` too).
+  SSH, Tailscale, Docker, the login and JARVIS himself are never touched, even if they're put in the list.
+- **The yes** is for one action on one thing on one machine: it must come next, from the same place, within a minute. The machine gave out a one-time token for exactly that action and takes it once.
+- **Afterwards** the machine is looked at: a restart counts when it's a new start that still runs three seconds later and isn't unhealthy. A lost connection is said to be that, and nothing is tried twice.
+- **Undo:** a stop and a start can be taken back (asked first, too). A restart can't, and a closed app can't be opened from here. An app is asked to close and never forced.
+- **Logs** are summed up by rule and shown to him only: never to the model (strangers write in them), never into JARVIS's log or memory. Passwords, keys, addresses and numbers are blanked.
+- **Record:** `data/actions.json` and the audit log here, and `sudo journalctl -t jarvis-control` on the machine.
+- **Trying it:** `sudo jarvis-control test on` makes a harmless container and service, both called jarvis-test, that go by themselves after 30 minutes. `bash scripts/linux/control/test.sh` tests the helper without root.
+- **The Windows PC** will be one more way in `RemoteHands` and a helper of its own there with the same lines; asking, confirming, remembering and undoing stay as they are.
 
 ## Watching, incidents and notifications
 
@@ -171,7 +198,7 @@ Watcher, every minute (containers and the SSH report every other one)
    → Causes (what uses the most, what grew in the last hour, is anything really waiting, what else is wrong) → Telling → PushSender → iPhone
 ```
 
-- **Read only.** Nothing here can restart or change a machine; recommendations are his to carry out.
+- **Read only.** The watch never restarts or changes anything; recommendations are his to carry out, or to ask for (below).
 - **Settings:** `/opt/jarvis/config/watch.json` (all of them with their defaults: `config/watch.example.json`): limits, how long, cooldown, reminders, quiet hours, other limits per machine.
 - **Known changes** (`known`): "one RAM stick is on loan". What they explain (full swap, less RAM) is written down and explained, not sent. Real shortage (`memory`, `pressure`) always is.
 - **Maintenance:** "I'm going to restart Server One, give me an hour", "maintenance is over". What's still broken afterwards is told then. "Mute notifications for two hours."

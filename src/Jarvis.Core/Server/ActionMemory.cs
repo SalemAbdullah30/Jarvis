@@ -13,6 +13,10 @@ public sealed record ActionRecord(DateTime At, string Kind, string Request, bool
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8];
     /// <summary>"server" (this Ubuntu desktop) or "pc" (the Windows PC).</summary>
     public string Device { get; init; } = "server";
+    /// <summary>For something done on a machine (Control): what, and to which container, service or app.</summary>
+    public string Verb { get; init; } = "";
+    public string TargetKind { get; init; } = "";
+    public string Target { get; init; } = "";
     public string App { get; init; } = "";
     public string AppId { get; init; } = "";
     public string WindowId { get; init; } = "";
@@ -97,7 +101,7 @@ public sealed class ActionMemory
             : "What you did last (real results): " + string.Join("; ", recent.Select(a => $"{a.At:HH:mm} {Describe(a)}: {(a.Ok ? "worked" : "failed")}")) + ".";
     }
 
-    private static string Describe(ActionRecord a) => a.Kind + (a.App.Length > 0 ? " " + a.App : "");
+    private static string Describe(ActionRecord a) => a.Target.Length > 0 ? $"{a.Verb} {a.TargetKind} {a.Target}" : a.Kind + (a.App.Length > 0 ? " " + a.App : "");
 
     private void Save()
     {

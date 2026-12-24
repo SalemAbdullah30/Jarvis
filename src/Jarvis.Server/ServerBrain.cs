@@ -8,7 +8,8 @@ namespace Jarvis.Server;
 /// <summary>Where a request came from: the room mic, the iPhone app, or the command line on the server.</summary>
 internal enum From { Room, Phone, Console }
 
-internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem);
+/// <param name="Private">Holds lines of a log: for him, not for JARVIS's own log.</param>
+internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, bool Private = false);
 
 /// <summary>
 /// JARVIS's brain on the server. Each request is routed by fixed rules (ServerRouter): the server wakes the PC,
@@ -17,14 +18,27 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem);
 /// audit log (data/audit-YYYY-MM.log) with what he did and whether it worked.
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
-    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents)
+    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control)
 {
     // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
-    private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => model.AskJsonAsync(system, user, schema, $"{Math.Max(config.Model.KeepWarmMinutes, 1)}m", 60, ct));
+    private readonly DesktopDialog _dialog = new(desktop, actions, async (system, user, schema, ct) =>
+    {
+        using var needed = CancellationTokenSource.CreateLinkedTokenSource(ct, _late.Token);
+        try
+        {
+            JsonNode keep = $"{Math.Max(config.Model.KeepWarmMinutes, 1)}m";
+            await model.LoadAsync(keep, needed.Token).ConfigureAwait(false);
+            return await model.AskJsonAsync(system, user, schema, keep, 60, needed.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; } // he has moved on
+    });
     private readonly MemoryTalk _memoryTalk = new(memory, actions);
     private bool _lastWasTalk;
     private bool _lastWasDevices;
-    private CancellationToken _superseded; // of the request being answered; one at a time
+    private static readonly Superseding _late = new(); // whether the request being answered still matters; one at a time
+    private sealed class Superseding { public CancellationToken Token { get; set; } }
+    private DateTime _warmAt = DateTime.MinValue;
+    private int _priming;
     private string _lastRequest = "";
 
     /// <summary>A request as it may be written to a log: never one with a password or code in it.</summary>
@@ -95,7 +109,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     {
         await _one.WaitAsync(ct).ConfigureAwait(false);
         var waited = clock.Elapsed;
-        _superseded = superseded;
+        _late.Token = superseded;
         try
         {
             LastHeard = Loggable(request);
@@ -109,9 +123,10 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             // with "Firefox: minimized."; it gets them as facts beside the request instead (DesktopDialog.NoteFor).
             if (result.Act is ServerAct.Memory && result.Problem is null && !LongTermMemory.HasSecret(clean)) conversation.Record(clean, result.Reply, DateTime.Now, chat: true);
             _lastWasDevices = result.Act == ServerAct.ServerStatus;
+            if (result.Act is not (ServerAct.Control or ServerAct.Attention)) control.Elsewhere();
             _lastWasTalk = result.Act == ServerAct.Chat && actions.Last?.Id == before;
             if (actions.Last is { } did && did.Id != before) _gate.Did(DateTime.UtcNow);
-            _lastReply = result.Reply;
+            _lastReply = result.Private ? "" : result.Reply;
             _lastRequest = clean;
             LastProblem = result.Problem;
             LastAt = DateTime.Now;
@@ -124,7 +139,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 if (result.Act is ServerAct.Chat or ServerAct.Attention or ServerAct.ServerStatus || result.Reply.TrimEnd().EndsWith('?')) _gate.KeepOpen(DateTime.UtcNow);
                 else _gate.Close();
             }
-            Log.Write($"Reply ({result.Act}): \"{result.Reply}\"{(result.Problem is null ? "" : $" [problem: {result.Problem}]")}");
+            Log.Write($"Reply ({result.Act}): \"{Kept(result)}\"{(result.Problem is null ? "" : $" [problem: {result.Problem}]")}");
             if (clock.Elapsed > TimeSpan.FromSeconds(8)) Log.Write($"That took {clock.Elapsed.TotalSeconds:0} seconds, {waited.TotalSeconds:0} of them behind another request.");
             return result;
         }
@@ -136,6 +151,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private async Task<TurnResult> DecideAsync(string request, From from, bool his, CancellationToken ct)
     {
+        // "Shall I restart the container web on Server One?" … "Yes." → that, there, once. First, so nothing else can take the yes.
+        if (await control.AnswerAsync(request, from.ToString(), his, DateTime.Now, ct).ConfigureAwait(false) is { } settled) return On(settled);
+
         // "Shall I run: docker restart wcs-final-web?" … "Yes." → run exactly that, as him, and say how it went.
         if (_pendingCommand is { } command && DateTime.UtcNow < _pendingCommandUntil)
         {
@@ -166,8 +184,12 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
         // "Do you mean Firefox or Calculator?" … "The calculator."
         if (await _dialog.AnswerAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } chosen) return Did(chosen);
+        if (!_lastReply.TrimEnd().EndsWith('?') && control.TooLate(request, DateTime.Now) is { } late) return On(late);
         // "Forget that", "no, it's blue": about the fact just kept or read back.
         if (_memoryTalk.Handle(request, DateTime.Now) is { } fix) return new TurnResult(ServerAct.Memory, fix.Say, fix.Ok ? null : "not kept");
+
+        // Logs, and starting or stopping what he approved on his machines.
+        if (MemoryOrders.Parse(request) is null && await control.HandleAsync(request, from.ToString(), his, DateTime.Now, ct).ConfigureAwait(false) is { } handled) return On(handled);
 
         // What went wrong and why, maintenance, notifications: from the history. "Why?" on its own only right after his machines were the subject.
         if (MemoryOrders.Parse(request) is null && incidents.Handle(request, DateTime.Now, _lastWasDevices) is { } happened) return new TurnResult(ServerAct.ServerStatus, happened, null);
@@ -249,6 +271,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         }
     }
 
+    private static TurnResult On(Jarvis.Core.Control.ControlReply r) => new(ServerAct.Control, r.Say, r.Ok ? null : "control", r.Private);
     private static TurnResult Did(DialogReply reply) => new(ServerAct.Desktop, reply.Say, reply.Ok ? null : "desktop");
 
     private TurnResult Remembering(MemoryOrder order, string request)
@@ -283,34 +306,32 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     private JsonNode Keep => JsonValue.Create(config.Model.KeepWarmMinutes == 0 ? "0" : $"{config.Model.KeepWarmMinutes}m");
 
     /// <summary>
-    /// The model, with tools for this Ubuntu desktop: "desktop" (the same orders as the quick commands), "containers"
-    /// (Docker, read only) and "run_command" (never runs: it asks Salem first, and runs only after his yes). Up to
-    /// four rounds of tools, then his reply.
+    /// The model, with tools for this Ubuntu desktop: "desktop" (the same orders as the quick commands) and "containers" (Docker, read
+    /// only). No commands, and nothing on his machines: those are his to say (CommandIn, ControlDialog). Up to four rounds of tools, then his reply.
     /// </summary>
     private async Task<TurnResult> ChatAsync(string request, From from, CancellationToken ct)
     {
-        var online = pc.Paired && await pc.OnlineAsync(ct).ConfigureAwait(false);
-        var heardFrom = from switch { From.Room => "out loud, in the room, through the server's speaker", From.Phone => "on his iPhone", _ => "typed on the server" };
-        var desktopReady = desktop.Enabled && await desktop.ReadyAsync(ct).ConfigureAwait(false);
-        var situation = ServerPersona.Situation(online, pc.Paired, heardFrom) + (desktopReady
-            ? " The Ubuntu desktop (the TV) is ready for your tools."
-            : " The Ubuntu desktop isn't reachable right now (he needs to log out of Ubuntu and back in once); say so if he asks you to do something on it.");
-        situation += devices.Note();
+        var (situation, desktopReady) = await SituationAsync(from, ct).ConfigureAwait(false);
         // What changes from one request to the next goes with the request, not in the system prompt: the prompt and the tools
-        // stay as the model has them cached, which on this processor is the difference between one second and six.
-        var context = desktopReady ? await _dialog.NoteForAsync(request, DateTime.Now, ct).ConfigureAwait(false) : null;
-        if (memory.Note(request) is { } remembered) situation += "\n" + Jarvis.Core.Config.Owner.Fill(remembered);
-        var messages = conversation.Build(context is null ? request : $"(Facts about the desktop: {context})\n\n{request}", DateTime.Now, situation).ToList();
+        // stay as the model has them cached, which on this processor is the difference between one second and fifteen.
+        var facts = desktopReady ? await _dialog.NoteForAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } seen ? $"(Facts about the desktop: {seen})\n" : "" : "";
+        if (memory.Note(request) is { } remembered) facts += $"({Jarvis.Core.Config.Owner.Fill(remembered).Trim()})\n";
+        var messages = conversation.Build(facts.Length == 0 ? request : $"{facts}\n{request}", DateTime.Now, situation, steady: true).ToList();
         var tools = desktopReady ? DesktopTools.Specs() : null;
         var trace = new List<ChatMessage>();
         var fresh = false;
         for (var round = 0; round < 4; round++)
         {
-            using var needed = CancellationTokenSource.CreateLinkedTokenSource(ct, _superseded);
+            using var needed = CancellationTokenSource.CreateLinkedTokenSource(ct, _late.Token);
             ChatResult answer;
-            try { answer = await model.AskAsync(messages, Keep, config.Model.MaxReplyTokens, needed.Token, tools, think: false).ConfigureAwait(false); }
+            try
+            {
+                if (round == 0) await model.LoadAsync(Keep, needed.Token).ConfigureAwait(false);
+                answer = await model.AskAsync(messages, Keep, config.Model.MaxReplyTokens, needed.Token, tools, think: false).ConfigureAwait(false);
+                _warmAt = DateTime.UtcNow;
+            }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new TurnResult(ServerAct.Chat, "Dropped: you asked something newer.", "superseded"); }
-            if (_superseded.IsCancellationRequested) return new TurnResult(ServerAct.Chat, "Dropped: you asked something newer.", "superseded");
+            if (_late.Token.IsCancellationRequested) return new TurnResult(ServerAct.Chat, "Dropped: you asked something newer.", "superseded");
             if (!answer.Ok) return new TurnResult(ServerAct.Chat, Plain(answer.Error), answer.Error);
             var calls = answer.Calls.Count > 0 ? answer.Calls : ToolCallText.Looks(answer.Text) ? ToolCallText.Extract(answer.Text).Calls : [];
             if (calls.Count == 0 || tools is null)
@@ -321,7 +342,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 {
                     fresh = true;
                     conversation.Forget();
-                    messages = conversation.Build(request, DateTime.Now, situation).ToList();
+                    messages = conversation.Build(request, DateTime.Now, situation, steady: true).ToList();
                     continue;
                 }
                 // "Let me check the containers" with nothing checked: that sentence goes, the rest may stand.
@@ -342,15 +363,6 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             foreach (var call in calls)
             {
                 var args = new Jarvis.Core.Tools.ToolArgs(call.Arguments);
-                if (call.Name == "run_command")
-                {
-                    // Never run by the model: ask Salem, and run only this exact command after his yes.
-                    var command = (args.Text("command") ?? "").Trim();
-                    if (command.Length == 0) continue;
-                    var ask = AskToRun(command);
-                    conversation.Record(request, ask, DateTime.Now, trace);
-                    return new TurnResult(ServerAct.Chat, ask, null);
-                }
                 var result = await DesktopTools.RunAsync(call.Name, args, desktop, _dialog, request, ct).ConfigureAwait(false);
                 var toolMessage = new ChatMessage("tool", result, ToolName: call.Name);
                 messages.Add(toolMessage);
@@ -359,6 +371,40 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         }
         conversation.Record(request, "Done.", DateTime.Now, trace);
         return new TurnResult(ServerAct.Chat, "Done.", null);
+    }
+
+    /// <summary>What the model is told about where things stand. The same from one request to the next, unless something really changed.</summary>
+    private async Task<(string Text, bool DesktopReady)> SituationAsync(From from, CancellationToken ct)
+    {
+        var online = pc.Paired && await pc.OnlineAsync(ct).ConfigureAwait(false);
+        var heardFrom = from switch { From.Room => "out loud, in the room, through the server's speaker", From.Phone => "on his iPhone", _ => "typed on the server" };
+        var desktopReady = desktop.Enabled && await desktop.ReadyAsync(ct).ConfigureAwait(false);
+        var situation = ServerPersona.Situation(online, pc.Paired, heardFrom) + (desktopReady
+            ? " The Ubuntu desktop (the TV) is ready for your tools."
+            : " The Ubuntu desktop isn't reachable right now (he needs to log out of Ubuntu and back in once); say so if he asks you to do something on it.");
+        return (situation + devices.Note(), desktopReady);
+    }
+
+    /// <summary>
+    /// Loads the model and has it read its instructions before he asks: 18 of the 20 seconds a first question took. Called when his
+    /// phone shows up and at the start; does nothing while the model is still warm.
+    /// </summary>
+    public async Task PrimeAsync(CancellationToken ct)
+    {
+        if (config.Model.KeepWarmMinutes == 0 || DateTime.UtcNow - _warmAt < TimeSpan.FromMinutes(config.Model.KeepWarmMinutes) - TimeSpan.FromSeconds(30) || Interlocked.Exchange(ref _priming, 1) == 1) return;
+        try
+        {
+            var (situation, ready) = await SituationAsync(From.Phone, ct).ConfigureAwait(false);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            await model.LoadAsync(Keep, ct).ConfigureAwait(false);
+            var read = await model.AskAsync(conversation.Build("Hello", DateTime.Now, situation, steady: true).ToList(), Keep, 1, ct, ready ? DesktopTools.Specs() : null, think: false).ConfigureAwait(false);
+            _warmAt = DateTime.UtcNow;
+            Log.Write($"Model warm in {clock.Elapsed.TotalSeconds:0.0} seconds{(read.Ok ? "" : $" ({read.Error})")}.");
+        }
+        finally
+        {
+            _priming = 0;
+        }
     }
 
     /// <summary>Never runs anything: remembers this exact command for 90 seconds, for his yes.</summary>
@@ -427,6 +473,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (await voice.SayAsync(text, ct).ConfigureAwait(false) is { } problem) Log.Write($"Voice: {problem}");
     }
 
+    private static string Kept(TurnResult r) => r.Private ? "(lines of a log, not kept)" : r.Reply;
+
     private static bool No(string text) =>
         text.Trim().TrimEnd('.', '!').ToLowerInvariant() is "no" or "nope" or "nah" or "no thanks" or "no thank you" or "don't" or "leave it" or "never mind";
 
@@ -445,7 +493,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 ["request"] = Loggable(request),
                 ["act"] = result.Act.ToString(),
                 ["ok"] = result.Problem is null,
-                ["reply"] = result.Reply,
+                ["reply"] = Kept(result),
                 ["problem"] = result.Problem,
             };
             Directory.CreateDirectory(paths.Data);

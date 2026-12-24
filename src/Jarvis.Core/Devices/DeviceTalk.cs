@@ -4,7 +4,7 @@ using Jarvis.Core.Server;
 
 namespace Jarvis.Core.Devices;
 
-public enum Metric { Overview, Cpu, Temperature, Gpu, Vram, Memory, Swap, Disk, Network, Uptime, Containers, Processes, Services, Alarms, Details }
+public enum Metric { Overview, Cpu, Temperature, Gpu, Vram, Memory, Swap, Disk, Network, Uptime, Containers, Processes, Busiest, Services, Alarms, Details }
 
 /// <param name="ServiceName">One service he asked about by name ("is WCS up?").</param>
 /// <param name="Change">He wants something changed there, which JARVIS can't do.</param>
@@ -46,6 +46,17 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
         if (EveryOne().IsMatch(t) && Servers().IsMatch(t)) return registry.Servers;
         return _names.Select(n => (n.Device, At: n.Names.Match(t))).Where(x => x.At.Success).OrderBy(x => x.At.Index).Select(x => x.Device).ToList();
     }
+
+    /// <summary>The sentence without the machines' names ("restart web on server one": "restart web").</summary>
+    public string Without(string request)
+    {
+        var t = Plain(request);
+        foreach (var (_, names) in _names) t = Regex.Replace(t, $@"(?:\b(?:on|of|from|at|in|for)\s+)?(?:\b(?:the|my)\s+)?(?:{names})", " ");
+        return Regex.Replace(t, @"\s+", " ").Trim();
+    }
+
+    /// <summary>The one machine that was just the subject.</summary>
+    public Device? LastOne(DateTime now) => _last is { Devices: [var one] } l && now - l.At <= Remembers ? one : null;
 
     private DeviceQuestion? Understand(string request, DateTime now)
     {
@@ -132,6 +143,7 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
         var hot = HotWord().IsMatch(t);
         var ram = RamWord().IsMatch(t) && !vram || !vram && Regex.IsMatch(t, @"\bmemory\b") && (known || MemoryUse().IsMatch(t));
         if (Hungry().IsMatch(t) && (ram || Regex.IsMatch(t, @"\bprocess"))) return [Metric.Processes];
+        if (Hungry().IsMatch(t) && !gpu && Regex.IsMatch(t, @"\b(?:cpu|processor)\b")) return [Metric.Busiest];
         if (gpu) found.Add(Metric.Gpu);
         if (vram) found.Add(Metric.Vram);
         if (hot && (!gpu || CpuWord().IsMatch(t))) found.Add(Metric.Temperature);
@@ -280,6 +292,11 @@ public static class DeviceSpeech
                 return r.Processes is not { Count: > 0 } ps ? Missing(name, "processes")
                     : $"On {name}, the most RAM goes to {ps[0].Name}, {Size(ps[0].MemMb)}{(ps.Count > 1 ? $", then {List(ps.Skip(1).Take(2).Select(p => $"{p.Name} with {Size(p.MemMb)}").ToList())}" : "")}." +
                       (r.Containers?.Where(c => c.Name.Length > 0 && c.MemMb is not null).MaxBy(c => c.MemMb) is { } big ? $" The biggest container is {big.Name}, {Size(big.MemMb!.Value)}." : "");
+            case Metric.Busiest:
+                var busy = (r.Processes ?? []).Where(p => p.CpuPercent >= 0.5).OrderByDescending(p => p.CpuPercent).Take(3).ToList();
+                return r.Processes is not { Count: > 0 } ? Missing(name, "processes")
+                    : (busy.Count == 0 ? $"Nothing on {name} is using the processor to speak of." : $"On {name}, the processor goes mostly to {List(busy.Select(p => F($"{p.Name}, {p.CpuPercent:0.#} percent")).ToList())}.") +
+                      (r.Containers?.Where(c => c is { Name.Length: > 0, CpuPercent: >= 0.5 }).MaxBy(c => c.CpuPercent) is { } hot ? F($" The busiest container is {hot.Name}, {hot.CpuPercent:0.#} percent.") : "");
             case Metric.Services:
                 return Services(name, r, service);
             case Metric.Alarms:
@@ -407,7 +424,8 @@ public sealed class DeviceDialog(DeviceRegistry registry, IDeviceMonitor monitor
     public async Task<DialogReply?> HandleAsync(string request, DateTime now, CancellationToken ct)
     {
         if (_talk.Parse(request, now) is not { } q) return null;
-        if (q.Change) return new($"I can only look at {Name(q.Devices[0])}, not change anything on it.", false);
+        if (q.Change) return new(q.Devices[0].Control is null ? $"I can only look at {Name(q.Devices[0])}, not change anything on it."
+            : $"I can't do that on {Name(q.Devices[0])}. There I only start, stop and restart what you've approved, close approved apps, and read logs.", false);
         var read = await Task.WhenAll(q.Devices.Select(d => monitor.ReadAsync(d, ct))).ConfigureAwait(false);
         _talk.Note(q, now);
         if (q.Why && Why?.Invoke(q, read, now) is { } cause) return new(cause, true);
@@ -425,5 +443,5 @@ public sealed class DeviceDialog(DeviceRegistry registry, IDeviceMonitor monitor
 
     /// <summary>For the model: which machines there are, and that numbers about them aren't its to give.</summary>
     public string? Note() => registry.All.Count < 2 ? null
-        : $" His machines: {string.Join("; ", registry.All.Select(d => $"{d.Name} ({(d.IsSelf ? "you run on it" : d.Role)})"))}. You can only look at the others, not change them. You have no measurements here, so never state any; tell him to ask \"how is {registry.All.First(d => !d.IsSelf).Name} doing\".";
+        : $" His machines: {string.Join("; ", registry.All.Select(d => $"{d.Name} ({(d.IsSelf ? "you run on it" : d.Role)})"))}. You can change nothing on them yourself. You have no measurements here, so never state any; tell him to ask \"how is {registry.All.First(d => !d.IsSelf).Name} doing\".";
 }

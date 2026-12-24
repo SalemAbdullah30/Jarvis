@@ -35,6 +35,7 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
 4. **No claim without a check.** Every action returns a real outcome. "Started" is not "done".
 5. **Quiet while gaming.** While a game runs, JARVIS uses as little RAM, CPU and VRAM as it can, says nothing unprompted, and unloads the model.
 6. **Safety layers from the Python spec carry over** when file and process tools are added: protected paths, protected processes, named admin actions, an audit log, Recycle Bin rather than delete.
+   On his other machines he may only do what `/etc/jarvis-control/allowed` there lists, after a yes to that exact action (`scripts/linux/control`, 25 Dec). Never give the model a tool for that, a shell, sudo or the Docker socket.
 7. **Tests are not claimed as passed unless run.** Live Windows checks are NOT RUN until the owner runs them on his PC.
 8. **No secrets read.** `.env`, keys, credentials, `.ssh`, browser password stores are never opened or sent to a model.
 

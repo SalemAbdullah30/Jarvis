@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -126,40 +125,10 @@ internal sealed class DeviceMonitor(string keyFolder) : IDeviceMonitor, IDisposa
         var key = Path.Combine(keyFolder, "key");
         if (d.Report is not { } r || !File.Exists(key)) return null;
         lock (_notBefore) if (_notBefore.TryGetValue(d.Id, out var wait) && DateTime.UtcNow < wait) return null;
-        try
-        {
-            var hosts = Path.Combine(keyFolder, "known_hosts." + r.Host);
-            await File.WriteAllTextAsync(hosts, $"{(r.Port == 22 ? r.Host : $"[{r.Host}]:{r.Port}")} {r.HostKey}\n", ct).ConfigureAwait(false);
-            var info = new ProcessStartInfo("/usr/bin/ssh") { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false };
-            foreach (var a in new[]
-                     {
-                         "-4", "-F", "/dev/null", "-T", "-p", r.Port.ToString(CultureInfo.InvariantCulture), "-i", key, "-l", r.User, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "-o", $"UserKnownHostsFile={hosts}",
-                         "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ConnectTimeout=4", "-o", "ClearAllForwardings=yes", "-o", "LogLevel=ERROR", r.Host,
-                     })
-                info.ArgumentList.Add(a);
-            using var p = Process.Start(info)!;
-            p.StandardInput.Close();
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limit.CancelAfter(TimeSpan.FromSeconds(8));
-            try
-            {
-                var error = p.StandardError.ReadToEndAsync(limit.Token);
-                var text = await p.StandardOutput.ReadToEndAsync(limit.Token).ConfigureAwait(false);
-                await p.WaitForExitAsync(limit.Token).ConfigureAwait(false);
-                if (MonitorReport.Parse(text) is { } report) return report;
-                // Not set up there yet, or refused: don't knock again for a while, so its SSH guard doesn't take JARVIS for an attacker.
-                Log.Write($"Devices: {d.Id} gave no report over SSH ({(await error.ConfigureAwait(false)).Trim().Split('\n')[^1]}). Trying again in 10 minutes.");
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                p.Kill(entireProcessTree: true);
-                Log.Write($"Devices: {d.Id}'s report over SSH took too long.");
-            }
-        }
-        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException)
-        {
-            Log.Write($"Devices: {d.Id}'s report: {ex.Message}");
-        }
+        var (text, problem) = await Ssh.RunAsync(r.Host, r.Port, r.User, r.HostKey, key, "", TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+        if (text is not null && MonitorReport.Parse(text) is { } report) return report;
+        // Not set up there yet, or refused: don't knock again for a while, so its SSH guard doesn't take JARVIS for an attacker.
+        Log.Write($"Devices: {d.Id} gave no report over SSH ({problem}). Trying again in 10 minutes.");
         lock (_notBefore) _notBefore[d.Id] = DateTime.UtcNow.AddMinutes(10);
         return null;
     }

@@ -51,7 +51,7 @@ if [ ! -f "$ROOT/config/server.json" ]; then
   tailscale=false
   if command -v tailscale >/dev/null && tailscale ip -4 >/dev/null 2>&1; then tailscale=true; fi
   sed -e "s|\"name\": \"qwen3:8b\"|\"name\": \"$MODEL\"|" \
-      -e 's|"keep_warm_minutes": 60|"keep_warm_minutes": 5|' \
+      -e 's|"keep_warm_minutes": 60|"keep_warm_minutes": 10|' \
       -e 's|"context_tokens": 8192|"context_tokens": 4096|' \
       -e 's|"mode": "addressed"|"mode": "off"|' \
       -e "s|\"speaker\": \"default\"|\"speaker\": \"$speaker\"|" \

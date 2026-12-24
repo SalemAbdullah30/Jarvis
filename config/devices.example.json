@@ -15,12 +15,14 @@
       // Optional: the graphics card and the containers' names and health (scripts/linux/monitor/install.sh on that machine).
       // host_key: ssh-keyscan -t ed25519 server-name
       "report": { "host": "server-name", "user": "jarvis-monitor", "host_key": "ssh-ed25519 AAAA" },
+      // Optional: logs, and starting and stopping what you approve there (scripts/linux/control/install.sh on that machine).
+      "control": { "via": "ssh", "host": "server-name", "user": "jarvis-control", "host_key": "ssh-ed25519 AAAA" },
       // Alarms you know about and don't want to hear.
       "ignore_alarms": [],
       // Up means: the page answers without a server error.
       "services": [ { "name": "Website", "url": "https://example.com", "aka": ["site"] } ]
     },
-    { "id": "server2", "name": "Server Two", "aka": [], "kind": "server", "role": "JARVIS", "source": "local" }
+    { "id": "server2", "name": "Server Two", "aka": [], "kind": "server", "role": "JARVIS", "source": "local", "control": { "via": "local" } }
     // The Windows PC: Netdata for Windows, published with "tailscale serve --bg --https=8443 19999" there. "my PC" means it; not answering is said as "off or asleep".
     // , { "id": "pc", "name": "Main PC", "aka": ["gaming PC"], "kind": "pc", "role": "Windows", "source": "netdata",
     //     "url": "https://pc-name.your-tailnet.ts.net:8443", "machine_id": "00000000-0000-0000-0000-000000000000" }

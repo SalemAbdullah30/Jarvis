@@ -77,6 +77,7 @@ internal sealed class ServerApp : IDisposable
         _watcher = new Watcher(_registry, _monitor, watch, _incidents, trend, _push);
         _alerts = new AlertsDoor(config.Link.AlertsPort, _pairing, _push, _watcher);
         var devices = new DeviceDialog(_registry, _monitor);
+        var actions = new ActionMemory(Path.Combine(paths.Data, "actions.json"));
         var incidentTalk = new WatchTalk(_registry, _incidents, trend, watch, devices.Talk)
         {
             Delivery = _watcher.Delivery,
@@ -89,7 +90,12 @@ internal sealed class ServerApp : IDisposable
         };
         devices.Why = incidentTalk.Why;
         devices.Told = incidentTalk.Noted;
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, new ActionMemory(Path.Combine(paths.Data, "actions.json")), devices, incidentTalk);
+        // His own stops and starts aren't news to the watch.
+        var control = new Jarvis.Core.Control.ControlDialog(_registry, devices.Talk, new RemoteHands(Path.Combine(paths.Data, "control")), actions)
+        {
+            Changed = (d, t, verb) => { if (t.Kind == "container" && verb == Jarvis.Core.Control.ControlVerb.Stop) _incidents.Edit(() => _incidents.Memory(d.Id).Running.Remove(t.Name)); },
+        };
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control);
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -126,7 +132,7 @@ internal sealed class ServerApp : IDisposable
         Log.Write(_pc.Paired ? $"PC link: paired with {_pc.PcName}." : "PC link: not paired yet. Run: jarvis pair-pc");
         if (!_pc.CanWake) Log.Write("Wake-on-LAN: off until pc.mac is set in config/server.json.");
         Log.Write($"Memory: {_memory.All().Count} fact(s) kept in data/memory.json.");
-        _ = Task.Run(CheckModelAsync);
+        _ = Task.Run(async () => { await CheckModelAsync().ConfigureAwait(false); await _brain.PrimeAsync(CancellationToken.None).ConfigureAwait(false); });
         _alerts.Start();
         _watcher.Start();
         _ = Task.Run(async () => Log.Write(!_config.Desktop.Enabled ? "Desktop control: off (desktop.enabled)."
@@ -280,6 +286,7 @@ internal sealed class ServerApp : IDisposable
         switch (request.Method, request.Path)
         {
             case ("GET", "/phone/state"):
+                _ = Task.Run(() => _brain.PrimeAsync(CancellationToken.None), CancellationToken.None); // his app is open: be ready
                 return Reply.Json(200, PhoneState(who!.Id));
             case ("POST", "/phone/ask"):
                 var text = S("text")?.Trim();

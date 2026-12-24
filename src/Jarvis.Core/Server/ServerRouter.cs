@@ -13,6 +13,8 @@ public enum ServerAct
     WakePc,
     PcStatus,
     ServerStatus,
+    /// <summary>Looking into or changing something approved on one of his machines (Control.ControlDialog).</summary>
+    Control,
     /// <summary>"Remember that …", "what do you remember?", "forget …": kept in data/memory.json on this server.</summary>
     Memory,
     /// <summary>Something to do on the PC (he named it): passed to the JARVIS running there.</summary>

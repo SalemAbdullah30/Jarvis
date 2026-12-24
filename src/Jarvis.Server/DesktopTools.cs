@@ -4,7 +4,7 @@ using Jarvis.Core.Tools;
 
 namespace Jarvis.Server;
 
-/// <summary>The model's tools on the server: the Ubuntu desktop, the Docker containers (read only), and commands (asked first).</summary>
+/// <summary>The model's tools on the server: the Ubuntu desktop, and the Docker containers (read only). No commands: a model never gets a shell.</summary>
 internal static class DesktopTools
 {
     public static JsonArray Specs()
@@ -43,14 +43,6 @@ internal static class DesktopTools
                 }, "action"),
             Tool("containers", "List the Docker containers on this server with their status (read only). Use it for questions about services, " +
                 "WCS, KuwaitGates, Resumes Flow, Jellyfin, Ollama and the rest.", new JsonObject()),
-            Tool("run_command", "Ask Salem to approve one terminal command on this Ubuntu server (bash, as his user). It does NOT run now: " +
-                "Salem is asked \"Shall I run …?\" and it runs only after his yes. Use it for anything the other tools can't do " +
-                "(restart a container, check disk space, update packages…). One clear command; no sudo (it can't type a password).",
-                new JsonObject
-                {
-                    ["command"] = Prop("string", "The exact command, e.g. \"docker restart wcs-final-web\" or \"df -h /\"."),
-                    ["why"] = Prop("string", "A few words on what it's for."),
-                }, "command"),
         ];
     }
 

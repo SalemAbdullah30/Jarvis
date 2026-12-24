@@ -1,5 +1,21 @@
 # Next steps
 
+## 2026-12-25: JARVIS may look into and change what's approved on the servers (phase 3)
+
+How it works: docs/LINUX_SERVER.md, "Changing things on his machines". Code: `src/Jarvis.Core/Control`, `RemoteHands`, `Ssh`, `scripts/linux/control`.
+
+Slow answers (20 seconds for "the capital of France", 25 Dec 0:29), three causes:
+- The model was unloaded after 5 minutes, and loading it and reading its instructions takes up to 18 seconds. It's made ready when the app opens and at the start.
+- A question dropped while the model was loading was still answered in full first: Ollama doesn't notice a cancel then. Loading is a step of its own now.
+- The time stood in the middle of the instructions, so every new minute they were read again. The date stays there; the time goes with questions about time.
+Same test in a copy: 1.8 seconds. The model's server also kept old prompts in RAM (2.7 GB after 12, up to 8): capped at 512 MB in `ollama.service`.
+
+Verified in a temporary copy: 411 tests; `scripts/linux/control/test.sh` (the helper against a real throwaway service and app and a stand-in for Docker: injection, other names, used, old
+and swapped confirmations, protected services, a container that falls over); the whole conversation over the phone's protocol, through the socket and over real SSH with the restricted key.
+NOT RUN until he runs the installers: the helper as root in its systemd sandbox, real Docker, home server 1, the memory cap, the Tailscale check against real rules.
+Changes stay off on each machine until Uptime Kuma and Portainer have their owner there and Tailscale's rules keep the internet-facing server away.
+Not possible: opening an app on another machine, taking back a restart. Not there yet: the Windows PC's own helper.
+
 ## 2026-12-25: JARVIS watches the servers and tells the iPhone (phase 2)
 
 How it works: docs/LINUX_SERVER.md, "Watching, incidents and notifications". Code: `src/Jarvis.Core/Watch`, `src/Jarvis.Core/Push`, `Watcher`, `PushSender`, `AlertsDoor`, `hud/alerts*`.
@@ -16,7 +32,8 @@ real incidents (server 1's swap with its cause, a page switched off and on, proc
 browser, shown, confirmed back, and the recovery too. The encryption also matches RFC 8291's example. About 0.4 percent of one core.
 Home server 1's helper (`monitor/install.sh`) runs since 24 Dec: graphics card, 33 containers by name, and the key can do nothing else.
 "Close everything" (failed on 25 Dec at 0:14) names the windows and closes them after his yes; "minimize everything" does it at once.
-NOT RUN: delivery to the iPhone (Apple's service answered a made-up address as expected), a container of server 1 really stopping (never done on purpose; tested with made-up readings),
+Installed and tested live on 25 Dec 0:28: real notifications reached the locked iPhone (outage and recovery), history and signed-up phone survive restarts.
+NOT RUN: a container of server 1 really stopping (never done on purpose; tested with made-up readings),
 high temperatures, disks and graphics load for real, the main PC.
 Limits: when home server 2 itself is off or offline, nobody tells him. Failed units and containers are seen within about 5 minutes, pages within 3.
 
