@@ -23,7 +23,7 @@ internal static class HealthReader
             ServerHealth.Uptime(TryRead("/proc/uptime")), await GpuTempAsync(ct).ConfigureAwait(false));
     }
 
-    private static string TryRead(string file)
+    internal static string TryRead(string file)
     {
         try { return File.ReadAllText(file); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }

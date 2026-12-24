@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Jarvis.Core.Chat;
+using Jarvis.Core.Devices;
 using Jarvis.Core.Server;
 
 namespace Jarvis.Server;
@@ -16,7 +17,7 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem);
 /// audit log (data/audit-YYYY-MM.log) with what he did and whether it worked.
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
-    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions)
+    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices)
 {
     // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
     private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => model.AskJsonAsync(system, user, schema, $"{Math.Max(config.Model.KeepWarmMinutes, 1)}m", 60, ct));
@@ -84,9 +85,10 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             var clean = from == From.Room ? request.Trim() : ListenGate.StripName(request);
             var before = actions.Last?.Id;
             var result = await DecideAsync(clean, from, owner ?? from != From.Room, ct).ConfigureAwait(false);
-            // What he read out can be asked about ("is that a lot?"). Desktop orders don't go in: a small model starts answering everything
+            // What he read out can be asked about. Measurements don't go in: a minute later the model would repeat old ones as if they were new.
+            // Desktop orders don't go in: a small model starts answering everything
             // with "Firefox: minimized."; it gets them as facts beside the request instead (DesktopDialog.NoteFor).
-            if (result.Act is ServerAct.Memory or ServerAct.ServerStatus && result.Problem is null && !LongTermMemory.HasSecret(clean)) conversation.Record(clean, result.Reply, DateTime.Now, chat: true);
+            if (result.Act is ServerAct.Memory && result.Problem is null && !LongTermMemory.HasSecret(clean)) conversation.Record(clean, result.Reply, DateTime.Now, chat: true);
             _lastWasTalk = result.Act == ServerAct.Chat && actions.Last?.Id == before;
             if (actions.Last is { } did && did.Id != before) _gate.Did(DateTime.UtcNow);
             _lastReply = result.Reply;
@@ -99,7 +101,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             // he goes quiet again, so the friends' conversation carries on without him (whiteboard: action → return to conversation).
             if (from == From.Room)
             {
-                if (result.Act is ServerAct.Chat or ServerAct.Attention || result.Reply.TrimEnd().EndsWith('?')) _gate.KeepOpen(DateTime.UtcNow);
+                if (result.Act is ServerAct.Chat or ServerAct.Attention or ServerAct.ServerStatus || result.Reply.TrimEnd().EndsWith('?')) _gate.KeepOpen(DateTime.UtcNow);
                 else _gate.Close();
             }
             Log.Write($"Reply ({result.Act}): \"{result.Reply}\"{(result.Problem is null ? "" : $" [problem: {result.Problem}]")}");
@@ -148,6 +150,10 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (await _dialog.AnswerAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } chosen) return Did(chosen);
         // "Forget that", "no, it's blue": about the fact just kept or read back.
         if (_memoryTalk.Handle(request, DateTime.Now) is { } fix) return new TurnResult(ServerAct.Memory, fix.Say, fix.Ok ? null : "not kept");
+
+        // His machines: measured now, answered by rule. Before "run the command …": one for another machine must never run on this one.
+        if (MemoryOrders.Parse(request) is null && await devices.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } measured)
+            return new TurnResult(ServerAct.ServerStatus, measured.Say, measured.Ok ? null : "device");
 
         // "Run the command …" doesn't wait for the model to choose its tool: a small one often only talks about it.
         if (ServerRouter.CommandIn(request) is { } asked) return new TurnResult(ServerAct.Chat, AskToRun(asked), null);
@@ -268,6 +274,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         var situation = ServerPersona.Situation(online, pc.Paired, heardFrom) + (desktopReady
             ? " The Ubuntu desktop (the TV) is ready for your tools."
             : " The Ubuntu desktop isn't reachable right now (he needs to log out of Ubuntu and back in once); say so if he asks you to do something on it.");
+        situation += devices.Note();
         // What changes from one request to the next goes with the request, not in the system prompt: the prompt and the tools
         // stay as the model has them cached, which on this processor is the difference between one second and six.
         var context = desktopReady ? await _dialog.NoteForAsync(request, DateTime.Now, ct).ConfigureAwait(false) : null;

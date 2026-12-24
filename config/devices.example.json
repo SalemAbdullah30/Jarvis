@@ -1,0 +1,23 @@
+// The machines JARVIS knows. On the server this is /opt/jarvis/config/devices.json; "sudo systemctl restart jarvis" after a change.
+// A new machine is a new entry: servers in this order are "server one", "server two", … and "the first server", "the second server", …
+{
+  "devices": [
+    {
+      "id": "server1",
+      "name": "Server One",
+      "aka": ["production server", "main server"],
+      "kind": "server",
+      "role": "production: the websites, Docker and the databases",
+      // Its Netdata through Tailscale: https only. machine_id is "uid" in <url>/api/v1/info; another machine's answers aren't used.
+      "source": "netdata",
+      "url": "https://server-name.your-tailnet.ts.net:8443",
+      "machine_id": "00000000-0000-0000-0000-000000000000",
+      // Optional: the graphics card and the containers' names and health (scripts/linux/monitor/install.sh on that machine).
+      // host_key: ssh-keyscan -t ed25519 server-name
+      "report": { "host": "server-name", "user": "jarvis-monitor", "host_key": "ssh-ed25519 AAAA" },
+      // Up means: the page answers without a server error.
+      "services": [ { "name": "Website", "url": "https://example.com", "aka": ["site"] } ]
+    },
+    { "id": "server2", "name": "Server Two", "aka": [], "kind": "server", "role": "JARVIS", "source": "local" }
+  ]
+}

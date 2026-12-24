@@ -6474,6 +6474,7 @@ t.Test("11 Dec: the iPhone link pairs with a one-off code and only takes signed,
 
 ServerTests.Add(t);
 ContextTests.Add(t);
+DeviceTests.Add(t);
 
 return await t.Finish();
 

@@ -137,3 +137,26 @@ you, never with sudo, and only the exact command you said yes to.
 | Pairing refused | Codes last 3 minutes and one device: `jarvis pair` again |
 
 Remove: `sudo systemctl disable --now jarvis && sudo rm -rf /opt/jarvis /etc/systemd/system/jarvis.service /usr/local/bin/jarvis && sudo userdel jarvis`.
+
+## His other machines
+
+"How is Server One doing?", "what is its temperature?", "what's using the most RAM?", "compare it with your own server", "how are both servers?", "is WCS up?".
+
+```
+request (phone, typed, room) → DeviceTalk (which machine, what about it; remembers the last question 10 minutes)
+   → DeviceMonitor, measured now, nothing cached:
+       this machine   /proc, /sys, cgroups
+       another one    its Netdata over Tailscale: HTTPS, reads only; the certificate and Netdata's machine id must both match
+                      + a fixed report over SSH (optional): graphics card, containers' names and health, failed services
+                      + its services' pages: up means it answers without a server error
+   → DeviceSpeech: sentences made from the numbers by rule. The model is never asked, so it can't make any up.
+```
+
+- **The list** is `/opt/jarvis/config/devices.json` (example: `config/devices.example.json`). A new machine is a new entry. `jarvis servers` prints everything measured now.
+  A machine with Netdata, Windows included, needs no new code; another kind of source is one more method in `DeviceMonitor`.
+- **Read only.** "Restart Server One" is refused, and "run the command … on Server One" never runs here instead.
+- **Who can read Netdata:** any device on the tailnet, because Netdata has no login of its own there. Tailscale is what lets JARVIS in; no port is public.
+- **The report** (`scripts/linux/monitor/install.sh`, run on the other machine): an account without password, sudo or Docker access, whose key is limited to JARVIS's
+  Tailscale address and to one report. A separate service without network runs `docker ps` every 15 seconds for it. `--remove` takes it all away.
+  JARVIS's key is `/opt/jarvis/data/monitor/key`: readable by the service only, never in a log, the memory or a prompt.
+- What isn't measured is said to be missing. A machine that doesn't answer is said not to, and one that answers with another identity isn't used.

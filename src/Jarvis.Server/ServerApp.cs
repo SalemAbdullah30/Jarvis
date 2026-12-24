@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Jarvis.App.Speech;
 using Jarvis.Core.Chat;
+using Jarvis.Core.Devices;
 using Jarvis.Core.Hud;
 using Jarvis.Core.Infrastructure;
 using Jarvis.Core.Phone;
@@ -38,6 +39,8 @@ internal sealed class ServerApp : IDisposable
     private readonly string _controlKey;
     private VoiceLoop? _loop;
     private LinkServer? _link;
+    private readonly DeviceRegistry _registry;
+    private readonly DeviceMonitor _monitor;
 
     public ServerApp(ServerConfig config, AppPaths paths)
     {
@@ -58,7 +61,10 @@ internal sealed class ServerApp : IDisposable
         var model = new OllamaChat(_ollama, config.Model.Name, defaultThink: false, contextTokens: config.Model.ContextTokens);
         _desktop = new DesktopLink(config.Desktop, ServerPaths.DesktopKeyFile(paths));
         _memory = new LongTermMemory(Path.Combine(paths.Data, "memory.json"));
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, new ActionMemory(Path.Combine(paths.Data, "actions.json")));
+        _registry = DeviceRegistry.Load(Path.Combine(paths.Root, "config", "devices.json"), out var badDevices);
+        if (badDevices is not null) Log.Write($"config/devices.json isn't used: {badDevices}.");
+        _monitor = new DeviceMonitor(Path.Combine(paths.Data, "monitor"));
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, new ActionMemory(Path.Combine(paths.Data, "actions.json")), new DeviceDialog(_registry, _monitor));
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -350,6 +356,15 @@ internal sealed class ServerApp : IDisposable
                 status["voice_only"] = _voiceOnly.Active ? $"on ({_voiceOnly.Print.Samples} recordings)" : "not recorded";
                 status["last"] = PhoneState()["last"]!.DeepClone();
                 return Reply.Json(200, status);
+            case ("GET", "/local/servers"):
+                var read = await Task.WhenAll(_registry.All.Select(d => _monitor.ReadAsync(d, ct))).ConfigureAwait(false);
+                return Reply.Json(200, new JsonObject
+                {
+                    ["devices"] = new JsonArray(read.Select(a => (JsonNode)new JsonObject
+                    {
+                        ["id"] = a.Device.Id, ["name"] = a.Device.Name, ["problem"] = a.Problem, ["reading"] = System.Text.Json.JsonSerializer.SerializeToNode(a.Reading),
+                    }).ToArray()),
+                });
             case ("POST", "/local/pair"):
                 var code = _pairing.NewCode(DateTime.UtcNow);
                 Log.Write("Pairing code made (good for 3 minutes, one device).");

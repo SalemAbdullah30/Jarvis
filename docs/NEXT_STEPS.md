@@ -1,5 +1,19 @@
 # Next steps
 
+## 2026-12-24 (23:00): JARVIS measures home server 1 too (phase 1 of controlling all his machines)
+
+How it works: docs/LINUX_SERVER.md, "His other machines". Code: `src/Jarvis.Core/Devices` (list, questions, sentences) and `DeviceMonitor`.
+Home server 1's own Netdata, already private on the tailnet, is the source; nothing was changed there.
+
+- Its Netdata runs in a container without the graphics card or Docker's names, so those need `scripts/linux/monitor/install.sh` there.
+- Netdata counts a container's processor use per core; JARVIS divides by the cores.
+- Measurements stay out of the model's history: it would repeat old ones as new.
+
+Verified in a temporary copy: 378 tests; Salem's five questions against the real server 1, RAM, swap, temperature and uptime compared with Netdata
+asked separately and with free/df here; wrong machine id, wrong certificate and closed port all refused; the SSH report against a private sshd
+on this machine (no shell, no port forward, no sftp with that key).
+NOT RUN: install.sh on server 1, so its graphics card and containers' names and health; the main PC (added when he's back).
+
 ## 2026-12-24 (22:00): context on the server: "bring it back", "undo that", and lasting memory
 
 Salem's report: Jarvis minimized the browser, then failed at "Bring it back". Every order was read alone, "it" only meant the window in

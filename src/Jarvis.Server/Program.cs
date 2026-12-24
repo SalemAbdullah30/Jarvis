@@ -62,6 +62,7 @@ namespace Jarvis.Server
               jarvis ask "open Steam"    type a request (add --speak to hear the reply)
               jarvis say "hello"         test the speaker and the voice
               jarvis mute | unmute       close or reopen the room mic (until the next restart)
+              jarvis servers             measures his machines now (config/devices.json)
               jarvis devices             paired devices;  jarvis forget ID  to remove one
               jarvis check               check the settings and files without the service
               jarvis desktop             (started for you at login: lets JARVIS control this desktop)
@@ -108,6 +109,7 @@ namespace Jarvis.Server
                     "mute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = "off" })),
                     "unmute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = config.Listen.Mode == "off" ? "addressed" : config.Listen.Mode })),
                     "devices" => Devices(await Get(http, "local/status")),
+                    "servers" => Servers(await Get(http, "local/servers")),
                     "forget" when args.Length == 1 => Forgot(await Post(http, "local/forget", new JsonObject { ["id"] = args[0] })),
                     _ => Unknown(command),
                 };
@@ -236,6 +238,12 @@ namespace Jarvis.Server
         private static int Listen(JsonNode s)
         {
             Console.WriteLine(S(s, "mode") == "off" ? "Muted: JARVIS ignores the room mic until you run jarvis unmute (or restart him)." : "Listening again.");
+            return 0;
+        }
+
+        private static int Servers(JsonNode s)
+        {
+            Console.WriteLine(s.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             return 0;
         }
 
