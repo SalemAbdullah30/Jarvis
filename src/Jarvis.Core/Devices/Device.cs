@@ -40,6 +40,8 @@ public sealed class Device
     public string MachineId { get; set; } = "";
     public DeviceReportSettings? Report { get; set; }
     public List<DeviceService> Services { get; set; } = [];
+    /// <summary>Alarms of its monitoring that he knows about and doesn't want to hear ("Memory inventory loss" while a stick is lent out).</summary>
+    public List<string> IgnoreAlarms { get; set; } = [];
 
     public bool IsSelf => Source == "local";
 }
@@ -81,6 +83,7 @@ public sealed partial class DeviceRegistry(IReadOnlyList<Device> devices)
         foreach (var d in all)
         {
             if (d.Id.Length == 0 || d.Name.Length == 0) return "every device needs an id and a name";
+            if (d.Kind is not ("server" or "pc")) return $"{d.Id}: kind must be server or pc";
             if (d.Source is not ("local" or "netdata")) return $"{d.Id}: source must be local or netdata";
             if (d.Source == "netdata" && !Https(d.Url)) return $"{d.Id}: url must be an https address";
             if (d.Source == "netdata" && d.MachineId.Length == 0) return $"{d.Id}: machine_id is missing";
@@ -131,6 +134,9 @@ public sealed record DeviceReading
     public IReadOnlyList<string>? FailedUnits { get; init; }
     /// <summary>Alarms the machine's own monitoring is raising now.</summary>
     public IReadOnlyList<string>? Alarms { get; init; }
+
+    /// <summary>The disk the system is on: "/" on Linux, C: on Windows.</summary>
+    public DiskReading? MainDisk => Disks?.FirstOrDefault(d => d.Name is "/" or "C:") ?? Disks?.FirstOrDefault();
 
     public double? MemPercent => MemUsedGb is { } u && MemTotalGb is > 0 and { } t ? 100 * u / t : null;
 

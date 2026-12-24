@@ -65,29 +65,28 @@ internal sealed class DeviceMonitor(string keyFolder) : IDeviceMonitor, IDisposa
         var net = Get(Average("system.net"));
         var containers = Get("function?function=containers-vms");
         var alarms = Get("alarms?active");
-        var all = Get("allmetrics?format=json&filter=" + Uri.EscapeDataString($"system.ram mem.available mem.swap system.uptime disk_space./ sensors.temperature_*_input app.*{Netdata.ProcessMemory}"));
+        var all = Get("allmetrics?format=json&filter=" + Uri.EscapeDataString($"system.ram mem.available mem.swap system.uptime disk_space.* sensors.temperature_*_input app.*{Netdata.ProcessMemory}"));
         await Task.WhenAll(cpu, net, containers, alarms, all).ConfigureAwait(false);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var charts = Netdata.Charts(await all.ConfigureAwait(false), now);
         var busy = Netdata.Values(await cpu.ConfigureAwait(false), now);
         if (busy is null && charts.Count == 0) return (null, "its monitoring has no fresh measurements");
         double? V(string chart, string name) => charts.TryGetValue(chart, out var c) && c.TryGetValue(name, out var v) ? v : null;
-        double? total = charts.TryGetValue("system.ram", out var ram) && ram.Count >= 3 ? ram.Values.Sum() / 1024 : null;
+        var (used, total) = Netdata.Memory(charts);
         var traffic = Netdata.Values(await net.ConfigureAwait(false), now);
-        var disk = charts.GetValueOrDefault("disk_space./");
         return (new DeviceReading
         {
             CpuPercent = busy?.Where(x => x.Key is not ("idle" or "iowait")).Sum(x => x.Value),
             CpuTempC = Netdata.CpuTemp(charts),
-            MemTotalGb = total, MemUsedGb = V("mem.available", "avail") is { } free && total is { } t ? t - free / 1024 : null,
+            MemTotalGb = total, MemUsedGb = used,
             SwapUsedGb = V("mem.swap", "used") / 1024, SwapTotalGb = (V("mem.swap", "used") + V("mem.swap", "free")) / 1024,
-            Disks = disk is not null && disk.TryGetValue("used", out var used) && disk.TryGetValue("avail", out var avail) ? [new("/", used, disk.Values.Sum(), avail)] : null,
+            Disks = Netdata.Disks(charts),
             NetInMbps = traffic is not null && traffic.TryGetValue("received", out var rx) ? Math.Abs(rx) / 1000 : null,
             NetOutMbps = traffic is not null && traffic.TryGetValue("sent", out var tx) ? Math.Abs(tx) / 1000 : null,
             Uptime = V("system.uptime", "uptime") is { } s ? TimeSpan.FromSeconds(s) : null,
             Containers = Netdata.Containers(await containers.ConfigureAwait(false), Netdata.Cores(info)),
             Processes = Netdata.Processes(charts),
-            Alarms = Netdata.Alarms(await alarms.ConfigureAwait(false)),
+            Alarms = Netdata.Alarms(await alarms.ConfigureAwait(false), d.IgnoreAlarms),
         }, null);
     }
 

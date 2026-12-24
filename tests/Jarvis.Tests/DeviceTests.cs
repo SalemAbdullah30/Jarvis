@@ -67,7 +67,7 @@ internal static class DeviceTests
                          ("How much RAM does Server 1 use?", "server1"), ("what's the first server's temperature", "server1"), ("How is the 1st server", "server1"), ("server number one status", "server1"),
                          ("is the production server ok", "server1"), ("How is your own server doing?", "server2"), ("how hot is your server", "server2"), ("How's Server Two?", "server2"),
                          ("How much RAM are you using?", "server2"), ("How are both servers doing?", "server1 server2"), ("how are my servers", "server1 server2"), ("temperature of all servers", "server1 server2"),
-                         ("How's the server doing?", "server2"), ("CPU usage of server one and server two", "server1 server2"), ("How is server won doing", "server1"), ("cpu temperature", "server2"),
+                         ("How's the server doing?", "server2"), ("CPU usage of server one and server two", "server1 server2"), ("How is server won doing", "server1"), ("Can you check my first server", "server1"), ("cpu temperature", "server2"),
                      })
                 t.Equal(ids, string.Join(' ', talk.Parse(said, now)?.Devices.Select(d => d.Id) ?? []), said);
         });
@@ -143,7 +143,12 @@ internal static class DeviceTests
             t.Equal("node mysqld", string.Join(' ', Netdata.Processes(charts).Select(p => p.Name)));
             t.Equal(28.0, Netdata.CpuTemp(charts));
             t.Equal(1.5, Netdata.Containers("""{"columns":{"Name":{"index":0},"CPU":{"index":3},"RAM":{"index":5}},"data":[["aaaa1111bbbb","cgroup",23,18,0,117.4]]}""", Netdata.Cores("""{"cores_total":"12"}"""))!.Single().CpuPercent);
-            t.Equal("Memory inventory loss", Netdata.Alarms("""{"alarms":{"a":{"summary":"Memory inventory loss","status":"CRITICAL"},"b":{"summary":"fine","status":"CLEAR"}}}""")!.Single());
+            t.Equal("Memory inventory loss", Netdata.Alarms("""{"alarms":{"a":{"summary":"Memory inventory loss","status":"CRITICAL"},"b":{"summary":"fine","status":"CLEAR"}}}""", [])!.Single());
+            t.Equal(0, Netdata.Alarms("""{"alarms":{"a":{"summary":"Memory inventory loss","status":"CRITICAL"}}}""", ["memory inventory loss"])!.Count);
+            // Windows: drives by letter, no "available" and no "/".
+            var pc = Netdata.Charts("""{"system.ram":{"last_updated":1000,"dimensions":{"free":{"value":24576},"used":{"value":8192}}},"disk_space.C:":{"last_updated":1000,"dimensions":{"avail":{"value":300},"used":{"value":700}}},"disk_space./etc/netdata":{"last_updated":1000,"dimensions":{"avail":{"value":1},"used":{"value":1}}}}""", 1000);
+            t.Equal((8d, 32d), (Netdata.Memory(pc).Used!.Value, Netdata.Memory(pc).Total!.Value));
+            t.Equal("C:", Netdata.Disks(pc)!.Single().Name);
         });
 
         t.Test("devices: the report over SSH adds the graphics card and the containers' names and health", () =>
@@ -173,6 +178,18 @@ internal static class DeviceTests
             t.NotNull(DeviceRegistry.Problem([Far(key: "none"), self]));
             t.NotNull(DeviceRegistry.Problem([Far()]));
             t.Equal(1, DeviceRegistry.Load("/nowhere/devices.json", out _).All.Count);
+        });
+
+        t.Test("devices: his main PC is one more entry, and what he wants done on it still goes to it", () =>
+        {
+            var now = new DateTime(2026, 12, 24);
+            var three = new DeviceTalk(new([.. Two.All, new Device { Id = "pc", Name = "Main PC", Kind = "pc", Url = "https://pc.example", MachineId = "m3" }]));
+            string Ids(string said) => string.Join(' ', three.Parse(said, now)?.Devices.Select(d => d.Id) ?? []);
+            foreach (var said in new[] { "How is my PC doing?", "How much RAM is my gaming PC using?", "is my pc on", "what's the main pc's temperature" }) t.Equal("pc", Ids(said), said);
+            t.Equal("server1 pc", Ids("compare server one with my PC"));
+            t.Equal("server1 server2", Ids("how are both servers"));
+            foreach (var said in new[] { "Turn on my PC", "Turn off my PC", "Restart my PC", "Open Steam on my PC", "what's playing on my PC" }) t.Equal("", Ids(said), said);
+            t.Null(new DeviceTalk(Two).Parse("How is my PC doing?", now)); // not in the list: as before
         });
 
         t.Test("devices: this machine's own files", () =>

@@ -28,6 +28,7 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
         var place = registry.Servers.ToList().IndexOf(d);
         if (place is >= 0 and < 9) names.AddRange([$"server {Numbers[place]}", $"{Ordinals[place]} server"]);
         if (d.IsSelf) names.AddRange(["your own server", "your own machine", "your own", "your server", "your machine", "your computer", "your hardware", "this server", "this machine", "yourself", "yours", "jarvis server", "server you run on", "server you are on", "server you are running on"]);
+        if (d.Kind == "pc") names.AddRange(new[] { "", "main ", "gaming ", "windows " }.SelectMany(w => new[] { $"my {w}pc", $"the {w}pc", $"my {w}computer" }));
         return (d, new Regex($@"\b(?:{string.Join('|', names.Distinct().OrderByDescending(n => n.Length).Select(Regex.Escape))})\b"));
     }).ToList();
 
@@ -38,6 +39,8 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
     {
         var t = Plain(request);
         if (t.Length == 0 || OtherThings().IsMatch(t)) return null;
+        // His PC is asked about here only once it's in the list; what he wants done there is for the JARVIS on it.
+        if (PcWords().IsMatch(t) && (registry.All.All(d => d.Kind != "pc") || Changing().IsMatch(t) && !Asking().IsMatch(t) || ServerRouter.Route(request) == ServerAct.WakePc)) return null;
         var last = _last is { } l && now - l.At <= Remembers ? _last : null;
 
         // Which machine.
@@ -85,6 +88,7 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
             if (metrics.Count > 0) return new(chosen, metrics);
             if (Overall().IsMatch(t)) return new(chosen, [Metric.Overview]);
             // "And yours?", "what about server two?": the same question again.
+            if (chosen.All(d => d.Kind == "pc") && ServerRouter.Route(request) == ServerAct.PcStatus) return new(chosen, [Metric.Overview]); // "is my PC on?"
             return AndThis().IsMatch(t) && Leftover(rest).Count == 0 ? new(chosen, last?.Metrics ?? [Metric.Overview]) : null;
         }
 
@@ -143,7 +147,9 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
     }
 
     // The weather, the PC (asked there), his phone, and facts to remember.
-    [GeneratedRegex(@"\b(?:my|the|our)\s+(?:main\s+|gaming\s+|windows\s+)?(?:pc|computer|laptop|macbook|phone|iphone)\b|\b(?:weather|outside|forecast|remember|remind)\b|\bin (?:your|the) memory\b")]
+    [GeneratedRegex(@"\b(?:my|the|our)\s+(?:main\s+|gaming\s+|windows\s+)?(?:pc|computer)\b")]
+    private static partial Regex PcWords();
+    [GeneratedRegex(@"\b(?:my|the|our)\s+(?:laptop|macbook|phone|iphone)\b|\b(?:weather|outside|forecast|remember|remind)\b|\bin (?:your|the) memory\b")]
     private static partial Regex OtherThings();
     [GeneratedRegex(@"\b(?:both|all|each|every|them)\b|\b(?:my|the|our)\s+(?:servers|devices|machines)\b")]
     private static partial Regex EveryOne();
@@ -307,7 +313,7 @@ public static class DeviceSpeech
         var parts = new List<string>();
         if (r.CpuPercent is { } cpu) parts.Add(F($"processor at {cpu:0} percent{(r.CpuTempC is { } c ? F($" and {c:0} degrees") : "")}"));
         if (r is { MemUsedGb: { } mu, MemTotalGb: { } mt }) parts.Add($"RAM {Gb(mu)} of {Gb(mt)} gigabytes");
-        if (r.Disks?.FirstOrDefault(d => d.Name == "/") is { } disk) parts.Add($"{Gb(disk.FreeGb)} gigabytes free on the disk");
+        if (r.MainDisk is { } disk) parts.Add($"{Gb(disk.FreeGb)} gigabytes free on the disk");
         if (r.Containers is { Count: > 0 } all) { var on = all.Count(c => c.State is "" or "running"); parts.Add($"{on} container{(on == 1 ? "" : "s")} running"); }
         if (r.Uptime is { } up) parts.Add($"up for {ServerHealth.Duration(up)}");
         var wrong = Wrong(r);
@@ -326,7 +332,7 @@ public static class DeviceSpeech
                 Metric.Temperature => ("Temperature", r => r.CpuTempC, r => F($"{r.CpuTempC:0} degrees"), "is hotter"),
                 Metric.Memory => ("RAM", r => r.MemPercent, r => F($"{Gb(r.MemUsedGb ?? 0)} of {Gb(r.MemTotalGb ?? 0)} gigabytes, {r.MemPercent:0} percent"), "is fuller"),
                 Metric.Swap => ("Swap", r => r.SwapUsedGb, r => $"{Gb(r.SwapUsedGb ?? 0)} gigabytes", "uses more"),
-                Metric.Disk => ("Free disk", r => r.Disks?.FirstOrDefault(d => d.Name == "/")?.FreeGb, r => $"{Gb(r.Disks!.First(d => d.Name == "/").FreeGb)} gigabytes", "has more"),
+                Metric.Disk => ("Free disk", r => r.MainDisk?.FreeGb, r => $"{Gb(r.MainDisk!.FreeGb)} gigabytes", "has more"),
                 Metric.Uptime => ("Uptime", r => r.Uptime?.TotalMinutes, r => ServerHealth.Duration(r.Uptime ?? default), "has been up longer"),
                 Metric.Network => ("Network", r => r.NetInMbps + r.NetOutMbps, r => $"{Rate((r.NetInMbps ?? 0) + (r.NetOutMbps ?? 0))} a second", "is busier"),
                 Metric.Gpu => ("Graphics card", r => r.Gpu?.TempC, r => F($"{r.Gpu!.TempC:0} degrees{(r.Gpu.Percent is { } p ? F($", {p:0} percent") : "")}"), "is hotter"),
@@ -362,7 +368,7 @@ public sealed class DeviceDialog(DeviceRegistry registry, IDeviceMonitor monitor
         var ok = read.Where(a => a.Reading is not null).ToList();
         if (q.Compare && ok.Count > 1) said.Add(DeviceSpeech.Compare(ok.Select(a => (Name(a.Device), a.Reading!)).ToList(), q.Metrics));
         else foreach (var a in ok) said.AddRange(q.Metrics.Select(m => DeviceSpeech.Say(Name(a.Device), a.Reading!, m, q.ServiceName)));
-        said.AddRange(read.Where(a => a.Reading is null).Select(a => $"I can't get measurements from {Name(a.Device)} right now: {a.Problem}."));
+        said.AddRange(read.Where(a => a.Reading is null).Select(a => $"I can't get measurements from {Name(a.Device)} right now: {a.Problem}.{(a.Device.Kind == "pc" ? " It may be off or asleep." : "")}"));
         var text = string.Join(" ", said.Select(s => char.ToUpperInvariant(s[0]) + s[1..]));
         return new(text, ok.Count == read.Length);
     }

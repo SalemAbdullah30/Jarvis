@@ -18,6 +18,24 @@ public static class Netdata
 
     public static string? MachineId(string info) => Parse(info)?["uid"]?.ToString();
 
+    /// <summary>Its disks: the system's on Linux (the rest there are Docker's), every drive on Windows ("C:").</summary>
+    public static IReadOnlyList<DiskReading>? Disks(IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> charts)
+    {
+        const string prefix = "disk_space.";
+        var all = charts.Where(c => c.Key.StartsWith(prefix, StringComparison.Ordinal) && c.Value.ContainsKey("used") && c.Value.ContainsKey("avail"))
+            .Select(c => new DiskReading(c.Key[prefix.Length..], c.Value["used"], c.Value.Values.Sum(), c.Value["avail"])).Where(d => d.Name == "/" || d.Name.TrimEnd('\\', '_').Length <= 2)
+            .Select(d => d.Name == "/" ? d : d with { Name = d.Name[..1].ToUpperInvariant() + ":" }).OrderBy(d => d.Name).ToList();
+        return all.Count == 0 ? null : all;
+    }
+
+    /// <summary>RAM in GB: used is what programs can't get. Linux says what's available; elsewhere it's the "used" part itself.</summary>
+    public static (double? Used, double? Total) Memory(IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> charts)
+    {
+        if (!charts.TryGetValue("system.ram", out var ram) || ram.Count < 2) return (null, null);
+        var total = ram.Values.Sum() / 1024;
+        return charts.TryGetValue("mem.available", out var m) && m.TryGetValue("avail", out var free) ? (total - free / 1024, total) : ram.TryGetValue("used", out var used) ? (used / 1024, total) : (null, total);
+    }
+
     public static int Cores(string info) => Number(Parse(info)?["cores_total"]) is > 0 and { } n ? (int)n : 1;
 
     /// <summary>The "containers-vms" function: id, processor percent (of the whole machine: Netdata counts it per core) and memory of each container.</summary>
@@ -60,8 +78,8 @@ public static class Netdata
 
     private static string Friendly(string name) => name.StartsWith("next-server", StringComparison.Ordinal) ? "the Next.js web apps" : name.Replace('_', ' ');
 
-    public static IReadOnlyList<string>? Alarms(string json) => Parse(json)?["alarms"] is not JsonObject all ? null
-        : all.Where(a => a.Value?["status"]?.ToString() is "CRITICAL" or "WARNING").Select(a => a.Value!["summary"]?.ToString() ?? a.Key).Distinct().Take(5).ToList();
+    public static IReadOnlyList<string>? Alarms(string json, IReadOnlyList<string> ignore) => Parse(json)?["alarms"] is not JsonObject all ? null
+        : all.Where(a => a.Value?["status"]?.ToString() is "CRITICAL" or "WARNING").Select(a => a.Value!["summary"]?.ToString() ?? a.Key).Distinct().Where(a => !ignore.Contains(a, StringComparer.OrdinalIgnoreCase)).Take(5).ToList();
 
     private static JsonNode? Parse(string json)
     {
