@@ -17,12 +17,14 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem);
 /// audit log (data/audit-YYYY-MM.log) with what he did and whether it worked.
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
-    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices)
+    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents)
 {
     // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
     private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => model.AskJsonAsync(system, user, schema, $"{Math.Max(config.Model.KeepWarmMinutes, 1)}m", 60, ct));
     private readonly MemoryTalk _memoryTalk = new(memory, actions);
     private bool _lastWasTalk;
+    private bool _lastWasDevices;
+    private CancellationToken _superseded; // of the request being answered; one at a time
     private string _lastRequest = "";
 
     /// <summary>A request as it may be written to a log: never one with a password or code in it.</summary>
@@ -74,9 +76,26 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     public void UseTones(Func<byte[], Task> play) => _tone = play;
     private Task SoundsAsync(byte[] wav) => _tone?.Invoke(wav) ?? Task.CompletedTask;
 
-    public async Task<TurnResult> HandleAsync(string request, From from, bool speak, CancellationToken ct, bool? owner = null)
+    /// <param name="superseded">He has asked something newer from the same place: a reply still being thought up is dropped, an action never is.</param>
+    /// <param name="answered">Told the reply as soon as it's there, before it's read out.</param>
+    public async Task<TurnResult> HandleAsync(string request, From from, bool speak, CancellationToken ct, bool? owner = null, Action<TurnResult>? answered = null, CancellationToken superseded = default)
+    {
+        if (from != From.Room) voice.Stop(); // still reading out the last answer: he has moved on
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = await AnswerAsync(request, from, clock, ct, owner, superseded).ConfigureAwait(false);
+        answered?.Invoke(result);
+        // Read out after the next request may start: a long answer used to hold up everything asked meanwhile.
+        if (speak && result.Reply.Length > 0)
+            if (await voice.SayAsync(result.Reply, ct).ConfigureAwait(false) is { } voiceProblem)
+                Log.Write($"Voice: {voiceProblem}");
+        return result;
+    }
+
+    private async Task<TurnResult> AnswerAsync(string request, From from, System.Diagnostics.Stopwatch clock, CancellationToken ct, bool? owner, CancellationToken superseded)
     {
         await _one.WaitAsync(ct).ConfigureAwait(false);
+        var waited = clock.Elapsed;
+        _superseded = superseded;
         try
         {
             LastHeard = Loggable(request);
@@ -89,6 +108,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             // Desktop orders don't go in: a small model starts answering everything
             // with "Firefox: minimized."; it gets them as facts beside the request instead (DesktopDialog.NoteFor).
             if (result.Act is ServerAct.Memory && result.Problem is null && !LongTermMemory.HasSecret(clean)) conversation.Record(clean, result.Reply, DateTime.Now, chat: true);
+            _lastWasDevices = result.Act == ServerAct.ServerStatus;
             _lastWasTalk = result.Act == ServerAct.Chat && actions.Last?.Id == before;
             if (actions.Last is { } did && did.Id != before) _gate.Did(DateTime.UtcNow);
             _lastReply = result.Reply;
@@ -105,9 +125,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 else _gate.Close();
             }
             Log.Write($"Reply ({result.Act}): \"{result.Reply}\"{(result.Problem is null ? "" : $" [problem: {result.Problem}]")}");
-            if (speak && result.Reply.Length > 0)
-                if (await voice.SayAsync(result.Reply, ct).ConfigureAwait(false) is { } voiceProblem)
-                    Log.Write($"Voice: {voiceProblem}");
+            if (clock.Elapsed > TimeSpan.FromSeconds(8)) Log.Write($"That took {clock.Elapsed.TotalSeconds:0} seconds, {waited.TotalSeconds:0} of them behind another request.");
             return result;
         }
         finally
@@ -150,6 +168,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (await _dialog.AnswerAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } chosen) return Did(chosen);
         // "Forget that", "no, it's blue": about the fact just kept or read back.
         if (_memoryTalk.Handle(request, DateTime.Now) is { } fix) return new TurnResult(ServerAct.Memory, fix.Say, fix.Ok ? null : "not kept");
+
+        // What went wrong and why, maintenance, notifications: from the history. "Why?" on its own only right after his machines were the subject.
+        if (MemoryOrders.Parse(request) is null && incidents.Handle(request, DateTime.Now, _lastWasDevices) is { } happened) return new TurnResult(ServerAct.ServerStatus, happened, null);
 
         // His machines: measured now, answered by rule. Before "run the command …": one for another machine must never run on this one.
         if (MemoryOrders.Parse(request) is null && await devices.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } measured)
@@ -285,7 +306,11 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         var fresh = false;
         for (var round = 0; round < 4; round++)
         {
-            var answer = await model.AskAsync(messages, Keep, config.Model.MaxReplyTokens, ct, tools, think: false).ConfigureAwait(false);
+            using var needed = CancellationTokenSource.CreateLinkedTokenSource(ct, _superseded);
+            ChatResult answer;
+            try { answer = await model.AskAsync(messages, Keep, config.Model.MaxReplyTokens, needed.Token, tools, think: false).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new TurnResult(ServerAct.Chat, "Dropped: you asked something newer.", "superseded"); }
+            if (_superseded.IsCancellationRequested) return new TurnResult(ServerAct.Chat, "Dropped: you asked something newer.", "superseded");
             if (!answer.Ok) return new TurnResult(ServerAct.Chat, Plain(answer.Error), answer.Error);
             var calls = answer.Calls.Count > 0 ? answer.Calls : ToolCallText.Looks(answer.Text) ? ToolCallText.Extract(answer.Text).Calls : [];
             if (calls.Count == 0 || tools is null)
@@ -299,6 +324,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                     messages = conversation.Build(request, DateTime.Now, situation).ToList();
                     continue;
                 }
+                // "Let me check the containers" with nothing checked: that sentence goes, the rest may stand.
+                if (trace.All(m => m.Role != "tool") && TalkKind.IsQuestion(request)) reply = Promises.WithoutPromises(reply) is { Length: > 0 } honest ? honest : "I don't know that one, sir.";
                 if (reply.Length == 0) reply = "Done.";
                 // A small model likes to promise ("I'll bring it back shortly"). With nothing done, that's a lie: say what's true.
                 if (trace.All(m => m.Role != "tool") && !TalkKind.IsQuestion(request) && MemoryTalk.Lasting(request) is null && (Jarvis.Core.Tools.ClaimCheck.BareYes(reply) && TalkKind.AsksToDo(request) || Promises.ClaimsDone(reply) || Promises.Promised(reply) || Remembers(reply)))

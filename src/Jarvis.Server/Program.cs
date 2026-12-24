@@ -63,6 +63,8 @@ namespace Jarvis.Server
               jarvis say "hello"         test the speaker and the voice
               jarvis mute | unmute       close or reopen the room mic (until the next restart)
               jarvis servers             measures his machines now (config/devices.json)
+              jarvis alerts              incidents, notifications and the phones that get them
+              jarvis alerts pair         a code to sign an iPhone up for notifications;  jarvis alerts test | forget ID
               jarvis devices             paired devices;  jarvis forget ID  to remove one
               jarvis check               check the settings and files without the service
               jarvis desktop             (started for you at login: lets JARVIS control this desktop)
@@ -110,6 +112,13 @@ namespace Jarvis.Server
                     "unmute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = config.Listen.Mode == "off" ? "addressed" : config.Listen.Mode })),
                     "devices" => Devices(await Get(http, "local/status")),
                     "servers" => Servers(await Get(http, "local/servers")),
+                    "alerts" => args switch
+                    {
+                        ["pair"] => AlertsPair(await Post(http, "local/pair", new JsonObject())),
+                        ["test"] => AlertsTest(await Post(http, "local/alerts/test", new JsonObject())),
+                        ["forget", var id] => Forgot(await Post(http, "local/alerts/forget", new JsonObject { ["id"] = id })),
+                        _ => Alerts(await Get(http, "local/alerts")),
+                    },
                     "forget" when args.Length == 1 => Forgot(await Post(http, "local/forget", new JsonObject { ["id"] = args[0] })),
                     _ => Unknown(command),
                 };
@@ -244,6 +253,38 @@ namespace Jarvis.Server
         private static int Servers(JsonNode s)
         {
             Console.WriteLine(s.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            return 0;
+        }
+
+        private static int AlertsPair(JsonNode s)
+        {
+            Console.WriteLine($"""
+
+                Code:   {S(s, "code")}      (good for 3 minutes, one phone)
+
+                On the iPhone, with Tailscale on, open Jarvis Alerts from the Home Screen and type it.
+                Not there yet? In Safari open this server's Tailscale address (https://…, see: tailscale serve status), then Share > Add to Home Screen.
+
+                """);
+            return 0;
+        }
+
+        private static int AlertsTest(JsonNode s)
+        {
+            var (sent, arrived) = (s["sent"]?.GetValue<bool>() == true, s["arrived"]?.GetValue<bool>() == true);
+            Console.WriteLine(arrived ? "Arrived: the phone confirmed it." : sent ? "The push service took it, but the phone hasn't confirmed it (it needs Tailscale on for that)." : $"Not sent: {S(s, "problem")}.");
+            return arrived ? 0 : 1;
+        }
+
+        private static int Alerts(JsonNode s)
+        {
+            Console.WriteLine($"Last check: {S(s, "last_round")}. {S(s, "delivery")}");
+            foreach (var (title, name) in new[] { ("Phones", "phones"), ("Incidents", "incidents"), ("Notifications", "notices") })
+            {
+                var rows = s[name] as JsonArray ?? [];
+                Console.WriteLine($"\n{title}:{(rows.Count == 0 ? " none" : "")}");
+                foreach (var row in rows) Console.WriteLine(row is JsonObject p ? $"  {S(p, "id")}  {S(p, "name")}, since {S(p, "since")}" : $"  {row}");
+            }
             return 0;
         }
 

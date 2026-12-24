@@ -60,13 +60,22 @@ public static class Netdata
         return charts;
     }
 
-    public const string ProcessMemory = "_mem_private_usage";
+    public const string ProcessMemory = "_mem_private_usage", ProcessSwap = "_swap_usage", ProcessCpu = "_cpu_utilization";
 
-    /// <summary>The memory each program has to itself, biggest first (MiB). Pages shared between programs aren't counted for each of them.</summary>
-    public static IReadOnlyList<ProcessReading> Processes(IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> charts) =>
-        charts.Where(c => c.Key.StartsWith("app.", StringComparison.Ordinal) && c.Key.EndsWith(ProcessMemory, StringComparison.Ordinal))
-            .Select(c => new ProcessReading(Friendly(c.Key["app.".Length..^ProcessMemory.Length]), c.Value.Values.Sum()))
-            .Where(p => p.MemMb >= 1).GroupBy(p => p.Name).Select(g => new ProcessReading(g.Key, g.Sum(p => p.MemMb))).OrderByDescending(p => p.MemMb).Take(10).ToList();
+    /// <summary>Each program's own memory (pages shared between programs aren't counted for each), what of it is in swap (MiB) and its
+    /// share of the whole processor. The biggest in any of the three are kept, by memory.</summary>
+    public static IReadOnlyList<ProcessReading> Processes(IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> charts, int cores = 1)
+    {
+        double Of(string name, string what) => charts.TryGetValue("app." + name + what, out var c) ? c.Values.Sum() : 0;
+        var all = charts.Keys.Where(k => k.StartsWith("app.", StringComparison.Ordinal)).Select(k => k["app.".Length..])
+            .Select(k => new[] { ProcessMemory, ProcessSwap, ProcessCpu }.FirstOrDefault(k.EndsWith) is { } end ? k[..^end.Length] : "").Where(n => n.Length > 0).Distinct()
+            .GroupBy(Friendly).Select(g => new ProcessReading(g.Key, g.Sum(n => Of(n, ProcessMemory)), g.Sum(n => Of(n, ProcessSwap)), g.Sum(n => Of(n, ProcessCpu)) / cores)).ToList();
+        return Biggest(all);
+    }
+
+    public static IReadOnlyList<ProcessReading> Biggest(IReadOnlyList<ProcessReading> all) =>
+        all.OrderByDescending(p => p.MemMb).Take(10).Concat(all.OrderByDescending(p => p.SwapMb).Take(4)).Concat(all.OrderByDescending(p => p.CpuPercent).Take(4))
+            .Distinct().Where(p => p.MemMb >= 1 || p.CpuPercent >= 3).OrderByDescending(p => p.MemMb).ToList();
 
     /// <summary>The processor's temperature: its package sensor, or else the hottest core.</summary>
     public static double? CpuTemp(IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> charts)

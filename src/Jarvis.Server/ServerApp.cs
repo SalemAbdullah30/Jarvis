@@ -12,6 +12,7 @@ using Jarvis.Core.Hud;
 using Jarvis.Core.Infrastructure;
 using Jarvis.Core.Phone;
 using Jarvis.Core.Server;
+using Jarvis.Core.Watch;
 
 namespace Jarvis.Server;
 
@@ -41,6 +42,10 @@ internal sealed class ServerApp : IDisposable
     private LinkServer? _link;
     private readonly DeviceRegistry _registry;
     private readonly DeviceMonitor _monitor;
+    private readonly Incidents _incidents;
+    private readonly PushSender _push;
+    private readonly Watcher _watcher;
+    private readonly AlertsDoor _alerts;
 
     public ServerApp(ServerConfig config, AppPaths paths)
     {
@@ -64,7 +69,27 @@ internal sealed class ServerApp : IDisposable
         _registry = DeviceRegistry.Load(Path.Combine(paths.Root, "config", "devices.json"), out var badDevices);
         if (badDevices is not null) Log.Write($"config/devices.json isn't used: {badDevices}.");
         _monitor = new DeviceMonitor(Path.Combine(paths.Data, "monitor"));
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, new ActionMemory(Path.Combine(paths.Data, "actions.json")), new DeviceDialog(_registry, _monitor));
+        var watch = WatchSettings.Load(Path.Combine(paths.Root, "config", "watch.json"), out var badWatch);
+        if (badWatch is not null) Log.Write($"config/watch.json isn't used, only the defaults: {badWatch}.");
+        _incidents = new Incidents(Path.Combine(paths.Data, "incidents.json"));
+        _push = new PushSender(Path.Combine(paths.Data, "push"));
+        var trend = new Trend();
+        _watcher = new Watcher(_registry, _monitor, watch, _incidents, trend, _push);
+        _alerts = new AlertsDoor(config.Link.AlertsPort, _pairing, _push, _watcher);
+        var devices = new DeviceDialog(_registry, _monitor);
+        var incidentTalk = new WatchTalk(_registry, _incidents, trend, watch, devices.Talk)
+        {
+            Delivery = _watcher.Delivery,
+            Test = () =>
+            {
+                if (_push.Targets.Count == 0) return "No phone is signed up for notifications yet. Run jarvis alerts pair on the server.";
+                _ = Task.Run(() => _watcher.TestAsync(CancellationToken.None));
+                return "Sent, sir. It should be on your phone in a moment.";
+            },
+        };
+        devices.Why = incidentTalk.Why;
+        devices.Told = incidentTalk.Noted;
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, new ActionMemory(Path.Combine(paths.Data, "actions.json")), devices, incidentTalk);
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -102,6 +127,8 @@ internal sealed class ServerApp : IDisposable
         if (!_pc.CanWake) Log.Write("Wake-on-LAN: off until pc.mac is set in config/server.json.");
         Log.Write($"Memory: {_memory.All().Count} fact(s) kept in data/memory.json.");
         _ = Task.Run(CheckModelAsync);
+        _alerts.Start();
+        _watcher.Start();
         _ = Task.Run(async () => Log.Write(!_config.Desktop.Enabled ? "Desktop control: off (desktop.enabled)."
             : await _desktop.ReadyAsync(CancellationToken.None) ? "Desktop control: ready (the Ubuntu desktop on the TV)."
             : "Desktop control: not reachable yet. Log out of Ubuntu and back in once, so the helper and the GNOME extension start."));
@@ -253,15 +280,16 @@ internal sealed class ServerApp : IDisposable
         switch (request.Method, request.Path)
         {
             case ("GET", "/phone/state"):
-                return Reply.Json(200, PhoneState());
+                return Reply.Json(200, PhoneState(who!.Id));
             case ("POST", "/phone/ask"):
                 var text = S("text")?.Trim();
                 if (string.IsNullOrEmpty(text) || text.Length > 2000) return Reply.Error(400, "Say or type something first.");
-                var after = _brain.Turns;
                 var quiet = json?["pc_quiet"] is JsonValue q && q.TryGetValue<bool>(out var b) && b;
                 Log.Write($"Phone ({who!.Name}): \"{ServerBrain.Loggable(text)}\"");
-                _ = Task.Run(() => _brain.HandleAsync(text, From.Phone, speak: !quiet, CancellationToken.None), CancellationToken.None);
-                return Reply.Json(200, new JsonObject { ["after"] = after });
+                var (turn, fresh) = _turns.Ask(who.Id, text);
+                if (fresh) _ = Task.Run(() => AnswerPhoneAsync(who.Id, turn, text, !quiet), CancellationToken.None);
+                else Log.Write("That's the request already being worked on; it isn't done twice.");
+                return Reply.Json(200, new JsonObject { ["after"] = turn - 1 });
             case ("POST", "/phone/stop"):
                 _voice.Stop();
                 return Reply.Json(200, new JsonObject { ["ok"] = true });
@@ -273,7 +301,46 @@ internal sealed class ServerApp : IDisposable
     /// <summary>Muted by "jarvis mute". A server with no room mic (listen.mode off) isn't paused: the phone works as usual.</summary>
     private bool Muted => _brain.ListenMode == "off" && _config.Listen.Mode != "off";
 
-    private JsonObject PhoneState() => new()
+    private readonly PhoneTurns _turns = new();
+
+    private async Task AnswerPhoneAsync(string phone, int turn, string text, bool speak)
+    {
+        var answered = false;
+        void Answer(TurnResult r)
+        {
+            answered = true;
+            _turns.Done(phone, new(turn, ServerBrain.Loggable(text), r.Reply, r.Problem, DateTime.Now));
+        }
+        try
+        {
+            await _brain.HandleAsync(text, From.Phone, speak, CancellationToken.None, answered: Answer, superseded: _turns.Superseded(phone, turn)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!answered)
+        {
+            // Without an answer of its own the app would wait a minute for nothing.
+            Log.Write($"A request failed ({ex.GetType().Name}: {ex.Message}).");
+            Answer(new TurnResult(ServerAct.Chat, "Something went wrong with that one, sir. The server's log says what.", "failed"));
+        }
+    }
+
+    /// <summary>What a phone sees: its own requests' answers. Without a phone: the last turn of anyone.</summary>
+    private JsonObject PhoneState(string? phone = null)
+    {
+        var state = SharedState();
+        if (phone is null) return state;
+        var last = _turns.Last(phone);
+        state["turn"] = last?.Turn ?? 0;
+        if (!Muted && _turns.Waiting(phone)) state["state"] = "thinking";
+        state["last"] = new JsonObject
+        {
+            ["heard"] = last?.Heard ?? "", ["reply"] = last?.Reply ?? "",
+            ["problem"] = last?.Problem is null ? null : last.Reply.Length > 0 ? last.Reply : last.Problem,
+            ["at"] = last?.At.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture),
+        };
+        return state;
+    }
+
+    private JsonObject SharedState() => new()
     {
         ["state"] = Muted ? "paused" : _brain.Busy ? "thinking" : _voice.Speaking ? "speaking" : "ready",
         ["turn"] = _brain.Turns,
@@ -365,6 +432,21 @@ internal sealed class ServerApp : IDisposable
                         ["id"] = a.Device.Id, ["name"] = a.Device.Name, ["problem"] = a.Problem, ["reading"] = System.Text.Json.JsonSerializer.SerializeToNode(a.Reading),
                     }).ToArray()),
                 });
+            case ("GET", "/local/alerts"):
+                var at = DateTime.Now;
+                return Reply.Json(200, new JsonObject
+                {
+                    ["last_round"] = _watcher.LastRound?.ToString("H:mm:ss", System.Globalization.CultureInfo.InvariantCulture), ["delivery"] = _watcher.Delivery(at),
+                    ["phones"] = new JsonArray(_push.Targets.Select(t => (JsonNode)new JsonObject { ["id"] = t.Id, ["name"] = t.Name, ["since"] = t.Added.ToString("d MMM H:mm", System.Globalization.CultureInfo.InvariantCulture) }).ToArray()),
+                    ["incidents"] = new JsonArray(_incidents.All.OrderByDescending(i => i.Open).ThenByDescending(i => i.Started).Take(20).Select(i => (JsonNode)$"{(i.Open ? "OPEN" : "over"),-4} {i.Started:dd/MM HH:mm} {i.Level,-8} {Telling.Title(i, _registry.Find(i.Device)?.Name ?? i.Device)}. {i.Why}").ToArray()),
+                    ["notices"] = new JsonArray(_incidents.Notices.TakeLast(10).Select(n => (JsonNode)$"{n.Made:dd/MM HH:mm} {(n.Arrived is not null ? "arrived" : n.Sent is not null ? "sent" : $"not sent ({n.Problem})")}: {n.Title}").ToArray()),
+                });
+            case ("POST", "/local/alerts/test"):
+                var test = await _watcher.TestAsync(ct).ConfigureAwait(false);
+                for (var i = 0; i < 20 && test is { Sent: not null, Arrived: null }; i++) await Task.Delay(500, ct).ConfigureAwait(false);
+                return Reply.Json(200, new JsonObject { ["sent"] = test.Sent is not null, ["arrived"] = test.Arrived is not null, ["problem"] = test.Problem });
+            case ("POST", "/local/alerts/forget"):
+                return Reply.Json(200, new JsonObject { ["forgotten"] = s("id") is { Length: > 0 } phone && _push.Remove(t => t.Id == phone) });
             case ("POST", "/local/pair"):
                 var code = _pairing.NewCode(DateTime.UtcNow);
                 Log.Write("Pairing code made (good for 3 minutes, one device).");
@@ -416,6 +498,9 @@ internal sealed class ServerApp : IDisposable
     public void Dispose()
     {
         _link?.Dispose();
+        _alerts.Dispose();
+        _watcher.Dispose();
+        _push.Dispose();
         _loop?.Dispose();
         _voice.Dispose();
         _voiceOnly.Dispose();

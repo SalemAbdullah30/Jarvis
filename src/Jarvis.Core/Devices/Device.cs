@@ -32,6 +32,8 @@ public sealed class Device
     public List<string> Aka { get; set; } = [];
     /// <summary>"server" or "pc".</summary>
     public string Kind { get; set; } = "server";
+    /// <summary>Not answering is an incident. Left out: true for a server, false for a PC, which may just be off.</summary>
+    public bool? AlwaysOn { get; set; }
     public string Role { get; set; } = "";
     /// <summary>Where the measurements come from: "local" (this machine) or "netdata".</summary>
     public string Source { get; set; } = "netdata";
@@ -43,6 +45,7 @@ public sealed class Device
     /// <summary>Alarms of its monitoring that he knows about and doesn't want to hear ("Memory inventory loss" while a stick is lent out).</summary>
     public List<string> IgnoreAlarms { get; set; } = [];
 
+    public bool ExpectedUp => AlwaysOn ?? Kind == "server";
     public bool IsSelf => Source == "local";
 }
 
@@ -110,8 +113,9 @@ public sealed record GpuReading(string Name, double? Percent, double? TempC, dou
 public sealed record DiskReading(string Name, double UsedGb, double TotalGb, double FreeGb);
 /// <param name="State">"running", "exited", … or "" when only its use is known.</param>
 /// <param name="Health">"healthy", "unhealthy", "starting" or "" (it has no health check, or it isn't known).</param>
-public sealed record ContainerReading(string Id, string Name, double? CpuPercent, double? MemMb, string State = "", string Health = "");
-public sealed record ProcessReading(string Name, double MemMb);
+/// <param name="Status">Docker's own words: "Exited (137) 2 minutes ago".</param>
+public sealed record ContainerReading(string Id, string Name, double? CpuPercent, double? MemMb, string State = "", string Health = "", string Status = "");
+public sealed record ProcessReading(string Name, double MemMb, double SwapMb = 0, double CpuPercent = 0);
 public sealed record ServiceReading(string Name, bool Ok, string Detail);
 
 /// <summary>One machine at one moment. Null means "not measured", and is said as that; it's never filled in.</summary>
@@ -132,6 +136,10 @@ public sealed record DeviceReading
     public IReadOnlyList<ProcessReading>? Processes { get; init; }
     public IReadOnlyList<ServiceReading>? Services { get; init; }
     public IReadOnlyList<string>? FailedUnits { get; init; }
+    /// <summary>The share of the last minute in which programs stood waiting for memory: what "short of RAM" really means.</summary>
+    public double? MemPressure { get; init; }
+    /// <summary>Moving between RAM and swap now, both ways. Swap that's full but still costs nothing.</summary>
+    public double? SwapKbps { get; init; }
     /// <summary>Alarms the machine's own monitoring is raising now.</summary>
     public IReadOnlyList<string>? Alarms { get; init; }
 
@@ -154,10 +162,13 @@ public sealed record DeviceReading
 }
 
 /// <summary>Reading a machine, or the plain reason it couldn't be read.</summary>
-public sealed record DeviceAnswer(Device Device, DeviceReading? Reading, string? Problem = null);
+/// <param name="Services">Asked separately, so they're known even when the machine's measurements aren't.</param>
+public sealed record DeviceAnswer(Device Device, DeviceReading? Reading, string? Problem = null, IReadOnlyList<ServiceReading>? Services = null);
 
 /// <summary>Reads a machine now. Nothing is cached: each question gets its own measurements.</summary>
 public interface IDeviceMonitor
 {
     Task<DeviceAnswer> ReadAsync(Device device, CancellationToken ct);
+    /// <summary>The same without the dearer parts (containers and the report over SSH), for watching every minute.</summary>
+    Task<DeviceAnswer> ReadLightAsync(Device device, CancellationToken ct) => ReadAsync(device, ct);
 }

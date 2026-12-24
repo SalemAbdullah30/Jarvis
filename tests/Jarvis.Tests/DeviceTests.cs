@@ -45,17 +45,17 @@ internal static class DeviceTests
         {
             var c = new Talk();
             var s = c.Say("How is Server One doing?");
-            t.Contains("Server One is up, but needs a look: processor at 2 percent and 28 degrees, RAM 5.8 of 7.1 gigabytes", s);
-            t.Contains("Kuwait Gates answers with error 502", s);
+            t.Equal("Server One is running, but Kuwait Gates answers with error 502.", s);
+            t.Contains("Server One: processor at 2 percent and 28 degrees, RAM 5.8 of 7.1 gigabytes", c.Say("Tell me more"));
             t.Equal("Server One's processor is at 28 degrees.", c.Say("What is its temperature?"));
             c.Machines.Ram = 6.5;
             t.Equal("Server One is using 6.5 of 7.1 gigabytes of RAM, 92 percent. That's nearly full.", c.Say("And how much RAM is it using?"));
             t.Equal("On Server One, the most RAM goes to mysqld, 900 megabytes, then node with 400 megabytes and ollama with 100 megabytes.", c.Say("What is consuming the most RAM?"));
-            t.Equal(4, c.Machines.Reads);
+            t.Equal(5, c.Machines.Reads);
             var both = c.Say("Now compare it with your own server.");
             t.Contains("Temperature: Server One 28 degrees and my server 40 degrees.", both);
             t.Contains("RAM: Server One 6.5 of 7.1 gigabytes, 92 percent and my server 3 of 6.9 gigabytes, 43 percent.", both);
-            t.Equal(6, c.Machines.Reads);
+            t.Equal(7, c.Machines.Reads);
         });
 
         t.Test("devices: every way of naming a machine", () =>
@@ -90,6 +90,17 @@ internal static class DeviceTests
             t.Contains("Kuwait Gates on Server One isn't well", c.Say("Is KuwaitGates working?"));
             t.Contains("Up: WCS", c.Say("Are the production services healthy on the first server?"));
             t.Equal("", c.Say("What's the temperature?", 3600)); // an hour later that's the weather
+        });
+
+        t.Test("devices: \"all my projects\" means the pages he runs, not a tour of the machines (24 Dec)", () =>
+        {
+            var c = new Talk();
+            c.Say("Jarvis, how is my first server doing?");
+            c.Say("What's its temperature?");
+            foreach (var said in new[] { "Are all my projects running correctly?", "are my websites up", "Is every project working?" })
+                t.Equal("On Server One, Kuwait Gates isn't well (answers with error 502). Up: WCS.", c.Say(said), said);
+            t.Equal("My server is doing well: processor 5 percent, 40 degrees and RAM 43 percent.", c.Say("How is your own server doing?"));
+            t.Equal("", c.Say("What are my projects?"));
         });
 
         t.Test("devices: an unreachable machine is said to be, with no numbers", () =>

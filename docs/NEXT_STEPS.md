@@ -1,5 +1,24 @@
 # Next steps
 
+## 2026-12-25: JARVIS watches the servers and tells the iPhone (phase 2)
+
+How it works: docs/LINUX_SERVER.md, "Watching, incidents and notifications". Code: `src/Jarvis.Core/Watch`, `src/Jarvis.Core/Push`, `Watcher`, `PushSender`, `AlertsDoor`, `hud/alerts*`.
+
+Conversation faults Salem saw on the phone, and what they were:
+- An old answer for a new command: every phone, the room and notices shared one turn count. Now each phone has its own (`PhoneTurns`); the installed app needs no change.
+- 49 seconds for a short question: replies read out in the room most likely held the next request up (the log fits; whether that one was read out isn't logged). Speech is outside the lock now.
+- "Are all my projects running?" gave the tour of both servers: "projects" and "websites" are the services he runs.
+- "Why is the swap so high?" went to the model, which made something up and promised to look. Causes are measured now; a promise with nothing done is cut from answers.
+- Long overviews: only what matters, the rest after "tell me more".
+
+Verified in a temporary copy against both real servers: 397 tests; the conversation over the phone's own protocol; a slow question overtaken by a new one (37 s before, 1 s after);
+real incidents (server 1's swap with its cause, a page switched off and on, processor load on server 2) with their notifications: encrypted, through Mozilla's push service to a real
+browser, shown, confirmed back, and the recovery too. The encryption also matches RFC 8291's example. About 0.4 percent of one core.
+Home server 1's helper (`monitor/install.sh`) runs since 24 Dec: graphics card, 33 containers by name, and the key can do nothing else.
+NOT RUN: delivery to the iPhone (Apple's service answered a made-up address as expected), a container of server 1 really stopping (never done on purpose; tested with made-up readings),
+high temperatures, disks and graphics load for real, the main PC.
+Limits: when home server 2 itself is off or offline, nobody tells him. Failed units and containers are seen within about 5 minutes, pages within 3.
+
 ## 2026-12-24 (23:00): JARVIS measures home server 1 too (phase 1 of controlling all his machines)
 
 How it works: docs/LINUX_SERVER.md, "His other machines". Code: `src/Jarvis.Core/Devices` (list, questions, sentences) and `DeviceMonitor`.
@@ -14,7 +33,7 @@ asked separately and with free/df here; wrong machine id, wrong certificate and 
 on this machine (no shell, no port forward, no sftp with that key).
 The main PC is ready to be added: Netdata for Windows, `tailscale serve --bg --https=8443 19999` there, its entry from `devices.example.json`.
 Checked with made-up Windows measurements only; the names its Netdata really uses, its temperature and graphics card have to be looked at then.
-NOT RUN: install.sh on server 1, so its graphics card and containers' names and health; the main PC (added when he's back).
+NOT RUN: the main PC (added when he's back).
 
 ## 2026-12-24 (22:00): context on the server: "bring it back", "undo that", and lasting memory
 

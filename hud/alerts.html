@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Jarvis Alerts">
+<meta name="theme-color" content="#07090c">
+<title>Jarvis Alerts</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #07090c; color: #e8eef4; font: 17px/1.45 -apple-system, system-ui, sans-serif; padding: calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 24px); max-width: 560px; margin-inline: auto; }
+  h1 { font-size: 26px; margin: 0 0 16px; }
+  section, article { background: #11161d; border-radius: 16px; padding: 16px; margin-bottom: 14px; }
+  p { margin: 0 0 12px; } p:last-child { margin: 0; }
+  ol { margin: 0; padding-left: 22px; } li { margin-bottom: 6px; }
+  label { display: block; margin-bottom: 6px; }
+  input { width: 100%; font: inherit; font-size: 24px; letter-spacing: .3em; padding: 12px; border-radius: 12px; border: 1px solid #3a4654; background: #07090c; color: inherit; }
+  button { width: 100%; margin-top: 12px; font: inherit; font-weight: 600; padding: 14px; border: 0; border-radius: 12px; background: #5cd6ff; color: #07090c; }
+  button:disabled { opacity: .5; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  article h2 { font-size: 18px; margin: 0 0 4px; } time { color: #9fb0c0; font-size: 14px; } article p { margin-top: 8px; white-space: pre-line; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>Jarvis Alerts</h1>
+<section id="install" hidden>
+  <p>On an iPhone, notifications work once this page is on the Home Screen:</p>
+  <ol><li>Tap Share, then <b>Add to Home Screen</b>.</li><li>Open <b>Jarvis Alerts</b> from the Home Screen.</li></ol>
+</section>
+<section id="setup" hidden>
+  <form id="form">
+    <label for="code">The 6-digit code from the server</label>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+    <button id="go">Turn on notifications</button>
+  </form>
+</section>
+<section id="note" role="status" hidden><p id="say"></p></section>
+<main id="list"></main>
+<script>
+const $ = id => document.getElementById(id);
+const say = text => { $('note').hidden = !text; $('say').textContent = text; };
+const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), c => c.charCodeAt(0));
+const iPhone = /iPhone|iPad/.test(navigator.userAgent);
+const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+
+async function show() {
+  const kept = await caches.open('alerts').then(c => c.match('/kept')).then(r => r ? r.json() : []).catch(() => []);
+  $('list').replaceChildren(...kept.map(n => {
+    const a = document.createElement('article'), h = document.createElement('h2'), t = document.createElement('time'), p = document.createElement('p');
+    h.textContent = n.title; t.textContent = new Date(n.at * 1000).toLocaleString(); p.textContent = n.details || n.body;
+    a.append(h, t, p); return a;
+  }));
+  return kept.length;
+}
+
+async function start() {
+  if (iPhone && !installed) { $('install').hidden = false; return; }
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) { say('This browser can’t receive notifications.'); return; }
+  await navigator.serviceWorker.register('/sw.js');
+  const on = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  const count = await show();
+  if (on && Notification.permission === 'granted' && localStorage.on) { if (!count) say('Notifications are on. Nothing has happened yet.'); }
+  else $('setup').hidden = false;
+}
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('go').disabled = true;
+  try {
+    if (await Notification.requestPermission() !== 'granted') { say('Notifications aren’t allowed for Jarvis Alerts. Allow them in Settings > Notifications, then try again.'); return; }
+    const worker = await navigator.serviceWorker.ready, key = (await (await fetch('/key')).json()).key;
+    const old = await worker.pushManager.getSubscription();
+    if (old) await old.unsubscribe();
+    const sub = (await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) })).toJSON();
+    const r = await fetch('/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: $('code').value, name: iPhone ? 'iPhone' : 'browser', endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth }) });
+    const answer = await r.json();
+    if (!r.ok) { say(answer.error); return; }
+    localStorage.on = '1';
+    $('setup').hidden = true;
+    say('Notifications are on. A test is on its way.');
+  } catch (x) { say('That didn’t work: ' + x.message); }
+  finally { $('go').disabled = false; }
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', show);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) show(); });
+start().catch(x => say('That didn’t work: ' + x.message));
+</script>
+</body>
+</html>

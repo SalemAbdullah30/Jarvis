@@ -17,6 +17,9 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\..\hud\server.html" LogicalName="dashboard.html" />
+    <EmbeddedResource Include="..\..\hud\alerts.html" LogicalName="alerts.html" />
+    <EmbeddedResource Include="..\..\hud\alerts-sw.js" LogicalName="alerts-sw.js" />
+    <EmbeddedResource Include="..\..\hud\alerts-icon.png" LogicalName="alerts-icon.png" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Jarvis.App\Speech\SherpaNative.cs" Link="Shared\SherpaNative.cs" />

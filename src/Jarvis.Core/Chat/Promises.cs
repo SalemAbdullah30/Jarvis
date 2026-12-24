@@ -25,6 +25,10 @@ public static partial class Promises
         return Will().IsMatch(t);
     }
 
+    /// <summary>The reply without the sentences that only promise to do something.</summary>
+    public static string WithoutPromises(string reply) =>
+        string.Join(" ", Regex.Split(reply.Trim(), @"(?<=[.!?…])\s+").Where(s => !Promised(s))).Trim();
+
     /// <summary>"Then do it", "do it", "go ahead", "you didn't do it": the last request again, with tools this time.</summary>
     public static bool IsDoIt(string text) => DoIt().IsMatch(Normalize(text));
 

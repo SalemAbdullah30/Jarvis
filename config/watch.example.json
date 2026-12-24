@@ -1,0 +1,43 @@
+// What JARVIS watches for on the machines in devices.json. On the server: /opt/jarvis/config/watch.json; "sudo systemctl restart jarvis" after a change.
+// Everything has a default, so keep only what you want different. He only looks: nothing here can restart or change anything.
+{
+  "enabled": true,
+  "every_seconds": 60,
+  // Containers and the SSH report: once in this many rounds.
+  "full_every": 2,
+  // Sent to the phone: "warning" and up, only "critical", or "notice" for everything. The rest is written down and told when you ask.
+  "notify_from": "warning",
+  // The same thing coming and going is told once in this time. A critical one that's still there is told again after remind_hours (0: never).
+  "cooldown_minutes": 60,
+  "remind_hours": 6,
+  // Good for this long before it counts as over.
+  "clear_minutes": 2,
+  // In between only critical ones are sent; the rest waits for the morning. Empty: no quiet time.
+  "quiet_from": "",
+  "quiet_to": "",
+  // From which value, for how many minutes without a break. 0 turns a level off. The defaults, in percent and degrees:
+  "limits": {
+    "cpu": { "warn": 90, "critical": 0, "minutes": 10 },
+    "temperature": { "warn": 85, "critical": 95, "minutes": 3 },
+    "gpu": { "warn": 97, "critical": 0, "minutes": 60 },
+    "gpu_temperature": { "warn": 84, "critical": 92, "minutes": 3 },
+    "vram": { "warn": 97, "critical": 0, "minutes": 15 },
+    "memory": { "warn": 92, "critical": 97, "minutes": 5 },
+    // How much of the time programs wait for memory: being really short of it.
+    "pressure": { "warn": 10, "critical": 40, "minutes": 3 },
+    "swap": { "warn": 80, "critical": 0, "minutes": 10 },
+    "disk": { "warn": 90, "critical": 96, "minutes": 2 },
+    // These are there or not; only the minutes matter.
+    "service": { "warn": 0, "critical": 1, "minutes": 2 },
+    "container": { "warn": 1, "critical": 0, "minutes": 3 },
+    "unit": { "warn": 1, "critical": 0, "minutes": 2 },
+    "unreachable": { "warn": 0, "critical": 1, "minutes": 3 }
+  },
+  // Other limits for one machine: "device_limits": { "server1": { "cpu": { "warn": 95, "minutes": 20 } } }
+  "device_limits": {},
+  // Something done on purpose. What it explains is written down, not sent. "memory" and "pressure" are always sent: that's the machine really running short.
+  // For a few hours' work, just tell him: "maintenance on Server One for two hours".
+  "known": [
+    // { "device": "server1", "what": "one 8 GB RAM stick is on loan to Server Two", "kinds": ["swap", "hardware"] }
+  ]
+}

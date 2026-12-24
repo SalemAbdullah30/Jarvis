@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The home server watches his machines** and tells his iPhone when something important goes wrong, why, and what he'd do,
+  and when it's over. "What happened?", "why is the swap so high?", "maintenance on Server One for two hours".
+  Notifications are Web Push, encrypted for the phone; settings in `config/watch.example.json`.
+- **An answer always belongs to the request it's for** on the phone, replies read out in the room hold nothing up, and
+  "how is the server?" is answered in one sentence ("tell me more" gives the rest).
 - **The home server remembers:** "remember that my PC is upstairs", "what do you remember about my PC?" and "forget about
   my PC" work without the model, are kept in `/opt/jarvis/data/memory.json`, and are given to the model with a request
   they bear on. "Forget everything" asks first. Passwords, keys and card numbers are refused, as on the PC.

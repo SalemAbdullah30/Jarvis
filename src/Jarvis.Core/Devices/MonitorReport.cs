@@ -32,7 +32,7 @@ public sealed record MonitorReport(GpuReading? Gpu, IReadOnlyList<DiskReading> D
                 case ["failed", var unit]: failed.Add(unit.EndsWith(".service", StringComparison.Ordinal) ? unit[..^8] : unit); break;
                 case ["collected", var t]: collected = N(t); break;
                 case ["container", var id, var name, var state, var status]:
-                    containers.Add(new(id, name, null, null, state, status.Contains("(unhealthy)") ? "unhealthy" : status.Contains("(healthy)") ? "healthy" : status.Contains("(health: starting)") ? "starting" : ""));
+                    containers.Add(new(id, name, null, null, state, status.Contains("(unhealthy)") ? "unhealthy" : status.Contains("(healthy)") ? "healthy" : status.Contains("(health: starting)") ? "starting" : "", status));
                     break;
             }
         return new(gpu, disks, failed, collected is { } c && now is { } n && n - c is >= -5 and < 60 ? containers : null);

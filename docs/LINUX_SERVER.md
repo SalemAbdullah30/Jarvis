@@ -160,3 +160,28 @@ request (phone, typed, room) → DeviceTalk (which machine, what about it; remem
   Tailscale address and to one report. A separate service without network runs `docker ps` every 15 seconds for it. `--remove` takes it all away.
   JARVIS's key is `/opt/jarvis/data/monitor/key`: readable by the service only, never in a log, the memory or a prompt.
 - What isn't measured is said to be missing. A machine that doesn't answer is said not to, and one that answers with another identity isn't used.
+
+## Watching, incidents and notifications
+
+"What happened?", "why is the swap so high?", "how serious is it?", "what should I do?", "tell me more", "has this happened before?", "did anything go wrong last night?".
+
+```
+Watcher, every minute (containers and the SSH report every other one)
+   → DeviceMonitor (the same readings as his questions) → Checks (against the limits) → Incidents (has to last, told once, over when it's good again)
+   → Causes (what uses the most, what grew in the last hour, is anything really waiting, what else is wrong) → Telling → PushSender → iPhone
+```
+
+- **Read only.** Nothing here can restart or change a machine; recommendations are his to carry out.
+- **Settings:** `/opt/jarvis/config/watch.json` (all of them with their defaults: `config/watch.example.json`): limits, how long, cooldown, reminders, quiet hours, other limits per machine.
+- **Known changes** (`known`): "one RAM stick is on loan". What they explain (full swap, less RAM) is written down and explained, not sent. Real shortage (`memory`, `pressure`) always is.
+- **Maintenance:** "I'm going to restart Server One, give me an hour", "maintenance is over". What's still broken afterwards is told then. "Mute notifications for two hours."
+- **What's sent:** warnings and worse, everything of one machine in one message, once an hour at most for the same thing, a critical one again after 6 hours, and that it's over.
+- **History:** `data/incidents.json`, 90 days, readable by the service only. `jarvis alerts` shows it. After a restart he goes on where he was.
+- **Notifications** are Web Push, which iPhones support for a page on the Home Screen (iOS 16.4 and later). No app or account is needed, and the sideloaded app can't have Apple's own push.
+  Each message is encrypted for that one phone; Apple carries it but can't read it. The phone confirms it arrived while Tailscale is on; receiving works without.
+- **Signing a phone up:** once `sudo tailscale serve --bg --https=443 http://127.0.0.1:47833`; then on the iPhone in Safari `https://SERVER.TAILNET.ts.net` > Share > Add to Home Screen, open
+  Jarvis Alerts there, and type the code from `jarvis alerts pair`. `jarvis alerts test` says whether it arrived.
+  That page has its own door, apart from the phone link: signing up with a code is all it can do, and nothing about the servers can be read there.
+- **More machines:** an entry in `devices.json` is watched as it is. A PC isn't reported for being off (`"always_on": true` changes that). A camera or smart device is a new kind of source
+  that gives `Finding`s; history, telling, maintenance and notifications then work unchanged.
+- **If this server is off,** nobody watches. When it's only offline itself, it doesn't blame the others.

@@ -4,11 +4,12 @@ using Jarvis.Core.Server;
 
 namespace Jarvis.Core.Devices;
 
-public enum Metric { Overview, Cpu, Temperature, Gpu, Vram, Memory, Swap, Disk, Network, Uptime, Containers, Processes, Services, Alarms }
+public enum Metric { Overview, Cpu, Temperature, Gpu, Vram, Memory, Swap, Disk, Network, Uptime, Containers, Processes, Services, Alarms, Details }
 
 /// <param name="ServiceName">One service he asked about by name ("is WCS up?").</param>
 /// <param name="Change">He wants something changed there, which JARVIS can't do.</param>
-public sealed record DeviceQuestion(IReadOnlyList<Device> Devices, IReadOnlyList<Metric> Metrics, bool Compare = false, string ServiceName = "", bool Change = false);
+/// <param name="Why">He wants the cause, not the number.</param>
+public sealed record DeviceQuestion(IReadOnlyList<Device> Devices, IReadOnlyList<Metric> Metrics, bool Compare = false, string ServiceName = "", bool Change = false, bool Why = false);
 
 /// <summary>
 /// Questions about his machines: which one, and what about it. "It", "the other one", "and yours?" and a bare "how much RAM?" lean on
@@ -35,7 +36,18 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
     public void Note(DeviceQuestion q, DateTime now) => _last = (q.Devices, q.Metrics, now);
 
     /// <summary>What he wants to know, or null when it isn't about his machines.</summary>
-    public DeviceQuestion? Parse(string request, DateTime now)
+    public DeviceQuestion? Parse(string request, DateTime now) => Understand(request, now) is not { } q ? null
+        : q is { Change: false, Compare: false } && WhyWord().IsMatch(Plain(request)) ? q with { Why = true } : q;
+
+    /// <summary>The machines named in a sentence, in his order; empty when he names none.</summary>
+    public IReadOnlyList<Device> Named(string request)
+    {
+        var t = Plain(request);
+        if (EveryOne().IsMatch(t) && Servers().IsMatch(t)) return registry.Servers;
+        return _names.Select(n => (n.Device, At: n.Names.Match(t))).Where(x => x.At.Success).OrderBy(x => x.At.Index).Select(x => x.Device).ToList();
+    }
+
+    private DeviceQuestion? Understand(string request, DateTime now)
     {
         var t = Plain(request);
         if (t.Length == 0 || OtherThings().IsMatch(t)) return null;
@@ -68,6 +80,13 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
         var service = registry.All.SelectMany(d => d.Services.Select(s => (Device: d, Service: s)))
             .FirstOrDefault(x => x.Service.Aka.Append(x.Service.Name).Any(n => Regex.IsMatch(t, $@"\b{Regex.Escape(Plain(n))}\b")));
         var metrics = Metrics(t, named || last is not null);
+        // "Are all my projects running?": the production pages, wherever they run; not a tour of the machines.
+        if (Projects().IsMatch(t) && ServiceState().IsMatch(t) && Asking().IsMatch(t) && metrics.All(m => m == Metric.Services) && Leftover(rest).Count == 0 &&
+            (named && Servers().IsMatch(t) ? chosen : registry.All).Where(d => d.Services.Count > 0).ToList() is { Count: > 0 } hosts)
+            return new(hosts, [Metric.Services]);
+        // "Tell me more", after a short answer about a machine.
+        if (More().IsMatch(t) && Leftover(rest).Count == 0 && (named ? chosen : last?.Devices) is { Count: > 0 } those)
+            return new(those, metrics.Count > 0 ? metrics : [Metric.Details]);
         var compare = Comparing().IsMatch(t) || WhichOne().IsMatch(t);
 
         if (service.Service is not null && metrics.Count == 0 && (ServiceState().IsMatch(t)) && Asking().IsMatch(t) && (!named || chosen.Contains(service.Device)))
@@ -146,6 +165,13 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
         return Regex.Replace(t, @"\s+", " ").Trim();
     }
 
+    [GeneratedRegex(@"\b(?:projects?|websites?|sites|web ?apps?|production services)\b")]
+    private static partial Regex Projects();
+    [GeneratedRegex(@"^(?:(?:please|jarvis|can you|could you|ok|okay|and)\s+)*(?:tell me more|more details?|more|give me (?:more|the)?\s*(?:details?|full (?:report|status|picture))|details?|go on|full (?:report|status))\b|\bin (?:more )?detail\b|\bdetails (?:of|about|on|for)\b|\bfull (?:report|status)\b")]
+    private static partial Regex More();
+    [GeneratedRegex(@"\b(?:why|how come|reason|caus(?:e|ed|es|ing))\b")]
+    private static partial Regex WhyWord();
+
     // The weather, the PC (asked there), his phone, and facts to remember.
     [GeneratedRegex(@"\b(?:my|the|our)\s+(?:main\s+|gaming\s+|windows\s+)?(?:pc|computer)\b")]
     private static partial Regex PcWords();
@@ -171,7 +197,7 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
     private static partial Regex Asking();
     [GeneratedRegex(@"\b(?:up|down|running|working|online|offline|ok|okay|alive|healthy|health|status|reachable|doing|available|broken|fine)\b")]
     private static partial Regex ServiceState();
-    [GeneratedRegex(@"\bhow (?:is|are)\b|\b(?:doing|status|health|healthy|okay|ok|alright|fine|online|offline|alive|reachable|stats|statistics|measurements|report|summary|overview|performance|up|down|running|check|usage|resources)\b")]
+    [GeneratedRegex(@"\bhow (?:is|are)\b|\b(?:doing|status|health|healthy|okay|ok|alright|fine|online|offline|alive|reachable|stats|statistics|measurements|report|summary|overview|performance|up|down|running|check|usage|resources|slow|slower|slowly)\b")]
     private static partial Regex Overall();
     [GeneratedRegex(@"^(?:(?:and|now|so|ok|okay|also|what about|how about|same for|the same for|for|on|the|then)\s*)+(?:\s|$)|^\S*$")]
     private static partial Regex AndThis();
@@ -207,7 +233,7 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
 
     [GeneratedRegex(@"^(?:and|so|now|then|also|but|ok|okay|please|jarvis|sir|hey|just|again|well|right|current|currently|moment|at|what|which|who|how|when|why|is|are|was|were|be|been|does|do|did|has|have|had|can|could|would|will|you|your|me|i|we|my|our|the|a|an|this|that|there|it|its|they|their|them|these|those|of|on|in|for|to|with|by|from|about|any|some|everything|anything|something|much|many|long|most|more|less|least|top|highest|biggest|lowest|all|both|each|every|other|one|ones|tell|show|give|check|see|look|know|list|get|say|want|need|like|" +
         @"server|servers|machine|machines|device|devices|system|home|cpu|processor|processors|load|busy|busier|gpu|graphics|video|card|vram|ram|memory|swap|disk|disks|storage|space|drive|drives|ssd|hard|network|bandwidth|traffic|internet|downloading|uploading|throughput|uptime|restart|restarted|reboot|rebooted|boot|booted|last|time|temperature|temperatures|temp|temps|hot|hotter|hottest|cool|cooler|cold|colder|warm|warmer|degrees|overheating|containers|container|docker|process|processes|program|programs|app|apps|service|services|production|alarm|alarms|alert|alerts|warning|warnings|wrong|problem|problems|issue|issues|trouble|error|errors|" +
-        @"usage|use|used|uses|using|consuming|consumes|consumption|eating|eats|taking|takes|hogging|hog|free|left|remaining|available|full|total|percent|percentage|amount|level|levels|up|down|running|online|offline|alive|reachable|working|doing|status|health|healthy|unhealthy|fine|alright|good|bad|stats|statistics|measurements|report|summary|overview|performance|resources|compare|compared|comparison|versus|vs|difference|between|same|live|number|numbers|going|getting|too|still|really|not|if)$")]
+        @"usage|use|used|uses|using|consuming|consumes|consumption|eating|eats|taking|takes|hogging|hog|free|left|remaining|available|full|total|percent|percentage|amount|level|levels|up|down|running|online|offline|alive|reachable|working|doing|correctly|properly|ok|project|projects|website|websites|sites|web|high|higher|low|slow|slower|slowly|reason|cause|caused|causes|causing|come|because|detail|details|detailed|picture|go|status|health|healthy|unhealthy|fine|alright|good|bad|stats|statistics|measurements|report|summary|overview|performance|resources|compare|compared|comparison|versus|vs|difference|between|same|live|number|numbers|going|getting|too|still|really|not|if)$")]
     private static partial Regex Known();
 }
 
@@ -216,7 +242,7 @@ public static class DeviceSpeech
 {
     private static string F(FormattableString s) => s.ToString(CultureInfo.InvariantCulture);
     private static string Gb(double v) => v >= 100 ? F($"{v:0}") : F($"{v:0.#}");
-    public static string Size(double mb) => mb >= 1000 ? F($"{mb / 1024:0.#} gigabytes") : F($"{mb:0} megabytes");
+    public static string Size(double mb) => mb is >= 973 and < 1075 ? "1 gigabyte" : mb >= 1000 ? F($"{mb / 1024:0.#} gigabytes") : F($"{mb:0} megabytes");
     private static string List(IReadOnlyList<string> of) => of.Count <= 1 ? string.Concat(of) : $"{string.Join(", ", of.SkipLast(1))} and {of[^1]}";
     private static string Rate(double mbps) => mbps < 1 ? F($"{mbps * 1000:0} kilobits") : F($"{mbps:0.#} megabits");
 
@@ -259,6 +285,8 @@ public static class DeviceSpeech
             case Metric.Alarms:
                 var wrong = Wrong(r);
                 return wrong.Count == 0 ? $"Nothing wrong that I can see on {name}." : $"{name}: {List(wrong)}.";
+            case Metric.Details:
+                return Details(name, r);
             default:
                 return Overview(name, r);
         }
@@ -289,7 +317,7 @@ public static class DeviceSpeech
         if (r.Services is not { Count: > 0 } all) return Missing(name, "services");
         if (only.Length > 0) return all.FirstOrDefault(s => s.Name == only) is { } one ? one.Ok ? $"{one.Name} is up on {name}, sir. It answered just now." : $"{one.Name} on {name} isn't well: {one.Detail}." : Missing(name, only);
         var down = all.Where(s => !s.Ok).ToList();
-        return (down.Count == 0 ? $"All {all.Count} services I check on {name} are up: {List(all.Select(s => s.Name).ToList())}."
+        return (down.Count == 0 ? all.Count == 1 ? $"{all[0].Name} on {name} is up." : $"All {all.Count} services I check on {name} are up: {List(all.Select(s => s.Name).ToList())}."
             : $"On {name}, {List(down.Select(s => $"{s.Name} isn't well ({s.Detail})").ToList())}. {(all.Count > down.Count ? $"Up: {List(all.Where(s => s.Ok).Select(s => s.Name).ToList())}." : "")}".TrimEnd()) +
             (r.FailedUnits is { Count: > 0 } f ? $" Failed on the system: {List(f)}." : "");
     }
@@ -299,16 +327,28 @@ public static class DeviceSpeech
         var wrong = new List<string>();
         if (r.CpuTempC >= 85) wrong.Add("the processor is hot");
         if (r.MemPercent >= 90) wrong.Add("RAM is nearly full");
-        if (r.SwapTotalGb > 0 && r.SwapUsedGb / r.SwapTotalGb >= 0.75) wrong.Add(F($"{100 * r.SwapUsedGb / r.SwapTotalGb:0} percent of its swap is in use"));
+        if (r.SwapTotalGb > 0 && r.SwapUsedGb / r.SwapTotalGb >= 0.75) wrong.Add(F($"its swap is {100 * r.SwapUsedGb / r.SwapTotalGb:0} percent full"));
         wrong.AddRange((r.Disks ?? []).Where(Full).Select(d => $"{(d.Name == "/" ? "the main disk" : d.Name)} is nearly full"));
         wrong.AddRange((r.Services ?? []).Where(s => !s.Ok).Select(s => $"{s.Name} {s.Detail}"));
         wrong.AddRange(Sick(r.Containers ?? []));
-        if (r.FailedUnits is { Count: > 0 } f) wrong.Add($"failed on the system: {List(f)}");
+        if (r.FailedUnits is { Count: > 0 } f) wrong.Add($"{List(f)} {(f.Count == 1 ? "has" : "have")} failed");
         wrong.AddRange((r.Alarms ?? []).Select(a => $"its monitoring raises \"{a}\""));
         return wrong;
     }
 
+    /// <summary>How it is, short enough to listen to: the three numbers that matter, or only what needs a look. The rest is one "tell me more" away.</summary>
     private static string Overview(string name, DeviceReading r)
+    {
+        var wrong = Wrong(r);
+        if (wrong.Count > 0) return $"{name} is running, but {List(wrong.Take(3).ToList())}{(wrong.Count > 3 ? $", and {wrong.Count - 3} more" : "")}.";
+        var parts = new List<string>();
+        if (r.CpuPercent is { } cpu) parts.Add(F($"processor {cpu:0} percent"));
+        if (r.CpuTempC is { } c) parts.Add(F($"{c:0} degrees"));
+        if (r.MemPercent is { } mem) parts.Add(F($"RAM {mem:0} percent"));
+        return parts.Count == 0 ? $"{name} is doing well." : $"{name} is doing well: {List(parts)}.";
+    }
+
+    private static string Details(string name, DeviceReading r)
     {
         var parts = new List<string>();
         if (r.CpuPercent is { } cpu) parts.Add(F($"processor at {cpu:0} percent{(r.CpuTempC is { } c ? F($" and {c:0} degrees") : "")}"));
@@ -317,7 +357,7 @@ public static class DeviceSpeech
         if (r.Containers is { Count: > 0 } all) { var on = all.Count(c => c.State is "" or "running"); parts.Add($"{on} container{(on == 1 ? "" : "s")} running"); }
         if (r.Uptime is { } up) parts.Add($"up for {ServerHealth.Duration(up)}");
         var wrong = Wrong(r);
-        return $"{name} is {(wrong.Count == 0 ? "doing well" : "up, but needs a look")}: {List(parts)}.{(wrong.Count == 0 ? "" : $" The problem: {List(wrong)}.")}";
+        return $"{name}: {List(parts)}.{(wrong.Count == 0 ? " Nothing wrong that I can see." : $" To look at: {List(wrong)}.")}";
     }
 
     public static string Compare(IReadOnlyList<(string Name, DeviceReading Reading)> all, IReadOnlyList<Metric> metrics)
@@ -357,6 +397,12 @@ public static class DeviceSpeech
 public sealed class DeviceDialog(DeviceRegistry registry, IDeviceMonitor monitor)
 {
     private readonly DeviceTalk _talk = new(registry);
+    public DeviceTalk Talk => _talk;
+
+    /// <summary>Finds the cause for a "why" (Watch.WatchTalk). Null: it isn't one he can look into.</summary>
+    public Func<DeviceQuestion, IReadOnlyList<DeviceAnswer>, DateTime, string?>? Why { get; set; }
+    /// <summary>Hears about every other answer, so follow-ups are about the newest one.</summary>
+    public Action<DeviceQuestion, IReadOnlyList<DeviceAnswer>, DateTime>? Told { get; set; }
 
     public async Task<DialogReply?> HandleAsync(string request, DateTime now, CancellationToken ct)
     {
@@ -364,6 +410,8 @@ public sealed class DeviceDialog(DeviceRegistry registry, IDeviceMonitor monitor
         if (q.Change) return new($"I can only look at {Name(q.Devices[0])}, not change anything on it.", false);
         var read = await Task.WhenAll(q.Devices.Select(d => monitor.ReadAsync(d, ct))).ConfigureAwait(false);
         _talk.Note(q, now);
+        if (q.Why && Why?.Invoke(q, read, now) is { } cause) return new(cause, true);
+        Told?.Invoke(q, read, now);
         var said = new List<string>();
         var ok = read.Where(a => a.Reading is not null).ToList();
         if (q.Compare && ok.Count > 1) said.Add(DeviceSpeech.Compare(ok.Select(a => (Name(a.Device), a.Reading!)).ToList(), q.Metrics));
@@ -373,7 +421,7 @@ public sealed class DeviceDialog(DeviceRegistry registry, IDeviceMonitor monitor
         return new(text, ok.Count == read.Length);
     }
 
-    private static string Name(Device d) => d.IsSelf ? "my server" : d.Name;
+    public static string Name(Device d) => d.IsSelf ? "my server" : d.Name;
 
     /// <summary>For the model: which machines there are, and that numbers about them aren't its to give.</summary>
     public string? Note() => registry.All.Count < 2 ? null

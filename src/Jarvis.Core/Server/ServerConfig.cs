@@ -89,6 +89,8 @@ public sealed partial class ServerConfig
             problems.Add("voice.speed must be between 0.5 and 2.0.");
         if (Link.Port is < 1024 or > 65535)
             problems.Add("link.port must be between 1024 and 65535 (47830 is the default).");
+        if (Link.AlertsPort is < 1024 or > 65535 || Link.AlertsPort == Link.Port || Link.AlertsPort == Speech.Port || Link.AlertsPort == Desktop.Port)
+            problems.Add("link.alerts_port must be a free port of its own (1024 to 65535).");
         if (Link.Port == Speech.Port)
             problems.Add("link.port and speech.port must be different.");
         if (!string.IsNullOrWhiteSpace(Pc.Mac) && !WakeOnLan.TryParseMac(Pc.Mac, out _))
@@ -181,6 +183,8 @@ public sealed class ServerLinkSettings
     public int Port { get; set; } = 47830;
     /// <summary>Also accept Tailscale addresses (100.64.0.0/10). Off: home network only.</summary>
     public bool AllowTailscale { get; set; }
+    /// <summary>The page where a phone signs up for notifications: this machine only, "tailscale serve" puts HTTPS in front of it.</summary>
+    public int AlertsPort { get; set; } = 47833;
 }
 
 /// <summary>The desktop helper: runs as the desktop's user, listens on 127.0.0.1 only, and needs the key in desktop.key.</summary>

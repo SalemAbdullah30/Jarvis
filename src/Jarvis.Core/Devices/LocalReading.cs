@@ -14,7 +14,19 @@ public static class LocalReading
 
     /// <summary>/proc/PID/status: the name and the memory it has to itself (RssAnon, readable by everyone). Null for the kernel's own.</summary>
     public static ProcessReading? Process(string status) => Kb(status, "RssAnon") is { } kb
-        ? new(status.Split('\n')[0].Split('\t', 2).ElementAtOrDefault(1)?.Trim() ?? "?", kb / 1024) : null;
+        ? new(status.Split('\n')[0].Split('\t', 2).ElementAtOrDefault(1)?.Trim() ?? "?", kb / 1024, (Kb(status, "VmSwap") ?? 0) / 1024) : null;
+
+    /// <summary>/proc/pressure/memory: the share of the last minute in which something waited for memory.</summary>
+    public static double? Pressure(string psi) => psi.Split('\n')[0].Split(' ').FirstOrDefault(f => f.StartsWith("avg60=", StringComparison.Ordinal)) is { } f &&
+        double.TryParse(f["avg60=".Length..], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
+
+    /// <summary>/proc/vmstat: pages moved in and out of swap so far, as kB (4 kB pages).</summary>
+    public static double SwapMoved(string vmstat) => vmstat.Split('\n').Where(l => l.StartsWith("pswpin ", StringComparison.Ordinal) || l.StartsWith("pswpout ", StringComparison.Ordinal))
+        .Sum(l => double.TryParse(l.Split(' ')[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n * 4 : 0);
+
+    /// <summary>/proc/PID/stat: processor time used so far, in ticks (user and system).</summary>
+    public static double Ticks(string stat) => stat.LastIndexOf(')') is > 0 and { } end && stat[(end + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: > 13 } f
+        && double.TryParse(f[11], out var u) && double.TryParse(f[12], out var k) ? u + k : 0;
 
     /// <summary>/proc/net/dev: bytes in and out so far, over the interfaces that count.</summary>
     public static (double In, double Out) Traffic(string netDev, Func<string, bool> counts)
