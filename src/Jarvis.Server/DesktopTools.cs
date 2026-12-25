@@ -34,7 +34,8 @@ internal static class DesktopTools
             Tool("desktop", "Do one thing on the Ubuntu desktop shown on the TV: open, close or switch to an app, change a window " +
                 "(fullscreen, exit_fullscreen, minimize, maximize, restore), control what's playing (play, pause, play_pause, next, previous), " +
                 "the volume (volume_up, volume_down, volume_set with value 0-100, mute, unmute), type text or press keys into the window in front, " +
-                "scroll, list_windows, or take a screenshot. Call it once per step; for several steps call it several times.",
+                "scroll, list_windows, or take a screenshot. place moves a window (value: left, right, top, bottom, top left, middle); side_by_side puts two next to each other; " +
+                "put_everything_back undoes all moves; click presses a button by its label; browser takes value new_tab, close_tab, next_tab, back or reload. Call it once per step; for several steps call it several times.",
                 new JsonObject
                 {
                     ["action"] = Prop("string", "What to do.", DesktopToolActions.Names.Keys),

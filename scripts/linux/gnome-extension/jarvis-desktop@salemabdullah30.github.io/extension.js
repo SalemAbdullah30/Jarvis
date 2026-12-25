@@ -9,11 +9,13 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const VERSION = 1;
+// 2: where windows are and Place, workspaces, the clipboard, holding a mouse button (for dragging).
+const VERSION = 2;
 
 const IFACE = `
 <node>
@@ -27,6 +29,17 @@ const IFACE = `
     </method>
     <method name="Window">
       <arg type="s" direction="in" name="id"/><arg type="s" direction="in" name="action"/>
+      <arg type="s" direction="out" name="json"/>
+    </method>
+    <method name="Place">
+      <arg type="s" direction="in" name="id"/>
+      <arg type="i" direction="in" name="x"/><arg type="i" direction="in" name="y"/>
+      <arg type="i" direction="in" name="width"/><arg type="i" direction="in" name="height"/>
+      <arg type="s" direction="out" name="json"/>
+    </method>
+    <method name="Workspace"><arg type="i" direction="in" name="index"/><arg type="s" direction="out" name="json"/></method>
+    <method name="Clipboard">
+      <arg type="s" direction="in" name="action"/><arg type="s" direction="in" name="text"/>
       <arg type="s" direction="out" name="json"/>
     </method>
     <method name="Screenshot">
@@ -75,6 +88,8 @@ function describe(w) {
     const app = Shell.WindowTracker.get_default().get_window_app(w);
     let workspace = -1;
     try { workspace = w.get_workspace()?.index() ?? -1; } catch (e) { /* on all workspaces */ }
+    const f = w.get_frame_rect();
+    const b = w.get_buffer_rect(); // the app's own surface, shadow included: what its buttons' positions count from
     return {
         id: String(w.get_id()),
         title: w.get_title() ?? '',
@@ -86,7 +101,27 @@ function describe(w) {
         fullscreen: w.is_fullscreen(),
         monitor: w.get_monitor(),
         workspace,
+        pid: w.get_pid(),
+        resizable: w.allows_resize() || Boolean(isMaximized(w)) || w.is_fullscreen(), // both only for now
+        frame: {x: f.x, y: f.y, width: f.width, height: f.height},
+        surface: {x: b.x, y: b.y, width: b.width, height: b.height},
     };
+}
+
+/** Each screen with the part of it windows may use (without the top bar and the dock). */
+function screens() {
+    const primary = global.display.get_primary_monitor();
+    const list = [];
+    for (let i = 0; i < global.display.get_n_monitors(); i++) {
+        const g = global.display.get_monitor_geometry(i);
+        const a = Main.layoutManager.getWorkAreaForMonitor(i);
+        list.push({
+            index: i, primary: i === primary, scale: global.display.get_monitor_scale(i),
+            x: g.x, y: g.y, width: g.width, height: g.height,
+            work: {x: a.x, y: a.y, width: a.width, height: a.height},
+        });
+    }
+    return list;
 }
 
 function findWindow(id) {
@@ -131,6 +166,8 @@ export default class JarvisDesktop extends Extension {
     }
 
     disable() {
+        if (this._held) this._pointer?.notify_button(GLib.get_monotonic_time(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.RELEASED);
+        this._held = false;
         this._dbus?.unexport();
         this._dbus = null;
         this._pointer = null;
@@ -144,7 +181,15 @@ export default class JarvisDesktop extends Extension {
     Windows() {
         try {
             const [width, height] = global.display.get_size();
-            return json({ok: true, screen: {width, height, monitors: global.display.get_n_monitors()}, windows: normalWindows().map(describe)});
+            const [px, py] = global.get_pointer();
+            const spaces = global.workspace_manager;
+            return json({
+                ok: true, version: VERSION,
+                screen: {width, height, monitors: global.display.get_n_monitors(), list: screens()},
+                workspaces: {count: spaces.get_n_workspaces(), active: spaces.get_active_workspace_index()},
+                pointer: {x: px, y: py},
+                windows: normalWindows().map(describe),
+            });
         } catch (e) {
             return fail(e);
         }
@@ -222,6 +267,11 @@ export default class JarvisDesktop extends Extension {
                 w.unmake_fullscreen();
                 return done(`${title} isn't full screen any more`);
             default: {
+                const space = /^workspace:(\d+)$/.exec(action);
+                if (space) {
+                    w.change_workspace_by_index(Number(space[1]), true);
+                    return done(`moved ${title} to workspace ${Number(space[1]) + 1}`);
+                }
                 const monitor = /^monitor:(\d+)$/.exec(action);
                 if (monitor) {
                     w.move_to_monitor(Number(monitor[1]));
@@ -232,6 +282,50 @@ export default class JarvisDesktop extends Extension {
             }
         } catch (e) {
             return fail(e);
+        }
+    }
+
+    // The frame he sees (no shadow) goes exactly there. An app may keep a minimum size, so what came of it is read back.
+    Place(id, x, y, width, height) {
+        try {
+            const w = findWindow(id);
+            if (!w) return fail(id === 'active' || id === '' ? "there's no window in front" : 'that window is gone');
+            if (width < 1 || height < 1) return fail("that isn't a size");
+            if (w.minimized) w.unminimize();
+            if (w.is_fullscreen()) w.unmake_fullscreen();
+            if (isMaximized(w) || w.maximized_horizontally || w.maximized_vertically)
+                tryCalls(() => w.unmaximize(Meta.MaximizeFlags.BOTH), () => w.unmaximize());
+            w.move_resize_frame(true, x, y, width, height);
+            return done('placed');
+        } catch (e) {
+            return fail(e);
+        }
+    }
+
+    Workspace(index) {
+        try {
+            const spaces = global.workspace_manager;
+            const space = index < 0 ? null : spaces.get_workspace_by_index(index);
+            if (!space) return fail(`there are only ${spaces.get_n_workspaces()} workspaces`);
+            space.activate(global.get_current_time());
+            return done(`on workspace ${index + 1}`);
+        } catch (e) {
+            return fail(e);
+        }
+    }
+
+    ClipboardAsync([action, text], invocation) {
+        const reply = answer => invocation.return_value(new GLib.Variant('(s)', [answer]));
+        try {
+            const clipboard = St.Clipboard.get_default();
+            if (action === 'set') {
+                clipboard.set_text(St.ClipboardType.CLIPBOARD, text);
+                reply(done('copied'));
+            } else {
+                clipboard.get_text(St.ClipboardType.CLIPBOARD, (_source, found) => reply(done('read', {text: found ?? ''})));
+            }
+        } catch (e) {
+            reply(fail(e));
         }
     }
 
@@ -279,6 +373,10 @@ export default class JarvisDesktop extends Extension {
                 }
                 return done('clicked');
             }
+            case 'button': // held down or let go: the helper drags with it, step by step
+                this._pointer.notify_button(now(), Clutter.BUTTON_PRIMARY, r.down ? Clutter.ButtonState.PRESSED : Clutter.ButtonState.RELEASED);
+                this._held = Boolean(r.down);
+                return done(r.down ? 'button down' : 'button up');
             case 'scroll': {
                 const direction = {up: Clutter.ScrollDirection.UP, down: Clutter.ScrollDirection.DOWN,
                     left: Clutter.ScrollDirection.LEFT, right: Clutter.ScrollDirection.RIGHT}[r.direction] ?? Clutter.ScrollDirection.DOWN;

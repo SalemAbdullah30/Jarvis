@@ -5,7 +5,8 @@ using System.Text.RegularExpressions;
 
 namespace Jarvis.Core.Server;
 
-public sealed record DialogReply(string Say, bool Ok);
+/// <param name="Private">Holds what's on his screen or clipboard: for him, never for a log.</param>
+public sealed record DialogReply(string Say, bool Ok, bool Private = false);
 
 /// <summary>
 /// Everything said to the desktop, as one conversation: works out what each order is about (<see cref="ContextResolver"/>), does it,
@@ -13,8 +14,11 @@ public sealed record DialogReply(string Say, bool Ok);
 /// "Undo that", "do it again" and "the calculator too" are built from that memory. The room mic, the phone and typed requests share one.
 /// </summary>
 public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory, Func<string, string, JsonObject, CancellationToken, Task<string?>>? interpret = null,
-    Func<TimeSpan, CancellationToken, Task>? wait = null)
+    Func<TimeSpan, CancellationToken, Task>? wait = null, LayoutBook? layouts = null)
 {
+    /// <summary>Takes a file order back (FileTalk): "undo that" is one thing, whatever was done last.</summary>
+    public Func<ActionRecord, DateTime, CancellationToken, Task<DialogReply>>? UndoFile { get; set; }
+    private readonly LayoutBook _layouts = layouts ?? new LayoutBook();
     public const string Unreachable = "I can't reach the desktop yet. Log out of Ubuntu and back in once, so it can start.";
     private static readonly TimeSpan AnswerWithin = TimeSpan.FromSeconds(60);
     private readonly Func<TimeSpan, CancellationToken, Task> _wait = wait ?? Task.Delay;
@@ -29,7 +33,9 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
         if (now > p.Until) return null;
         if (No().IsMatch(request.Trim())) return new("Very well, I'll leave it.", true);
         if (p.Confirm)
-            return Yes().IsMatch(request.Trim()) ? await RunAsync(p.Order, p.Subjects, p.Request, now, ct).ConfigureAwait(false) : null;
+            return !Yes().IsMatch(request.Trim()) ? null
+                : p.Order.Kind == DesktopKind.Click ? await ClickAsync(p.Order, p.Request, now, ct, confirmed: true).ConfigureAwait(false)
+                : await RunAsync(p.Order, p.Subjects, p.Request, now, ct).ConfigureAwait(false);
         // A new order is a new order, unless it's only a name ("Firefox", "the second one").
         var parsed = ContextOrders.Parse(request);
         if (parsed is { Verb: OrderVerb.Act }) return null;
@@ -76,7 +82,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
             ok &= reply.Ok;
             if (!reply.Ok || _pending is not null) break; // the next step leans on this one
         }
-        return new(string.Join(" ", said), ok);
+        return new(string.Join(" ", said), ok, orders.Any(o => o.Kind is DesktopKind.ReadScreen or DesktopKind.ReadClipboard));
     }
 
     private async Task<DialogReply?> OneAsync(ContextOrder order, string request, DateTime now, CancellationToken ct)
@@ -94,6 +100,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
                 order = order with { Verb = OrderVerb.Act, Kind = like.Desktop!.Value, Value = like.Value };
                 break;
         }
+        if (await WiderAsync(order, request, now, ct).ConfigureAwait(false) is { } wider) return wider;
         if (!ContextOrders.TakesWindow(order.Kind)) return await PlainAsync(order, request, now, ct).ConfigureAwait(false);
         if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
         var found = ContextResolver.Resolve(order, desk, memory, now);
@@ -103,6 +110,8 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
             return new(ask, true);
         }
         if (found.Say is { } say) return new(say, false);
+        if (found.Subjects.Count == 0 && order is { Kind: DesktopKind.Open or DesktopKind.SwitchTo, Target.Name: { } site } && ComputerOrders.Sites.TryGetValue(site, out var page))
+            return await BrowserAsync("url:" + page, request, now, ct).ConfigureAwait(false); // "open YouTube", with no app of that name
         if (found.Subjects.Count == 0)
             // Something named that isn't here. A plain "open X" says so; anything looser may not be about the desktop at all.
             return DesktopCommands.Parse(request) is { OnThis: false } plain && ContextOrders.TakesWindow(plain.Kind)
@@ -120,10 +129,11 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
     {
         var said = new List<string>();
         var ok = true;
+        var group = subjects.Count > 1 ? NewGroup() : "";
         // The most recent one last, so it's the one "it" means afterwards and the one left in front.
         foreach (var s in subjects.Reverse())
         {
-            var r = await WindowAsync(order.Kind, order.Value, s, request, now.AddMilliseconds(said.Count), ct).ConfigureAwait(false);
+            var r = await WindowAsync(order.Kind, order.Value, s, request, now.AddMilliseconds(said.Count), ct, group: group).ConfigureAwait(false);
             said.Add(r.Say);
             ok &= r.Ok;
         }
@@ -131,14 +141,23 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
     }
 
     /// <summary>One order on one window: does it, watches the desktop until it shows, and remembers what really happened.</summary>
-    private async Task<DialogReply> WindowAsync(DesktopKind kind, string value, Subject s, string request, DateTime now, CancellationToken ct, string undoOf = "")
+    private async Task<DialogReply> WindowAsync(DesktopKind kind, string value, Subject s, string request, DateTime now, CancellationToken ct, string undoOf = "", string group = "")
     {
         if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (undoOf.Length == 0) _layouts.Changing(desk, now);
         var before = s.Window is { } w0 ? desk.Window(w0.Id) : desk.OfApp(s.AppId);
         // "Bring it back" and "restore it": whatever it takes for it to be there again.
         if (kind == DesktopKind.Restore && before is { Minimized: true }) kind = DesktopKind.SwitchTo;
         if (kind is DesktopKind.SwitchTo or DesktopKind.Restore && before is null) kind = DesktopKind.Open;
         if (kind == DesktopKind.Open && before is not null) kind = DesktopKind.SwitchTo;
+        // "Smaller" is the normal size for a big window, and really smaller for one that has it already.
+        if (kind == DesktopKind.Restore && value == "smaller" && before is { Maximized: false, Fullscreen: false, Frame: not null }) (kind, value) = (DesktopKind.Place, "~smaller");
+        if (kind == DesktopKind.Place && before is null)
+        {
+            var opened = await WindowAsync(DesktopKind.Open, "", s, request, now, ct, undoOf, group).ConfigureAwait(false);
+            if (!opened.Ok || await desktop.StateAsync(ct).ConfigureAwait(false) is not { } withIt || withIt.OfApp(s.AppId) is not { } opening) return opened;
+            (desk, before) = (withIt, opening);
+        }
         if (before is null && kind != DesktopKind.Open)
             return new(kind == DesktopKind.Close ? $"{s.App} is already closed." : $"{s.App} isn't open.", kind == DesktopKind.Close);
         if (kind == DesktopKind.MoveTo)
@@ -147,16 +166,29 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
                 return new(desk.Monitors < 2 ? $"There's only one screen here, so {s.App} stays where it is." : "Which screen? Say the first, the second or the other one.", false);
             value = screen.ToString(CultureInfo.InvariantCulture);
         }
+        var spoken = value;
+        if (kind == DesktopKind.Place)
+        {
+            if (before!.Frame is null || desk.Screens is null) return new(NeedsUpdate, false);
+            if (Placement.Aim(value, before, desk) is not { } aim) return new($"I'm not sure where you'd like {s.App}.", false);
+            if (!before.Resizable) aim = aim with { Width = before.Frame.Width, Height = before.Frame.Height };
+            value = aim.ToString();
+        }
+        if (kind == DesktopKind.ToWorkspace)
+        {
+            if (Space(value, before!.Workspace, desk.Workspaces) is not { } space) return new($"There's no such workspace. There are {desk.Workspaces}.", false);
+            value = space.ToString(CultureInfo.InvariantCulture);
+        }
         var command = new DesktopCommand(kind, s.App, value, before?.Id ?? "", s.AppId);
         var record = new ActionRecord(now, kind.ToString(), request, false, "")
         {
-            App = s.App, AppId = s.AppId, WindowId = before?.Id ?? "", Before = before is null ? null : before with { Title = "" }, FrontBefore = desk.Front?.Id ?? "", Value = value, UndoOf = undoOf,
+            App = s.App, AppId = s.AppId, WindowId = before?.Id ?? "", Before = before is null ? null : before with { Title = "" }, FrontBefore = desk.Front?.Id ?? "", Value = kind == DesktopKind.Place ? spoken : value, UndoOf = undoOf, Group = group,
         };
         if (kind != DesktopKind.Close && before is not null && ContextResolver.Holds(command, before))
         {
             // Nothing to change: still what we're talking about, but nothing to undo.
             memory.Add(record with { Ok = true, Undone = true, Result = "already so" });
-            return new($"{s.App} is already {Now(kind)}.", true);
+            return new(kind == DesktopKind.Place ? $"{s.App} is already there." : $"{s.App} is already {Now(kind)}.", true);
         }
         var known = desk.Windows.Select(w => w.Id).ToHashSet();
         // GNOME makes a minimized window big without giving it the keyboard: bring it to the front first.
@@ -167,6 +199,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
         var outcome = await desktop.DoAsync(command, ct).ConfigureAwait(false);
         WindowInfo? after = before;
         var holds = false;
+        var (stood, still) = ((Box?)null, 0);
         // A window change shows within a moment; an app may take a while to put up its first window.
         for (var i = 0; outcome.Ok && i < (kind == DesktopKind.Open ? 60 : 15); i++)
         {
@@ -174,6 +207,14 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
             {
                 after = before is not null ? later.Window(before.Id) : later.Windows.FirstOrDefault(w => w.AppId == s.AppId && !known.Contains(w.Id)) ?? later.OfApp(s.AppId);
                 if (holds = ContextResolver.Holds(command, after)) break;
+                if (kind == DesktopKind.Place && after?.Frame is { } at)
+                {
+                    // GNOME finishes un-maximizing first and may drop the new size: asked once more. Standing still after that: it's as small as it goes.
+                    still = at == stood ? still + 1 : 0;
+                    stood = at;
+                    if (still == 3) await desktop.DoAsync(command, ct).ConfigureAwait(false);
+                    if (still >= 6) break;
+                }
                 if (justClosed && after is null && i is 10 or 25) await desktop.DoAsync(command, ct).ConfigureAwait(false);
                 if (kind == DesktopKind.Open && after is { Focused: false } && i % 5 == 1) // new windows don't always get the keyboard
                     await desktop.DoAsync(new DesktopCommand(DesktopKind.SwitchTo, s.App, "", after.Id, s.AppId), ct).ConfigureAwait(false);
@@ -181,6 +222,14 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
             await _wait(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false);
         }
         var say = !outcome.Ok ? outcome.Say : holds ? Did(kind, s.App, value) : NotSeen(kind, s.App);
+        if (kind == DesktopKind.Place && outcome.Ok)
+        {
+            var aim = Box.Parse(value)!;
+            // In its corner, but bigger than asked: the app has a least size. That's as done as it can be, and he's told.
+            var least = !holds && after is { Minimized: false, Maximized: false, Frame: { } f } && f.Width >= aim.Width - 24 && f.Height >= aim.Height - 24 && Math.Abs(f.X - aim.X) <= 24 && Math.Abs(f.Y - aim.Y) <= 24;
+            holds |= least;
+            say = !holds ? $"I tried, but {s.App} didn't go where I put it." : Placed(s.App, spoken) + (least ? " It won't go any smaller than that." : !before!.Resizable ? " Its size can't be changed." : "");
+        }
         memory.Add(record with { Ok = holds, Result = say, WindowId = after?.Id ?? record.WindowId });
         return new(say, holds);
     }
@@ -188,13 +237,14 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
     private static string Now(DesktopKind kind) => kind switch
     {
         DesktopKind.Minimize => "minimized", DesktopKind.Maximize => "maximized", DesktopKind.Fullscreen => "full screen", DesktopKind.ExitFullscreen => "out of full screen",
-        DesktopKind.Restore => "at its normal size", DesktopKind.MoveTo => "on that screen", _ => "in front",
+        DesktopKind.Restore => "at its normal size", DesktopKind.MoveTo => "on that screen", DesktopKind.ToWorkspace => "on that workspace", _ => "in front",
     };
 
     private static string Did(DesktopKind kind, string app, string value) => kind switch
     {
         DesktopKind.Open => $"{app} is open.", DesktopKind.SwitchTo => $"{app} is in front.", DesktopKind.Close => $"Closed {app}.",
-        DesktopKind.MoveTo => $"{app} is on screen {int.Parse(value, CultureInfo.InvariantCulture) + 1}.", _ => $"{app}: {Now(kind)}.",
+        DesktopKind.MoveTo => $"{app} is on screen {int.Parse(value, CultureInfo.InvariantCulture) + 1}.",
+        DesktopKind.ToWorkspace => $"{app} is on workspace {int.Parse(value, CultureInfo.InvariantCulture) + 1}.", _ => $"{app}: {Now(kind)}.",
     };
 
     private static string NotSeen(DesktopKind kind, string app) => kind switch
@@ -234,6 +284,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
     {
         var last = memory.All().LastOrDefault(a => a is { Ok: true, Undone: false, UndoOf: "", Result: not "recalled" });
         if (last is null || now - last.At > TimeSpan.FromMinutes(30)) return new("There's nothing recent for me to undo.", false);
+        if (last.Group.Length > 0) return await TakeBackAllAsync(last.Group, request, now, ct).ConfigureAwait(false);
         var reply = await TakeBackAsync(last, request, now, ct).ConfigureAwait(false);
         if (reply is { Ok: true }) memory.MarkUndone(last.Id);
         return reply;
@@ -242,12 +293,22 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
     private async Task<DialogReply?> TakeBackAsync(ActionRecord a, string request, DateTime now, CancellationToken ct)
     {
         if (a.Kind == ActionMemory.Remembered) return new("The last thing I did was remember something. Say what to forget and I'll drop it.", false); // just now: MemoryTalk
+        if (a.Kind == FileTalk.Kind && UndoFile is not null) return await UndoFile(a, now, ct).ConfigureAwait(false);
         if (a.Kind == ActionMemory.Command) return new("I can't take back a command that has run.", false);
         if (a.Desktop is not { } kind) return new("I can't take that one back from here.", false);
         if (!ContextOrders.TakesWindow(kind))
         {
             if (kind is DesktopKind.VolumeUp or DesktopKind.VolumeDown or DesktopKind.VolumeSet && a.VolumeBefore is { } volume)
                 return await PlainAsync(new(OrderVerb.Act, DesktopKind.VolumeSet, new(RefKind.None), volume.ToString(CultureInfo.InvariantCulture)), request, now, ct, a.Id).ConfigureAwait(false);
+            if (kind == DesktopKind.Workspace && a.Value.Length > 0) return await WorkspaceAsync(a.Value, request, now, ct, a.Id).ConfigureAwait(false);
+            if (kind == DesktopKind.Browser)
+                return a.Value switch
+                {
+                    "close_tab" => await BrowserAsync("reopen_tab", request, now, ct).ConfigureAwait(false), "new_tab" or "reopen_tab" => await BrowserAsync("close_tab", request, now, ct).ConfigureAwait(false),
+                    "next_tab" => await BrowserAsync("previous_tab", request, now, ct).ConfigureAwait(false), "previous_tab" => await BrowserAsync("next_tab", request, now, ct).ConfigureAwait(false),
+                    "back" => await BrowserAsync("forward", request, now, ct).ConfigureAwait(false), "forward" => await BrowserAsync("back", request, now, ct).ConfigureAwait(false),
+                    _ => new("I can't take that one back.", false),
+                };
             DesktopKind? back = kind switch
             {
                 DesktopKind.Mute => a.MutedBefore == true ? null : DesktopKind.Unmute, DesktopKind.Unmute => a.MutedBefore == false ? null : DesktopKind.Mute,
@@ -268,6 +329,8 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
         }
         if (s.Window is null) return new($"{a.App} has been closed since, so there's nothing to put back.", false);
         if (a.Before is not { } was) return await Do(DesktopKind.Close).ConfigureAwait(false); // it wasn't open before
+        if (kind == DesktopKind.ToWorkspace) return await Do(kind, (was.Workspace + 1).ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+        if (kind == DesktopKind.Place && was is { Maximized: false, Fullscreen: false, Minimized: false, Frame: { } frame }) return await Do(DesktopKind.Place, "@" + frame).ConfigureAwait(false);
         if (kind == DesktopKind.MoveTo) return await Do(DesktopKind.MoveTo, (was.Monitor + 1).ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
         if (kind == DesktopKind.Minimize) return await Do(DesktopKind.SwitchTo).ConfigureAwait(false); // it comes back the size it was
         if (was.Minimized) return await Do(DesktopKind.Minimize).ConfigureAwait(false);
@@ -299,7 +362,10 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
     /// <summary>A desktop order the model made with its tool: the same resolving, checking and remembering as his own.</summary>
     public async Task<DialogReply> ToolAsync(DesktopCommand c, string request, DateTime now, CancellationToken ct)
     {
-        var order = new ContextOrder(OrderVerb.Act, c.Kind, !ContextOrders.TakesWindow(c.Kind) ? new(RefKind.None) : c.OnThis ? new(RefKind.It) : new(RefKind.Named, c.Target), c.Value);
+        // An address or a tab name in the model's call could come from anywhere; the plain keys are all it gets.
+        if (c.Kind == DesktopKind.Browser && c.Value is not ("new_tab" or "close_tab" or "reopen_tab" or "next_tab" or "previous_tab" or "back" or "forward" or "reload")) return new("That isn't something I can do in the browser.", false);
+        if (c.Kind == DesktopKind.Arrange) return await ArrangeAsync(ContextOrders.Parse($"put {c.Target} side by side") is { Kind: DesktopKind.Arrange } a ? a : new(OrderVerb.Act, c.Kind, new(RefKind.Both), "columns"), request, now, ct).ConfigureAwait(false);
+        var order = new ContextOrder(OrderVerb.Act, c.Kind, c.Kind is DesktopKind.Click or DesktopKind.DoubleClick or DesktopKind.RightClick ? new(RefKind.Named, c.Target) : !ContextOrders.TakesWindow(c.Kind) ? new(RefKind.None) : c.OnThis ? new(RefKind.It) : new(RefKind.Named, c.Target), c.Value);
         var reply = await OneAsync(order, request, now, ct).ConfigureAwait(false);
         return reply ?? new($"There's no app or window called {c.Target}.", false);
     }
@@ -336,6 +402,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
             if (action == "undo") return await UndoAsync(request, now, ct).ConfigureAwait(false);
             if (!actions.TryGetValue(action, out var kind) || subjects.FirstOrDefault(s => s.App == picked["app"]?.ToString()) is not { } subject) return null;
             var order = new ContextOrder(OrderVerb.Act, kind, new(RefKind.Named, subject.App));
+            ct.ThrowIfCancellationRequested();
             if (!ContextResolver.Possible(kind, subject)) return null; // it makes no sense for that window: a misreading
             if (kind != DesktopKind.Close) return await RunAsync(order, [subject], request, now, ct).ConfigureAwait(false);
             _pending = (order, request, [subject], true, now + AnswerWithin);
@@ -375,7 +442,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
     private static bool MayBeContextual(string request)
     {
         var t = Plain(request);
-        return t.Length > 0 && t.Split(' ').Length <= 14 && !request.TrimEnd().EndsWith('?') && !Talk().IsMatch(t) && Pointer().IsMatch(t);
+        return t.Length > 0 && t.Split(' ').Length <= 14 && !request.TrimEnd().EndsWith('?') && !Talk().IsMatch(t) && !Remark().IsMatch(t) && Pointer().IsMatch(t);
     }
 
     private static string Plain(string text) => Regex.Replace(Regex.Replace(text.ToLowerInvariant(), @"[^\p{L}\p{N}\s']", " "), @"\s+", " ").Trim();

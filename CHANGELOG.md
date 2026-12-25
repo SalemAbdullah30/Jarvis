@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Wider control of the Ubuntu desktop:** moving, sizing and arranging windows, saved layouts, workspaces, "put everything back the way it
+  was", clicking and dragging by name, reading the screen, browser tabs and pages, clipboard, files in the home folder (trash only, after a
+  yes), common orders in Arabic, and "stop" as an emergency stop. Guide: `docs/LINUX_SERVER.md`; other computers later: `docs/DEVICE_AGENTS.md`.
+- **`scripts/linux/deploy.sh`** installs this checkout on the server with a backup, and goes back by itself if it doesn't start.
 - **JARVIS can look into and restart what you approve on your servers:** "show me the logs of wcs-web", "restart it", "undo that". Each machine keeps its
   own list of what's approved, changes need a yes to that exact action, and the result is checked. Guide: `docs/LINUX_SERVER.md`.
 - **The model no longer has a way to propose terminal commands** on the server. "Run the command …", said by you, still asks and runs.

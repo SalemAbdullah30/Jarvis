@@ -23,8 +23,9 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
   It controls its own Ubuntu desktop (owner's request, 22 Dec: "close this, open this, switch to this"): the
   desktop helper (`jarvis-server desktop`, runs as the signed-in user) drives the GNOME Shell extension in
   `scripts/linux/gnome-extension`, which is **JavaScript** because GNOME extensions can only be JavaScript (the third
-  exception to C#, owner's choice). Keep it a thin D-Bus layer; all logic stays in C#. Tested on GNOME 46 headless;
-  the owner runs GNOME 50.
+  exception to C#, owner's choice). Keep it a thin D-Bus layer; all logic stays in C#. `src/Jarvis.Server/ui-reader.js` belongs to the same
+  exception: a thin reader of GNOME's accessibility tree (gjs), no logic. The owner runs GNOME 50 on Wayland.
+  JARVIS is built to control several computers through device agents: `docs/DEVICE_AGENTS.md`. Tests: `scripts/linux/test.sh`.
 - `tests/Jarvis.Tests`: a dependency-free test runner.
 
 ## Hard limits (never changed by a voice command or a config file)

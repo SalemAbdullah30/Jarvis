@@ -41,7 +41,7 @@ public static class ContextResolver
                 // Not open: something he had open a moment ago, or an installed app.
                 var known = AppMatcher.Best(name, past.Select(a => new DesktopApp(a.AppId, a.App)).ToList()) ?? desk.Installed(name);
                 if (known is null) return Resolution.NotMine;
-                return opening ? One(new(known.Name, known.Id, null)) : new([], Say: $"{known.Name} isn't open.");
+                return opening || kind == DesktopKind.Place ? One(new(known.Name, known.Id, null)) : new([], Say: $"{known.Name} isn't open.");
             }
             case RefKind.This:
                 return front is not null ? One(front) : new([], Say: "There's no window in front.");
@@ -52,6 +52,12 @@ public static class ContextResolver
             }
             case RefKind.Both:
             {
+                // Done together a moment ago ("minimize both", "side by side"): those, however many.
+                if (memory.All().LastOrDefault(a => a.App.Length > 0) is { Group: { Length: > 0 } group } latest && now - latest.At <= Recent)
+                {
+                    var all = memory.All().Where(a => a.Group == group).Select(a => Live(a, desk)).DistinctBy(s => s.Window?.Id ?? s.AppId).Where(s => Possible(kind, s)).ToList();
+                    if (all.Count > 1) return new(all);
+                }
                 var two = subjects.Select(s => s.Subject).Where(s => Possible(kind, s)).Take(2).ToList();
                 if (two.Count < 2 && desk.Windows.Count == 2) two = desk.Windows.Select(Subject.Of).ToList();
                 return two.Count == 2 ? new(two) : new([], Say: "I'm not sure which two you mean. Tell me their names.");
@@ -137,6 +143,8 @@ public static class ContextResolver
         DesktopKind.Fullscreen => w is { Fullscreen: true, Minimized: false },
         DesktopKind.ExitFullscreen => w is { Fullscreen: false },
         DesktopKind.Open or DesktopKind.SwitchTo => w is { Focused: true, Minimized: false },
+        DesktopKind.Place => w is { Minimized: false, Maximized: false, Fullscreen: false, Frame: { } f } && Box.Parse(c.Value) is { } aim && f.Near(aim),
+        DesktopKind.ToWorkspace => w is not null && w.Workspace.ToString(System.Globalization.CultureInfo.InvariantCulture) == c.Value,
         DesktopKind.MoveTo => w is not null && w.Monitor.ToString(System.Globalization.CultureInfo.InvariantCulture) == c.Value,
         _ => true,
     };

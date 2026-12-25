@@ -16,6 +16,7 @@
     <ProjectReference Include="..\Jarvis.Core\Jarvis.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="ui-reader.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="..\..\hud\server.html" LogicalName="dashboard.html" />
     <EmbeddedResource Include="..\..\hud\alerts.html" LogicalName="alerts.html" />
     <EmbeddedResource Include="..\..\hud\alerts-sw.js" LogicalName="alerts-sw.js" />

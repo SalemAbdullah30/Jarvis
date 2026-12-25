@@ -21,6 +21,8 @@ public sealed record ActionRecord(DateTime At, string Kind, string Request, bool
     public string AppId { get; init; } = "";
     public string WindowId { get; init; } = "";
     public WindowInfo? Before { get; init; }
+    /// <summary>Done together ("minimize both", "side by side"): "them" means all of these, and undo takes them all back.</summary>
+    public string Group { get; init; } = "";
     public string FrontBefore { get; init; } = "";
     public int? VolumeBefore { get; init; }
     public bool? MutedBefore { get; init; }

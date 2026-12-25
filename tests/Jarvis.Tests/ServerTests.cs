@@ -433,7 +433,8 @@ internal static class ServerTests
             t.Equal(new DesktopCommand(DesktopKind.Press, "", "ctrl+t"), DesktopToolActions.Command("PRESS", "", "ctrl+t"));
             t.Null(DesktopToolActions.Command("format_disk", "", ""));
             t.Null(DesktopToolActions.Command(null, "", ""));
-            t.True(DesktopToolActions.Names.Count == Enum.GetValues<DesktopKind>().Length, "every desktop command has a tool name");
+            foreach (var kind in Enum.GetValues<DesktopKind>())
+                t.True(DesktopToolActions.Names.Values.Contains(kind) != DesktopToolActions.OnlyHis.Contains(kind), $"{kind} is either the model's or only his");
         });
 
         t.Test("server health: CPU, memory, uptime and temperature read from Linux's files", () =>

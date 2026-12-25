@@ -95,6 +95,18 @@ JARVIS controls the desktop he runs on. Say it to the room mic or the phone:
 | --- | --- |
 | "Open Firefox", "open Jellyfin", "launch the terminal" | opens it and brings it to the front |
 | "Switch to Jellyfin", "go back to Firefox" | brings it to the front (opens it if it isn't) |
+| "Move it to the left", "put VS Code on the right 70 percent", "make the browser smaller", "top left", "on the second screen" | moves and sizes the window |
+| "Put Firefox and Files side by side", "Firefox and VS Code 70 30", "arrange my windows in a grid" | arranges two to six windows |
+| "Minimize both", "bring them back", "undo that" | the windows of the last order, together |
+| "Put everything back the way it was" | every window as it was before the first order; asks before closing what he opened |
+| "Save this layout as programming", "prepare my programming workspace" | keeps a layout (over restarts), opens what's missing and puts it in place |
+| "Go to workspace 2", "move it to the next workspace" | workspaces |
+| "Click Save", "click 7 in the calculator", "right click …", "drag trip plan to old" | the thing with that name, wherever it is now |
+| "What's on my screen?", "what does this page say about …?" | reads the window in front |
+| "Go to example.com", "search for …", "new tab", "switch to the … tab", "go back a page" | the browser |
+| "Copy that", "paste", "what's on my clipboard?" | the clipboard |
+| "Find the file trip plan", "create a folder called …", "move … to …", "delete …" | files in your home folder; deleting asks first and only uses the trash |
+| "Stop" | the emergency stop: ends what's under way, a running command and a held mouse button too (phone: the stop button) |
 | "Close this", "close Firefox" | closes the window in front, or that app |
 | "Make it full screen", "exit full screen", "minimize it", "maximize it" | the window in front, or the one you name |
 | "Pause", "play", "next episode", "previous" | whatever is playing (Jellyfin, Firefox…) |
@@ -104,8 +116,20 @@ JARVIS controls the desktop he runs on. Say it to the room mic or the phone:
 | "How are my containers?", "is WCS running?" | checks Docker and tells you |
 | "Restart the WCS web container", "how much space is left?" | asks "Shall I run: …?" and runs it only after your yes |
 
-Anything else, or several steps at once ("open Firefox and make it full screen"), goes to the model, which uses the
-same tools one step at a time.
+Several orders in one sentence work ("open VS Code and put it on the right"), and so do common orders in Arabic
+("افتح الملفات وحطها على اليمين"); his answers are in English. Other wording goes to the model, which may only choose from a
+fixed list of steps and from the apps you named; it can't close anything without your yes.
+
+He checks the desktop after every order and says so when something didn't happen or when he can't tell. Names that
+could do damage or send something ("Delete", "Pay", "Send"…) are clicked only after your yes. While the screen is
+locked, windows, clicks, typing and reading don't work, and he doesn't unlock it. What's on the screen and the clipboard isn't logged or kept.
+
+**Reading the screen** uses GNOME's accessibility information; the installer turns that switch on (Firefox and others show
+their buttons only with it, from their next start). Windows that don't describe themselves are read from a picture with
+Tesseract if it's installed (`sudo apt install tesseract-ocr`, English); the picture is deleted right after.
+
+**Trying this checkout without GitHub:** `sudo bash scripts/linux/deploy.sh` backs up, installs, and puts the old version back if
+the new one doesn't start; `sudo bash scripts/linux/deploy.sh --undo` goes back later. Other computers: `docs/DEVICE_AGENTS.md`.
 
 How it works: GNOME on Wayland lets only its own extensions control windows, so the installer adds a small GNOME
 extension (JARVIS desktop control) and a helper that runs as you when you log in (`jarvis-desktop`, a user service).

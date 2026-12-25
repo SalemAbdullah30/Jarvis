@@ -1,5 +1,26 @@
 # Next steps
 
+## 2026-12-25 (evening): JARVIS controls the Ubuntu desktop properly
+
+How it works: docs/LINUX_SERVER.md, "Controlling the Ubuntu desktop"; the plan for other computers: docs/DEVICE_AGENTS.md. Nothing
+Windows-specific had been written. Core: `ComputerOrders`, `Placement`, `LayoutBook`, `DesktopDialog.Wider/.Plan`, `ArabicOrders`, `FileTalk`,
+`HomeFiles`, `DeviceAgent`. Server: `UbuntuAgent`, `ui-reader.js`. The GNOME extension is version 2.
+
+- Home server 2 is GNOME 50 on Wayland: windows can only be moved through the extension, and a new extension loads at the next login.
+- With the old extension everything from before works; moving says to log out and in once.
+- GTK 4 counts positions from the window's frame, Firefox from its shadow. `PressAsync` compares sizes to tell which.
+- gjs: Atspi's interface methods must be called through the prototype (`Atspi.Text.prototype.get_text.call`), the plain form isn't there.
+- qwen3:1.7b plans well when its answer is bound to a JSON schema with only the named apps in it. It can still plan a wrong place.
+
+Verified in an isolated GNOME 50.1 (headless, two screens, version 2 of the extension) with a copy of the server: 424 tests; Calculator, Text
+Editor, Files and Mozilla's Firefox: moving, arranging, undo, layouts over a restart, second screen, workspaces, clicks, typing, clipboard, drag,
+reading pages, tabs, files with the trash, Arabic orders, the model's plans; Tesseract unpacked beside it; the phone's protocol, unsigned requests
+refused, and the emergency stop ending a running command. About 0.3 percent of one core when idle.
+`deploy.sh` ran in a sandbox with a make-believe /opt/jarvis: install, undo, a version that doesn't start, a failure halfway.
+NOT RUN: any of it on the real desktop (needs `sudo bash scripts/linux/deploy.sh`, then logging out and in), Ubuntu's Firefox (a snap),
+VS Code, the real TV at 3840x2160, the real iPhone, a room mic, X11, phase 3's go-live.
+Not built: the Windows agent, links to other computers' desktops, answers in Arabic.
+
 ## 2026-12-25: JARVIS may look into and change what's approved on the servers (phase 3)
 
 How it works: docs/LINUX_SERVER.md, "Changing things on his machines". Code: `src/Jarvis.Core/Control`, `RemoteHands`, `Ssh`, `scripts/linux/control`.

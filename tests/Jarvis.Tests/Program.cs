@@ -6474,6 +6474,7 @@ t.Test("11 Dec: the iPhone link pairs with a one-off code and only takes signed,
 
 ServerTests.Add(t);
 ContextTests.Add(t);
+WiderTests.Add(t);
 DeviceTests.Add(t);
 WatchTests.Add(t);
 ControlTests.Add(t);
@@ -6545,6 +6546,14 @@ namespace Jarvis.Tests
 
         public async Task<int> Finish()
         {
+            // JARVIS_TEST_PART=2/6: every sixth test from the second, so six processes share the work (scripts/linux/test.sh).
+            if (Environment.GetEnvironmentVariable("JARVIS_TEST_PART")?.Split('/') is [var part, var parts])
+            {
+                var (p, n) = (int.Parse(part), int.Parse(parts));
+                var mine = _tests.Where((_, i) => i % n == p - 1).ToList();
+                _tests.Clear();
+                _tests.AddRange(mine);
+            }
             var failed = 0;
             foreach (var (name, body) in _tests)
             {

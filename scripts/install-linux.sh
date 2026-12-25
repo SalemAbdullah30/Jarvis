@@ -17,7 +17,7 @@
 set -euo pipefail
 
 # Raised whenever this script gains a step, so an update re-runs itself with the newest copy (see step 3).
-INSTALLER_VERSION=3
+INSTALLER_VERSION=4
 REPO="https://github.com/SalemAbdullah30/Jarvis"
 ROOT=/opt/jarvis
 SRC="$ROOT/src"
@@ -224,11 +224,15 @@ if [ -n "$DESKTOP_USER" ] && id "$DESKTOP_USER" >/dev/null 2>&1 && command -v gn
     updated=$(python3 -c 'import ast,sys; c=sys.argv[1].replace("@as ",""); l=ast.literal_eval(c) if c.strip() else []; l.append(sys.argv[2]); print(str(l))' "$current" "$UUID")
     as_user gsettings set org.gnome.shell enabled-extensions "$updated" || warn "couldn't turn the extension on; it can be turned on in the Extensions app"
   fi
+  # GNOME's accessibility switch: with it, Firefox and others say what buttons and text they show, so JARVIS can read and click them.
+  as_user gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null || warn "couldn't turn accessibility on; JARVIS may not see buttons in Firefox"
   as_user systemctl --user daemon-reload 2>/dev/null || true
   as_user systemctl --user enable jarvis-desktop.service >/dev/null 2>&1 || warn "couldn't set the desktop helper to start at login"
   as_user systemctl --user restart jarvis-desktop.service >/dev/null 2>&1 || true
   ok "desktop control for $DESKTOP_USER: GNOME extension and helper installed"
-  if ! as_user busctl --user call org.gnome.Shell /org/jarvis/Desktop org.jarvis.Desktop Version >/dev/null 2>&1; then
+  command -v tesseract >/dev/null || { ask "Install Tesseract (about 5 MB), so JARVIS can read windows that don't describe themselves?" && { apt-get install -y -qq tesseract-ocr >/dev/null || warn "Tesseract didn't install"; }; } || true
+  if ! as_user busctl --user call org.gnome.Shell /org/jarvis/Desktop org.jarvis.Desktop Version 2>/dev/null \
+       | grep -qF "\\\"version\\\":$(grep -oE '"version": *[0-9]+' "$SRC/scripts/linux/gnome-extension/$UUID/metadata.json" | grep -oE '[0-9]+')"; then
     DESKTOP_RELOGIN=1
   fi
 else

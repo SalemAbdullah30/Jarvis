@@ -8,7 +8,7 @@ namespace Jarvis.Server;
 /// The JARVIS service's way to the desktop helper on this machine (127.0.0.1, with the key in /opt/jarvis/desktop.key).
 /// The service runs as the jarvis account and can't touch the desktop itself; the helper runs as the person signed in.
 /// </summary>
-internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile) : IDesktop
+internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile) : IDesktop, IFiles
 {
     private readonly HttpClient _http = new() { BaseAddress = new Uri($"http://127.0.0.1:{settings.Port}/"), Timeout = TimeSpan.FromSeconds(settings.CommandSeconds + 15) };
 
@@ -64,10 +64,34 @@ internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile
         static bool B(JsonNode? n, string name) => n?[name]?.GetValue<bool>() == true;
         return new DesktopState(
             windows.Select(w => new WindowInfo(S(w, "id"), S(w, "app"), S(w, "app_id"), S(w, "title"), B(w, "focused"), B(w, "minimized"), B(w, "maximized"), B(w, "fullscreen"),
-                w?["monitor"]?.GetValue<int>() ?? 0)).ToList(),
+                w?["monitor"]?.GetValue<int>() ?? 0, BoxOf(w?["frame"]), w?["workspace"]?.GetValue<int>() ?? 0, w?["resizable"]?.GetValue<bool>() ?? true)).ToList(),
             (r["apps"] as JsonArray ?? []).Select(a => new DesktopApp(S(a, "id"), S(a, "name"))).ToList(),
-            r["screen"]?["monitors"]?.GetValue<int>() ?? 1);
+            r["screen"]?["monitors"]?.GetValue<int>() ?? 1,
+            Screens: (r["screen"]?["list"] as JsonArray)?.Select(s => new ScreenInfo(s?["index"]?.GetValue<int>() ?? 0, B(s, "primary"), BoxOf(s) ?? new(0, 0, 0, 0), BoxOf(s?["work"]) ?? new(0, 0, 0, 0), s?["scale"]?.GetValue<double>() ?? 1)).ToList(),
+            Workspaces: r["workspaces"]?["count"]?.GetValue<int>() ?? 1, Workspace: r["workspaces"]?["active"]?.GetValue<int>() ?? 0);
     }
+
+    private static Box? BoxOf(JsonNode? n) => n?["width"] is null ? null : new(n["x"]?.GetValue<int>() ?? 0, n["y"]?.GetValue<int>() ?? 0, n["width"]!.GetValue<int>(), n["height"]?.GetValue<int>() ?? 0);
+
+    public async Task<ScreenReading?> ReadAsync(string windowId, CancellationToken ct)
+    {
+        var r = await SendAsync(HttpMethod.Post, "desktop/read", new JsonObject { ["window"] = windowId }, ct).ConfigureAwait(false);
+        return r?["things"] is not JsonArray things ? null : new(r["app"]?.ToString() ?? "", r["title"]?.ToString() ?? "",
+            things.Select(t => new UiThing(t?["path"]?.ToString() ?? "", t?["role"]?.ToString() ?? "", t?["name"]?.ToString() ?? "", BoxOf(t), t?["pressable"]?.GetValue<bool>() == true)).ToList(), r["source"]?.ToString() ?? "accessibility");
+    }
+
+    public async Task<AgentInfo?> InfoAsync(CancellationToken ct) =>
+        await SendAsync(HttpMethod.Get, "desktop/status", null, ct).ConfigureAwait(false) is not { } r || r["platform"] is null ? null
+            : new(r["platform"]!.ToString(), r["desktop"]?.ToString() ?? "", r["session"]?.ToString() ?? "", (r["abilities"] as JsonArray ?? []).Select(a => a!.ToString()).ToHashSet(), r["locked"]?.GetValue<bool>() == true);
+
+    public async Task<Jarvis.Core.Files.FileOutcome> FileAsync(Jarvis.Core.Files.FileOrder o, bool back, CancellationToken ct)
+    {
+        var r = await SendAsync(HttpMethod.Post, "desktop/files", new JsonObject { ["verb"] = o.Verb.ToString(), ["name"] = o.Name, ["place"] = o.Place, ["to"] = o.To, ["back"] = back }, ct).ConfigureAwait(false);
+        return r is null ? new(false, NotRunning) : new(r["ok"]?.GetValue<bool>() == true, r["say"]?.ToString() ?? "That didn't work.", r["from"]?.ToString() ?? "", r["to"]?.ToString() ?? "");
+    }
+
+    /// <summary>The emergency stop on the agent's side: ends what's under way there.</summary>
+    public Task HaltAsync() => SendAsync(HttpMethod.Post, "desktop/halt", [], CancellationToken.None);
 
     /// <summary>What's open, for the model: app, title, which is in front.</summary>
     public async Task<string> WindowsTextAsync(CancellationToken ct)

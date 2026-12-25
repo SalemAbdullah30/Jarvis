@@ -9,6 +9,16 @@ public enum DesktopKind
     PlayPause, Play, Pause, Next, Previous,
     VolumeUp, VolumeDown, VolumeSet, Mute, Unmute,
     Type, Press, ScrollUp, ScrollDown, ListWindows, Screenshot, MoveTo,
+    /// <summary>To a spot or size on its screen (Placement).</summary>
+    Place,
+    /// <summary>Several windows next to each other.</summary>
+    Arrange,
+    ToWorkspace, Workspace,
+    SaveLayout, RestoreLayout, ForgetLayout, ListLayouts, AllBack,
+    Click, DoubleClick, RightClick, Drag, ScrollLeft, ScrollRight,
+    ReadScreen, ReadClipboard, SetClipboard,
+    /// <summary>A tab, a page, a search (<see cref="ComputerOrders"/>); OpenUrl is the agent's part of it.</summary>
+    Browser, OpenUrl,
 }
 
 /// <summary>
@@ -342,6 +352,18 @@ public static class DesktopToolActions
         ["mute"] = DesktopKind.Mute, ["unmute"] = DesktopKind.Unmute, ["type"] = DesktopKind.Type, ["press"] = DesktopKind.Press,
         ["scroll_up"] = DesktopKind.ScrollUp, ["scroll_down"] = DesktopKind.ScrollDown, ["list_windows"] = DesktopKind.ListWindows,
         ["screenshot"] = DesktopKind.Screenshot, ["move_to_screen"] = DesktopKind.MoveTo,
+        ["place"] = DesktopKind.Place, ["side_by_side"] = DesktopKind.Arrange, ["put_everything_back"] = DesktopKind.AllBack, ["save_layout"] = DesktopKind.SaveLayout, ["restore_layout"] = DesktopKind.RestoreLayout,
+        ["workspace"] = DesktopKind.Workspace, ["move_to_workspace"] = DesktopKind.ToWorkspace, ["click"] = DesktopKind.Click, ["double_click"] = DesktopKind.DoubleClick, ["right_click"] = DesktopKind.RightClick,
+        ["browser"] = DesktopKind.Browser,
+    };
+
+    /// <summary>
+    /// Not for the model. What's on his screen or clipboard may be a stranger's words (a web page), and must not reach a model that holds
+    /// tools; an address could carry something out. The others are only said by him.
+    /// </summary>
+    public static readonly IReadOnlySet<DesktopKind> OnlyHis = new HashSet<DesktopKind>
+    {
+        DesktopKind.ReadScreen, DesktopKind.ReadClipboard, DesktopKind.SetClipboard, DesktopKind.OpenUrl, DesktopKind.Drag, DesktopKind.ScrollLeft, DesktopKind.ScrollRight, DesktopKind.ForgetLayout, DesktopKind.ListLayouts,
     };
 
     /// <summary>The command for the model's call, or null when the action isn't one of the names.</summary>

@@ -46,15 +46,38 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
         try { json = body.Length == 0 ? [] : JsonNode.Parse(body) as JsonObject ?? []; }
         catch (System.Text.Json.JsonException) { return Reply.Error(400, "body must be a JSON object"); }
         string S(string name) => json[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+        using var stoppable = CancellationTokenSource.CreateLinkedTokenSource(ct, _running.Token);
+        if (request.Path != "/desktop/halt") ct = stoppable.Token;
+        try
+        {
+            return await AnswerAsync(request, S, json, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return Reply.Json(200, new JsonObject { ["ok"] = false, ["say"] = "Stopped.", ["error"] = "stopped" });
+        }
+    }
+
+    private CancellationTokenSource _running = new();
+
+    private async Task<Reply> AnswerAsync(HttpRequestHead request, Func<string, string> S, JsonObject json, CancellationToken ct)
+    {
         switch (request.Method, request.Path)
         {
             case ("GET", "/desktop/status"):
-                var version = await GnomeShell.CallAsync("Version", ct);
-                return Reply.Json(200, new JsonObject
-                {
-                    ["user"] = Environment.UserName, ["extension"] = version?["ok"]?.GetValue<bool>() == true, ["shell"] = version?["shell"]?.DeepClone(),
-                    ["playerctl"] = Tool.Exists("playerctl"), ["wpctl"] = Tool.Exists("wpctl"),
-                });
+                return Reply.Json(200, await DesktopSession.InfoAsync(ct));
+            case ("POST", "/desktop/read"):
+                return Reply.Json(200, await UiReader.ReadAsync(S("window"), ct));
+            case ("POST", "/desktop/files"):
+                if (!Enum.TryParse<Jarvis.Core.Files.FileVerb>(S("verb"), true, out var verb)) return Reply.Error(400, "unknown verb");
+                var filed = await AgentFiles.DoAsync(new(verb, S("name"), S("place"), S("to")), json["back"]?.GetValue<bool>() == true, ct);
+                return Reply.Json(200, new JsonObject { ["ok"] = filed.Ok, ["say"] = filed.Say, ["from"] = filed.From, ["to"] = filed.To });
+            case ("POST", "/desktop/halt"):
+                // His stop: whatever is under way here ends now, a held mouse button and a running command included.
+                Interlocked.Exchange(ref _running, new CancellationTokenSource()).Cancel();
+                await UiReader.InputAsync(new JsonObject { ["type"] = "button", ["down"] = false }, CancellationToken.None);
+                Log.Write("Stopped by him.");
+                return Reply.Json(200, new JsonObject { ["ok"] = true });
             case ("GET", "/desktop/windows"):
                 return Reply.Json(200, await GnomeShell.CallAsync("Windows", ct) ?? new JsonObject { ["ok"] = false, ["error"] = Desktop.NoExtension });
             case ("GET", "/desktop/state"):
@@ -82,7 +105,34 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
 /// <summary>Carries out a desktop command on this session's desktop and says what happened.</summary>
 internal sealed class Desktop
 {
-    public const string NoExtension = "the JARVIS desktop extension isn't running: log out of Ubuntu and back in once";
+    public const string NoExtension = "I can't reach the desktop: it's locked, or the JARVIS extension isn't running (log out of Ubuntu and back in once)";
+    private const string OldExtension = "I need the new desktop extension for that: log out of Ubuntu and back in once.";
+
+    /// <summary>The abilities that came with version 2 of the extension, and those that need no window.</summary>
+    private static async Task<(bool Ok, string Say)?> WiderAsync(DesktopCommand c, CancellationToken ct)
+    {
+        static (bool, string) Told(JsonNode? r, string done) => r is null ? (false, OldExtension) : Said(r, done);
+        switch (c.Kind)
+        {
+            case DesktopKind.Workspace:
+                return Told(await GnomeShell.CallAsync("Workspace", ct, "i", c.Value), "Done.");
+            case DesktopKind.ReadClipboard:
+                var read = await GnomeShell.CallAsync("Clipboard", ct, "ss", "get", "");
+                return read?["ok"]?.GetValue<bool>() == true ? (true, read["text"]?.ToString() ?? "") : Told(read, "");
+            case DesktopKind.SetClipboard:
+                return Told(await GnomeShell.CallAsync("Clipboard", ct, "ss", "set", c.Value), "Copied.");
+            case DesktopKind.ScrollLeft or DesktopKind.ScrollRight:
+                return await UiReader.InputAsync(new JsonObject { ["type"] = "scroll", ["direction"] = c.Kind == DesktopKind.ScrollLeft ? "left" : "right", ["steps"] = 5 }, ct) ? (true, "Scrolled.") : (false, Cap(NoExtension) + ".");
+            case DesktopKind.Click or DesktopKind.DoubleClick or DesktopKind.RightClick when c.AppId.Length == 0:
+                return await UiReader.InputAsync(new JsonObject { ["type"] = "click", ["button"] = c.Kind == DesktopKind.RightClick ? 3 : 1, ["count"] = c.Kind == DesktopKind.DoubleClick ? 2 : 1 }, ct) ? (true, "Clicked.") : (false, Cap(NoExtension) + ".");
+            case DesktopKind.Click or DesktopKind.DoubleClick or DesktopKind.RightClick or DesktopKind.Drag:
+                return await UiReader.PressAsync(c, ct);
+            case DesktopKind.OpenUrl:
+                if (ComputerOrders.Address(c.Value) is not { } url) return (false, "That isn't a web address I can open.");
+                return await Launch.OpenAsync(url, ct) ? (true, "Opening it.") : (false, "No browser took that address.");
+            default: return null;
+        }
+    }
 
     /// <summary>What's really there now: the windows with how each one stands, the installed apps and the number of screens.</summary>
     public static async Task<JsonNode?> StateAsync(CancellationToken ct)
@@ -103,11 +153,19 @@ internal sealed class Desktop
     private static async Task<(bool Ok, string Say)> ExactAsync(DesktopCommand c, CancellationToken ct)
     {
         await GnomeShell.CloseOverviewAsync(ct);
+        if (c.Kind == DesktopKind.Place)
+        {
+            if (Box.Parse(c.Value) is not { } b) return (false, "That isn't a place on the screen.");
+            string N(int n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // "--": a place left of or above the first screen starts with a minus, which isn't an option of busctl's.
+            var placed = await GnomeShell.CallAsync("Place", ct, "siiii", c.WindowId, N(b.X), N(b.Y), N(b.Width), N(b.Height));
+            return placed is null ? (false, OldExtension) : Said(placed, "Done.");
+        }
         if (c.Kind == DesktopKind.Open) return Said(await GnomeShell.CallAsync("App", ct, "ss", c.AppId, "activate"), $"Opening {c.Target}.");
         var action = c.Kind switch
         {
             DesktopKind.SwitchTo => "focus", DesktopKind.Close => "close", DesktopKind.Minimize => "minimize", DesktopKind.Maximize => "maximize",
-            DesktopKind.Restore => "restore", DesktopKind.Fullscreen => "fullscreen", DesktopKind.ExitFullscreen => "unfullscreen", _ => $"monitor:{c.Value}",
+            DesktopKind.Restore => "restore", DesktopKind.Fullscreen => "fullscreen", DesktopKind.ExitFullscreen => "unfullscreen", DesktopKind.ToWorkspace => $"workspace:{c.Value}", _ => $"monitor:{c.Value}",
         };
         return Said(await GnomeShell.CallAsync("Window", ct, "ss", c.WindowId, action), "Done.");
     }
@@ -115,6 +173,7 @@ internal sealed class Desktop
     public async Task<(bool Ok, string Say)> DoAsync(DesktopCommand c, CancellationToken ct)
     {
         if (ContextOrders.TakesWindow(c.Kind) && (c.WindowId.Length > 0 || c.Kind == DesktopKind.Open && c.AppId.Length > 0)) return await ExactAsync(c, ct);
+        if (await WiderAsync(c, ct) is { } wider) return wider;
         switch (c.Kind)
         {
             case DesktopKind.Open:
@@ -284,9 +343,9 @@ internal static class GnomeShell
     /// <summary>The extension's JSON answer, or null when it isn't there (not installed, or not loaded until the next login).</summary>
     public static async Task<JsonNode?> CallAsync(string method, CancellationToken ct, string? signature = null, params string[] args)
     {
-        var argv = new List<string> { "--user", "--json=short", "call", "org.gnome.Shell", "/org/jarvis/Desktop", "org.jarvis.Desktop", method };
+        var argv = new List<string> { "--user", "--json=short", "--", "call", "org.gnome.Shell", "/org/jarvis/Desktop", "org.jarvis.Desktop", method };
         if (signature is not null) { argv.Add(signature); argv.AddRange(args); }
-        var r = await Tool.RunAsync("busctl", argv, TimeSpan.FromSeconds(20), ct);
+        var r = await Tool.RunAsync("busctl", argv, TimeSpan.FromSeconds(20), ct, 1024 * 1024);
         if (r.Exit != 0) return null;
         try
         {
@@ -309,7 +368,7 @@ internal static class Tool
     public static bool Exists(string tool) =>
         (Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin").Split(':').Any(d => File.Exists(Path.Combine(d, tool)));
 
-    public static async Task<Result> RunAsync(string program, IEnumerable<string> args, TimeSpan limit, CancellationToken ct)
+    public static async Task<Result> RunAsync(string program, IEnumerable<string> args, TimeSpan limit, CancellationToken ct, int most = MaxOutput, bool errors = true)
     {
         var info = new ProcessStartInfo(program) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
         foreach (var a in args) info.ArgumentList.Add(a);
@@ -323,10 +382,10 @@ internal static class Tool
         void Add(string? line)
         {
             if (line is null) return;
-            lock (output) if (output.Length < MaxOutput) output.AppendLine(line);
+            lock (output) if (output.Length < most) output.AppendLine(line);
         }
         process.OutputDataReceived += (_, e) => Add(e.Data);
-        process.ErrorDataReceived += (_, e) => Add(e.Data);
+        process.ErrorDataReceived += (_, e) => { if (errors) Add(e.Data); };
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

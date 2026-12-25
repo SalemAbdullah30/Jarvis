@@ -298,6 +298,7 @@ internal sealed class ServerApp : IDisposable
                 else Log.Write("That's the request already being worked on; it isn't done twice.");
                 return Reply.Json(200, new JsonObject { ["after"] = turn - 1 });
             case ("POST", "/phone/stop"):
+                _brain.Halt();
                 _voice.Stop();
                 return Reply.Json(200, new JsonObject { ["ok"] = true });
             default:

@@ -8,20 +8,31 @@ namespace Jarvis.Tests;
 internal static class ContextTests
 {
     /// <summary>A desktop that behaves like GNOME's: a minimized window loses the front, a closed one is gone.</summary>
-    private sealed class PretendDesktop(params string[] installed) : IDesktop
+    internal sealed class PretendDesktop(params string[] installed) : IDesktop
     {
         public List<WindowInfo> Windows = [];
         public readonly List<DesktopCommand> Orders = [];
         public int Monitors = 1, Volume = 40, Delay, Swallow;
         public bool Stuck, Unreachable;
+        /// <summary>With places: a full-HD screen (or two, side by side) with GNOME's bar and dock, and apps with a least size.</summary>
+        public bool Places;
+        public int Workspaces = 1, Workspace;
+        public readonly Dictionary<string, (int W, int H)> Least = [];
+        public ScreenReading? Reading;
+        public string Clipboard = "";
+        public Action<DesktopCommand>? Pressed;
+        public static readonly Box Work = new(66, 32, 1854, 1048);
         private int _next = 100, _late;
         private Action? _coming;
 
         public Task<DesktopState?> StateAsync(CancellationToken ct)
         {
             if (_coming is not null && --_late <= 0) { _coming(); _coming = null; }
-            return Task.FromResult(Unreachable ? null : new DesktopState(Windows.ToList(), installed.Select(a => new DesktopApp(Id(a), a)).ToList(), Monitors));
+            return Task.FromResult(Unreachable ? null : new DesktopState(Windows.ToList(), installed.Select(a => new DesktopApp(Id(a), a)).ToList(), Monitors,
+                Screens: !Places ? null : Enumerable.Range(0, Monitors).Select(i => new ScreenInfo(i, i == 0, new(i * 1920, 0, 1920, 1080), i == 0 ? Work : new(1920, 32, 1920, 1048))).ToList(), Workspaces: Workspaces, Workspace: Workspace));
         }
+
+        public Task<ScreenReading?> ReadAsync(string windowId, CancellationToken ct) => Task.FromResult(Reading);
 
         public static string Id(string app) => $"org.test.{app.Replace(" ", "")}.desktop";
 
@@ -36,6 +47,7 @@ internal static class ContextTests
         public Task<DesktopOutcome> DoAsync(DesktopCommand c, CancellationToken ct)
         {
             Orders.Add(c);
+            if (c.Kind == DesktopKind.ReadClipboard) return Task.FromResult(new DesktopOutcome(true, Clipboard));
             if (Stuck) return Task.FromResult(new DesktopOutcome(true, "Done.")); // says yes, does nothing
             void Now()
             {
@@ -44,7 +56,7 @@ internal static class ContextTests
                     case DesktopKind.Open:
                         if (Swallow-- > 0) break;
                         var app = installed.First(a => Id(a) == c.AppId);
-                        if (Windows.All(w => w.App != app)) Windows.Add(new WindowInfo((_next++).ToString(), app, c.AppId, app));
+                        if (Windows.All(w => w.App != app)) Windows.Add(new WindowInfo((_next++).ToString(), app, c.AppId, app, Frame: Places ? new(300 + Windows.Count * 40, 200, 900, 600) : null, Workspace: Workspace));
                         Front(app);
                         break;
                     case DesktopKind.SwitchTo: Front(Windows.First(w => w.Id == c.WindowId).App); break;
@@ -54,6 +66,15 @@ internal static class ContextTests
                     case DesktopKind.Restore: Set(c.WindowId, w => w with { Maximized = false, Fullscreen = false, Minimized = false }); break;
                     case DesktopKind.Fullscreen: Set(c.WindowId, w => w with { Fullscreen = true, Minimized = false }); break;
                     case DesktopKind.ExitFullscreen: Set(c.WindowId, w => w with { Fullscreen = false }); break;
+                    case DesktopKind.Place:
+                        var at = Box.Parse(c.Value)!;
+                        var least = Least.GetValueOrDefault(Windows.First(w => w.Id == c.WindowId).App);
+                        Set(c.WindowId, w => w with { Frame = at with { Width = Math.Max(at.Width, least.W), Height = Math.Max(at.Height, least.H) }, Minimized = false, Maximized = false, Fullscreen = false });
+                        break;
+                    case DesktopKind.ToWorkspace: Set(c.WindowId, w => w with { Workspace = int.Parse(c.Value) }); break;
+                    case DesktopKind.Workspace: Workspace = int.Parse(c.Value); break;
+                    case DesktopKind.SetClipboard: Clipboard = c.Value; break;
+                    case DesktopKind.Press or DesktopKind.Click or DesktopKind.OpenUrl: Pressed?.Invoke(c); break;
                     case DesktopKind.MoveTo: Set(c.WindowId, w => w with { Monitor = int.Parse(c.Value) }); break;
                 }
             }
@@ -66,18 +87,20 @@ internal static class ContextTests
         public WindowInfo? Of(string app) => Windows.FirstOrDefault(w => w.App == app);
     }
 
-    private sealed class Talk
+    internal sealed class Talk
     {
         public readonly PretendDesktop Desk;
         public readonly ActionMemory Did;
         public readonly DesktopDialog Dialog;
         public DateTime Now = new(2026, 12, 24, 21, 11, 0);
 
-        public Talk(string? file = null, Func<string, string, JsonObject, CancellationToken, Task<string?>>? model = null, params string[] open)
+        public Talk(string? file = null, Func<string, string, JsonObject, CancellationToken, Task<string?>>? model = null, params string[] open) : this(false, null, file, model, open) { }
+
+        public Talk(bool places, LayoutBook? layouts, string? file, Func<string, string, JsonObject, CancellationToken, Task<string?>>? model, params string[] open)
         {
-            Desk = new PretendDesktop("Firefox", "Calculator", "Text Editor", "Files");
+            Desk = new PretendDesktop("Firefox", "Calculator", "Text Editor", "Files") { Places = places };
             Did = new ActionMemory(file);
-            Dialog = new DesktopDialog(Desk, Did, model, (_, _) => Task.CompletedTask);
+            Dialog = new DesktopDialog(Desk, Did, model, (_, _) => Task.CompletedTask, layouts);
             foreach (var app in open) Say($"open {app}");
         }
 

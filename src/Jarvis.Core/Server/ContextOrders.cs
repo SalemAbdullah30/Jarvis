@@ -3,7 +3,9 @@ using System.Text.RegularExpressions;
 namespace Jarvis.Core.Server;
 
 /// <summary>How he pointed at something: by name, with a word that leans on what came before, or not at all.</summary>
-public enum RefKind { None, This, It, Previous, Both, All, ByAction, Named }
+public enum RefKind { None, This, It, Previous, Both, All, ByAction, Named,
+    /// <summary>A list of apps, in <see cref="TargetRef.Name"/> with | between them.</summary>
+    Several }
 
 /// <param name="Name">The app he named; for <see cref="RefKind.ByAction"/>, the kind of action ("the one you closed" → Close).</param>
 public sealed record TargetRef(RefKind Kind, string Name = "");
@@ -46,6 +48,9 @@ public static partial class ContextOrders
 
     public static ContextOrder? Parse(string request)
     {
+        // "type …" is his text, whatever it says; everything else gets the wider orders first (places, layouts, tabs, buttons).
+        if (DesktopCommands.Parse(request) is { Kind: DesktopKind.Type } typed) return new(OrderVerb.Act, typed.Kind, new(RefKind.None), typed.Value);
+        if (ComputerOrders.Parse(request) is { } wider) return wider;
         // What has a plain meaning already (media, volume, typing, a named app) keeps it.
         var plain = DesktopCommands.Parse(request);
         var mine = Structure(request);
@@ -53,8 +58,10 @@ public static partial class ContextOrders
         if ((plain is { OnThis: false } && TakesWindow(plain.Kind) ? plain.Target : mine?.Target.Name ?? "") is { Length: > 0 } name && Asking().IsMatch(name)) return null;
         if (plain is null) return mine;
         if (!TakesWindow(plain.Kind)) return new(OrderVerb.Act, plain.Kind, new(RefKind.None), plain.Value);
+        if (plain.Kind == DesktopKind.ExitFullscreen) mine = null; // "exit full screen" closes nothing
         if (mine is not null && (plain.OnThis || mine.Target.Kind != RefKind.Named)) return mine;
-        return new(OrderVerb.Act, plain.Kind, plain.OnThis ? new(plain.Target.Length == 0 ? RefKind.None : RefKind.It) : new(RefKind.Named, plain.Target), plain.Value);
+        return new(OrderVerb.Act, plain.Kind, plain.OnThis ? new(plain.Target.Length == 0 ? RefKind.None : RefKind.It) : new(RefKind.Named, plain.Target),
+            plain.Value.Length == 0 && mine?.Kind == plain.Kind ? mine.Value : plain.Value);
     }
 
     /// <summary>
@@ -64,21 +71,53 @@ public static partial class ContextOrders
     public static IReadOnlyList<ContextOrder> ParseAll(string request)
     {
         if (DesktopCommands.Parse(request) is { Kind: DesktopKind.Type } typing) return [new(OrderVerb.Act, typing.Kind, new(RefKind.None), typing.Value)];
-        var parts = Joint().Split(request.Trim());
-        if (parts.Length is > 1 and <= 5)
+        if (ComputerOrders.Parse(request) is { } whole) return [whole]; // "put Firefox and Files side by side" is one order, "and" and all
+        var parts = Pieces(request.Trim());
+        if (parts.Count is > 1 and <= 8)
         {
-            var orders = parts.Select((p, i) => Parse(p) is { } o && (o.Verb != OrderVerb.Act || !TakesWindow(o.Kind) || i == 0 || o.Target.Kind != RefKind.None) ? o : i > 0 ? Parse("and " + p) : null).ToList();
-            if (orders.All(o => o is not null)) return orders!;
+            var orders = new List<ContextOrder>();
+            foreach (var p in parts)
+            {
+                if (ComputerOrders.OpenAt(p) is { } at && Parse(at.Open) is { } open && Parse(at.Spot) is { } put) { orders.AddRange([open, put]); continue; }
+                var o = Parse(p) is { } own && (own.Verb != OrderVerb.Act || !TakesWindow(own.Kind) || orders.Count == 0 || own.Target.Kind != RefKind.None) ? own
+                    : orders.Count == 0 ? null
+                    : orders[^1].Kind == DesktopKind.Place && ComputerOrders.SpotOnly(p) is { } spot ? spot
+                    : Parse("and " + p);
+                if (o is null) { orders.Clear(); break; }
+                orders.Add(o);
+            }
+            if (orders.Count > 0) return orders;
         }
+        if (parts.Count == 1 && ComputerOrders.OpenAt(request) is { } alone && Parse(alone.Open) is { } first && Parse(alone.Spot) is { } then) return [first, then];
         return Parse(request) is { } one ? [one] : [];
     }
 
-    [GeneratedRegex(@"\s*(?:,\s*(?:and\s+)?then|,\s*and|\band then|\bthen|\band)\s+", RegexOptions.IgnoreCase)]
+    /// <summary>
+    /// The sentence at its "and"s and "then"s, except where the words around one are a single order: "open Files, then put Files and
+    /// Firefox side by side". A comma parts it too when an order follows ("open Firefox, maximize it").
+    /// </summary>
+    private static List<string> Pieces(string request)
+    {
+        var cuts = Joint().Matches(request).Where(m => m.Index > 0).ToList();
+        var pieces = new List<string>();
+        for (var i = 0; i <= cuts.Count; i++)
+        {
+            var from = i == 0 ? 0 : cuts[i - 1].Index + cuts[i - 1].Length;
+            var last = i;
+            for (var j = cuts.Count; j > i; j--)
+                if (ComputerOrders.Parse(request[from..(j == cuts.Count ? request.Length : cuts[j].Index)]) is not null) { last = j; break; }
+            pieces.Add(request[from..(last == cuts.Count ? request.Length : cuts[last].Index)]);
+            i = last;
+        }
+        return pieces;
+    }
+
+    [GeneratedRegex(@"\s*(?:,\s*(?:and\s+)?then|,\s*and|\band then|\bthen|\band)\s+|\s*,\s*(?=(?:open|close|launch|move|put|make|minimi[sz]e|maximi[sz]e|bring|switch|go|restore|click|type|press|save|scroll|send)\s)", RegexOptions.IgnoreCase)]
     private static partial Regex Joint();
 
     /// <summary>The kinds that act on a window or an app (the others are the sound, the player, the keyboard).</summary>
     public static bool TakesWindow(DesktopKind k) => k is DesktopKind.Open or DesktopKind.Close or DesktopKind.SwitchTo or DesktopKind.Fullscreen
-        or DesktopKind.ExitFullscreen or DesktopKind.Minimize or DesktopKind.Maximize or DesktopKind.Restore or DesktopKind.MoveTo;
+        or DesktopKind.ExitFullscreen or DesktopKind.Minimize or DesktopKind.Maximize or DesktopKind.Restore or DesktopKind.MoveTo or DesktopKind.Place or DesktopKind.ToWorkspace;
 
     private static ContextOrder? Structure(string request)
     {
@@ -120,6 +159,7 @@ public static partial class ContextOrders
         switch (sense)
         {
             case Sense.Show:
+                if (words[0] == "get" && particle == "away" && target.Kind != RefKind.None) return Act(DesktopKind.Minimize);
                 // "Show", "find" and "see" are complete by themselves; "bring" and "get" need their particle.
                 if (target.Kind == RefKind.None || target.Kind == RefKind.Named && words[0] is "see" or "find" or "display" && !pointed) return null;
                 return particle is "back" or "up" or "front" || !Carrying().IsMatch(words[0]) ? Act(DesktopKind.SwitchTo) : null;
@@ -145,7 +185,8 @@ public static partial class ContextOrders
                 if (Before().IsMatch(rest)) return new(OrderVerb.Undo, default, new(RefKind.None));
                 if (Size().Match(rest) is not { Success: true } size) return null;
                 target = Point(rest[..size.Index]);
-                return Act(size.Groups["full"].Success ? DesktopKind.Fullscreen : size.Groups["big"].Success ? DesktopKind.Maximize : DesktopKind.Restore);
+                return Act(size.Groups["full"].Success ? DesktopKind.Fullscreen : size.Groups["big"].Success ? DesktopKind.Maximize : DesktopKind.Restore) is { } sized
+                    ? sized with { Value = size.Value.Contains("small") || size.Value.Contains("tiny") ? "smaller" : "" } : null;
             case Sense.Undo:
                 return target.Kind == RefKind.Named && !Deed().IsMatch(what) ? null : new(OrderVerb.Undo, default, new(RefKind.None));
             case Sense.Again:
@@ -212,7 +253,7 @@ public static partial class ContextOrders
     [GeneratedRegex(@"(?:^|\s+)(?:back\s+)?(?:to|on|onto|over to)\s+(?:the\s+|my\s+)?(?<which>left|right|other|next|first|second|third|main|big|1st|2nd|3rd|\d)?(?:[\s-]+hand)?\s*(?:screen|monitor|display|tv)(?:\s+(?<which>one|two|three|\d))?$|\s+(?:to|on)\s+(?:the\s+)?(?<which>left|right)$")]
     private static partial Regex Screen();
 
-    [GeneratedRegex(@"(?:^|\s)(?<p>back up|back|up|forward|forwards|(?:to|in|into) (?:the )?(?:front|foreground)|away|out of the way|down)(?=\s|$)")]
+    [GeneratedRegex(@"(?:^|\s)(?<p>back up|back|up|forward|forwards|(?:to|in|into) (?:the )?(?:front|foreground)|away|out of (?:the|my) way|down)(?=\s|$)")]
     private static partial Regex Particle();
 
     [GeneratedRegex(@"^(?:how|what|why|when|where|who|which|whether)\b")]
