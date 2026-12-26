@@ -50,7 +50,7 @@ public static partial class PictureTalk
         var (take, show) = (Take().IsMatch(s), Show().IsMatch(s));
         var tell = Tell().IsMatch(s);
 
-        if (!take && !camera && show && recent && (It().IsMatch(of) || ThatOne().IsMatch(of))) return new(PictureVerb.Show, PictureSource.Last, [], to, tell, false);
+        if (!take && !camera && show && recent && (ThatOne().IsMatch(of) || to is not null && It().IsMatch(of) || ShowIt().IsMatch(s))) return new(PictureVerb.Show, PictureSource.Last, [], to, tell, false);
         if (!take && (!show || !camera && ThatOne().IsMatch(of))) return null; // "that screenshot", and there is none
 
         PictureSource source;
@@ -97,6 +97,8 @@ public static partial class PictureTalk
     [GeneratedRegex(@"\b(?:show|display|send|put|see it|let me see|pull up|bring up|open|start|turn on|text me|view)\b")] private static partial Regex Show();
     [GeneratedRegex(@"\b(?:tell|describe|explain|what do you see|what can you see|what's (?:on|in)|what is (?:on|in)|what i'm|how many|read)\b")] private static partial Regex Tell();
     [GeneratedRegex(@"\b(?:show|send|put|display|open)(?: me)? (?:it|that|this|them|those|these)\b")] private static partial Regex It();
+    /// <summary>"Put it where it was before" and "open it" are about a window or a file, however recent the photo; "show it to me" isn't.</summary>
+    [GeneratedRegex(@"\b(?:show|send|display)(?: me)? (?:it|that|this|them|those|these)(?: (?:to|for) (?:me|us))?(?: (?:again|please|now|bigger|side)\b.*)?$")] private static partial Regex ShowIt();
     [GeneratedRegex(@"\b(?:that|the|this|last|those|these|the last|same) (?:last |same )?(?:photo|picture|pic|snapshot|image|screen ?shot)s?\b(?! of)")] private static partial Regex ThatOne();
     [GeneratedRegex(@"\b(?:desk|desktop|table|workbench|lifecam|microsoft|objects?)\b")] private static partial Regex Desk();
     [GeneratedRegex(@"\b(?:me|myself|selfie|my (?:face|hands?|shirt|outfit|hair)|logitech|brio|front|user|face)\b")] private static partial Regex Me();

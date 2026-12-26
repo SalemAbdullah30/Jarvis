@@ -98,6 +98,11 @@ internal static class EverydayTests
             t.True(Jarvis.Core.Vision.PictureTalk.Join(["Take a photo of my desk", "show it to me on the TV"]).Count == 1);
             t.True(Jarvis.Core.Vision.PictureTalk.Join(["close Firefox", "take a photo of my desk", "show it to me on the TV", "open Files"]).SequenceEqual(["close Firefox", "take a photo of my desk and show it to me on the TV", "open Files"]));
             t.Equal(2, Jarvis.Core.Vision.PictureTalk.Join(["open Firefox", "show it to me on the TV"]).Count);
+            // A photo from a minute ago must not come up because "it" was said about a window.
+            foreach (var other in new[] { "put it where it was before", "put it on the left", "open it", "put that back", "send it to workspace two", "display settings", "put it in that folder", "move it to the tv", "open that again" })
+                t.True(Jarvis.Core.Vision.PictureTalk.Parse(other, recent: true) is null, other);
+            foreach (var picture in new[] { "show it to me", "show it to me on the TV", "put it on the TV", "send it to my phone", "show me that picture", "show me that again", "show them side by side" })
+                t.True(Jarvis.Core.Vision.PictureTalk.Parse(picture, recent: true) is { Source: Jarvis.Core.Vision.PictureSource.Last }, picture);
             t.Equal("Browser Named:firefox new_tab", Desk("Open another tab in Firefox"));
             t.Equal("Browser None url:https://www.youtube.com", Desk("go to YouTube"));
             t.Equal("Click Named:first video", Desk("play the first video on YouTube"));
