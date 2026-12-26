@@ -90,5 +90,6 @@ public static class BrainRoutes
     public static int MaxBody(string path) =>
         path.StartsWith(ModelPrefix, StringComparison.Ordinal) ? 8 * 1024 * 1024
         : path.StartsWith(SpeechPrefix, StringComparison.Ordinal) ? 4 * 1024 * 1024
+        : path.StartsWith(Jarvis.Core.Vision.CameraNetwork.FramePrefix, StringComparison.Ordinal) ? Jarvis.Core.Vision.CameraNetwork.MaxFrame
         : 16 * 1024;
 }

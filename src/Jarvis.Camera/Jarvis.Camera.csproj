@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The camera client for the main PC (Windows 10 or 11, x64): its webcams for the JARVIS on the home server, through Tailscale.
+    One exe with everything in it, built on the server by scripts/windows-camera/build.sh. Windows' own camera interface (WinRT) comes with the SDK; no packages.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>JarvisCamera</AssemblyName>
+    <RootNamespace>Jarvis.Camera</RootNamespace>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Jarvis.Core\Jarvis.Core.csproj" />
+  </ItemGroup>
+</Project>

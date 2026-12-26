@@ -27,6 +27,8 @@ public enum ServerAct
     Briefing,
     /// <summary>"Remember that …", "what do you remember?", "forget …": kept in data/memory.json on this server.</summary>
     Memory,
+    /// <summary>Something seen through a camera, just now (Vision.VisionTalk).</summary>
+    Look,
     /// <summary>Something to do on the PC (he named it): passed to the JARVIS running there.</summary>
     ToPc,
     /// <summary>A plain order for this Ubuntu desktop ("close this", "open Firefox", "pause"): done at once.</summary>

@@ -24,7 +24,7 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, 
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
     PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations,
-    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills)
+    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight)
 {
     // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
     private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => AskJsonAsync(config, model, system, user, schema, ct), layouts: new LayoutBook(Path.Combine(paths.Data, "layouts.json")));
@@ -163,6 +163,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             if (result.Act != ServerAct.Agenda) agendaTalk.Elsewhere();
             if (result.Act != ServerAct.Automation) automations.Elsewhere();
             if (result.Act != ServerAct.Tasks) skills.Tasks.Elsewhere();
+            if (result.Act != ServerAct.Look) sight.Elsewhere();
             if (result.Act != ServerAct.Research) skills.Research.Elsewhere();
             // Kept for "what did I ask you yesterday?". What his agenda does by itself isn't something he said.
             if (from is not (From.Schedule or From.Check) && !result.Private && result.Problem != "superseded" && result.Act is not (ServerAct.Attention or ServerAct.Stop or ServerAct.EndConversation)) Keep_(new PastTurn(DateTime.Now, clean, result.Reply, Talk: result.Act == ServerAct.Chat && result.Problem is null));
@@ -179,7 +180,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             // he goes quiet again, so the friends' conversation carries on without him (whiteboard: action → return to conversation).
             if (from == From.Room)
             {
-                if (result.Act is ServerAct.Chat or ServerAct.Attention or ServerAct.ServerStatus || result.Reply.TrimEnd().EndsWith('?')) _gate.KeepOpen(DateTime.UtcNow);
+                if (result.Act is ServerAct.Chat or ServerAct.Attention or ServerAct.ServerStatus or ServerAct.Look || result.Reply.TrimEnd().EndsWith('?')) _gate.KeepOpen(DateTime.UtcNow);
                 else _gate.Close();
             }
             Log.Write($"Reply ({result.Act}): \"{Kept(result)}\"{(result.Problem is null ? "" : $" [problem: {result.Problem}]")}");
@@ -227,6 +228,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             return new TurnResult(ServerAct.Memory, "Done. I've forgotten all of it.", null);
         }
         if (forgetAsked && No(request)) return new TurnResult(ServerAct.Memory, "Very well, I'll keep it.", null);
+
+        // "What am I holding?", "look at my desk", "switch cameras": from a picture taken now.
+        if (await sight.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } seen) return Saw(seen, request);
 
         if (await AssistAsync(request, from, his, ct).ConfigureAwait(false) is { } assisted) return assisted;
 
@@ -323,6 +327,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 var (noted, kept) = _memoryTalk.Remember(fact, request, DateTime.Now);
                 return new TurnResult(ServerAct.Memory, noted, kept ? null : "not kept");
             default:
+                // "What colour is it?" just after he looked at something: looked at again, never guessed.
+                if (await sight.FollowUpAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } closer) return Saw(closer, request);
                 // "And who makes them?" after a research: from what was read.
                 if (await skills.Research.FollowUpAsync(request, _arabic, DateTime.Now, ct).ConfigureAwait(false) is { } more) return Researched(more);
                 automations.Ask ??= (system, user, schema, stop) => AskJsonAsync(config, model, system, user, schema, stop);
@@ -334,6 +340,34 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 if (!steps && await PlanAsync(request, ct).ConfigureAwait(false) is { } planned) return planned;
                 return await ChatAsync(request, from, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>What was seen, as his answer. The words (never the picture) stay in the conversation, so he can be asked about them.</summary>
+    private TurnResult Saw(Seen seen, string request)
+    {
+        var say = seen.Say;
+        if (seen is { Problem: null, Order: { } order, Camera: { } camera })
+        {
+            if (!LongTermMemory.HasSecret(say)) conversation.Record(request, say.Length > 600 ? say[..600] : say, DateTime.Now, chat: true);
+            if (order.Keep) say += " " + _memoryTalk.Remember($"on {DateTime.Now.ToString("d MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture)}, {(camera.Role == Jarvis.Core.Vision.CameraRole.Desk ? "on his desk" : "in front of the camera")}, you saw: {(say.Length > 300 ? say[..300] : say)}", request, DateTime.Now).Say;
+            LanguageModelBackSoon();
+        }
+        return new TurnResult(ServerAct.Look, say, seen.Problem, seen.Private);
+    }
+
+    private int _looks;
+    /// <summary>The vision model may have taken the language model's place on the graphics card. If that one was in use, it's put back once follow-up questions are over.</summary>
+    private void LanguageModelBackSoon()
+    {
+        var wasWarm = DateTime.UtcNow - _warmAt < TimeSpan.FromMinutes(config.Model.KeepWarmMinutes);
+        _warmAt = DateTime.MinValue;
+        if (!wasWarm && _looks == 0) return;
+        var mine = Interlocked.Increment(ref _looks);
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(config.Vision.KeepSeconds + 1)).ConfigureAwait(false);
+            if (Interlocked.CompareExchange(ref _looks, 0, mine) == mine) await PrimeAsync(CancellationToken.None).ConfigureAwait(false);
+        });
     }
 
     private static string English(string said) => ArabicRequests.ToEnglish(said) ?? ArabicOrders.ToEnglish(said) ?? said;

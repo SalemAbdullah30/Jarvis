@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data: blob:">
 <link rel="icon" href="data:,">
 <title>JARVIS server</title>
 <style>
-/* The HUD's colours (hud.css, Graphite & Ice). Read-only: this page shows /status, never words heard or said. */
+/* The HUD's colours (hud.css, Graphite & Ice). Read-only: this page shows /status, never words heard or said. Camera pictures only for a browser paired with a code. */
 :root { --bg:#07090c; --card:#0e1217; --well:#0a0d11; --line:#1a222b; --text:#dde6ee; --dim:#8a97a6; --cyan:#7fdbff; --mint:#5be3a8; --coral:#ff8a73; --amber:#ffd27a; color-scheme:dark }
 * { box-sizing:border-box }
 body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 "Segoe UI",Ubuntu,system-ui,sans-serif }
@@ -25,6 +25,10 @@ dl div:first-child { border-top:0 } dt { color:var(--dim) } dd { margin:0; text-
 .ok { color:var(--mint) } .off { color:var(--dim) } .bad { color:var(--coral) }
 .hint { color:var(--dim); margin:12px 0 0 } .meter { margin-bottom:16px } .meter p { display:flex; justify-content:space-between; margin:0 0 6px } .meter span:first-child { color:var(--dim) }
 .bar { height:8px; background:var(--well); border-radius:4px; overflow:hidden } .bar i { display:block; height:100%; width:0; background:var(--cyan) } .bar i.high { background:var(--amber) }
+[hidden] { display:none !important } .camera { padding:12px 0; border-top:1px solid var(--line) } .camera:first-child { border-top:0; padding-top:0 } .camera > div { display:flex; justify-content:space-between; align-items:center; gap:12px }
+.camera img { display:block; width:100%; margin-top:12px; border-radius:12px; background:var(--well) } .camera p, #pair p { margin:8px 0 0; color:var(--dim); font-size:14px }
+button, input { font:inherit; color:var(--text); background:var(--well); border:1px solid var(--line); border-radius:10px; min-height:44px; padding:8px 14px } button { cursor:pointer } button:disabled { opacity:.45; cursor:default }
+button:focus-visible, input:focus-visible { outline:2px solid var(--cyan); outline-offset:2px } #pair { border-top:1px solid var(--line); padding-top:12px } #pair div { display:flex; gap:8px; margin-top:12px } #pair input { flex:1; min-width:0 }
 </style>
 </head>
 <body>
@@ -34,6 +38,9 @@ dl div:first-child { border-top:0 } dt { color:var(--dim) } dd { margin:0; text-
     <section><h2>Assistant</h2><dl id="parts"></dl></section>
     <section><h2>This server</h2><div id="meters"></div><dl id="facts"></dl></section>
     <section><h2>Automations and tasks</h2><dl id="autos"></dl><p class="hint">See and change them in the Jarvis Alerts app on your phone, or ask Jarvis.</p></section>
+    <section id="eyes" hidden><h2>Cameras</h2><div id="cameras"></div><dl id="vision"></dl>
+      <form id="pair" hidden><label for="code">To see pictures here, pair this browser once. On the server, run <b>jarvis pair</b> and type the code.</label>
+        <div><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required><button>Pair</button></div><p id="pairsay" role="status"></p></form></section>
   </div>
 </main>
 <script>
@@ -77,9 +84,58 @@ function show(s) {
   if (h.gpu_temp_c != null) row($('facts'), 'Graphics card temperature', Math.round(h.gpu_temp_c) + ' °C');
   row($('facts'), 'Running for', uptime(h.uptime_seconds));
 }
+// Cameras. A preview takes a new picture every second or so, only while it's open and this page is in view; it stops by itself after a minute.
+let viewing = null;
+const rows = {};
+function cameras(v) {
+  $('eyes').hidden = !v || !v.enabled; if (!v || !v.enabled) return;
+  for (const c of v.cameras) {
+    let r = rows[c.id];
+    if (!r) {
+      r = rows[c.id] = { box: document.createElement('div'), name: document.createElement('span'), state: document.createElement('span'), show: document.createElement('button'), img: document.createElement('img'), say: document.createElement('p') };
+      const top = document.createElement('div'), words = document.createElement('span'); r.box.className = 'camera'; r.name.style.display = 'block'; words.append(r.name, r.state); top.append(words, r.show);
+      r.img.hidden = r.say.hidden = true; r.say.setAttribute('role', 'status'); r.box.append(top, r.img, r.say); r.show.type = 'button'; r.show.onclick = () => viewing === c.id ? stop() : view(c.id); $('cameras').append(r.box);
+    }
+    r.label = c.name + (c.role === 'user' ? ', facing you' : ', on the desk') + (c.place ? ' (' + c.place + ')' : ''); r.name.textContent = r.label; r.img.alt = 'Picture from ' + r.label;
+    r.state.textContent = c.connected ? 'Connected' : 'Not connected'; r.state.className = c.connected ? 'ok' : 'bad'; r.show.disabled = !c.connected && viewing !== c.id; label(c.id);
+  }
+  for (const id of Object.keys(rows)) if (!v.cameras.some(c => c.id === id)) { if (viewing === id) stop(); rows[id].box.remove(); delete rows[id]; }
+  $('vision').replaceChildren(); row($('vision'), 'Vision model', v.model_ready ? v.model : v.model + ' not available', v.model_ready ? 'ok' : 'bad');
+  if (v.looking) row($('vision'), 'Right now', 'Looking', 'ok');
+}
+function label(id) { const r = rows[id]; if (r) { r.show.textContent = viewing === id ? 'Stop preview' : 'Preview'; r.show.setAttribute('aria-label', r.show.textContent + ', ' + r.label); } }
+function stop(why) {
+  const r = rows[viewing], id = viewing; viewing = null; if (!r) return;
+  if (r.img.src) URL.revokeObjectURL(r.img.src); r.img.removeAttribute('src'); r.img.hidden = true; r.say.textContent = why || ''; r.say.hidden = !why; label(id);
+}
+async function view(id) {
+  if (viewing) stop();
+  const key = localStorage.getItem('jarvis-view'); if (!key) { $('pair').hidden = false; $('pair').dataset.camera = id; $('code').focus(); return; }
+  viewing = id; label(id); const r = rows[id], until = Date.now() + 60000; r.say.hidden = false; r.say.textContent = 'Starting the camera…';
+  while (viewing === id) {
+    if (document.hidden) return stop('Stopped: this page was out of view.');
+    if (Date.now() > until) return stop('Stopped after a minute.');
+    try {
+      const a = await fetch('/camera/preview', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jarvis-View': key }, body: JSON.stringify({ camera: id }) });
+      if (viewing !== id) return;
+      if (a.status === 401) { localStorage.removeItem('jarvis-view'); stop(); return view(id); }
+      if (!a.ok) return stop((await a.json()).error);
+      const old = r.img.src; r.img.src = URL.createObjectURL(await a.blob()); r.img.hidden = false; r.say.hidden = true; if (old) URL.revokeObjectURL(old);
+    } catch { return stop('The server didn’t answer.'); }
+    await new Promise(f => setTimeout(f, 700));
+  }
+}
+$('pair').onsubmit = async e => {
+  e.preventDefault(); $('pairsay').textContent = 'Pairing…';
+  try {
+    const a = await fetch('/phone/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: $('code').value.trim(), kind: 'dashboard', name: 'Dashboard' }) }), j = await a.json();
+    if (!a.ok) { $('pairsay').textContent = j.error; return; }
+    localStorage.setItem('jarvis-view', j.id + '.' + j.token); $('pair').hidden = true; $('code').value = $('pairsay').textContent = ''; view($('pair').dataset.camera);
+  } catch { $('pairsay').textContent = 'The server didn’t answer.'; }
+};
 async function refresh() {
   if (!document.hidden) {
-    try { const r = await fetch('/status', { cache: 'no-store' }); if (!r.ok) throw 0; show(await r.json()); }
+    try { const r = await fetch('/status', { cache: 'no-store' }); if (!r.ok) throw 0; const s = await r.json(); show(s); cameras(s.vision); }
     catch { $('state').textContent = 'Not answering. Trying again…'; $('state').className = 'bad'; }
   }
   setTimeout(refresh, 5000);

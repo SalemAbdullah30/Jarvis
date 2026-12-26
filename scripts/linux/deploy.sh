@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts the JARVIS in this checkout on this server, without GitHub.   sudo ~/jarvis/deploy          build and install
 #                                                                    sudo ~/jarvis/deploy --undo   the version before it
-# Changes only: /opt/jarvis/app, the "jarvis" command, the workflows that come with JARVIS (n8n/install-workflows.sh), JARVIS's GNOME extension, and GNOME's accessibility switch for you (how JARVIS reads buttons and text).
+# Changes only: /opt/jarvis/app, the "jarvis" command and service, the workflows that come with JARVIS (n8n/install-workflows.sh), JARVIS's GNOME extension, and GNOME's accessibility switch for you (how JARVIS reads buttons and text).
 # First it copies the app, the extension, the settings and what JARVIS remembers to /opt/jarvis/backup/DATE (root's, the last three are
 # kept). If the new one doesn't start, the old one goes back by itself. Settings, memory and paired phones aren't touched.
 set -Eeuo pipefail   # E: the way back below also counts inside functions
@@ -17,6 +17,7 @@ extension() { rm -rf "$EXT.new"; cp -r "$1" "$EXT.new"; chown -R root:root "$EXT
 back() { # the copy in $1 back in place
   systemctl stop jarvis; rm -rf $R/app; cp -a "$1/app" $R/app
   [ ! -f "$1/jarvis.sh" ] || cp -a "$1/jarvis.sh" /usr/local/bin/jarvis
+  [ ! -f "$1/jarvis.service" ] || { cp -a "$1/jarvis.service" /etc/systemd/system/jarvis.service; systemctl daemon-reload; }
   [ ! -d "$1/extension" ] || extension "$1/extension"
   systemctl start jarvis; as_user systemctl --user restart jarvis-desktop || true; up; }
 
@@ -38,7 +39,7 @@ sudo -u "$WHO" env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet publish 
 [ -s "$NEW/app/jarvis-server.dll" ] && [ -s "$NEW/app/ui-reader.js" ] || die "the build isn't complete; nothing was changed."
 
 B=$R/backup/$(date +%Y%m%d-%H%M%S); install -d -m 700 $R/backup "$B"; chown root:root $R/backup
-cp -a $R/app $R/config $R/data "$B/"; cp -a /usr/local/bin/jarvis "$B/jarvis.sh"; [ ! -d "$EXT" ] || cp -a "$EXT" "$B/extension"
+cp -a $R/app $R/config $R/data "$B/"; cp -a /usr/local/bin/jarvis "$B/jarvis.sh"; cp -a /etc/systemd/system/jarvis.service "$B/"; [ ! -d "$EXT" ] || cp -a "$EXT" "$B/extension"
 echo "Saved the current version in $B."
 
 flows=""; [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
@@ -47,6 +48,7 @@ chown -R jarvis:jarvis "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.ne
 trap 'trap - ERR; echo "That went wrong halfway; putting the old version back." >&2; back "$B"' ERR
 systemctl stop jarvis; rm -rf $R/app; mv $R/app.new $R/app; extension "$HERE/scripts/linux/gnome-extension/$UUID"
 install -m 0755 "$HERE/scripts/linux/jarvis" /usr/local/bin/jarvis
+install -m 0644 "$HERE/scripts/linux/jarvis.service" /etc/systemd/system/jarvis.service; systemctl daemon-reload
 systemctl start jarvis
 trap - ERR
 if ! up; then
@@ -81,6 +83,19 @@ ask "what's in my morning briefing" "weather"; ask "show me my notification sett
 ask "what's unfinished" "unfinished|task|researched|talked"; ask "any important emails" "email|connected|Gmail"; ask "what assignments are due this week" "Canvas"
 curl -s -m5 -X POST -H 'Content-Type: application/json' -d '{"auth":"not-a-phone-of-his-00","do":""}' http://127.0.0.1:47833/manage | grep -q "signed up" && echo "  ok    the management page refuses strangers" || { echo "  FAIL  the management page didn't refuse a stranger"; fails=$((fails+1)); }
 curl -s -m10 http://127.0.0.1:47830/status | grep -q '"automations":{"active":' && echo "  ok    the dashboard has the automations" || { echo "  FAIL  the dashboard has no automations"; fails=$((fails+1)); }
+# The cameras: "sudo ~/jarvis/deploy camera" does only these, and also takes the desk camera off the USB bus and brings it back, as pulling its plug would.
+ask "are the cameras connected" "is connected" camera; ask "what do you see through the desk camera" "[a-z]{3}" camera; ask "can you see me" "see" camera; ask "switch cameras" "using" camera
+if grep -qiw camera <<< "$ONLY"; then
+  for d in /sys/bus/usb/devices/*; do
+    [ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" = 045e:0811 ] || continue
+    trap 'echo 1 > "$d/authorized"' EXIT; echo 0 > "$d/authorized"; sleep 1
+    r=$(timeout 60 /usr/local/bin/jarvis ask --check "look at my desk" 2>&1) || true
+    if grep -q "can't look.*isn't connected" <<< "$r"; then echo "  ok    unplugged, he says so"; else echo "  FAIL  unplugged"; fails=$((fails+1)); fi; echo "        ${r:0:200}"
+    echo 1 > "$d/authorized"; sleep 3; trap 'rm -rf "$NEW"' EXIT
+    ask "is the desk camera connected" "Microsoft camera, on your desk, is connected" "camera, plugged in again"; ask "what is on my desk" "(you|there|see|desk|carpet|rug)" "camera, plugged in again"
+    break
+  done
+fi
 ask "morning briefing" "servers"; ask "is any maintenance needed" "server"; ask "how is the server doing" "processor"
 python3 -I - $R/data <<'P' || { echo "  FAIL  something from these checks is still there"; fails=$((fails+1)); }
 import json, os, sys

@@ -52,6 +52,9 @@ internal sealed class ServerApp : IDisposable
     private readonly N8nClient _n8n;
     private readonly Assistant _assistant;
     private readonly Accounts _accounts;
+    private readonly Jarvis.Core.Vision.RemoteCameras _far = new(() => DateTime.UtcNow);
+    private readonly V4l2Cameras _near;
+    private readonly Sight _sight;
 
     public ServerApp(ServerConfig config, AppPaths paths)
     {
@@ -141,7 +144,9 @@ internal sealed class ServerApp : IDisposable
         });
         _assistant = new Assistant(agenda, agendaTalk, automations, _watcher, _incidents, _registry, recall, _voice, Jarvis.Core.Config.Owner.Name, prefs, tasks, taskTalk, runs, managed, research, _accounts, accountsTalk, _memory, history, new Usual(Path.Combine(paths.Data, "usual.json"))) { Runnable = Runnable };
         _alerts = new AlertsDoor(config.Link.AlertsPort, _pairing, _push, _watcher, new Management(agenda, tasks, runs, prefs, _memory, _accounts, _push, _assistant));
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts));
+        _near = new V4l2Cameras(config.Vision.Enabled ? config.Vision.Cameras : []);
+        _sight = new Sight(config.Vision, _ollama, new Jarvis.Core.Vision.CameraBook(_near, _far));
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts), _sight);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
@@ -255,14 +260,14 @@ internal sealed class ServerApp : IDisposable
     });
 
     /// <summary>Whether Ollama answers and has the model. Quick: the dashboard asks every few seconds.</summary>
-    private async Task<bool> ModelReadyAsync(CancellationToken ct)
+    private async Task<bool> ModelReadyAsync(string model, CancellationToken ct)
     {
         using var quick = CancellationTokenSource.CreateLinkedTokenSource(ct);
         quick.CancelAfter(TimeSpan.FromSeconds(2));
         try
         {
             var tags = JsonNode.Parse(await _ollama.GetStringAsync("api/tags", quick.Token).ConfigureAwait(false));
-            return (tags?["models"] as JsonArray)?.Any(m => m?["name"]?.GetValue<string>() is { } n && (n == _config.Model.Name || n == _config.Model.Name + ":latest")) == true;
+            return (tags?["models"] as JsonArray)?.Any(m => m?["name"]?.GetValue<string>() is { } n && (n == model || n == model + ":latest")) == true;
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
         {
@@ -289,7 +294,7 @@ internal sealed class ServerApp : IDisposable
         if (request is { Method: "GET", Path: "/status" }) return Reply.Json(200, await PublicStatusAsync(ct).ConfigureAwait(false));
         if (request is { Method: "GET", Path: "/" or "/dashboard" }) return new Reply(200, "text/html; charset=utf-8", DashboardPage.Value);
         JsonObject? json = null;
-        var isJson = !request.Path.StartsWith(BrainRoutes.ModelPrefix, StringComparison.Ordinal) && !request.Path.StartsWith(BrainRoutes.SpeechPrefix, StringComparison.Ordinal);
+        var isJson = !request.Path.StartsWith(BrainRoutes.ModelPrefix, StringComparison.Ordinal) && !request.Path.StartsWith(BrainRoutes.SpeechPrefix, StringComparison.Ordinal) && !request.Path.StartsWith(Jarvis.Core.Vision.CameraNetwork.FramePrefix, StringComparison.Ordinal);
         if (isJson && body.Length > 0)
         {
             try { json = JsonNode.Parse(Encoding.UTF8.GetString(body)) as JsonObject; }
@@ -300,8 +305,12 @@ internal sealed class ServerApp : IDisposable
 
         if (request.Path.StartsWith("/local/", StringComparison.Ordinal)) return await LocalAsync(request, remote, json, S, ct).ConfigureAwait(false);
 
+        if (request is { Method: "POST", Path: Jarvis.Core.Vision.CameraNetwork.PreviewPath }) return await PreviewAsync(request, remote, S("camera"), ct).ConfigureAwait(false);
+
         if (request is { Method: "POST", Path: "/phone/pair" })
         {
+            // What carries pictures is paired where they'll travel: through Tailscale, or on this machine.
+            if (S("kind") is "camera" or "dashboard" && !Jarvis.Core.Vision.CameraNetwork.Private(remote)) return Reply.Error(403, "Cameras and previews work through Tailscale only.");
             var outcome = _pairing.Try(S("code"), DateTime.UtcNow);
             if (outcome != PairOutcome.Paired)
             {
@@ -313,8 +322,8 @@ internal sealed class ServerApp : IDisposable
                     _ => "That code isn't right. Check the code on the server.",
                 });
             }
-            var kind = S("kind") == "pc" ? "pc" : "phone";
-            var device = _devices.Add(S("name") ?? (kind == "pc" ? "PC" : "iPhone"), kind);
+            var kind = S("kind") is "pc" or "camera" or "dashboard" ? S("kind")! : "phone";
+            var device = _devices.Add(S("name") ?? (kind switch { "phone" => "iPhone", "dashboard" => "Dashboard", _ => "PC" }), kind);
             Log.Write($"Paired: {device.Name} ({device.Kind}, {device.Id}) from {remote}.");
             return Reply.Json(200, new JsonObject
             {
@@ -330,6 +339,9 @@ internal sealed class ServerApp : IDisposable
             Log.Write($"Refused {request.Method} {request.Path} from {remote}: {refused}.");
             return Reply.Error(401, refused);
         }
+
+        if (request.Path.StartsWith("/camera/", StringComparison.Ordinal)) return who!.Kind == "camera" ? await FarCameraAsync(request, remote, body, json, who, S, ct).ConfigureAwait(false) : Reply.Error(403, "not a paired camera computer");
+        if (who!.Kind is "camera" or "dashboard") return Reply.Error(403, "that pairing is for cameras only");
 
         if (request.Path.StartsWith("/brain/", StringComparison.Ordinal))
         {
@@ -366,6 +378,35 @@ internal sealed class ServerApp : IDisposable
             default:
                 return Reply.Error(404, "not found");
         }
+    }
+
+    /// <summary>A computer with cameras: reports in and waits, or brings the picture that was asked for.</summary>
+    private async Task<Reply> FarCameraAsync(HttpRequestHead request, IPAddress remote, byte[] body, JsonObject? json, Device who, Func<string, string?> s, CancellationToken ct)
+    {
+        if (!Jarvis.Core.Vision.CameraNetwork.Private(remote)) return Reply.Error(403, "cameras work through Tailscale only");
+        if (!_config.Vision.Enabled) return Reply.Error(403, "cameras are turned off here");
+        if (request.Method != "POST") return Reply.Error(405, "POST only");
+        if (request.Path == Jarvis.Core.Vision.CameraNetwork.PollPath) return Reply.Json(200, await _far.PollAsync(who.Id, who.Name, json?["cameras"] as JsonArray, ct).ConfigureAwait(false));
+        if (request.Path == Jarvis.Core.Vision.CameraNetwork.ProblemPath)
+        {
+            var why = s("problem") is { Length: > 0 and <= 200 } p ? p : "it gave no picture";
+            return Reply.Json(200, new JsonObject { ["ok"] = _far.Answer(who.Id, s("order") ?? "", Jarvis.Core.Vision.CameraShot.Failed($"on your PC, {why}")) });
+        }
+        if (request.Path.StartsWith(Jarvis.Core.Vision.CameraNetwork.FramePrefix, StringComparison.Ordinal))
+            return Reply.Json(200, new JsonObject { ["ok"] = _far.Answer(who.Id, request.Path[Jarvis.Core.Vision.CameraNetwork.FramePrefix.Length..], new(body, null)) });
+        return Reply.Error(404, "not found");
+    }
+
+    /// <summary>One picture for the dashboard's preview. Only for a browser he paired with a code, and never over the open home network.</summary>
+    private async Task<Reply> PreviewAsync(HttpRequestHead request, IPAddress remote, string? camera, CancellationToken ct)
+    {
+        if (!Jarvis.Core.Vision.CameraNetwork.Private(remote)) return Reply.Error(403, "Previews work through Tailscale only, or on the server itself.");
+        var given = request.Headers.GetValueOrDefault("X-Jarvis-View", "").Split('.');
+        if (given.Length != 2 || _devices.Find(given[0]) is not { Kind: "dashboard" } viewer || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given[1]), Encoding.UTF8.GetBytes(viewer.Token)))
+            return Reply.Error(401, "This browser isn't paired for previews.");
+        if (_sight.Book.All().FirstOrDefault(c => c.Id == camera) is not { } chosen) return Reply.Error(404, "No such camera.");
+        var shot = await _sight.Book.TakeAsync(chosen, false, ct).ConfigureAwait(false);
+        return shot.Jpeg is { } jpeg ? new Reply(200, "image/jpeg", jpeg) : Reply.Error(503, Jarvis.Core.Vision.VisionTalk.Capital(shot.Problem ?? "no picture") + ".");
     }
 
     /// <summary>Muted by "jarvis mute". A server with no room mic (listen.mode off) isn't paused: the phone works as usual.</summary>
@@ -438,7 +479,12 @@ internal sealed class ServerApp : IDisposable
         ["voice_ready"] = _voice.MissingFiles() is null,
         ["speech_ready"] = _whisper.MissingFiles() is null,
         ["model"] = _config.Model.Name,
-        ["model_ready"] = await ModelReadyAsync(ct).ConfigureAwait(false),
+        ["model_ready"] = await ModelReadyAsync(_config.Model.Name, ct).ConfigureAwait(false),
+        ["vision"] = new JsonObject
+        {
+            ["enabled"] = _config.Vision.Enabled, ["model"] = _config.Vision.Model, ["model_ready"] = await ModelReadyAsync(_config.Vision.Model, ct).ConfigureAwait(false), ["looking"] = _sight.Looking,
+            ["cameras"] = new JsonArray([.. _sight.Book.All().Select(c => (JsonNode)new JsonObject { ["id"] = c.Id, ["role"] = c.Role, ["name"] = c.Name, ["place"] = c.Place, ["connected"] = c.Connected })]),
+        },
         ["memory_facts"] = _memory.All().Count,
         ["automations"] = _assistant.Counts(),
         ["pc"] = new JsonObject { ["linked"] = _pc.Paired, ["online"] = _pc.Paired && await _pc.OnlineAsync(ct).ConfigureAwait(false), ["can_wake"] = _pc.CanWake },
@@ -583,6 +629,7 @@ internal sealed class ServerApp : IDisposable
                 return Reply.Json(enrollProblem is null ? 200 : 400, new JsonObject { ["samples"] = samples, ["ready"] = _voiceOnly.Print.Ready, ["problem"] = enrollProblem });
             case ("POST", "/local/forget"):
                 var id = s("id") ?? "";
+                _far.Forget(id);
                 return Reply.Json(200, new JsonObject { ["forgotten"] = _devices.Forget(id) });
             default:
                 return Reply.Error(404, "not found");
@@ -600,6 +647,7 @@ internal sealed class ServerApp : IDisposable
         _voice.Dispose();
         _voiceOnly.Dispose();
         _whisper.Dispose();
+        _near.Dispose();
         _ollama.Dispose();
         _n8n.Dispose();
         _accounts.Dispose();

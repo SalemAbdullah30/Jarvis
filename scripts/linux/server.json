@@ -41,6 +41,20 @@
 
   "voice": { "enabled": true, "kokoro_voice": "bm_fable", "speed": 1.0 },
 
+  "vision": {
+    // Looking through the webcams when you ask ("what am I holding?", "look at my desk"). One picture, looked at here, kept nowhere.
+    "enabled": true,
+    // A model in Ollama that takes pictures:  ollama pull qwen3-vl:2b-instruct
+    "model": "qwen3-vl:2b-instruct",
+    "keep_seconds": 45,
+    // By USB maker and model, never by /dev/video number:  jarvis cameras  shows them. "user" looks at you, "desk" at your desk.
+    // Two of the same model: add "serial" as well.
+    "cameras": [
+      { "role": "user", "name": "Logitech", "usb": "046d:086b" },
+      { "role": "desk", "name": "Microsoft", "usb": "045e:0811" }
+    ]
+  },
+
   // The door for the iPhone app and the Windows JARVIS. Tailscale is allowed when the installer finds it.
   "link": { "port": 47830, "allow_tailscale": false },
 

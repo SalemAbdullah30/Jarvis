@@ -19,6 +19,8 @@ public sealed partial class ServerConfig
     public ServerPcSettings Pc { get; set; } = new();
     /// <summary>The Ubuntu desktop on this machine (the TV): the helper that opens, closes and arranges apps for JARVIS.</summary>
     public ServerDesktopSettings Desktop { get; set; } = new();
+    /// <summary>His cameras, and the model that looks at their pictures.</summary>
+    public ServerVisionSettings Vision { get; set; } = new();
     /// <summary>"Your voice only": once he has recorded his voice (jarvis enroll), other voices and the TV can't give orders.</summary>
     public Jarvis.Core.Config.VoiceOnlySettings VoiceOnly { get; set; } = new() { Model = "models/speaker/wespeaker_en_voxceleb_resnet34_LM.onnx" };
 
@@ -105,6 +107,16 @@ public sealed partial class ServerConfig
             problems.Add("desktop.port must be between 1024 and 65535 and differ from link.port and speech.port.");
         if (Desktop.CommandSeconds is < 5 or > 3600)
             problems.Add("desktop.command_seconds must be between 5 and 3600.");
+        if (Vision.ContextTokens is < 2048 or > 16384)
+            problems.Add("vision.context_tokens must be between 2048 and 16384.");
+        if (Vision.KeepSeconds is < 0 or > 600)
+            problems.Add("vision.keep_seconds must be between 0 and 600.");
+        if (Vision.Cameras.Any(c => !Jarvis.Core.Vision.CameraRole.Valid(c.Role)) || Vision.Cameras.DistinctBy(c => c.Role).Count() != Vision.Cameras.Count)
+            problems.Add("vision.cameras: each needs its own role, \"user\" (looks at you) or \"desk\".");
+        if (Vision.Cameras.Any(c => !Regex.IsMatch(c.Usb, "^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")))
+            problems.Add("vision.cameras: usb must look like \"046d:086b\" (jarvis cameras shows it).");
+        if (Vision.Cameras.Any(c => c.Width is < 320 or > 4096 || c.Height is < 240 or > 2160 || c.WarmUpMs is < 0 or > 5000))
+            problems.Add("vision.cameras: width, height or warm_up_ms is out of range.");
         if (Pc.BootWaitSeconds is < 10 or > 600)
             problems.Add("pc.boot_wait_seconds must be between 10 and 600.");
         return problems;
@@ -194,6 +206,36 @@ public sealed class ServerDesktopSettings
     public int Port { get; set; } = 47832;
     /// <summary>The longest a command he runs for you may take, in seconds.</summary>
     public int CommandSeconds { get; set; } = 120;
+}
+
+/// <summary>Looking through cameras: only when he asks, on this server only, and no picture is kept.</summary>
+public sealed class ServerVisionSettings
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>A model in Ollama that takes pictures.</summary>
+    public string Model { get; set; } = "qwen3-vl:2b-instruct";
+    public int ContextTokens { get; set; } = 4096;
+    /// <summary>How long it stays in the graphics card's memory after an answer, for a follow-up question.</summary>
+    public int KeepSeconds { get; set; } = 45;
+    /// <summary>The cameras on this server, by USB maker and model (and serial number, for two of the same kind), never by /dev/video number.</summary>
+    public List<ServerCameraSettings> Cameras { get; set; } =
+    [
+        new() { Role = "user", Name = "Logitech", Usb = "046d:086b" },
+        new() { Role = "desk", Name = "Microsoft", Usb = "045e:0811" },
+    ];
+}
+
+public sealed class ServerCameraSettings
+{
+    /// <summary>"user": looks at him. "desk": looks at his desk, for things and text.</summary>
+    public string Role { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Usb { get; set; } = "";
+    public string Serial { get; set; } = "";
+    /// <summary>For reading text; other questions use 1280x720.</summary>
+    public int Width { get; set; } = 1920;
+    public int Height { get; set; } = 1080;
+    public int WarmUpMs { get; set; } = 1000;
 }
 
 /// <summary>The gaming PC: how to wake it and how to reach the JARVIS running on it.</summary>

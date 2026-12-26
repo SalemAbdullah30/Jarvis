@@ -45,6 +45,7 @@ if (command is "run" or "check")
     using var app = new ServerApp(config, paths);
     return await app.RunAsync();
 }
+if (command == "cameras") return await Cli.CamerasAsync(ServerConfig.LoadOrDefault(ServerPaths.ConfigFile(paths), out _), rest);
 return await Cli.RunAsync(command, rest, paths);
 
 namespace Jarvis.Server
@@ -67,6 +68,7 @@ namespace Jarvis.Server
               jarvis alerts pair         a code to sign an iPhone up for notifications;  jarvis alerts test | forget ID
               jarvis connect             read-only Gmail, Google Calendar and Canvas;  jarvis disconnect google | canvas
               jarvis automations         the n8n workflows he may run (config/automations.json)
+              jarvis cameras             the cameras on this server, what they can do;  jarvis cameras test  takes a picture with each (kept nowhere)
               jarvis devices             paired devices;  jarvis forget ID  to remove one
               jarvis check               check the settings and files without the service
               jarvis desktop             (started for you at login: lets JARVIS control this desktop)
@@ -316,6 +318,34 @@ namespace Jarvis.Server
         {
             Console.WriteLine(s["forgotten"]?.GetValue<bool>() == true ? "Forgotten: it has to pair again to use JARVIS." : "No device with that ID (jarvis devices lists them).");
             return 0;
+        }
+
+        /// <summary>"jarvis cameras": what's plugged in, by what it is; "test" also takes one picture with each camera that has a job.</summary>
+        public static async Task<int> CamerasAsync(ServerConfig config, string[] args)
+        {
+            var plugged = V4l2Cameras.Plugged();
+            if (plugged.Count == 0) Console.WriteLine("No USB camera is plugged in.");
+            foreach (var c in plugged)
+            {
+                var job = config.Vision.Cameras.Find(s => s.Usb.Equals($"{c.Vendor}:{c.Product}", StringComparison.OrdinalIgnoreCase) && (s.Serial.Length == 0 || s.Serial == c.Serial));
+                Console.WriteLine($"{c.Name}\n  usb {c.Vendor}:{c.Product}{(c.Serial.Length > 0 ? $", serial {c.Serial}" : ", no serial number")}, port {c.Port}, now {c.Device}\n  role: {job?.Role ?? "none"}");
+                foreach (var a in V4l2Cameras.Abilities(c.Device)) Console.WriteLine($"  {a}");
+            }
+            if (args is not ["test", ..]) return 0;
+            using var cameras = new V4l2Cameras(config.Vision.Cameras);
+            var book = new Jarvis.Core.Vision.CameraBook(cameras);
+            var bad = 0;
+            foreach (var c in book.All())
+                foreach (var fine in new[] { false, true })
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    var shot = await book.TakeAsync(c, fine, CancellationToken.None);
+                    if (shot.Jpeg is null) bad++;
+                    var p = shot.Jpeg is { } j ? Jarvis.Core.Vision.JpegPicture.Read(j) : null;
+                    Console.WriteLine(p is null ? $"FAIL  {c.Role}: {shot.Problem}" : $"ok    {c.Role}: {p.Width}x{p.Height}, {shot.Jpeg!.Length / 1024} KB, brightness {p.Brightness:0}, contrast {p.Contrast:0}, {clock.ElapsedMilliseconds} ms");
+                    if (args is [_, var folder] && shot.Jpeg is { } picture && Directory.Exists(folder)) await File.WriteAllBytesAsync(Path.Combine(folder, $"{c.Role}{(fine ? "-fine" : "")}.jpg"), picture);
+                }
+            return bad == 0 ? 0 : 1;
         }
 
         /// <summary>"jarvis check": the settings, the files and the tools, without starting anything.</summary>

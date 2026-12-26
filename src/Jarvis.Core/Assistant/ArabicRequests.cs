@@ -78,6 +78,12 @@ public static partial class ArabicRequests
             m => "what's the weather" + (m.Groups["x"].Success ? $" in {m.Groups["x"].Value}" : "") + (m.Groups["d"].Success && !Loosely(m.Groups["d"].Value, "اليوم") ? " tomorrow" : "")),
         (R(@"^(?:هل\s+)?(?:راح\s+|بت|ب)?ت?يمطر\p{L}*(?:\s+(?<d>اليوم|بكره|باجر|غدا))?$|^(?:في|فيه)\s+مطر(?:\s+(?<d>اليوم|بكره|باجر|غدا))?$"), m => "what's the weather" + (m.Groups["d"].Success && !Loosely(m.Groups["d"].Value, "اليوم") ? " tomorrow" : "")),
         (R(@"^كم\s+الساعه\s+(?:في|ب)\s*(?<x>.+)$"), m => $"what time is it in {m.Groups["x"].Value}"),
+        // The cameras (Vision.VisionTalk).
+        (R(@"^(?:شنو|شو|وش|ايش|ماذا|ما)\s+(?:اللي\s+)?(?:ماسك|شايل|احمل|في ايدي|بايدي|في يدي|بيدي)$"), _ => "what am i holding"),
+        (R(@"^(?:شنو|شو|وش|ايش|ماذا|ما)\s+(?:اللي\s+)?(?:علي|فوق)\s+(?:مكتبي|طاولتي|المكتب|الطاوله)$|^(?:شوف|طالع|انظر الي)\s+(?:مكتبي|طاولتي|المكتب)$"), _ => "what is on my desk"),
+        (R(@"^(?:هل\s+)?(?:قاعد\s+)?(?:تشوفني|تراني|شايفني)$|^(?:طالعني|شوفني|انظر الي)$"), _ => "can you see me"),
+        (R(@"^(?:تقدر\s+)?(?:تقرا|اقرا)\s+(?:لي\s+)?(?:هذا|هذي|هذه)$"), _ => "read this"),
+        (R(@"^(?:بدل|غير)\s+(?:ال)?(?:كاميرا|كاميرات|كاميره)$"), _ => "switch cameras"),
         // Tasks, automations, research. A task keeps his own words; its day is read like a reminder's.
         (R(@"^(?:ضيف|اضف|سجل|حط)\s+(?:لي\s+)?مهمه\s*(?::|اني|ان|عن|ل(?=\p{L}{3,}))?\s*(?<x>.+)$"), m => { var (when, what) = Split(m.Groups["x"].Value); return $"add a task: {Regex.Replace(what, @"\s+(?:قبل|يوم)$", "")}{(when.Length > 0 ? $" {when}" : "")}"; }),
         (R(@"^(?:(?:شنو|شو|وش|ايش|ما|ما هي|ماهي|عطني|اعطني|اعرض)\s+)?(?:هي\s+)?(?:مهامي|المهام)(?:\s+(?<d>اليوم|بكره|باجر|غدا|المتاخره))?$"), m => m.Groups["d"].Success ? Loosely(m.Groups["d"].Value, "المتاخره") ? "what's overdue" : Loosely(m.Groups["d"].Value, "اليوم") ? "what are my tasks for today" : "what are my tasks for tomorrow" : "what are my tasks"),
