@@ -1,13 +1,14 @@
 # Every action is pinned to a full commit SHA (the version is in the comment). To update one, change both together.
 # Builds the JARVIS iPhone app on GitHub's Mac machines: XcodeGen makes the Xcode project from ios/project.yml, Xcode
-# builds it for iPhone without signing, and the .ipa is published on the "iphone" pre-release (never the latest
-# release, so friends' JARVIS.zip link is untouched). Sign it on the phone with your own certificate (ESign,
-# Sideloadly, AltStore or Xcode). Runs when ios/ changes on main, and on demand.
+# builds it for iPhone without signing, and the .ipa is published on the "iphone-2" pre-release (never the latest
+# release, so friends' JARVIS.zip link is untouched).
+# Version 0.1.0 stays as it is on the "iphone" pre-release, to go back to; 2.x goes to "iphone-2". Sign it on the phone with your own certificate (ESign,
+# Sideloadly, AltStore or Xcode). Runs when ios/ changes, and on demand.
 name: iPhone app
 
 on:
   push:
-    branches: [main]
+    branches: [main, linux-server, ios-2.0]
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
@@ -16,8 +17,8 @@ permissions:
 
 jobs:
   build:
-    name: Build JARVIS-iPhone.ipa (unsigned)
-    runs-on: macos-15
+    name: Build Jarvis.ipa (unsigned)
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -27,12 +28,21 @@ jobs:
           brew install xcodegen
           cd ios && xcodegen generate
 
+      - name: Unit tests in the simulator
+        run: |
+          cd ios
+          xcodebuild -version
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print(next(d['udid'] for r in json.load(sys.stdin)['devices'].values() for d in r if d['name'].startswith('iPhone')))")
+          xcodebuild test -project JARVIS.xcodeproj -scheme JARVIS -destination "id=$id" -derivedDataPath build-tests \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | grep -E "error:|warning: .*(JARVIS|Tests)/|Test Case|Executed|\*\* " | tail -n 80
+          test "${PIPESTATUS[0]}" = 0
+
       - name: Build for iPhone, unsigned
         run: |
           cd ios
           xcodebuild -project JARVIS.xcodeproj -scheme JARVIS -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 60
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 40
           test -d build/Build/Products/Release-iphoneos/JARVIS.app
 
       - name: Pack the .ipa
@@ -40,48 +50,50 @@ jobs:
           cd ios
           rm -rf Payload && mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/JARVIS.app Payload/
-          zip -qry JARVIS-iPhone.ipa Payload
-          ls -l JARVIS-iPhone.ipa
-          shasum -a 256 JARVIS-iPhone.ipa | tee JARVIS-iPhone.ipa.sha256
+          zip -qry Jarvis.ipa Payload
+          ls -l Jarvis.ipa
+          shasum -a 256 Jarvis.ipa | tee Jarvis.ipa.sha256
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
-          name: JARVIS-iPhone
+          name: Jarvis
           path: |
-            ios/JARVIS-iPhone.ipa
-            ios/JARVIS-iPhone.ipa.sha256
+            ios/Jarvis.ipa
+            ios/Jarvis.ipa.sha256
           if-no-files-found: error
 
   publish:
-    name: Put the .ipa on the "iphone" pre-release
+    name: Put the .ipa on the "iphone-2" pre-release
     needs: build
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
-          name: JARVIS-iPhone
+          name: Jarvis
           path: ipa
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
         with:
-          tag_name: iphone
+          tag_name: iphone-2
           target_commitish: ${{ github.sha }}
-          name: JARVIS for iPhone (test build)
+          name: Jarvis for iPhone 2.0.0
           prerelease: true
           make_latest: false
           draft: false
           overwrite_files: true
           body: |
-            The JARVIS iPhone app, for testing. It's **unsigned**: sign it on your phone with your own certificate
-            (ESign, Sideloadly, AltStore or Xcode).
+            Jarvis for iPhone, version 2.0.0, for iOS 17 and later. It's **unsigned**: sign it with your own certificate (ESign,
+            Sideloadly, AltStore or Xcode).
 
-            1. On the iPhone, download **JARVIS-iPhone.ipa** below and open it in ESign. Sign and install it.
-            2. On the PC: JARVIS's window > **Voice & mic** > **iPhone app** > turn on **Phone link** > **Pair a phone**.
-            3. In the app, type the PC's address and the 6-digit code. Same Wi-Fi only.
+            1. Update Jarvis on Server 2 first: Vision, Devices and My Day need its new version.
+            2. On the iPhone, download **Jarvis.ipa** below and open it in ESign. Keep the bundle identifier
+               `com.salemabdullah.jarvis` and use the same certificate as before: then it installs over 0.1.0 and stays paired.
+            3. If it asks to pair: Tailscale on, `jarvis pair` on Server 2, then the name `jarvis` and the code.
+
+            Going back: version 0.1.0 is still on the **iphone** release.
 
             Built from ${{ github.sha }}. This build is replaced each time the app changes.
           files: |
-            ipa/JARVIS-iPhone.ipa
-            ipa/JARVIS-iPhone.ipa.sha256
+            ipa/Jarvis.ipa
+            ipa/Jarvis.ipa.sha256

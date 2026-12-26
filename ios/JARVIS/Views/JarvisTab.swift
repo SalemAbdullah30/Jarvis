@@ -1,0 +1,309 @@
+import AVKit
+import SwiftUI
+
+struct JarvisTab: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Conversation.self) private var talk
+    @State private var typed = ""
+    @State private var showOutput = false
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if let why = model.offlineReason { banner(why, "wifi.slash", Theme.warn) }
+                else if model.serverTooOld { banner("Server 2 needs an update for Vision, Devices and My Day.", "arrow.down.circle", .secondary) }
+                transcript
+                dock
+            }
+            .background(Theme.background)
+            .navigationTitle("Jarvis")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Theme.background, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink { HistoryView() } label: { Label("Conversation history", systemImage: "clock.arrow.circlepath") }
+                }
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text("Jarvis").font(.headline)
+                        HStack(spacing: 5) {
+                            StatusDot(color: model.isOnline ? Theme.good : model.offlineReason == nil ? .secondary : Theme.bad)
+                            Text(model.isOnline ? "Server 2 connected" : model.offlineReason == nil ? "Connecting" : "Reconnecting").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showOutput = true } label: { Label("Voice output: \(talk.destination.name)", systemImage: talk.output == "none" ? "speaker.slash" : talk.output == "iphone" ? "speaker.wave.2" : "hifispeaker") }
+                }
+            }
+            .sheet(isPresented: $showOutput) { OutputSheet().presentationDetents([.medium, .large]) }
+        }
+    }
+
+    private func banner(_ text: String, _ symbol: String, _ color: Color) -> some View {
+        Label(text, systemImage: symbol).font(.footnote).foregroundStyle(color)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 10).background(Theme.surface)
+    }
+
+    // MARK: what was said
+
+    private var transcript: some View {
+        ScrollViewReader { scroller in
+            ScrollView {
+                if talk.exchanges.isEmpty { welcome } else {
+                    // Not lazy: there are few, and a list that guesses its heights jumps about when an answer grows.
+                    VStack(spacing: 22) { ForEach(talk.exchanges) { ExchangeView(exchange: $0) } }.padding(.horizontal, 16).padding(.top, 18)
+                    Color.clear.frame(height: 14).id("end")
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .task(id: End(last: talk.exchanges.last?.id, length: talk.exchanges.last?.reply.count ?? 0, asks: talk.asksYesOrNo, typing: typing)) {
+                try? await Task.sleep(for: .milliseconds(60)) // after the new text and the controls have their size
+                guard !Task.isCancelled, !talk.exchanges.isEmpty else { return }
+                withAnimation(.smooth(duration: 0.25)) { scroller.scrollTo("end", anchor: .bottom) }
+            }
+        }
+    }
+
+    /// Anything that moves the end of the conversation.
+    private struct End: Equatable { var last: UUID?; var length: Int; var asks: Bool; var typing: Bool }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("What do you need, \(model.about?.owner ?? model.pairing?.owner ?? "sir")?").font(.title2.weight(.semibold)).padding(.bottom, 6)
+            ForEach(talk.language == "ar" ? ["كيف حال السيرفرات؟", "وش عندي اليوم؟", "وش الجو بكرة؟"] : ["How are both servers?", "What do I have today?", "What's on my desk?"], id: \.self) { idea in
+                Button { talk.send(idea) } label: {
+                    HStack { Text(idea).foregroundStyle(.primary); Spacer(); Image(systemName: "arrow.up.right").font(.footnote).foregroundStyle(.secondary) }
+                        .padding(.vertical, 13).padding(.horizontal, 14).background(Theme.surface, in: .rect(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, 28)
+    }
+
+    // MARK: talking and typing
+
+    private var dock: some View {
+        VStack(spacing: 12) {
+            if talk.asksYesOrNo {
+                HStack(spacing: 10) {
+                    Button("No") { talk.send("no") }.buttonStyle(.bordered)
+                    Button("Yes") { talk.send("yes") }.buttonStyle(.borderedProminent).foregroundStyle(.black)
+                }
+                .controlSize(.large)
+            }
+            StatusLine()
+            if !typing { controls }
+            field
+        }
+        .padding(.top, 10).padding(.bottom, 8)
+        .background(alignment: .top) { Divider() }
+        .animation(.snappy(duration: 0.25), value: typing)
+        .animation(.snappy(duration: 0.25), value: talk.asksYesOrNo)
+    }
+
+    private var controls: some View {
+        HStack {
+            Button { talk.handsFree ? talk.end() : talk.startHandsFree() } label: {
+                side(talk.handsFree ? "End" : "Hands-free", talk.handsFree ? "xmark" : "person.wave.2", on: talk.handsFree)
+            }
+            .disabled(!model.isOnline && !talk.handsFree)
+            .frame(maxWidth: .infinity)
+
+            LiveRing()
+                .frame(width: 92, height: 92)
+                .contentShape(.circle)
+                .gesture(DragGesture(minimumDistance: 0).onChanged { _ in talk.press() }.onEnded { _ in talk.release() })
+                .opacity(model.isOnline ? 1 : 0.4)
+                .allowsHitTesting(model.isOnline)
+                .accessibilityElement()
+                .accessibilityLabel("Talk to Jarvis")
+                .accessibilityValue(talk.label)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { talk.press(); talk.release() } // like a tap: he listens until there's a pause
+
+            Button { talk.stop() } label: { side("Stop", "stop.fill", on: false) }
+                .disabled(!talk.busy && model.phone?.speaking != true)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+    }
+
+    private func side(_ text: String, _ symbol: String, on: Bool) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .semibold)).frame(width: 46, height: 46).background(on ? Theme.accent : Theme.raised, in: .circle).foregroundStyle(on ? .black : .primary)
+            Text(text).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .contentShape(.rect)
+    }
+
+    private var field: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("Message Jarvis", text: $typed, axis: .vertical)
+                .lineLimit(1...5).focused($typing).submitLabel(.send)
+                .onChange(of: typed) { if typed.hasSuffix("\n") { typed.removeLast(); send() } } // Return sends, long text wraps
+                .padding(.horizontal, 15).padding(.vertical, 11)
+                .background(Theme.surface, in: .rect(cornerRadius: 21))
+                .overlay { RoundedRectangle(cornerRadius: 21).stroke(Theme.line) }
+                .accessibilityIdentifier("message")
+            if !typed.trimmed.isEmpty {
+                Button(action: send) { Image(systemName: "arrow.up").font(.headline).frame(width: 44, height: 44).background(Theme.accent, in: .circle).foregroundStyle(.black) }
+                    .accessibilityLabel("Send").accessibilityIdentifier("sendMessage")
+                    .disabled(!model.isOnline)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 14)
+        .animation(.snappy(duration: 0.2), value: typed.isEmpty)
+    }
+
+    private func send() {
+        guard model.isOnline else { return }
+        talk.send(typed)
+        typed = ""
+        typing = false
+    }
+}
+
+// These two change many times a second while he talks or listens; on their own, the rest of the screen isn't drawn again with them.
+
+private struct StatusLine: View {
+    @Environment(Conversation.self) private var talk
+
+    var body: some View {
+        Group {
+            if let problem = talk.problem { Text(problem).foregroundStyle(Theme.warn) }
+            else if talk.phase == .listening, !talk.listener.words.isEmpty { Text(talk.listener.words).foregroundStyle(.primary) }
+            else {
+                Text(talk.label).foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout).multilineTextAlignment(.center).lineLimit(3).padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, minHeight: 24)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+private struct LiveRing: View {
+    @Environment(Conversation.self) private var talk
+
+    var body: some View {
+        let mode: VoiceRing.Mode = switch talk.phase { case .idle: .idle; case .listening: .listening; case .thinking: .thinking; case .looking: .looking; case .speaking: .speaking }
+        VoiceRing(mode: mode, level: talk.level)
+    }
+}
+
+private extension Conversation {
+    /// What he's doing now, in a few words.
+    var label: String {
+        switch phase {
+        case .idle: return "Hold to talk, or tap once"
+        case .listening: return handsFree ? "Listening. Just speak" : "Listening"
+        case .thinking: return "Thinking"
+        case .looking: return "Looking"
+        case .speaking: return speaker.speaking ? "Speaking on \(Speaker.route)" : "Speaking on Server 2"
+        }
+    }
+}
+
+struct ExchangeView: View {
+    @Environment(Conversation.self) private var talk
+    var exchange: Exchange
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(exchange.said)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(Theme.raised, in: .rect(cornerRadius: 18))
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
+                .environment(\.layoutDirection, .leftToRight)
+                .accessibilityLabel("You said: \(exchange.said)")
+            switch exchange.state {
+            case .waiting: EmptyView()
+            case .interrupted: note("Interrupted")
+            case .answered, .failed:
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(exchange.reply)
+                        .foregroundStyle(exchange.state == .failed ? Theme.warn : .primary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .environment(\.layoutDirection, exchange.reply.isArabic ? .rightToLeft : .leftToRight)
+                        .accessibilityLabel("Jarvis: \(exchange.reply)")
+                    HStack(spacing: 14) {
+                        note("\(exchange.at.formatted(date: .omitted, time: .shortened))\(exchange.heardOn.map { " · heard on \($0)" } ?? "")")
+                        Button { talk.sayAgain(exchange.reply) } label: { Image(systemName: "speaker.wave.2") }.accessibilityLabel("Say it again on this iPhone")
+                        if exchange.state == .failed { Button { talk.again(exchange) } label: { Label("Ask again", systemImage: "arrow.clockwise") } }
+                    }
+                    .font(.caption).buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+
+    private func note(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.secondary) }
+}
+
+/// Where he's heard. A place that can't speak is listed with the reason, not offered.
+struct OutputSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Conversation.self) private var talk
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    choice("iphone", "This iPhone", "iphone", detail: Speaker.route, problem: nil)
+                    ForEach(model.about?.outputs ?? []) { place in
+                        choice(place.id, place.name, symbol(place.kind), detail: "Out loud in the room", problem: place.available ? nil : place.problem)
+                    }
+                    choice("none", "Silent", "speaker.slash", detail: "Answers are only shown", problem: nil)
+                } footer: {
+                    Text("Now: \(talk.destination.name).\(talk.destination.note.map { " \($0)" } ?? "")")
+                }
+                .row()
+                Section {
+                    HStack {
+                        Text("AirPods, Bluetooth, AirPlay")
+                        Spacer()
+                        RoutePicker().frame(width: 34, height: 34)
+                    }
+                } footer: { Text("Changes where this iPhone's own sound goes. A TV with AirPlay appears here.") }
+                .row()
+            }
+            .jarvisList()
+            .navigationTitle("Voice output").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+
+    private func symbol(_ kind: String) -> String { kind == "tv" ? "tv" : kind == "pc" ? "desktopcomputer" : "hifispeaker" }
+
+    private func choice(_ id: String, _ name: String, _ symbol: String, detail: String, problem: String?) -> some View {
+        Button { talk.output = id; Haptic.light() } label: {
+            HStack {
+                Label { VStack(alignment: .leading, spacing: 2) { Text(name); Text(problem ?? detail).font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: symbol) }
+                Spacer()
+                if talk.output == id { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
+            }
+            .contentShape(.rect)
+        }
+        .foregroundStyle(problem == nil ? .primary : .secondary)
+        .disabled(problem != nil)
+        .accessibilityAddTraits(talk.output == id ? .isSelected : [])
+    }
+}
+
+struct RoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = UIColor(Theme.accent)
+        view.activeTintColor = UIColor(Theme.accent)
+        return view
+    }
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+}

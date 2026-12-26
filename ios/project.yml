@@ -4,17 +4,24 @@ name: JARVIS
 options:
   bundleIdPrefix: com.salemabdullah
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "17.0"
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
-    ENABLE_BITCODE: "NO"
+schemes:
+  JARVIS:
+    build:
+      targets:
+        JARVIS: all
+        JARVISTests: [test]
+    test:
+      targets: [JARVISTests]
 targets:
   JARVIS:
     type: application
@@ -23,24 +30,46 @@ targets:
       - JARVIS
     settings:
       base:
+        # The same as 0.1.0: signed with the same certificate, it installs over it and keeps the pairing.
         PRODUCT_BUNDLE_IDENTIFIER: com.salemabdullah.jarvis
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: "NO"
     info:
       path: JARVIS/Info.plist
       properties:
-        CFBundleDisplayName: JARVIS PC
+        CFBundleDisplayName: Jarvis
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
-          UIColorName: ""
+          UIColorName: LaunchBackground
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UIUserInterfaceStyle: Dark
         UIRequiresFullScreen: true
         ITSAppUsesNonExemptEncryption: false
-        NSMicrophoneUsageDescription: JARVIS listens while you hold the talk button, so you can talk to him.
-        NSSpeechRecognitionUsageDescription: Your words are turned into text on this iPhone and sent to JARVIS on your PC.
-        NSLocalNetworkUsageDescription: JARVIS talks to the JARVIS app on your PC over your home Wi-Fi.
+        NSMicrophoneUsageDescription: Jarvis listens while you talk to him. The recording never leaves this iPhone.
+        NSSpeechRecognitionUsageDescription: Your words are turned into text on this iPhone and sent to Jarvis on your own server.
+        NSLocalNetworkUsageDescription: Jarvis talks to your own server, through Tailscale or your home network.
+        NSCameraUsageDescription: Take a picture for Jarvis to look at. It goes to your own server and isn't saved.
+        NSFaceIDUsageDescription: Face ID keeps Jarvis closed to anyone else holding your iPhone.
+        # Plain HTTP only to the server's short name, the home network, and inside Tailscale (which encrypts it). Nothing else.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+            100.64.0.0/10:
+              NSExceptionAllowsInsecureHTTPLoads: true
+  JARVISTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: JARVIS
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        PRODUCT_BUNDLE_IDENTIFIER: com.salemabdullah.jarvis.tests

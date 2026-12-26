@@ -1,0 +1,226 @@
+import Foundation
+
+// What the server answers (src/Jarvis.Server/PhoneApi.cs). Something that wasn't measured is nil, and is shown as that.
+
+struct PhoneState: Decodable {
+    struct Last: Decodable { let heard: String?; let reply: String?; let problem: String?; let at: String? }
+    let state: String
+    let turn: Int
+    let looking: Bool?
+    let speaking: Bool?
+    let voiceProblem: String?
+    let last: Last
+}
+
+struct About: Decodable, Equatable {
+    struct Output: Decodable, Equatable, Identifiable { let id: String; let name: String; let kind: String; let available: Bool; let problem: String? }
+    let api: Int
+    let version: String
+    let `private`: Bool
+    let now: String
+    let zone: String
+    let owner: String
+    let model: String
+    let vision: Bool
+    let listenMode: String
+    let outputs: [Output]
+}
+
+struct Empty: Decodable {}
+
+struct HistoryReply: Decodable { let sessions: [PastSession] }
+struct PastSession: Decodable, Identifiable, Hashable {
+    struct Turn: Decodable, Hashable { let at: String; let said: String; let reply: String }
+    let started: String
+    let ended: String
+    let turns: [Turn]
+    var id: String { started }
+}
+
+struct Camera: Decodable, Identifiable, Hashable {
+    let id: String
+    let role: String
+    let name: String
+    let place: String
+    let connected: Bool
+    let problem: String?
+    var title: String { "\(name)\(place.isEmpty ? "" : " · PC")" }
+    var faces: String { role == "user" ? "Facing you" : "Facing your desk" }
+}
+struct CamerasReply: Decodable { let enabled: Bool; let ready: Bool; let problem: String?; let model: String; let cameras: [Camera] }
+struct PictureReply: Decodable { let taken: String; let camera: Camera; let jpeg: String }
+struct LookReply: Decodable { let answer: String; let problem: String?; let taken: String?; let camera: Camera?; let jpeg: String? }
+
+struct DevicesReply: Decodable {
+    struct PC: Decodable { let linked: Bool; let name: String; let online: Bool; let canWake: Bool }
+    struct Home: Decodable, Identifiable { let id: String; let name: String; let kind: String; let room: String }
+    let devices: [Machine]
+    let pc: PC
+    let home: [Home]
+}
+struct Machine: Decodable, Identifiable, Hashable { let id: String; let name: String; let kind: String; let role: String; let `self`: Bool; let control: Bool }
+
+struct MachineState: Decodable {
+    struct GPU: Decodable { let name: String; let percent: Double?; let temp: Double?; let vramUsed: Double?; let vramTotal: Double? }
+    struct Disk: Decodable { let name: String; let used: Double?; let total: Double?; let free: Double? }
+    struct Container: Decodable, Identifiable, Hashable { let id: String; let name: String; let state: String; let health: String; let status: String; let cpu: Double?; let mem: Double? }
+    struct Process: Decodable { let name: String; let mem: Double?; let cpu: Double? }
+    struct Service: Decodable { let name: String; let ok: Bool; let detail: String }
+    struct Reading: Decodable {
+        let cpu, cpuTemp, memUsed, memTotal, swapUsed, swapTotal, netIn, netOut, uptime: Double?
+        let gpu: GPU?
+        let disks: [Disk]?
+        let containers: [Container]?
+        let failedUnits: [String]?
+        let alarms: [String]?
+        let processes: [Process]?
+    }
+    let id: String
+    let measured: String
+    let online: Bool
+    let problem: String?
+    let maintenanceUntil: String?
+    let services: [Service]?
+    let reading: Reading?
+}
+
+struct AlertsReply: Decodable {
+    struct Incident: Decodable, Identifiable { let id: String; let device: String; let deviceName: String; let title: String; let level: String; let open: Bool; let started: String; let ended: String?; let what: String; let why: String; let `do`: String; let known: Bool }
+    struct Notice: Decodable, Identifiable { let id: String; let title: String; let body: String; let made: String; let arrived: Bool; let problem: String }
+    let lastRound: String?
+    let delivery: String
+    let phones: Int
+    let mutedUntil: String?
+    let incidents: [Incident]
+    let notices: [Notice]
+}
+
+struct DayTask: Decodable, Identifiable, Hashable {
+    struct Step: Decodable, Hashable { let title: String; let done: Bool }
+    let id: String
+    let title: String
+    let priority: Int
+    let due: String?
+    let atTime: Bool
+    let overdue: Bool
+    let done: Bool
+    let repeats: Bool
+    let steps: [Step]
+}
+
+struct AgendaItem: Decodable, Identifiable, Hashable {
+    struct Rule: Decodable, Hashable { let device: String; let metric: String; let below: Bool; let value: Double; let minutes: Int }
+    let id: String
+    let kind: String
+    let text: String
+    let name: String
+    let when: String
+    let due: String?
+    let paused: Bool
+    let onlyProblems: Bool
+    let automatic: Bool
+    let canRun: Bool
+    let minutes: Int
+    let monthDay: Int
+    let days: [Int]
+    let rule: Rule?
+    let last: String?
+    let lastOk: Bool?
+}
+
+struct AgendaReply: Decodable { let state: String; let now: String; let google: Bool; let canvas: Bool; let city: String; let tasks: [DayTask]; let finished: [DayTask]; let reminders: [AgendaItem] }
+
+/// One part of the day. "state": ok, off (not connected) or failed.
+struct DayPart: Decodable {
+    struct Item: Decodable, Hashable { let title: String; let text: String?; let source: String?; let link: String?; let date: String?; let at: String?; let allDay: Bool? }
+    let state: String
+    let say: String?
+    let more: String?
+    let place: String?
+    let account: String?
+    let count: Int?
+    let items: [Item]?
+}
+
+struct ManageReply: Decodable {
+    struct Run: Decodable, Hashable { let name: String; let kind: String; let at: String; let ok: Bool; let said: String }
+    struct Fact: Decodable, Identifiable, Hashable { let id: String; let text: String; let created: String }
+    struct Tell: Decodable, Identifiable { let id: String; let name: String; let what: String; let on: Bool }
+    struct Metric: Decodable, Identifiable, Hashable { let id: String; let name: String; let unit: String }
+    struct Named: Decodable, Identifiable, Hashable { let id: String; let name: String }
+    struct Routine: Decodable, Hashable { let name: String; let steps: [String] }
+    let problem: String?
+    let now: String
+    let zone: String
+    let city: String
+    let items: [AgendaItem]
+    let history: [Run]
+    let memory: [Fact]
+    let tells: [Tell]
+    let quietFrom: String
+    let quietTo: String
+    let mostPerDay: Int
+    let hushed: Int
+    let aloud: Bool
+    let metrics: [Metric]
+    let machines: [Named]
+    let routines: [Routine]
+    let sections: [String]
+    let briefings: [String: [String]]
+}
+
+struct WorkflowsReply: Decodable {
+    let online: Bool
+    let say: String?
+    let problem: String?
+    let workflows: [Workflow]
+}
+struct Workflow: Decodable, Identifiable, Hashable {
+    struct Parameter: Decodable, Hashable, Identifiable { let name: String; let type: String; let required: Bool; let standard: String?; let options: [String]; var id: String { name } }
+    let id: String
+    let name: String
+    let description: String
+    let enabled: Bool
+    let permission: String
+    let last: String?
+    let lastOk: Bool?
+    let parameters: [Parameter]
+}
+
+/// The server's own clock, as it was written: a time here is never moved to the iPhone's time zone, so 8 o'clock there is 8 o'clock here.
+enum Wall {
+    static let zone = TimeZone(identifier: "GMT")!
+    static let calendar: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = zone; return c }()
+
+    private static func formatter(_ format: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = calendar
+        f.timeZone = zone
+        f.dateFormat = format
+        return f
+    }
+    private static let full = formatter("yyyy-MM-dd'T'HH:mm:ss"), short = formatter("yyyy-MM-dd'T'HH:mm"), clock = formatter("h:mm a"), exact = formatter("h:mm:ss a"),
+                       weekday = formatter("EEEE"), day = formatter("d MMM"), year = formatter("d MMM yyyy"), head = formatter("EEEE, d MMMM")
+
+    static func date(_ text: String?) -> Date? { text.flatMap { full.date(from: $0) ?? short.date(from: $0) } }
+    static func write(_ date: Date) -> String { short.string(from: date) }
+    static func time(_ text: String?) -> String { date(text).map(clock.string) ?? "" }
+    static func exactTime(_ text: String?) -> String { date(text).map(exact.string) ?? "" }
+    static func heading(_ text: String?) -> String { date(text).map(head.string) ?? "" }
+
+    /// "Today", "Tomorrow", "Monday" within a week, "3 Jan" otherwise.
+    static func dayName(_ text: String?, now: String?) -> String {
+        guard let at = date(text) else { return "" }
+        guard let now = date(now) else { return day.string(from: at) }
+        switch calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: at)).day ?? 0 {
+        case 0: return "Today"
+        case 1: return "Tomorrow"
+        case -1: return "Yesterday"
+        case 2...6: return weekday.string(from: at)
+        default: return (calendar.isDate(at, equalTo: now, toGranularity: .year) ? day : year).string(from: at)
+        }
+    }
+
+    static func moment(_ text: String?, now: String?) -> String { date(text) == nil ? "" : "\(dayName(text, now: now)), \(time(text))" }
+}
