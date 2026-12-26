@@ -27,6 +27,23 @@ internal static class ServerPaths
     /// <summary>The desktop helper's key: owned by the desktop's user, readable by group jarvis (the service), nobody else.</summary>
     public static string DesktopKeyFile(AppPaths paths) => Path.Combine(paths.Root, "desktop.key");
 
+    /// <summary>What JARVIS shows n8n: the same as in n8n's credential "Jarvis Webhook Key". Root's, readable by group jarvis.</summary>
+    public static string N8nKeyFile(AppPaths paths) => Path.Combine(paths.Root, "n8n.key");
+
+    /// <summary>The key for n8n, or null: not there, or other accounts can read it (then it isn't a secret any more).</summary>
+    public static string? N8nKey(AppPaths paths)
+    {
+        var file = N8nKeyFile(paths);
+        try
+        {
+            if (!File.Exists(file)) return null;
+            if ((File.GetUnixFileMode(file) & (UnixFileMode.OtherRead | UnixFileMode.OtherWrite)) == 0) return File.ReadAllText(file).Trim();
+            Log.Write($"{file} can be read by every account, so it isn't used: chmod 640 it, or make a new key.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write($"Can't read {file}: {ex.GetType().Name}."); }
+        return null;
+    }
+
     /// <summary>Writes a file only this account can read (secrets: paired devices, the control key).</summary>
     public static void WritePrivate(string file, string text)
     {

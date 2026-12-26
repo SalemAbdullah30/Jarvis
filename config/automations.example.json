@@ -1,0 +1,27 @@
+// The n8n workflows JARVIS may run. On the server this is /opt/jarvis/config/automations.json; "sudo systemctl restart jarvis" after a change.
+// What isn't here can't be run. A mistake in this file turns all of it off (the log says which). No secrets here: the key is in /opt/jarvis/n8n.key.
+{
+  "n8n_url": "http://127.0.0.1:5678",
+  "workflows": [
+    {
+      // "check your automation system" runs this one; keep its id.
+      "id": "connection-check",
+      "name": "the connection check",
+      "description": "asks n8n whether it's reachable and working",
+      // In n8n: a Webhook node (POST) with this path, Header Auth with the credential "Jarvis Webhook Key", and a Respond to Webhook node.
+      "path": "jarvis/v1/ping",
+      // anyone: no question first, only for workflows that just report. owner: your phone, the command line or your recorded voice.
+      // confirm: the owner, and a yes first (this is what it is when left out).
+      "permission": "anyone",
+      "parameters": [],
+      "timeout_seconds": 10
+    }
+    // A workflow that does something, with a value from what you say. n8n gets {"request_id": "…", "item": "milk"}; its "message" is read out.
+    // , {
+    //   "id": "shopping-add", "name": "the shopping list", "description": "adds something to the shopping list",
+    //   "path": "jarvis/v1/shopping-add", "permission": "confirm", "phrases": ["add {item} to my shopping list"],
+    //   "parameters": [ { "name": "item", "description": "what to buy", "type": "text", "max_length": 80 } ],   // type: text, number (min, max) or choice (options)
+    //   "timeout_seconds": 20, "private": false   // private: read out, but not kept in the log
+    // }
+  ]
+}

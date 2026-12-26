@@ -1,5 +1,12 @@
 # Next steps
 
+## 2026-12-26: JARVIS runs approved n8n workflows
+
+How it works: docs/LINUX_SERVER.md, "Automations (n8n)". Code: `src/Jarvis.Core/Automations` (list, client, dialog), wired in `ServerBrain` and `ServerApp`.
+
+Verified: 430 tests; and with the real n8n 3.7.6 on a throwaway database: connected, wrong key, frozen, stopped, unpublished, a workflow that fails. On the real server the first run left the key in n8n's database; the rules that prevent it are under "The key" in LINUX_SERVER.md.
+NOT RUN when this was written: on the live server, by voice in the room. Arabic phrases for it aren't built.
+
 ## 2026-12-25 (evening): JARVIS controls the Ubuntu desktop properly
 
 How it works: docs/LINUX_SERVER.md, "Controlling the Ubuntu desktop"; the plan for other computers: docs/DEVICE_AGENTS.md. Nothing

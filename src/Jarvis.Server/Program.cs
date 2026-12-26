@@ -65,6 +65,7 @@ namespace Jarvis.Server
               jarvis servers             measures his machines now (config/devices.json)
               jarvis alerts              incidents, notifications and the phones that get them
               jarvis alerts pair         a code to sign an iPhone up for notifications;  jarvis alerts test | forget ID
+              jarvis automations         the n8n workflows he may run (config/automations.json)
               jarvis devices             paired devices;  jarvis forget ID  to remove one
               jarvis check               check the settings and files without the service
               jarvis desktop             (started for you at login: lets JARVIS control this desktop)
@@ -112,6 +113,7 @@ namespace Jarvis.Server
                     "unmute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = config.Listen.Mode == "off" ? "addressed" : config.Listen.Mode })),
                     "devices" => Devices(await Get(http, "local/status")),
                     "servers" => Servers(await Get(http, "local/servers")),
+                    "automations" => Automations(await Get(http, "local/automations")),
                     "alerts" => args switch
                     {
                         ["pair"] => AlertsPair(await Post(http, "local/pair", new JsonObject())),
@@ -253,6 +255,17 @@ namespace Jarvis.Server
         private static int Servers(JsonNode s)
         {
             Console.WriteLine(s.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            return 0;
+        }
+
+        private static int Automations(JsonNode s)
+        {
+            var all = s["workflows"] as JsonArray ?? [];
+            Console.WriteLine($"n8n at {S(s, "n8n")}, key {(s["key"]?.GetValue<bool>() == true ? "in place" : "missing")}. {(all.Count == 0 ? "No approved workflows." : "Approved workflows:")}");
+            foreach (var w in all)
+            {
+                Console.WriteLine($"  {S(w, "id")}{(w?["enabled"]?.GetValue<bool>() == true ? "" : " (off)")}: {S(w, "description")}\n      permission: {S(w, "permission")}{(S(w, "parameters") is { Length: > 0 } p ? $"\n      parameters: {p}" : "")}\n      say: {S(w, "phrases")}");
+            }
             return 0;
         }
 

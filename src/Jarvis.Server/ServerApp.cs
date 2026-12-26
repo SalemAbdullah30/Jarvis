@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Jarvis.App.Speech;
+using Jarvis.Core.Automations;
 using Jarvis.Core.Chat;
 using Jarvis.Core.Devices;
 using Jarvis.Core.Hud;
@@ -46,6 +47,8 @@ internal sealed class ServerApp : IDisposable
     private readonly PushSender _push;
     private readonly Watcher _watcher;
     private readonly AlertsDoor _alerts;
+    private readonly AutomationRegistry _automations;
+    private readonly N8nClient _n8n;
 
     public ServerApp(ServerConfig config, AppPaths paths)
     {
@@ -95,7 +98,11 @@ internal sealed class ServerApp : IDisposable
         {
             Changed = (d, t, verb) => { if (t.Kind == "container" && verb == Jarvis.Core.Control.ControlVerb.Stop) _incidents.Edit(() => _incidents.Memory(d.Id).Running.Remove(t.Name)); },
         };
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control);
+        _automations = AutomationRegistry.Load(Path.Combine(paths.Root, "config", "automations.json"), out var badAutomations);
+        if (badAutomations is not null) Log.Write($"config/automations.json isn't used: {badAutomations}.");
+        _n8n = new N8nClient(_automations.N8nUrl, () => ServerPaths.N8nKey(paths));
+        var automations = new AutomationDialog(_automations, _n8n.RunAsync, Log.Write);
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations);
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -133,6 +140,7 @@ internal sealed class ServerApp : IDisposable
         if (!_pc.CanWake) Log.Write("Wake-on-LAN: off until pc.mac is set in config/server.json.");
         Log.Write($"Memory: {_memory.All().Count} fact(s) kept in data/memory.json.");
         _ = Task.Run(async () => { await CheckModelAsync().ConfigureAwait(false); await _brain.PrimeAsync(CancellationToken.None).ConfigureAwait(false); });
+        Log.Write($"Automations: {_automations.Workflows.Count(w => w.Enabled)} approved workflow(s) in n8n.");
         _alerts.Start();
         _watcher.Start();
         _ = Task.Run(async () => Log.Write(!_config.Desktop.Enabled ? "Desktop control: off (desktop.enabled)."
@@ -440,6 +448,17 @@ internal sealed class ServerApp : IDisposable
                         ["id"] = a.Device.Id, ["name"] = a.Device.Name, ["problem"] = a.Problem, ["reading"] = System.Text.Json.JsonSerializer.SerializeToNode(a.Reading),
                     }).ToArray()),
                 });
+            case ("GET", "/local/automations"):
+                return Reply.Json(200, new JsonObject
+                {
+                    ["n8n"] = _automations.N8nUrl, ["key"] = ServerPaths.N8nKey(_paths) is not null,
+                    ["workflows"] = new JsonArray(_automations.Workflows.Select(w => (JsonNode)new JsonObject
+                    {
+                        ["id"] = w.Id, ["description"] = w.Description, ["permission"] = w.Permission, ["enabled"] = w.Enabled,
+                        ["parameters"] = string.Join(", ", w.Parameters.Select(p => $"{p.Name} ({p.Type}{(p.Required ? "" : ", optional")})")),
+                        ["phrases"] = string.Join(" | ", w.Id == AutomationRegistry.CheckId ? w.Phrases.Prepend("check your automation system") : w.Phrases),
+                    }).ToArray()),
+                });
             case ("GET", "/local/alerts"):
                 var at = DateTime.Now;
                 return Reply.Json(200, new JsonObject
@@ -514,5 +533,6 @@ internal sealed class ServerApp : IDisposable
         _voiceOnly.Dispose();
         _whisper.Dispose();
         _ollama.Dispose();
+        _n8n.Dispose();
     }
 }

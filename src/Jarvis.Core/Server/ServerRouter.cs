@@ -15,6 +15,8 @@ public enum ServerAct
     ServerStatus,
     /// <summary>Looking into or changing something approved on one of his machines (Control.ControlDialog).</summary>
     Control,
+    /// <summary>An approved n8n workflow, or whether n8n answers (Automations.AutomationDialog).</summary>
+    Automation,
     /// <summary>"Remember that …", "what do you remember?", "forget …": kept in data/memory.json on this server.</summary>
     Memory,
     /// <summary>Something to do on the PC (he named it): passed to the JARVIS running there.</summary>

@@ -236,3 +236,18 @@ Watcher, every minute (containers and the SSH report every other one)
 - **More machines:** an entry in `devices.json` is watched as it is. A PC isn't reported for being off (`"always_on": true` changes that). A camera or smart device is a new kind of source
   that gives `Finding`s; history, telling, maintenance and notifications then work unchanged.
 - **If this server is off,** nobody watches. When it's only offline itself, it doesn't blame the others.
+
+## Automations (n8n)
+
+"Jarvis, check your automation system" asks n8n on this server now and tells what it answered. "What workflows do you have?" lists the approved ones; so does `jarvis automations`.
+
+- **The list** is `/opt/jarvis/config/automations.json` (example: `config/automations.example.json`). What isn't in it can't be run, and the model has no tool for it. A mistake in the file turns all of it off; the log says which.
+- **A new workflow:** in n8n a Webhook node (POST, path `jarvis/v1/NAME`, Header Auth with the credential "Jarvis Webhook Key", respond with a Respond to Webhook node), publish it, add an entry with
+  what it does, its `phrases`, `parameters` and `permission`, then `sudo systemctl restart jarvis`. n8n gets the parameters and a `request_id` as JSON; `message` in its answer is read out,
+  and `"ok": false`, `"status": "error"` or `"error"` counts as a problem.
+- **Permission:** `anyone` (no question, only for what just reports), `owner` (his phone, the command line, his recorded voice), `confirm` (the owner, and a yes to exactly that; the default).
+- **One way only:** JARVIS calls `http://127.0.0.1:5678`; the containers can't reach JARVIS, and other addresses aren't accepted in the list. A request is never repeated by itself.
+- **The key** is in `/opt/jarvis/n8n.key` (root's, group jarvis, 640) and, encrypted by n8n, in its credential. **The Webhook node must be version 2.3
+  or later:** older ones write the key into every run record, in plain text. An editor tab that still shows the older node can save it back, so reload n8n's tabs after such a change. After a publish n8n
+  answers with the version before for some seconds, until its publication queue is empty. In the workflow's settings, don't save successful, failed or manual runs. The nightly backup leaves run records
+  out, and fails with a warning when it finds the key in n8n's data.

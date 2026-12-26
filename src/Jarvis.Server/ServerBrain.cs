@@ -18,7 +18,7 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, 
 /// audit log (data/audit-YYYY-MM.log) with what he did and whether it worked.
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
-    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control)
+    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations)
 {
     // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
     private readonly DesktopDialog _dialog = new(desktop, actions, async (system, user, schema, ct) =>
@@ -173,6 +173,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private async Task<TurnResult> DecideAsync(string request, From from, bool his, CancellationToken ct)
     {
+        // "Shall I run the shopping list with item milk?" … "Yes." → that workflow, with that, once.
+        if (await automations.AnswerAsync(request, from.ToString(), his, DateTime.Now, ct).ConfigureAwait(false) is { } agreed) return Auto(agreed);
+
         // "Shall I restart the container web on Server One?" … "Yes." → that, there, once. First, so nothing else can take the yes.
         if (await control.AnswerAsync(request, from.ToString(), his, DateTime.Now, ct).ConfigureAwait(false) is { } settled) return On(settled);
 
@@ -203,6 +206,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             return new TurnResult(ServerAct.Memory, "Done. I've forgotten all of it.", null);
         }
         if (forgetAsked && No(request)) return new TurnResult(ServerAct.Memory, "Very well, I'll keep it.", null);
+
+        // "Check your automation system", and the approved workflows by their phrases: n8n is asked now, and its own answer is what he hears.
+        if (await automations.HandleAsync(request, from.ToString(), his, DateTime.Now, ct).ConfigureAwait(false) is { } automated) return Auto(automated);
 
         // "Do you mean Firefox or Calculator?" … "The calculator."
         if (await _dialog.AnswerAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } chosen) return Did(chosen);
@@ -304,6 +310,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     }
 
     private static TurnResult On(Jarvis.Core.Control.ControlReply r) => new(ServerAct.Control, r.Say, r.Ok ? null : "control", r.Private);
+    private static TurnResult Auto(Jarvis.Core.Automations.AutomationReply r) => new(ServerAct.Automation, r.Say, r.Problem, r.Private);
     private static TurnResult Did(DialogReply reply) => new(ServerAct.Desktop, reply.Say, reply.Ok ? null : "desktop", reply.Private);
 
     private async Task<TurnResult?> PlanAsync(string request, CancellationToken ct) =>
