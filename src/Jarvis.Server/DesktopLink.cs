@@ -86,8 +86,28 @@ internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile
 
     public async Task<Jarvis.Core.Files.FileOutcome> FileAsync(Jarvis.Core.Files.FileOrder o, bool back, CancellationToken ct)
     {
-        var r = await SendAsync(HttpMethod.Post, "desktop/files", new JsonObject { ["verb"] = o.Verb.ToString(), ["name"] = o.Name, ["place"] = o.Place, ["to"] = o.To, ["back"] = back }, ct).ConfigureAwait(false);
-        return r is null ? new(false, NotRunning) : new(r["ok"]?.GetValue<bool>() == true, r["say"]?.ToString() ?? "That didn't work.", r["from"]?.ToString() ?? "", r["to"]?.ToString() ?? "");
+        var r = await SendAsync(HttpMethod.Post, "desktop/files", new JsonObject { ["verb"] = o.Verb.ToString(), ["name"] = o.Name, ["place"] = o.Place, ["to"] = o.To, ["pick"] = o.Pick, ["back"] = back }, ct).ConfigureAwait(false);
+        return r is null ? new(false, NotRunning) : new(r["ok"]?.GetValue<bool>() == true, r["say"]?.ToString() ?? "That didn't work.", r["from"]?.ToString() ?? "", r["to"]?.ToString() ?? "", Many: (r["many"] as JsonArray)?.Select(x => x!.ToString()).ToList());
+    }
+
+    /// <summary>Null when they're on the screen, in front; else why not ("closed": he closed the window).</summary>
+    public async Task<string?> ShowPicturesAsync(IReadOnlyList<(string Caption, byte[] Jpeg)> pictures, bool live, bool more, CancellationToken ct)
+    {
+        var r = await SendAsync(HttpMethod.Post, BrainRoutes.PicturesPath[1..], new JsonObject
+        {
+            ["live"] = live, ["more"] = more, ["pictures"] = new JsonArray([.. pictures.Select(p => (JsonNode)new JsonObject { ["caption"] = p.Caption, ["jpeg"] = Convert.ToBase64String(p.Jpeg) })]),
+        }, ct).ConfigureAwait(false);
+        return r?["ok"]?.GetValue<bool>() == true ? null : r?["closed"]?.GetValue<bool>() == true ? "closed" : r?["error"]?.ToString() ?? "the desktop helper isn't answering";
+    }
+
+    /// <summary>Whether something was open; null when the helper can't be reached.</summary>
+    public async Task<bool?> ClosePicturesAsync(CancellationToken ct) => (await SendAsync(HttpMethod.Post, "desktop/pictures/close", [], ct).ConfigureAwait(false))?["closed"]?.GetValue<bool>();
+
+    /// <summary>What's on the screen now, as a picture.</summary>
+    public async Task<(byte[]? Jpeg, string? Problem)> CaptureAsync(CancellationToken ct)
+    {
+        var r = await SendAsync(HttpMethod.Post, "desktop/capture", [], ct).ConfigureAwait(false);
+        return r?["ok"]?.GetValue<bool>() == true && r["jpeg"]?.ToString() is { Length: > 0 } jpeg ? (Convert.FromBase64String(jpeg), null) : (null, r?["error"]?.ToString() ?? "the desktop helper isn't answering");
     }
 
     /// <summary>The emergency stop on the agent's side: ends what's under way there.</summary>

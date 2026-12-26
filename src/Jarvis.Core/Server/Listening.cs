@@ -31,6 +31,9 @@ public sealed partial class ListenGate(string mode, TimeSpan followUp)
 
     public void Close() => _openUntil = DateTime.MinValue;
 
+    /// <summary>After he did something. In a conversation opened with the wake word he goes on listening; without one he goes quiet, so talk between people carries on without him.</summary>
+    public void Acted(DateTime now) { if (mode == "wake") KeepOpen(now); else Close(); }
+
     private DateTime _didUntil = DateTime.MinValue;
 
     /// <summary>
@@ -40,16 +43,19 @@ public sealed partial class ListenGate(string mode, TimeSpan followUp)
     public void Did(DateTime now) => _didUntil = now + ContextResolver.Fresh;
 
     /// <param name="ownerVoice">True: his voice. False: another voice. Null: no voiceprint yet (or too short to tell).</param>
-    public Heard Judge(string transcript, DateTime now, bool? ownerVoice = null)
+    /// <param name="open">He was already listening when the sentence began, whatever the clock says by the time it's understood.</param>
+    /// <param name="woke">The sentence began with the wake word, heard by the wake word model.</param>
+    public Heard Judge(string transcript, DateTime now, bool? ownerVoice = null, bool open = false, bool woke = false)
     {
         var text = transcript.Trim();
         if (text.Length == 0) return new Heard(false, "", "nothing heard");
         if (mode == "off") return new Heard(false, "", "muted");
         if (ownerVoice == false) return new Heard(false, "", "not the owner's voice");
+        if (woke) return new Heard(true, RoomAudio.AfterWake(text), "wake word");
         if (NamedRegex().IsMatch(text)) return new Heard(true, StripName(text), "named");
         if (Overheard.Likely(text)) return new Heard(false, text, "talk about someone else");
-        if (Open(now)) return new Heard(true, text, "follow-up");
-        if (mode == "name") return new Heard(false, text, "no name");
+        if (open || Open(now)) return new Heard(true, text, "follow-up");
+        if (mode is "name" or "wake") return new Heard(false, text, "no name");
         if (now < _didUntil && ContextOrders.ParseAll(text).Any(o => o.NeedsContext)) return new Heard(true, text, "about what he just did");
         if (IsRequest(text)) return new Heard(true, text, "a request");
         return new Heard(false, text, "not said to JARVIS");

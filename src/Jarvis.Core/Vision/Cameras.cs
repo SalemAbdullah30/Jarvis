@@ -23,6 +23,11 @@ public sealed record CameraInfo(string Id, string Role, string Name, string Plac
 /// <param name="Fine">Text is to be read: the full picture. Otherwise a smaller one, which the model answers sooner.</param>
 public sealed record CameraShot(byte[]? Jpeg, string? Problem)
 {
+    /// <summary>When the camera took it (UTC): from the camera's own driver where there is one, else when it arrived. Null: not known.</summary>
+    public DateTime? Taken { get; init; }
+    /// <summary>For the log: "frame 23, 4 older ones thrown away".</summary>
+    public string Detail { get; init; } = "";
+
     public static CameraShot Failed(string why) => new(null, why);
 }
 
@@ -39,6 +44,9 @@ public sealed class CameraBook(params ICameraSource[] sources)
 {
     private string? _chosen;
     private DateTime _chosenAt;
+    private string? _used;
+    private DateTime _usedAt;
+    private readonly Dictionary<string, string> _prints = []; // of the last picture of each camera, never the picture
     /// <summary>How long "switch cameras" counts for questions that don't say which camera.</summary>
     public static readonly TimeSpan Remembered = TimeSpan.FromMinutes(10);
 
@@ -47,6 +55,14 @@ public sealed class CameraBook(params ICameraSource[] sources)
     /// <summary>The camera he switched to, while that still counts.</summary>
     public CameraInfo? Chosen(DateTime now) => _chosen is not null && now - _chosenAt < Remembered ? All().FirstOrDefault(c => c.Id == _chosen) : null;
     public void Choose(CameraInfo camera, DateTime now) => (_chosen, _chosenAt) = (camera.Id, now);
+    /// <summary>He was answered from this one. "Switch cameras" and "what do you see now?" go on from there; it isn't a choice for other questions.</summary>
+    public void Used(CameraInfo camera, DateTime now)
+    {
+        (_used, _usedAt) = (camera.Id, now);
+        if (_chosen is not null && _chosen != camera.Id) _chosen = null; // he has asked for another one since
+    }
+    /// <summary>The camera he's on: used last or switched to, whichever was later.</summary>
+    public CameraInfo? Current(DateTime now) => Chosen(now) is { } c && _chosenAt >= _usedAt ? c : _used is not null && now - _usedAt < Remembered ? All().FirstOrDefault(x => x.Id == _used) : Chosen(now);
 
     /// <summary>
     /// The camera for a job. On the PC if he said so; here if he said so; else where he switched to; else here. When that one isn't connected but
@@ -68,15 +84,28 @@ public sealed class CameraBook(params ICameraSource[] sources)
         return up.Count == 0 || up.Count == 1 && at == 0 ? null : up[(at + 1) % up.Count];
     }
 
-    /// <summary>One checked picture: whole, and with something to see in it.</summary>
+    /// <summary>One checked picture: whole, with something to see in it, and taken after it was asked for. An old one is tried again once, then refused.</summary>
     public async Task<CameraShot> TakeAsync(CameraInfo camera, bool fine, CancellationToken ct)
     {
         if (camera.Problem is { } off) return CameraShot.Failed(off);
         var source = sources.FirstOrDefault(s => s.Cameras().Any(c => c.Id == camera.Id));
         if (source is null) return CameraShot.Failed($"{camera.Said} isn't connected");
-        var shot = await source.TakeAsync(camera.Id, fine, ct).ConfigureAwait(false);
-        if (shot.Jpeg is null) return shot;
-        if (JpegPicture.Complete(shot.Jpeg) is not { } whole || JpegPicture.Read(whole) is not { } picture) return CameraShot.Failed($"{camera.Said} sent a broken picture");
-        return picture.Blank ? CameraShot.Failed($"the picture from {camera.Said} is black: the lens is covered or there's no light") : new CameraShot(whole, null);
+        for (var again = 0; ; again++)
+        {
+            var asked = DateTime.UtcNow;
+            var shot = await source.TakeAsync(camera.Id, fine, ct).ConfigureAwait(false);
+            if (shot.Jpeg is null) return shot;
+            if (JpegPicture.Complete(shot.Jpeg) is not { } whole || JpegPicture.Read(whole) is not { } picture) return CameraShot.Failed($"{camera.Said} sent a broken picture");
+            // A lens always has some noise: the very same bytes twice are one picture sent twice.
+            var print = Convert.ToHexString(global::System.Security.Cryptography.SHA256.HashData(whole))[..12];
+            bool same;
+            lock (_prints) { same = _prints.GetValueOrDefault(camera.Id) == print; _prints[camera.Id] = print; }
+            var old = shot.Taken is { } at && at < asked;
+            if ((same || old) && again == 0) continue;
+            if (old) return CameraShot.Failed($"{camera.Said} only gave an old picture");
+            if (same) return CameraShot.Failed($"{camera.Said} keeps sending the same picture");
+            if (picture.Blank) return CameraShot.Failed($"the picture from {camera.Said} is black: the lens is covered or there's no light");
+            return shot with { Jpeg = whole, Detail = $"{picture.Width}x{picture.Height}, print {print}{(shot.Detail.Length > 0 ? $", {shot.Detail}" : "")}" };
+        }
     }
 }

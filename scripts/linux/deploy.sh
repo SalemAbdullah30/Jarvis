@@ -40,13 +40,15 @@ fi
 NEW=$(sudo -u "$WHO" mktemp -d); trap 'rm -rf "$NEW"' EXIT
 echo "Building…"
 sudo -u "$WHO" env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet publish "$HERE/src/Jarvis.Server/Jarvis.Server.csproj" -c Release -o "$NEW/app" -v quiet --disable-build-servers > "$NEW/log" 2>&1 || { tail -20 "$NEW/log"; die "the build failed; nothing was changed."; }
-[ -s "$NEW/app/jarvis-server.dll" ] && [ -s "$NEW/app/ui-reader.js" ] || die "the build isn't complete; nothing was changed."
+[ -s "$NEW/app/jarvis-server.dll" ] && [ -s "$NEW/app/ui-reader.js" ] && [ -s "$NEW/app/picture-window.js" ] || die "the build isn't complete; nothing was changed."
 
 B=$R/backup/$(date +%Y%m%d-%H%M%S); install -d -m 700 $R/backup "$B"; chown root:root $R/backup
 cp -a $R/app $R/config $R/data "$B/"; cp -a /usr/local/bin/jarvis "$B/jarvis.sh"; cp -a /etc/systemd/system/jarvis.service "$B/"; [ ! -d "$EXT" ] || cp -a "$EXT" "$B/extension"
 echo "Saved the current version in $B."
 
 bash "$HERE/scripts/linux/vision-model.sh" || noeyes="The vision model was NOT installed (see above): he can't look through the cameras until it is; everything else works."
+
+bash "$HERE/scripts/linux/wake-model.sh" || echo "The wake word models were NOT installed (see above): \"Hey Jarvis\" in the room won't work until they are; everything else does."
 
 [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
 
@@ -97,8 +99,15 @@ if [ -z "$ONLY" ] || grep -qiw camera <<< "$ONLY"; then
   for i in $(seq 150); do [ "$(eyes)" = "it's getting ready" ] || break; sleep 2; done
   if [ "$(eyes)" = ok ]; then echo "  ok    his eyes are ready"; else echo "  FAIL  his eyes aren't ready: $(eyes)"; fails=$((fails+1)); fi; journalctl -u jarvis -n 200 --no-pager -o cat | grep "Eyes" | tail -1 | sed 's/^/        /'
 fi
+# The room microphone, once one is chosen (jarvis mic use NAME).
+if [ -z "$ONLY" ] || grep -qiw mic <<< "$ONLY"; then
+  for _ in $(seq 15); do m=$(/usr/local/bin/jarvis mic 2>&1) && break; grep -q "none chosen" <<< "$m" && break; sleep 2; done
+  if grep -q "none chosen" <<< "$m"; then echo "  wait  the room microphone: none chosen yet (jarvis mic use NAME)"; elif grep -q "^Microphone:.*: on" <<< "$m" && ! grep -q "isn't working" <<< "$m"; then echo "  ok    the room microphone"; else echo "  FAIL  the room microphone"; fails=$((fails+1)); fi; sed 's/^/        /' <<< "$m"
+fi
 # The cameras: "sudo ~/jarvis/deploy camera" does only these, and also takes the desk camera off the USB bus and brings it back, as pulling its plug would.
 ask "are the cameras connected" "is connected" camera; ask "what do you see through the desk camera" "[a-z]{3}" camera; ask "can you see me" "see" camera; ask "switch cameras" "using" camera
+# Said in other words, several steps, and after a look: by the cameras, never the desktop or the conversation.
+ask "Looking at the desk what do you see" "[a-z]{3}" camera; ask "what about now" "[a-z]{3}" camera; ask "what changed" "change since|gone|now|any more" camera; ask "switch back, switch cameras and look at me again" "see (you|anyone)|only see" camera
 if grep -qiw camera <<< "$ONLY"; then
   for d in /sys/bus/usb/devices/*; do
     [ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" = 045e:0811 ] || continue

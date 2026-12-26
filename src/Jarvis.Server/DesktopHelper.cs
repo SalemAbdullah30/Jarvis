@@ -27,6 +27,8 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
             Log.Write($"Desktop helper: {problem}");
             return 1;
         }
+        using var sound = new SoundDoor(config.Desktop.SoundPort, key);
+        if (sound.Start() is { } silent) Log.Write($"Room sound: {silent}");
         var shell = await GnomeShell.CallAsync("Version", CancellationToken.None);
         Log.Write(shell?["ok"]?.GetValue<bool>() == true
             ? $"Desktop helper on 127.0.0.1:{config.Desktop.Port} for {Environment.UserName}; GNOME Shell {shell["shell"]}, JARVIS extension {shell["version"]}."
@@ -70,12 +72,13 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
                 return Reply.Json(200, await UiReader.ReadAsync(S("window"), ct));
             case ("POST", "/desktop/files"):
                 if (!Enum.TryParse<Jarvis.Core.Files.FileVerb>(S("verb"), true, out var verb)) return Reply.Error(400, "unknown verb");
-                var filed = await AgentFiles.DoAsync(new(verb, S("name"), S("place"), S("to")), json["back"]?.GetValue<bool>() == true, ct);
-                return Reply.Json(200, new JsonObject { ["ok"] = filed.Ok, ["say"] = filed.Say, ["from"] = filed.From, ["to"] = filed.To });
+                var filed = await AgentFiles.DoAsync(new(verb, S("name"), S("place"), S("to"), S("pick")), json["back"]?.GetValue<bool>() == true, ct);
+                return Reply.Json(200, new JsonObject { ["ok"] = filed.Ok, ["say"] = filed.Say, ["from"] = filed.From, ["to"] = filed.To, ["many"] = filed.Many is { } many ? new JsonArray([.. many.Select(x => (JsonNode)x)]) : null });
             case ("POST", "/desktop/halt"):
                 // His stop: whatever is under way here ends now, a held mouse button and a running command included.
                 Interlocked.Exchange(ref _running, new CancellationTokenSource()).Cancel();
                 await UiReader.InputAsync(new JsonObject { ["type"] = "button", ["down"] = false }, CancellationToken.None);
+                await PictureWindow.CloseAsync(CancellationToken.None);
                 Log.Write("Stopped by him.");
                 return Reply.Json(200, new JsonObject { ["ok"] = true });
             case ("GET", "/desktop/windows"):
@@ -88,6 +91,13 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
                     ? DesktopSpeech.Volume((await Tool.RunAsync("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], TimeSpan.FromSeconds(5), ct)).Output) : null;
                 var (ok, say) = await new Desktop().DoAsync(new DesktopCommand(kind, S("target"), S("value"), S("window"), S("app")), ct);
                 return Reply.Json(200, new JsonObject { ["ok"] = ok, ["say"] = say, ["volume_before"] = sound?.Percent, ["muted_before"] = sound?.Muted });
+            case ("POST", BrainRoutes.PicturesPath):
+                var pictures = (json["pictures"] as JsonArray ?? []).Select(p => (p?["caption"]?.ToString() ?? "", Convert.FromBase64String(p?["jpeg"]?.ToString() ?? ""))).ToList();
+                return Reply.Json(200, await PictureWindow.ShowAsync(pictures, json["live"]?.GetValue<bool>() == true, json["more"]?.GetValue<bool>() == true, ct));
+            case ("POST", "/desktop/pictures/close"):
+                return Reply.Json(200, new JsonObject { ["ok"] = true, ["closed"] = await PictureWindow.CloseAsync(ct) });
+            case ("POST", "/desktop/capture"):
+                return Reply.Json(200, await PictureWindow.CaptureAsync(ct));
             case ("POST", "/desktop/run"):
                 var command = S("command");
                 if (command.Trim().Length == 0) return Reply.Error(400, "no command");
@@ -127,6 +137,16 @@ internal sealed class Desktop
                 return await UiReader.InputAsync(new JsonObject { ["type"] = "click", ["button"] = c.Kind == DesktopKind.RightClick ? 3 : 1, ["count"] = c.Kind == DesktopKind.DoubleClick ? 2 : 1 }, ct) ? (true, "Clicked.") : (false, Cap(NoExtension) + ".");
             case DesktopKind.Click or DesktopKind.DoubleClick or DesktopKind.RightClick or DesktopKind.Drag:
                 return await UiReader.PressAsync(c, ct);
+            case DesktopKind.Lock:
+                await Tool.RunAsync("busctl", ["--user", "call", "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "Lock"], TimeSpan.FromSeconds(5), ct);
+                for (var i = 0; i < 15; i++) { if (await DesktopSession.LockedAsync(ct)) return (true, "Locked. You'll need your password to get back in."); await Task.Delay(200, ct); }
+                return (false, "I asked for the lock, but the screen isn't locked.");
+            case DesktopKind.ListSound or DesktopKind.SetSound:
+                if (c.Kind == DesktopKind.SetSound) return await Speakers.SetAsync(c.Value, ct);
+                var outputs = await Speakers.AllAsync(ct);
+                return (outputs.Count > 0, SoundOutputs.List(outputs));
+            case DesktopKind.Settings:
+                return await Launch.RunAsync(["gnome-control-center", c.Value], ct) ? (true, "Opening the settings.") : (false, "The settings didn't open.");
             case DesktopKind.OpenUrl:
                 if (ComputerOrders.Address(c.Value) is not { } url) return (false, "That isn't a web address I can open.");
                 return await Launch.OpenAsync(url, ct) ? (true, "Opening it.") : (false, "No browser took that address.");

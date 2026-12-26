@@ -60,7 +60,7 @@ public static partial class ContextOrders
         if (!TakesWindow(plain.Kind)) return new(OrderVerb.Act, plain.Kind, new(RefKind.None), plain.Value);
         if (plain.Kind == DesktopKind.ExitFullscreen) mine = null; // "exit full screen" closes nothing
         if (mine is not null && (plain.OnThis || mine.Target.Kind != RefKind.Named)) return mine;
-        return new(OrderVerb.Act, plain.Kind, plain.OnThis ? new(plain.Target.Length == 0 ? RefKind.None : RefKind.It) : new(RefKind.Named, plain.Target),
+        return new(OrderVerb.Act, plain.Kind, plain.OnThis ? new(plain.Target.Length == 0 ? RefKind.None : RefKind.It) : new(RefKind.Named, WithoutWhen(plain.Target)),
             plain.Value.Length == 0 && mine?.Kind == plain.Kind ? mine.Value : plain.Value);
     }
 
@@ -89,7 +89,8 @@ public static partial class ContextOrders
             if (orders.Count > 0) return orders;
         }
         if (parts.Count == 1 && ComputerOrders.OpenAt(request) is { } alone && Parse(alone.Open) is { } first && Parse(alone.Spot) is { } then) return [first, then];
-        return Parse(request) is { } one ? [one] : [];
+        // Several orders of which one isn't the desktop's: never one app with all those words for a name.
+        return Parse(request) is { } one && !(parts.Count > 1 && one is { Kind: DesktopKind.Open or DesktopKind.SwitchTo or DesktopKind.Close, Target.Kind: RefKind.Named } && one.Target.Name.Split(' ').Length > 5) ? [one] : [];
     }
 
     /// <summary>
@@ -199,9 +200,13 @@ public static partial class ContextOrders
     }
 
     /// <summary>What a phrase points at. Articles, prepositions and words like "window" say nothing about which one.</summary>
+    /// <summary>"The browser I was using before" → "the browser".</summary>
+    private static string WithoutWhen(string p) => Regex.Replace(p, @"(?<=\w)\s+(?:that\s+)?(?:i|we)\s+(?:was|were|had)\s+(?:using|in|on|open)(?:\s+(?:before|earlier|just now|a moment ago))?$", "");
+
     public static TargetRef Point(string phrase)
     {
         var p = Filler().Replace(phrase.Trim(), "").Trim();
+        p = WithoutWhen(p);
         if (p.Length == 0) return new(RefKind.None);
         if (OfAction().Match(p) is { Success: true } done && Did(done.Groups["did"].Value) is { } kind) return new(RefKind.ByAction, kind.ToString());
         if (PointsThis().IsMatch(p)) return new(RefKind.This);
@@ -286,7 +291,7 @@ public static partial class ContextOrders
     [GeneratedRegex(@"^(?:the\s+|my\s+)?(?:previous|last|other|earlier|former)(?:\s+(?:one|window|app|thing|program))?$|^(?:the\s+)?(?:one|window|app)\s+(?:before|from before)(?:\s+(?:it|that|this))?$|^(?:where|what)\s+i\s+was(?:\s+(?:doing|on|before))*$")]
     private static partial Regex PointsPrevious();
 
-    [GeneratedRegex(@"^(?:both|both of them|them|them both|those|these|the two(?: of them)?|the two (?:windows|apps))$")]
+    [GeneratedRegex(@"^(?:both(?: (?:of )?(?:the |my |these |those )?(?:windows|apps|programs))?|both of them|them|them both|those|these|the two(?: of them)?|the two (?:windows|apps))$")]
     private static partial Regex PointsBoth();
 
     [GeneratedRegex(@"^(?:everything|all|all of (?:them|it)|(?:all\s+)?(?:the |my |your )?(?:open )?(?:windows|apps|programs)|every (?:window|app|program))(?: that is open| there)?$")]

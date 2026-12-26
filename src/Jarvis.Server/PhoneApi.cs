@@ -17,7 +17,8 @@ namespace Jarvis.Server;
 /// <summary>What the app shows and changes, all of it already kept or measured by the rest of the server.</summary>
 internal sealed record PhoneParts(ServerConfig Config, string Version, Agenda Agenda, TaskBook Tasks, RunLog Runs, PrefsBook Prefs, LongTermMemory Memory, ConversationHistory History,
     RoutineBook Routines, Accounts Accounts, Management Management, Assistant Assistant, AutomationRegistry Workflows, AutomationDialog Automations, DeviceRegistry Machines, DeviceMonitor Monitor,
-    Incidents Incidents, Watcher Watcher, PushSender Push, Sight Sight, VisionProcess Eyes, ServerBrain Brain, RoomVoice Voice, PcLink Pc, IReadOnlyList<HomeDevice> Home, Func<string, bool> Runnable, string WorkflowsOff);
+    Incidents Incidents, Watcher Watcher, PushSender Push, Sight Sight, Pictures Pictures, LiveVision Live, VisionProcess Eyes, ServerBrain Brain, RoomVoice Voice, PcLink Pc, IReadOnlyList<HomeDevice> Home, Func<string, bool> Runnable, string WorkflowsOff,
+    Func<CancellationToken, Task<JsonObject>> Room, Func<string, string, CancellationToken, Task<JsonObject>> ChangeRoom);
 
 /// <summary>
 /// The iPhone app's screens (version 2 of the app): cameras, machines, his day, automations, memory. Every request is already checked as signed by a
@@ -34,14 +35,23 @@ internal sealed class PhoneApi(PhoneParts p)
     public async Task<Reply?> HandleAsync(string method, string path, JsonObject? json, IPAddress remote, CancellationToken ct)
     {
         if ((method, path) is ("GET", "/phone/about")) return Reply.Json(200, await AboutAsync(CameraNetwork.Private(remote), ct).ConfigureAwait(false));
-        if ((method, path) is not (("GET", "/phone/cameras" or "/phone/devices" or "/phone/alerts" or "/phone/manage" or "/phone/workflows") or
-            ("POST", "/phone/camera" or LookPath or "/phone/device" or "/phone/alerts" or "/phone/day" or "/phone/manage" or "/phone/workflows" or "/phone/history" or "/phone/speech"))) return null;
+        if ((method, path) is not (("GET", "/phone/cameras" or "/phone/devices" or "/phone/alerts" or "/phone/manage" or "/phone/workflows" or "/phone/audio" or "/phone/tools") or
+            ("POST", "/phone/audio" or "/phone/camera" or LookPath or "/phone/device" or "/phone/alerts" or "/phone/day" or "/phone/manage" or "/phone/workflows" or "/phone/history" or "/phone/speech" or "/phone/picture" or "/phone/live"))) return null;
         if (!CameraNetwork.Private(remote)) return Reply.Error(403, "This works through Tailscale only. Turn Tailscale on, and pair with the server's Tailscale name.");
         return (method, path) switch
         {
+            ("GET", "/phone/audio") => Reply.Json(200, await p.Room(ct).ConfigureAwait(false)),
+            ("POST", "/phone/audio") => Reply.Json(200, await p.ChangeRoom(S(json, "what"), S(json, "value"), ct).ConfigureAwait(false)),
             ("GET", "/phone/cameras") => Reply.Json(200, Cameras()),
             ("POST", "/phone/camera") => await PictureAsync(S(json, "camera"), ct).ConfigureAwait(false),
             ("POST", LookPath) => await LookAsync(json, ct).ConfigureAwait(false),
+            ("GET", "/phone/tools") => Reply.Json(200, new JsonObject
+            {
+                ["tools"] = new JsonArray([.. ToolBook.All.Select(t => (JsonNode)new JsonObject
+                {
+                    ["name"] = t.Name, ["area"] = t.Area, ["does"] = t.Does, ["what"] = t.What, ["where"] = t.Where, ["permission"] = t.Permission switch { ToolPermission.Free => "free", ToolPermission.Confirm => "confirm", _ => "only_his" }, ["checked"] = t.Checked,
+                })]),
+            }),
             ("GET", "/phone/devices") => Reply.Json(200, await MachinesAsync(ct).ConfigureAwait(false)),
             ("POST", "/phone/device") => await MachineAsync(S(json, "id"), ct).ConfigureAwait(false),
             ("GET", "/phone/alerts") => Reply.Json(200, Alerts()),
@@ -51,6 +61,8 @@ internal sealed class PhoneApi(PhoneParts p)
             ("POST", "/phone/manage") => Change(S(json, "what"), S(json, "id"), S(json, "value"), json?["item"] as JsonObject),
             ("GET", "/phone/workflows") => Reply.Json(200, await WorkflowsAsync(ct).ConfigureAwait(false)),
             ("POST", "/phone/workflows") => await RunOrSwitchAsync(json, ct).ConfigureAwait(false),
+            ("POST", "/phone/picture") => p.Pictures.Shelf.Find(S(json, "id"), DateTime.Now) is { } kept ? Reply.Json(200, Picture(kept, true)) : Reply.Error(404, "That picture is gone. Pictures are kept for a quarter of an hour."),
+            ("POST", "/phone/live") => await LiveAsync(json, ct).ConfigureAwait(false),
             ("POST", "/phone/history") => Reply.Json(200, Sessions(S(json, "query"))),
             _ => await SpeechAsync(S(json, "text"), ct).ConfigureAwait(false),
         };
@@ -70,7 +82,7 @@ internal sealed class PhoneApi(PhoneParts p)
         return new()
         {
             ["api"] = Level, ["version"] = p.Version, ["private"] = isPrivate, ["now"] = At(DateTime.Now), ["zone"] = TimeZoneInfo.Local.Id, ["owner"] = p.Config.OwnerName,
-            ["model"] = p.Config.Model.Name, ["vision"] = p.Config.Vision.Enabled, ["listen_mode"] = p.Brain.ListenMode,
+            ["model"] = p.Config.Model.Name, ["vision"] = p.Config.Vision.Enabled, ["listen_mode"] = p.Brain.ListenMode, ["pictures"] = true,
             // Where he can be heard. A place without a way to speak there is listed with the reason, never as if it worked.
             ["outputs"] = Rows(
             [
@@ -100,6 +112,23 @@ internal sealed class PhoneApi(PhoneParts p)
     // ------------------------------------------------------------ cameras
 
     private static JsonObject Camera(CameraInfo c) => new() { ["id"] = c.Id, ["role"] = c.Role, ["name"] = c.Name, ["place"] = c.Place, ["connected"] = c.Connected, ["problem"] = c.Problem is { } why ? VisionTalk.Capital(why) + "." : null };
+
+    /// <summary>A picture he asked to be shown. In an answer only its number; the picture itself is fetched with it.</summary>
+    public static JsonObject Picture(KeptPicture k, bool whole)
+    {
+        var o = new JsonObject { ["id"] = k.Id, ["source"] = k.Source, ["caption"] = k.Caption, ["taken"] = At(k.At) };
+        if (whole) o["jpeg"] = Convert.ToBase64String(k.Jpeg);
+        return o;
+    }
+
+    /// <summary>The app's switch for live vision: {"on":true,"cameras":["user","desk"]}, {"on":false}. The same as saying it.</summary>
+    private async Task<Reply> LiveAsync(JsonObject? json, CancellationToken ct)
+    {
+        var on = json?["on"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+        var roles = (json?["cameras"] as JsonArray ?? []).Select(r => r?.ToString() ?? "").Where(CameraRole.Valid).Distinct().ToList();
+        var said = await p.Live.HandleAsync(!on ? "stop live vision" : roles.Count > 1 ? "start live vision with both cameras" : roles.Contains(CameraRole.Desk) ? "keep looking at my desk" : "keep looking at me", DateTime.Now, ct).ConfigureAwait(false);
+        return Reply.Json(200, new JsonObject { ["say"] = said?.Say, ["problem"] = said?.Problem, ["live"] = Rows(p.Live.Roles.Select(r => (JsonNode)r)), ["until"] = At(p.Live.Until) });
+    }
 
     private JsonObject Cameras() => new()
     {

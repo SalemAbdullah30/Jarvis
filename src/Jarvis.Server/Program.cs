@@ -62,6 +62,9 @@ namespace Jarvis.Server
               jarvis enroll              record your voice (3 times) so only you can give orders
               jarvis ask "open Steam"    type a request (add --speak to hear the reply)
               jarvis say "hello"         test the speaker and the voice
+              jarvis mic                 the room's microphone and speaker, and what can be chosen
+              jarvis mic use L80         that microphone, "Hey Jarvis" and then a conversation;  jarvis mic output tv | L80  where sound comes out;  jarvis mic volume 0-100
+              jarvis mic mode wake | addressed | name | off;  sensitivity low | normal | high;  conversation SECONDS;  interrupt on | off
               jarvis mute | unmute       close or reopen the room mic (until the next restart)
               jarvis servers             measures his machines now (config/devices.json)
               jarvis alerts              incidents, notifications and the phones that get them
@@ -113,7 +116,8 @@ namespace Jarvis.Server
                     "ask" => Ask(await Post(http, "local/ask", new JsonObject { ["text"] = string.Join(' ', args.Where(a => a is not ("--speak" or "--check"))), ["speak"] = args.Contains("--speak"), ["check"] = args.Contains("--check") })),
                     "say" => Said(await Post(http, "local/say", new JsonObject { ["text"] = string.Join(' ', args) })),
                     "mute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = "off" })),
-                    "unmute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = config.Listen.Mode == "off" ? "addressed" : config.Listen.Mode })),
+                    "unmute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = "" })),
+                    "mic" => await MicAsync(http, args),
                     "devices" => Devices(await Get(http, "local/status")),
                     "servers" => Servers(await Get(http, "local/servers")),
                     "connect" => await ConnectCli.RunAsync(args, body => Post(http, "local/connect", body)),
@@ -161,7 +165,7 @@ namespace Jarvis.Server
             var h = s["health"];
             Console.WriteLine($"""
                 JARVIS server {S(s, "version")}: {S(s, "state")}
-                  Listening:   {S(s, "listen_mode") switch { "addressed" => "no wake word (requests said to him)", "name" => "only with \"Jarvis\"", "off" => "muted", var m => m }}, room mic {(s["mic"]?.GetValue<bool>() == true ? "on" : "off")}
+                  Listening:   {S(s, "listen_mode") switch { "wake" => "for \"Hey Jarvis\"", "addressed" => "no wake word (requests said to him)", "name" => "only with \"Jarvis\"", "off" => "muted", var m => m }}, room mic {(s["mic"]?.GetValue<bool>() == true ? "on" : "off")}
                   Your voice:  {S(s, "voice_only")}
                   Voice:       {(s["voice_ready"]?.GetValue<bool>() == true ? "ready" : "not set up")}    Speech-to-text: {(s["speech_ready"]?.GetValue<bool>() == true ? "ready" : "not set up")}    Model: {S(s, "model")}{(s["model_ready"]?.GetValue<bool>() == true ? "" : " (not ready: Ollama or the model is missing)")}
                   Memory:      {S(s, "memory_facts")} fact(s)    Dashboard: http://127.0.0.1:{S(s, "port")}/
@@ -255,6 +259,32 @@ namespace Jarvis.Server
         {
             Console.WriteLine(S(s, "mode") == "off" ? "Muted: JARVIS ignores the room mic until you run jarvis unmute (or restart him)." : "Listening again.");
             return 0;
+        }
+
+        private static async Task<int> MicAsync(HttpClient http, string[] args)
+        {
+            if (args.Length == 1) { Console.WriteLine(Help); return 2; }
+            JsonNode s;
+            if (args.Length == 0) s = await Post(http, "local/room", new JsonObject());
+            else
+            {
+                var value = string.Join(' ', args.Skip(1));
+                s = await Post(http, "local/room", new JsonObject { ["what"] = args[0] == "use" ? "microphone" : args[0], ["value"] = value });
+                // Choosing a microphone means wanting to be heard: from off, it goes on with the wake word.
+                if (args[0] == "use" && S(s, "problem_change").Length == 0 && S(s, "mode") is "off") s = await Post(http, "local/room", new JsonObject { ["what"] = "mode", ["value"] = "wake" });
+            }
+            if (S(s, "problem_change") is { Length: > 0 } no) { Console.WriteLine(no); return 1; }
+            bool Yes(string name) => s[name]?.GetValue<bool>() == true;
+            string List(string name) => string.Join(", ", (s[name] as JsonArray ?? []).Select(x => S(x, "name") + (x?["current"]?.GetValue<bool>() == true || (S(x, "id") is { Length: > 0 } id && id == S(s, "microphone_id")) ? " (in use)" : "")));
+            Console.WriteLine($"""
+                Microphone:    {(S(s, "microphone") is { Length: > 0 } m ? m : "none chosen (jarvis mic use NAME)")}: {(Yes("hearing") ? $"on{(Yes("echo_cancelled") ? ", echo and noise removed" : ", without the echo canceller")}" : S(s, "problem") is { Length: > 0 } p ? p : "off")}
+                  can be:      {List("microphones")}
+                Sound out:     {List("outputs")}, volume {S(s, "volume")}%
+                Listening:     {S(s, "mode")}{(S(s, "mode") == "wake" ? Yes("wake_ready") ? $", for \"Hey Jarvis\" (sensitivity {S(s, "sensitivity")}), then {S(s, "conversation_seconds")} s after the last word" : $", but the wake word isn't working: {S(s, "wake_problem")}" : "")}
+                Interrupting:  {(Yes("interrupt") ? "talk over him and he stops" : "only the wake word stops him")}
+                Your voice:    {(Yes("voice_only") ? "only yours gives orders" : "not recorded: anyone can give orders (jarvis enroll)")}
+                """);
+            return Yes("hearing") || S(s, "mode") == "off" ? 0 : 1;
         }
 
         private static int Servers(JsonNode s)

@@ -90,7 +90,7 @@ public sealed class RemoteCameras(Func<DateTime> clock) : ICameraSource
     /// <summary>What came of an order. False: nobody is waiting for it (any more).</summary>
     public bool Answer(string device, string order, CameraShot shot)
     {
-        lock (_far) return _far.GetValueOrDefault(device) is { } f && f.Out.Remove(order, out var o) && o.Done.TrySetResult(shot);
+        lock (_far) return _far.GetValueOrDefault(device) is { } f && f.Out.Remove(order, out var o) && o.Done.TrySetResult(shot.Jpeg is null ? shot : shot with { Taken = clock().ToUniversalTime(), Detail = "taken there for this order" });
     }
 
     public void Forget(string device) { lock (_far) _far.Remove(device); }

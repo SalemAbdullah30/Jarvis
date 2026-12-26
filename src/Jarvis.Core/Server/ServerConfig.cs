@@ -53,12 +53,14 @@ public sealed partial class ServerConfig
         var problems = new List<string>();
         if (!Jarvis.Core.Config.Owner.Valid(OwnerName))
             problems.Add("owner_name must be a name of letters (up to 40), e.g. \"Sir\" or \"Salem\".");
-        if (Listen.Mode is not ("addressed" or "name" or "off"))
-            problems.Add($"listen.mode \"{Listen.Mode}\" must be addressed (no wake word), name or off.");
+        if (Listen.Mode is not ("wake" or "addressed" or "name" or "off"))
+            problems.Add($"listen.mode \"{Listen.Mode}\" must be wake (\"Hey Jarvis\"), addressed (no wake word), name or off.");
         if (VoiceOnly.Threshold is < 0.2 or > 0.8)
             problems.Add("voice_only.threshold must be between 0.2 and 0.8.");
         if (Listen.FollowUpSeconds is < 0 or > 120)
             problems.Add("listen.follow_up_seconds must be between 0 and 120.");
+        if (Listen.ConversationSeconds is < 10 or > 180)
+            problems.Add("listen.conversation_seconds must be between 10 and 180.");
         if (Listen.SilenceStopSeconds is < 0.3 or > 5)
             problems.Add("listen.silence_stop_seconds must be between 0.3 and 5.");
         if (Listen.MaxSeconds is < 3 or > 60)
@@ -105,6 +107,8 @@ public sealed partial class ServerConfig
             problems.Add("pc.phone_port must be between 1024 and 65535 (the PC's Phone link port, 47830 by default).");
         if (Desktop.Port is < 1024 or > 65535 || Desktop.Port == Link.Port || Desktop.Port == Speech.Port)
             problems.Add("desktop.port must be between 1024 and 65535 and differ from link.port and speech.port.");
+        if (Desktop.SoundPort is < 1024 or > 65535 || Desktop.SoundPort == Link.Port || Desktop.SoundPort == Link.AlertsPort || Desktop.SoundPort == Speech.Port || Desktop.SoundPort == Desktop.Port)
+            problems.Add("desktop.sound_port must be a free port of its own (1024 to 65535).");
         if (Desktop.CommandSeconds is < 5 or > 3600)
             problems.Add("desktop.command_seconds must be between 5 and 3600.");
         if (Vision.ContextTokens is < 2048 or > 16384)
@@ -130,12 +134,23 @@ public sealed partial class ServerConfig
 public sealed class ServerListenSettings
 {
     /// <summary>
+    /// "wake": openWakeWord waits for "Hey Jarvis" on the processor; then a conversation until conversation_seconds of quiet or "that's all".
     /// "addressed" (the default, no wake word): he acts on requests said to him ("can you open Steam on my second
     /// monitor?"), keeps a conversation going for follow_up_seconds, and stays silent for talk between people.
     /// Saying "Jarvis" always counts. "name": only sentences with "Jarvis" in them (and follow-ups). "off": muted, the
     /// room mic is closed (the phone and the PC still work).
     /// </summary>
     public string Mode { get; set; } = "addressed";
+    // The next five are what his app, the dashboard and "jarvis mic" change (RoomSettings, data/room.json).
+    /// <summary>The microphone's lasting name in PipeWire (RoomMic). Then the sound goes through the signed-in desktop, without echo and noise. Empty: ALSA, as below.</summary>
+    public string RoomMicrophone { get; set; } = "";
+    public string RoomMicrophoneName { get; set; } = "";
+    public string WakeSensitivity { get; set; } = "normal";
+    /// <summary>In "wake" mode: how long he goes on listening without the wake word.</summary>
+    public int ConversationSeconds { get; set; } = 45;
+    public bool Interrupt { get; set; } = true;
+    /// <summary>openWakeWord's three models; scripts/linux/wake-model.sh puts them there.</summary>
+    public string WakeFolder { get; set; } = "models/wake";
     public double FollowUpSeconds { get; set; } = 20;
     /// <summary>ALSA capture device: "default", "plughw:1,0" (card 1), "pulse" … `arecord -L` lists them.</summary>
     public string Microphone { get; set; } = "default";
@@ -204,6 +219,8 @@ public sealed class ServerDesktopSettings
 {
     public bool Enabled { get; set; } = true;
     public int Port { get; set; } = 47832;
+    /// <summary>127.0.0.1 only: the room's sound, in and out, through the signed-in desktop's PipeWire.</summary>
+    public int SoundPort { get; set; } = 47834;
     /// <summary>The longest a command he runs for you may take, in seconds.</summary>
     public int CommandSeconds { get; set; } = 120;
 }
@@ -224,6 +241,10 @@ public sealed class ServerVisionSettings
     public int ContextTokens { get; set; } = 4096;
     /// <summary>How long it stays in the graphics card's memory after an answer, for a follow-up question.</summary>
     public int KeepSeconds { get; set; } = 45;
+    /// <summary>Live vision ends by itself this long after he last asked about it.</summary>
+    public int LiveMinutes { get; set; } = 10;
+    /// <summary>The least time between two looks by the model while watching; movement in between is still noticed.</summary>
+    public int LiveLookSeconds { get; set; } = 12;
     /// <summary>The cameras on this server, by USB maker and model (and serial number, for two of the same kind), never by /dev/video number.</summary>
     public List<ServerCameraSettings> Cameras { get; set; } =
     [

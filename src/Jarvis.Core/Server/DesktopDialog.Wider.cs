@@ -20,7 +20,15 @@ public sealed partial class DesktopDialog
             case DesktopKind.SaveLayout or DesktopKind.RestoreLayout or DesktopKind.ForgetLayout or DesktopKind.ListLayouts:
                 return await LayoutAsync(order, request, now, ct).ConfigureAwait(false);
             case DesktopKind.Workspace: return await WorkspaceAsync(order.Value, request, now, ct).ConfigureAwait(false);
-            case DesktopKind.Browser: return await BrowserAsync(order.Value, request, now, ct).ConfigureAwait(false);
+            case DesktopKind.Lock or DesktopKind.ListSound or DesktopKind.SetSound:
+                var told = await desktop.DoAsync(new(order.Kind, Value: order.Value), ct).ConfigureAwait(false);
+                if (order.Kind != DesktopKind.ListSound) memory.Add(new ActionRecord(now, order.Kind.ToString(), request, told.Ok, told.Say) { Value = order.Value });
+                return new(told.Say, told.Ok);
+            case DesktopKind.Settings:
+                var asked = await desktop.DoAsync(new(DesktopKind.Settings, Value: order.Value), ct).ConfigureAwait(false);
+                return !asked.Ok ? new(asked.Say, false) : await ShownAsync(w => w.AppId.Contains("Settings", StringComparison.Ordinal), request, now, ct).ConfigureAwait(false) ? new("The settings are open.", true) : new("I asked for the settings, but no window came up.", false);
+            case DesktopKind.Browser when order.Value == "new_window": return await AnotherAsync(request, now, ct).ConfigureAwait(false);
+            case DesktopKind.Browser: return await BrowserAsync(order.Value, request, now, ct, order.Target.Name).ConfigureAwait(false);
             case DesktopKind.Click or DesktopKind.DoubleClick or DesktopKind.RightClick or DesktopKind.Drag:
                 return await ClickAsync(order, request, now, ct).ConfigureAwait(false);
             case DesktopKind.ReadScreen:
@@ -35,6 +43,35 @@ public sealed partial class DesktopDialog
                 return !set.Ok ? new(set.Say, false) : now2.Say == order.Value ? new(order.Value.Length == 0 ? "The clipboard is empty now." : "It's on the clipboard.", true) : new("I tried, but the clipboard didn't take it.", false);
             default: return null;
         }
+    }
+
+    /// <summary>"Open another one": one more window of the app he's in, by the key nearly every app has for it.</summary>
+    private async Task<DialogReply> AnotherAsync(string request, DateTime now, CancellationToken ct)
+    {
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (desk.Front is not { } front) return new("Another what? Nothing is open in front.", false);
+        var pressed = await desktop.DoAsync(new(DesktopKind.Press, Value: "ctrl+n"), ct).ConfigureAwait(false);
+        return !pressed.Ok ? new(pressed.Say, false) : await ShownAsync(w => w.AppId == front.AppId && desk.Window(w.Id) is null, request, now, ct).ConfigureAwait(false)
+            ? new($"Another {front.App} window is open.", true) : new($"I pressed the keys for another {front.App} window, but none came up.", false);
+    }
+
+    /// <summary>A folder he opened (FileTalk): its window, in front and remembered like any other.</summary>
+    public Task<bool> FolderShownAsync(string name, string request, DateTime now, CancellationToken ct) =>
+        ShownAsync(w => (w.AppId.Contains("Nautilus", StringComparison.OrdinalIgnoreCase) || w.App is "Files") && UiMatch.Same(w.Title, name), request, now, ct);
+
+    private async Task<bool> ShownAsync(Func<WindowInfo, bool> its, string request, DateTime now, CancellationToken ct)
+    {
+        for (var i = 0; i < 24; i++)
+        {
+            if (await desktop.StateAsync(ct).ConfigureAwait(false) is { } desk && (desk.Front is { } f && its(f) ? f : desk.Windows.FirstOrDefault(its)) is { } w)
+            {
+                if (!w.Focused) { await desktop.DoAsync(new(DesktopKind.SwitchTo, w.App, "", w.Id, w.AppId), ct).ConfigureAwait(false); if (i < 23) { await _wait(TimeSpan.FromMilliseconds(150), ct).ConfigureAwait(false); continue; } }
+                memory.Add(new ActionRecord(now, nameof(DesktopKind.Open), request, true, $"{w.App} is open.") { App = w.App, AppId = w.AppId, WindowId = w.Id });
+                return w.Focused;
+            }
+            await _wait(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
+        }
+        return false;
     }
 
     // ------------------------------------------------------------ several windows
@@ -226,10 +263,10 @@ public sealed partial class DesktopDialog
 
     // ------------------------------------------------------------ the browser
 
-    private async Task<DialogReply> BrowserAsync(string what, string request, DateTime now, CancellationToken ct)
+    private async Task<DialogReply> BrowserAsync(string what, string request, DateTime now, CancellationToken ct, string which = "")
     {
         if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
-        var browser = desk.Front is { } f && ComputerOrders.IsBrowser(f.AppId) ? f : desk.Windows.FirstOrDefault(w => ComputerOrders.IsBrowser(w.AppId));
+        var browser = which is not ("" or "browser") ? desk.Windows.FirstOrDefault(w => ComputerOrders.IsBrowser(w.AppId) && w.App.Contains(which, StringComparison.OrdinalIgnoreCase)) : desk.Front is { } f && ComputerOrders.IsBrowser(f.AppId) ? f : desk.Windows.FirstOrDefault(w => ComputerOrders.IsBrowser(w.AppId));
         DialogReply Remember(bool ok, string say, WindowInfo? w)
         {
             memory.Add(new ActionRecord(now, nameof(DesktopKind.Browser), request, ok, say) { App = w?.App ?? "", AppId = w?.AppId ?? "", WindowId = w?.Id ?? "", Value = what });
@@ -253,13 +290,35 @@ public sealed partial class DesktopDialog
             }
             return Remember(false, $"I asked for {site}, but no browser window came up.", null);
         }
-        if (browser is null) return new("No browser is open.", false);
+        if (browser is null) return new(which is "" or "browser" ? "No browser is open." : $"{char.ToUpperInvariant(which[0])}{which[1..]} isn't open.", false);
         if (!browser.Focused && !(await WindowAsync(DesktopKind.SwitchTo, "", Subject.Of(browser), request, now, ct).ConfigureAwait(false)).Ok) return new($"I couldn't bring {browser.App} to the front.", false);
+        if (what == "tabs")
+        {
+            var names = (await desktop.ReadAsync(browser.Id, ct).ConfigureAwait(false))?.Things.Where(t => t.Role.EndsWith("tab", StringComparison.Ordinal) && t.At is { Y: < 120 }).Select(t => t.Name).ToList();
+            return names is null or { Count: 0 } ? new($"I can't see {browser.App}'s tabs yet.", false) : new(names.Count == 1 ? $"One: {names[0]}." : $"{names.Count} tabs: {List(names.Take(8).ToList())}{(names.Count > 8 ? $", and {names.Count - 8} more" : "")}.", true, true);
+        }
+        if (what.StartsWith("close:", StringComparison.Ordinal))
+        {
+            var there = await BrowserAsync("tab:" + what[6..], request, now, ct).ConfigureAwait(false);
+            return there.Ok ? await BrowserAsync("close_tab", request, now.AddMilliseconds(1), ct).ConfigureAwait(false) : there;
+        }
+        if (what == "video_full")
+        {
+            var done = await desktop.DoAsync(new(DesktopKind.Press, Value: "f"), ct).ConfigureAwait(false);
+            for (var i = 0; done.Ok && i < 10; i++)
+            {
+                await _wait(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false);
+                if ((await desktop.StateAsync(ct).ConfigureAwait(false))?.Window(browser.Id) is { Fullscreen: true }) return Remember(true, "The video is full screen.", browser);
+            }
+            return Remember(false, done.Ok ? "I pressed the key for it, but the video didn't go full screen." : done.Say, browser);
+        }
         if (what.StartsWith("tab:", StringComparison.Ordinal))
         {
             if (await desktop.ReadAsync(browser.Id, ct).ConfigureAwait(false) is not { } seen) return new($"I can't see {browser.App}'s tabs yet. Close it and open it again, so it lets me read them.", false);
-            var tabs = seen.Things.Where(t => t.Role.EndsWith("tab", StringComparison.Ordinal)).ToList();
-            if (UiMatch.Find(what[4..], tabs) is not [var tab, ..]) return new(tabs.Count == 0 ? $"I can't see any tabs in {browser.App}." : $"I don't see a tab called {what[4..]}. There's {List(tabs.Take(6).Select(t => t.Name).ToList())}.", false, true);
+            // The browser's own, along the top; a web page can have things called tabs too.
+            var tabs = seen.Things.Where(t => t.Role.EndsWith("tab", StringComparison.Ordinal) && t.At is not { Y: >= 120 }).ToList();
+            var tab = ComputerOrders.Counted(what[4..] + " tab") is { } nth ? tabs.OrderBy(t => t.At?.X ?? 0).ElementAtOrDefault(nth.Index < 0 ? tabs.Count - 1 : nth.Index) : UiMatch.Find(what[4..], tabs).FirstOrDefault();
+            if (tab is null) return new(tabs.Count == 0 ? $"I can't see any tabs in {browser.App}." : $"I don't see a tab called {what[4..]}. There's {List(tabs.Take(6).Select(t => t.Name).ToList())}.", false, true);
             var picked = await desktop.DoAsync(new(DesktopKind.Click, tab.Name, tab.Role, browser.Id, tab.Path), ct).ConfigureAwait(false);
             if (!picked.Ok) return Remember(false, picked.Say, browser);
             for (var i = 0; i < 10; i++)
@@ -271,11 +330,16 @@ public sealed partial class DesktopDialog
         }
         var keys = what switch
         {
-            "new_tab" => "ctrl+t", "close_tab" => "ctrl+w", "reopen_tab" => "ctrl+shift+t", "next_tab" => "ctrl+page down", "previous_tab" => "ctrl+page up", "back" => "alt+left", "forward" => "alt+right", _ => "ctrl+r",
+            "new_tab" => "ctrl+t", "close_tab" => "ctrl+w", "reopen_tab" => "ctrl+shift+t", "next_tab" => "ctrl+page down", "previous_tab" => "ctrl+page up", "back" => "alt+left", "forward" => "alt+right",
+            "top" => "ctrl+home", "bottom" => "ctrl+end", "bookmark" => "ctrl+d", "mute_tab" => "ctrl+m", "zoom_in" => "ctrl+=", "zoom_out" => "ctrl+-", "zoom_reset" => "ctrl+0",
+            "private" => browser.App.Contains("Firefox", StringComparison.OrdinalIgnoreCase) ? "ctrl+shift+p" : "ctrl+shift+n", _ => "ctrl+r",
         };
         var pressed = await desktop.DoAsync(new(DesktopKind.Press, Value: keys), ct).ConfigureAwait(false);
         if (!pressed.Ok) return Remember(false, pressed.Say, browser);
-        if (what == "reload") return Remember(true, "Reloading the page.", browser);
+        if (what switch { "reload" => "Reloading the page.", "top" => "At the top.", "bottom" => "At the bottom.", "zoom_in" => "Zoomed in.", "zoom_out" => "Zoomed out.", "zoom_reset" => "Back to the normal size.",
+                "bookmark" => "The bookmark box is open: press Done to keep it.", "mute_tab" => "I switched that tab's sound.", _ => null } is { } simple) return Remember(true, simple, browser);
+        if (what == "private")
+            return await ShownAsync(w => w.Id != browser.Id && w.AppId == browser.AppId && desk.Window(w.Id) is null, request, now, ct).ConfigureAwait(false) ? new("A private window is open.", true) : Remember(false, "I pressed the keys for a private window, but none came up.", browser);
         for (var i = 0; i < 15; i++)
         {
             await _wait(TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false);
@@ -321,7 +385,15 @@ public sealed partial class DesktopDialog
             desk = await desktop.StateAsync(ct).ConfigureAwait(false) ?? desk;
         }
         if (await desktop.ReadAsync("", ct).ConfigureAwait(false) is not { } seen) return new(await WhyNoReadingAsync(ct).ConfigureAwait(false), false);
-        var found = UiMatch.Find(order.Target.Name, seen.Things);
+        var found = ComputerOrders.Counted(order.Target.Name) is { } nth ? Nth(nth.Index, nth.Kind, seen.Things) : UiMatch.Find(order.Target.Name, seen.Things);
+        // A page that has just been opened has its title before its contents.
+        for (var i = 0; found.Count == 0 && i < 8 && desk.Front is { } page && ComputerOrders.IsBrowser(page.AppId) && memory.Last is { Kind: nameof(DesktopKind.Browser) or nameof(DesktopKind.Click) } just && now - just.At < TimeSpan.FromSeconds(10); i++)
+        {
+            await _wait(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
+            if (await desktop.ReadAsync("", ct).ConfigureAwait(false) is not { } more) break;
+            seen = more;
+            found = ComputerOrders.Counted(order.Target.Name) is { } again ? Nth(again.Index, again.Kind, seen.Things) : UiMatch.Find(order.Target.Name, seen.Things);
+        }
         if (found.Count == 0) return new($"I don't see {order.Target.Name} in {seen.App}.", false);
         var thing = found[0];
         if (order.Kind is DesktopKind.Click or DesktopKind.DoubleClick && !confirmed && ComputerOrders.Risky(thing.Name))
@@ -348,6 +420,17 @@ public sealed partial class DesktopDialog
         var say = !done.Ok ? done.Say : $"{verb} {thing.Name}.{(changed ? "" : " I can't tell from here what it did, though.")}";
         memory.Add(new ActionRecord(now, order.Kind.ToString(), request, done.Ok, say));
         return new(say, done.Ok);
+    }
+
+    /// <summary>The first, second or last video, result or link of the page, from top to bottom. A result's heading and its link carry the same words; the site's own menus have no heading.</summary>
+    private static IReadOnlyList<UiThing> Nth(int index, string kind, IReadOnlyList<UiThing> things)
+    {
+        var page = things.FirstOrDefault(t => t.Role == "document web");
+        var inside = things.Where(t => t.At is not null && t.Name.Length > 2 && (page is null || t.Path.StartsWith(page.Path + "/", StringComparison.Ordinal))).ToList();
+        var links = inside.Where(t => t.Role == "link").ToList();
+        var titled = links.Where(l => inside.Any(h => h.Role == "heading" && h.Name.Trim() == l.Name.Trim())).ToList();
+        var from = (kind == "link" || titled.Count == 0 ? links : titled).DistinctBy(t => (t.Name, t.At!.Y)).OrderBy(t => t.At!.Y).ThenBy(t => t.At!.X).ToList();
+        return from.ElementAtOrDefault(index < 0 ? from.Count - 1 : index) is { } it ? [it] : [];
     }
 
     [GeneratedRegex(@"^(?<what>.+?)\s+(?:in|on)\s+(?:the\s+|my\s+)?(?<app>[\w' -]+)$")]

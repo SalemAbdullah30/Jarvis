@@ -19,6 +19,8 @@ public enum DesktopKind
     ReadScreen, ReadClipboard, SetClipboard,
     /// <summary>A tab, a page, a search (<see cref="ComputerOrders"/>); OpenUrl is the agent's part of it.</summary>
     Browser, OpenUrl,
+    /// <summary>The screen lock; what sound comes out of; a page of the system settings.</summary>
+    Lock, ListSound, SetSound, Settings,
 }
 
 /// <summary>
@@ -363,6 +365,7 @@ public static class DesktopToolActions
     /// </summary>
     public static readonly IReadOnlySet<DesktopKind> OnlyHis = new HashSet<DesktopKind>
     {
+        DesktopKind.Lock, DesktopKind.ListSound, DesktopKind.SetSound, DesktopKind.Settings,
         DesktopKind.ReadScreen, DesktopKind.ReadClipboard, DesktopKind.SetClipboard, DesktopKind.OpenUrl, DesktopKind.Drag, DesktopKind.ScrollLeft, DesktopKind.ScrollRight, DesktopKind.ForgetLayout, DesktopKind.ListLayouts,
     };
 

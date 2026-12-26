@@ -103,7 +103,7 @@ public sealed partial class RoutineBook
     /// <summary>Whether each part after the first opens like a request: "how are Server One and Server Two" is one question.</summary>
     public static bool Several(IReadOnlyList<string> steps) => steps.Count > 1 && steps.Skip(1).All(s => Starts().IsMatch(s));
 
-    [GeneratedRegex(@"^(?:please |also )?(?:open|close|play|pause|set|turn|make|put|move|tell|give|read|show|check|remind|wake|say|run|start|stop|what|how|when|who|is|are|will|convert|translate|look|minimi[sz]e|maximi[sz]e|mute|unmute|switch|cancel|search|go|type|press|take|good|brief)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:please |also )?(?:open|close|play|pause|set|turn|make|create|copy|rename|find|lock|put|move|tell|give|read|show|check|remind|wake|say|run|start|stop|what|how|when|who|is|are|will|convert|translate|look|minimi[sz]e|maximi[sz]e|mute|unmute|switch|cancel|search|go|type|press|take|good|brief)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Starts();
 
     private void Save()

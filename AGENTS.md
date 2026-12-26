@@ -16,7 +16,7 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
 - `src/Jarvis.Core`: pure logic, no Windows APIs, **no NuGet packages**. Everything testable lives here.
 - `src/Jarvis.App`: the Windows exe. Win32 through P/Invoke (no WinForms/WPF) to keep idle RAM low.
 - `src/Jarvis.Server`: JARVIS on the owner's Ubuntu home server (owner's request, 2026-12-19): the brain, ears and voice
-  around the clock, a room mic with no wake word, Wake-on-LAN, the iPhone link, and the PC's brain over the network.
+  around the clock, a room mic ("Hey Jarvis" through openWakeWord on the processor since 27 Dec, or no wake word), Wake-on-LAN, the iPhone link, and the PC's brain over the network.
   Linux only, no NuGet packages; the sherpa-onnx voice code is linked from `Jarvis.App/Speech` (no copies). Its logic
   (listen gate, routing, health parsing, brain routes) lives in `Jarvis.Core/Server` with tests. Installed by
   `scripts/install-linux.sh`; guide in `docs/LINUX_SERVER.md`.

@@ -6,6 +6,8 @@
   "listen": {
     // "addressed": no wake word. He answers requests said to him ("can you open Steam on my second monitor?") and
     //   keeps a conversation going for follow_up_seconds; talk between people is ignored. "Jarvis" always counts.
+    // "wake": waits for "Hey Jarvis", then a conversation until conversation_seconds of quiet or "that's all". The room's microphone and speaker are
+    //   chosen with "jarvis mic", on the dashboard or in the app; that's kept in data/room.json and goes before this file.
     // "name": only sentences with "Jarvis" in them (and follow-ups).   "off": the room mic is closed.
     "mode": "addressed",
     "follow_up_seconds": 20,

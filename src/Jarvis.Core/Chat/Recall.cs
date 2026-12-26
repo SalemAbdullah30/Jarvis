@@ -103,6 +103,8 @@ public sealed partial class ConversationHistory
 
     public ConversationHistory(string file) => _file = file;
 
+    /// <summary>He wants it forgotten: all of it, or that day. What else remembers goes along.</summary>
+    public event Action<DateTime?>? Forgotten;
     /// <summary>Everything that's kept, oldest first.</summary>
     public IReadOnlyList<PastTurn> All() { lock (_lock) return Load().ToList(); }
 
@@ -165,6 +167,7 @@ public sealed partial class ConversationHistory
     /// <summary>Removes everything (or just one day's turns).</summary>
     public int Forget(DateTime? day = null)
     {
+        Forgotten?.Invoke(day);
         lock (_lock)
         {
             var turns = Load();

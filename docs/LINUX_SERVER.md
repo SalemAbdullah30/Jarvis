@@ -46,7 +46,7 @@ The room mic starts off, so no speech-to-text process runs until there's a micro
 
 | When | Change |
 | --- | --- |
-| A microphone is connected | `listen.mode` to `"addressed"`, `listen.microphone` to its device (`arecord -l`) |
+| A microphone is connected | nothing in this file: `jarvis mic use NAME` ("The room microphone and the wake word", below) |
 | 16 GB RAM and a 6 GB card | the NVIDIA driver, then `ollama pull qwen3:4b` and `model.name` to `"qwen3:4b"` |
 | More than that | `model.name` `"qwen3:8b"`, `context_tokens` 8192, `keep_warm_minutes` 60 (the normal settings) |
 
@@ -72,7 +72,7 @@ new hardware: copy `/opt/jarvis/data` and `/opt/jarvis/config/server.json`.
 
 ## Talking to him in the room
 
-There's **no wake word**. He answers:
+With `"mode": "addressed"` there's **no wake word** (with one: the next section). He answers:
 
 - anything with "Jarvis" in it, at the start or the end ("turn on my PC, Jarvis");
 - requests said to him: "Can you open Steam on my second monitor?", "Turn on my PC.", "Is my PC on?",
@@ -86,6 +86,34 @@ conversation; "stop" stops him talking.
 
 Stricter: `"mode": "name"` (only sentences with "Jarvis"). Muted: `jarvis mute` closes the room mic until
 `jarvis unmute`.
+
+## The room microphone and the wake word
+
+`jarvis mic use L80` once: from then on, also after a restart, he waits for **"Hey Jarvis"**. A short tone means he's listening. Say the request in the same breath or after the tone, and go
+on talking without the wake word: he listens until 45 seconds after the last word (yours or his), or until "that's all". Talk over him and he stops; "Hey Jarvis" always stops him.
+
+- `jarvis mic` shows the microphone, the output, and whether all of it works. `jarvis mic output tv` or `l80`, `volume 0-100`, `mode wake | addressed | name | off`, `sensitivity low | normal | high`,
+  `conversation 10-180` (seconds), `interrupt on | off`. The same on the dashboard (this browser has to be paired once). Kept in `/opt/jarvis/data/room.json`, which goes before `server.json`.
+- **Which microphone:** by maker, model and serial number (PipeWire's name, `usb-Jieli_Technology_L80_00006F64096B22E7-00`), never by a card number. Unplugged, he looks for it every 2 seconds, and
+  never takes another one instead.
+- **Output:** the Ubuntu desktop's own ("play the sound on the TV" changes the same thing), at its volume. PipeWire remembers it.
+- **Others can wake him** until you run `jarvis enroll` once with this microphone. After that only your voice gives orders.
+- How: the microphone and speakers belong to the signed-in desktop, so the desktop helper passes the sound to the service on 127.0.0.1:47834 with its key (`SoundDoor.cs`). PipeWire's WebRTC canceller takes
+  out whatever plays on the output in use, and noise. The wake word model (`OnnxRuntime.cs`, 1.6 % of one core) listens to the sound as it came in and to the cleaned one, everything else to the cleaned
+  one. Whisper only runs after the wake word. Nothing here uses the graphics card, and no sound is kept. The desktop has to be signed in (it does that by itself after a restart); before that he speaks through ALSA.
+- openWakeWord's trained models are for non-commercial use (CC BY-NC-SA 4.0). `scripts/linux/wake-model.sh` fetches them, checked by SHA-256; they aren't in Git.
+
+For the app, signed like the rest and through Tailscale: `GET /phone/audio` gives how it is; `POST /phone/audio` with `{"what": …, "value": "…"}` changes one thing and gives the same back, with `problem_change`
+(a sentence for him) when it couldn't be done, else null. `what` and its values, always as text: `mode` wake, addressed, name, off; `microphone` an `id` from `microphones`; `output` a `name` from `outputs`; `volume` 0 to 100;
+`sensitivity` low, normal, high; `conversation` 10 to 180; `interrupt` on, off. A change takes up to 5 seconds. Errors are as everywhere: 401 not signed, 403 not through Tailscale.
+
+```json
+{"mode":"wake","microphone":"L80","hearing":true,"problem":null,"echo_cancelled":true,"wake_ready":true,"wake_problem":null,"level":0.004,"conversation":false,"last_wake":"2026-12-27T00:22:11",
+ "desktop":true,"microphone_id":"usb-…-00","microphones":[{"id":"usb-…-00","name":"L80","webcam":false}],"outputs":[{"name":"the TV","current":true}],"volume":85,
+ "sensitivity":"normal","conversation_seconds":45,"interrupt":true,"voice_only":false}
+```
+
+`/status` has the first eleven under `room`, for everyone at home. `desktop` false: nobody is signed in to Ubuntu, and the lists are empty.
 
 ## Controlling the Ubuntu desktop (the TV)
 
@@ -137,6 +165,26 @@ extension (JARVIS desktop control) and a helper that runs as you when you log in
 The JARVIS service talks to the helper on 127.0.0.1 only, with a key only the two of them can read. Commands run as
 you, never with sudo, and only the exact command you said yes to.
 
+## Pictures, live vision and everyday orders
+
+| You say | What happens |
+|---|---|
+| "Take a photo of my desk and show it to me on the TV" | a new picture, full screen; "close the pictures" or Esc goes back to what was there |
+| "Show both cameras side by side" | moving pictures, ten minutes at most |
+| "Send my screen to my phone" | for the app; until the app can show pictures they go to the TV, and he says so |
+| "Keep looking at me", "watch my desk", "stop looking" | live vision, `vision.live_minutes` (10) after you last asked about it |
+| "Did you see what I just did?", "what changed?" | while live vision is on: the last movement, with when it was |
+| "Find the PDF I downloaded yesterday", "open it", "put it in that folder" | files in your home folder; when several fit he asks which |
+| "Open Firefox, go to YouTube, open my home folder and put both windows side by side" | one step after the other; "continue" does what a stop left |
+| "Play the first video", "close the YouTube tab", "what tabs are open?" | read from the page itself, not from a picture |
+| "Switch the sound to the TV", "open the wifi settings", "lock the screen" | checked afterwards; after a lock you need your password |
+
+"Desktop" in a sentence about a photo or a camera means your desk; a screenshot means the computer's screen.
+For the app: `/phone/ask` with `"pictures": true` says it can show them; `last.pictures` in `/phone/state` then lists `{id, source, caption, taken}`, and `POST /phone/picture {id}` gives the
+picture. `POST /phone/live {"on": true, "cameras": ["user", "desk"]}` switches live vision; `live` and `live_until` are in the state. Pictures and live vision are Tailscale only.
+`last.steps` in the state lists `{asked, status, say}` (`done`, `failed`, `asked`: waits for your answer, `left`: not started), and `doing` is `{step, of, what}` while he works on that phone's request, else null.
+`GET /phone/tools` is the list of what he can do (`ToolBook.cs`): what each tool needs, whether it asks first, and how it's checked. The planner may use only those marked `free`.
+
 ## Cameras
 
 Two webcams on the server, each with a job. They're known by USB maker and model, so another port, a replug or a restart changes nothing:
@@ -152,14 +200,23 @@ Two webcams on the server, each with a job. They're known by USB maker and model
 | "What's on my desk?", "look at my desk" | one picture with the Microsoft |
 | "What am I holding?" | the Logitech, then the Microsoft if there's nothing in your hand |
 | "Can you read this?" | the Microsoft at full size, then the Logitech |
-| "What colour is it?", "look again" | a new picture each time, for a few minutes after an answer |
-| "Switch cameras", "use the desk camera" | that one for the next ten minutes |
+| "What colour is it?", "look again", "what about now?" | a new picture each time, after an answer |
+| "What changed?", "am I still doing that?", "is it still there?" | a new picture, checked against the last one of that camera (up to ten minutes) |
+| "What was I holding before?", "when did you last see me?" | no picture: what he remembers seeing, with the time |
+| "Switch cameras", "switch back", "use the desk camera" | that one for the next ten minutes |
+| "Switch cameras and look at me", "look at me, then at my desk" | each step in order; "me" and "my desk" always get their own camera |
 | "… on my PC" | the cameras of the main PC, once linked |
 | "Remember what's on my desk" | keeps the words, not the picture |
 | "Are the cameras connected?" | says which are |
 
-- **Only when you ask.** One picture is taken, looked at by a model on this server, and gone; nothing is recorded or written to disk. The camera closes four
-  seconds later. What was read from a paper isn't logged either.
+- **In your own words,** English or Arabic: the request is read by what it's about, not by set sentences. What only might be about the room ("is this tie straight?") gets a
+  yes or no from the vision model first, without a picture. Code: `src/Jarvis.Core/Vision/VisionTalk.Understand.cs`, `VisionArabic.cs`.
+- **Only when you ask.** A picture is looked at by a model on this server and never written to disk. The last one of each camera stays in memory for ten minutes, for
+  "what changed?"; a restart or "forget our conversations" drops it sooner. The camera closes four seconds later. What was read from a paper isn't logged either.
+- **Always a new picture.** The driver stamps each frame with the time; one from before the question, or the same one twice, is refused.
+- **Now and before are kept apart.** What was seen goes to `data/seen.jsonl` (words only, 30 days) and not into the conversation, where the language model repeated it as if it
+  were now. If the language model claims to see something, JARVIS looks instead.
+- **Why did he say that?** `journalctl -u jarvis | grep -E "Intent|Looked"`: how the request was understood, the camera, when it was asked, when the frame was taken, how old it was, and how long the model took.
 - **No picture, no answer.** Unplugged, in use by another program, a covered lens or a broken picture: he says so.
 - **The graphics card:** the vision model (`qwen3-vl:2b-instruct`, about 2.7 GB with a picture) fits beside `qwen3:1.7b` on a 6 GB card, so talking goes on as before.
   It starts when you ask, in about a second, and closes 45 seconds after the last question (`vision.keep_seconds`). JARVIS runs it himself with the `llama-server`
@@ -221,6 +278,8 @@ Restarting or stopping a container goes through `/phone/ask` in words, so the ru
 | What you see | What to do |
 | --- | --- |
 | `jarvis status` says JARVIS isn't running | `journalctl -u jarvis -n 50` says why |
+| "L80: it isn't plugged in" | Plug it in; he finds it within 2 seconds. `jarvis mic` shows what PipeWire sees |
+| He speaks, but nothing is heard | `jarvis mic`: another output or a low volume? `jarvis mic output tv`, `jarvis mic volume 85` |
 | "Room mic: … cannot find card" | Wrong `microphone`: `arecord -l`, then e.g. `plughw:1,0` |
 | He hears himself | Use a headset-style mic or move the speaker away; he ignores the mic while he talks |
 | "Ollama isn't answering" | `curl 127.0.0.1:11434/api/tags`; start Ollama or publish its Docker port on 127.0.0.1 |

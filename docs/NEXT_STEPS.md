@@ -14,6 +14,50 @@ NOT RUN: anything on his iPhone (signing, keeping the pairing, microphone, speec
 Server 2 with its cameras, vision model, voice, n8n and Server One; the PC's cameras and Wake-on-LAN.
 Not there: speaking on the PC or a TV from the app (the PC's JARVIS has no request for it, and there is no TV driver); restarting or shutting down a whole server (not on
 the approved list, on purpose); names of Server 2's own containers (JARVIS has no Docker access there).
+## 2026-12-27 (00:45): the first run on the live server, and what it got wrong
+
+Run through the signed phone API with a temporary pairing ("Claude test"), each answer compared with GNOME's own list of windows, the disk, `wpctl` and `playerctl`.
+Worked: both cameras live side by side on the TV; "Open Firefox, go to YouTube, open my home folder and put both windows side by side" in 1.1 s; tabs listed, switched and closed; YouTube searched, first video played, paused,
+full screen and back; files found by day, moved, undone, renamed, trashed after a yes, restored (disposable files); sound to the TV and back; windows placed, side by side, undone, workspaces; a photo and a screenshot
+fetched by number; live vision on two cameras for 20 s with "what did I just do", stopped per camera and at once (6 % of one core; GPU memory 2.7 GB before, 5.3 of 6 with the vision model loaded).
+Wrong, corrected in 8f766fe and df15776, **NOT RUN live until the next deploy**: "Take a photo of my desk and show it to me on the TV" described it and showed nothing; the longer one showed it twice; "put it where it was before"
+put a photo from minutes earlier on the TV; "go back" left the browser; "go to YouTube" stayed on the open video; another tab "in Firefox"; one folder up from a folder in Documents; a folder beside an app.
+New and NOT RUN live: the planner's list of tools (measured with qwen3:1.7b by itself: 0.3 to 0.6 s a part; it also makes steps out of remarks, so a rule decides first), `last.steps`, `doing`, `/phone/tools`.
+The desktop key was replaced on 27 Dec: a developer's session had used it for a request. No copy of it was found in the logs, the repository or the session's files.
+
+## 2026-12-27 (00:30): the L80 microphone, "Hey Jarvis", and sound through the desktop
+
+How it works and what the app has to send: docs/LINUX_SERVER.md, "The room microphone and the wake word". Code: `RoomAudio.cs`, `SoundDoor.cs`, `OnnxRuntime.cs`, `VoiceLoop.cs`, `Alsa.cs`.
+Verified on this server with the real L80, TV, models and echo canceller, by a second copy of the server beside the live one, which isn't changed until a deploy:
+- Him in the room: "Hey Jarvis", then "How are you today?", "Minimize Firefox", "Bring back Firefox" without it. Talking over an answer stopped it three times.
+- His voice on the TV at 85 %: whisper reads it in the plain sound and finds nothing in the cleaned one; a 17-second answer neither stopped nor woke him. Five made-up voices: "Hey Jarvis" 0.96 to 1.00, "Hey Travis" at most 0.23.
+  Only "Jarvis" in the middle of a sentence can also wake him (0.43 to 1.00).
+- The L80 turned off and on in PipeWire, and the helper restarted: hearing again within 2 to 4 seconds.
+**The L80's own output makes no sound in the room:** neither its microphone nor the BRIO's heard anything played there at 87 %. It takes sound without an error. Perhaps it's only a headphone socket.
+NOT RUN: the installed service; pulling the plug; a real restart of the machine; `jarvis enroll` with the L80; the app (the room screen isn't built in it).
+
+## 2026-12-27 (00:20): pictures, live vision, files and the browser
+
+How to use it, and what the app has to send: docs/LINUX_SERVER.md, "Pictures, live vision and everyday orders". From his three failed requests at 23:25 on 26 Dec ("… take a photo and show it to me").
+Verified: 482 tests; server and Windows app build without warnings. On the real desktop, piece by piece and not through JARVIS: the picture window on the 4K TV (first picture 385 ms, then 20 to 100 ms, 253 MB while
+open); reading a YouTube page (26 things before, 119 now, 0.37 s) and playing a video by clicking it by name; pausing with playerctl. Both real cameras together for 20 s: no movement seen on a still desk,
+8 % of one core. FilePick, HomeFiles and FileTalk on a real throwaway folder.
+NOT RUN until it's installed: all of it through JARVIS himself, by voice, phone or room; live vision with the model; "send to my phone" (the app can't show pictures yet); switching the real sound output; the lock.
+Still to do: the outcome of each step for the app; wider orders for the model's planner; the main PC.
+
+## 2026-12-26 (23:15): the cameras, understood and never out of date
+
+From his test on the iPhone. What was wrong, from the live log:
+- "Looking at the desk what do you see" → "Which app do you mean?": vision was recognised by whole sentences; the rest went to the desktop, where the small model made up a window order.
+- "OK switch cameras and look at me" → an old thumbs-up: not recognised either, so it went to the conversation. **No picture was taken.** What was seen before was in the conversation's
+  history, and qwen3:1.7b said it again. The camera buffers weren't the cause. "What colour is it?" also gave the vision model the old answer, which it then half repeated.
+Now: requests are read by step (`VisionTalk.Understand.cs`); sightings are in `VisualMemory`, not in the conversation; frames are checked by the driver's clock (`V4l2Cameras.Fresh`,
+`CameraBook.TakeAsync`); "what changed" and "still" check single claims, yes or no, in the new picture.
+Measured: qwen3-vl isn't at fault and stays. Asked for the difference between two pictures it invents one when there's none; single claims were right 8 of 8 comparisons. qwen3:1.7b can't
+judge whether a request needs eyes (17 of 32), the vision model does it better (25 of 32), so rules come first and advice, prices and films never reach the judge.
+Verified by a second copy of this build beside the live one, through the signed `/phone/ask` the iPhone uses: his conversation and about 60 other requests, three in Arabic; scenes changed between requests
+(thumbs-up and none, a juice box there and gone) through the PC camera protocol, and the two real cameras: frames taken 9 to 18 ms after asking with the camera open, 1.1 to 1.9 s when it had to start.
+NOT RUN: him in front of the real camera, changing gestures; the main PC's own cameras; by voice in the room. Answers to Arabic are in English.
 
 ## 2026-12-26 (22:40): the vision model on the live service
 
