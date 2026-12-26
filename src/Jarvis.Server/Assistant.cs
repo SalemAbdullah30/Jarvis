@@ -19,6 +19,8 @@ internal sealed class Assistant(Agenda agenda, AgendaTalk talk, AutomationDialog
     private readonly RuleWatch _rules = new(agenda);
     /// <summary>What runs now belongs to something scheduled: that has its own line in the history.</summary>
     private readonly AsyncLocal<bool> _scheduled = new();
+    /// <summary>What runs now is one of the checks after an update: it doesn't belong in his history. One request at a time.</summary>
+    public bool Checking { get; set; }
     private DateTime _lookedAt;
     private readonly CancellationTokenSource _stop = new();
 
@@ -29,7 +31,7 @@ internal sealed class Assistant(Agenda agenda, AgendaTalk talk, AutomationDialog
     public void Start()
     {
         Log.Write($"Agenda: {agenda.Items.Count} entries; the next is {(agenda.Items.FirstOrDefault() is { } next ? $"\"{ServerBrain.Loggable(next.Text)}\", {TimeWords.Say(next.Due, DateTime.Now)}" : "nothing")}.");
-        automations.Ran = (w, ok, said, took) => { if (!ok || !_scheduled.Value) runs.Add(new(DateTime.Now, w.Id, w.Name, "workflow", ok, said, Math.Round(took.TotalSeconds, 1))); };
+        automations.Ran = (w, ok, said, took) => { if (!Checking && (!ok || !_scheduled.Value)) runs.Add(new(DateTime.Now, w.Id, w.Name, "workflow", ok, said, Math.Round(took.TotalSeconds, 1))); };
         agenda.Missed = i => runs.Add(new(i.Due, i.Id, i.Text, "schedule", false, "Skipped: the server was off at that time."));
         watcher.Seen = SeenAsync;
         watcher.Hushed = i => prefs.Now.Hushed.Contains(i.Key);

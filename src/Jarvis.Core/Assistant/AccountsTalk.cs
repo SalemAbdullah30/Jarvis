@@ -21,6 +21,7 @@ public interface IAccounts
 /// </summary>
 public sealed partial class AccountsTalk(IAccounts accounts)
 {
+    // An account he hasn't connected is waiting for him, not a failure: the answer says how, and nothing is counted as failed.
     public async Task<AgendaReply?> HandleAsync(string request, bool his, DateTime now, CancellationToken ct)
     {
         var t = Words.Plain(request);
@@ -39,18 +40,18 @@ public sealed partial class AccountsTalk(IAccounts accounts)
         if (Mail().IsMatch(t))
         {
             if (!his) return new("Your email is only for you.", false);
-            return new(accounts.Google ? await MailAsync(t.Contains("important") || t.Contains("urgent"), ct).ConfigureAwait(false) ?? "I couldn't reach Gmail just now." : GoogleHow, accounts.Google);
+            return new(accounts.Google ? await MailAsync(t.Contains("important") || t.Contains("urgent"), ct).ConfigureAwait(false) ?? "I couldn't reach Gmail just now." : GoogleHow);
         }
         if (Course().IsMatch(t) && (accounts.Canvas || Regex.IsMatch(t, @"\b(?:canvas|assignments?|homework|coursework)\b")))
         {
             if (!his) return new("Your coursework is only for you.", false);
             var days = t.Contains("today") ? 1 : t.Contains("tomorrow") ? 2 : t.Contains("month") ? 31 : t.Contains("week") ? 8 : 15;
-            return new(accounts.Canvas ? await CourseworkAsync(now, days, true, ct).ConfigureAwait(false) ?? "I couldn't reach Canvas just now." : CanvasHow, accounts.Canvas);
+            return new(accounts.Canvas ? await CourseworkAsync(now, days, true, ct).ConfigureAwait(false) ?? "I couldn't reach Canvas just now." : CanvasHow);
         }
         if (Calendar().IsMatch(t) && Mine().IsMatch(t))
         {
             if (!his) return new("Your calendar is only for you.", false);
-            if (!accounts.Google) return new(GoogleHow, false);
+            if (!accounts.Google) return new(GoogleHow);
             var week = t.Contains("week");
             var from = t.Contains("tomorrow") ? now.Date.AddDays(1) : TimeWords.Find(Regex.Replace(t, @"\b(?=(?:sun|mon|tues|wednes|thurs|fri|satur)day\b)", "on "), now) is { } w && !week && !t.Contains("today") ? w.At.Date : now.Date;
             return new(await EventsAsync(from, week ? 7 : 1, now, true, ct).ConfigureAwait(false) ?? "I couldn't reach your Google Calendar just now.");

@@ -150,9 +150,9 @@ internal static class AutomationTalkTests
         });
         t.Test("Memory: the same thing twice is one, and can be corrected", () =>
         {
-            var m = new LongTermMemory(Path.Combine(Path.GetTempPath(), $"jarvis-memory-{Guid.NewGuid():N}.json"));
+            var file = Path.Combine(Path.GetTempPath(), $"jarvis-memory-{Guid.NewGuid():N}.json"); var m = new LongTermMemory(file);
             m.Put("I like football", Now); m.Put("I like football a lot", Now); m.Put("I like football", Now); m.Put("My sister lives in Portland", Now); t.Equal(2, m.All().Count); m.Put("the gym opens at 9", Now); m.Put("the gym closes at 10", Now); var n = m.All().Count; t.Equal(4, n); t.True(m.Remove(m.All()[3].Id)); t.True(m.Remove(m.All()[2].Id)); n = 2;
-            t.Equal("", MemoryOrders.Parse("what do you remember about me")!.Text); t.True(m.Correct(m.Numbered(n)!.Id, "My sister lives in Seattle").Ok); t.Contains("Seattle", m.All()[n - 1].Text); t.True(m.Remove(m.All()[0].Id)); t.Equal(n - 1, m.All().Count); t.Equal("football", Asking.Interests(["I like football"])[0]);
+            t.Equal("", MemoryOrders.Parse("what do you remember about me")!.Text); t.True(m.Correct(m.Numbered(n)!.Id, "My sister lives in Seattle").Ok); t.Contains("Seattle", m.All()[n - 1].Text); t.True(m.Remove(m.All()[0].Id)); t.Equal(n - 1, m.All().Count); t.Equal("football", Asking.Interests(["I like football"])[0]); File.Delete(file);
         });
     }
 

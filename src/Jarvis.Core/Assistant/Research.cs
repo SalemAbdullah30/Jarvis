@@ -25,7 +25,10 @@ public sealed partial class ResearchTalk(string? file, Func<string, bool, Cancel
 
     public IReadOnlyList<Research> All { get { lock (_lock) return _all.ToList(); } }
     public void Elsewhere() => _current = false;
-    private Research? Last(DateTime now) { lock (_lock) return _all.LastOrDefault() is { } r && now - r.At < TimeSpan.FromMinutes(30) ? r : null; }
+    /// <summary>The checks after an update: answered and followed up like his own, but not kept as something he looked into.</summary>
+    public bool Trial { get; set; }
+    private Research? _trial;
+    private Research? Last(DateTime now) { lock (_lock) return (Trial ? _trial : _all.LastOrDefault()) is { } r && now - r.At < TimeSpan.FromMinutes(30) ? r : null; }
 
     public static string? Topic(string request)
     {
@@ -83,7 +86,8 @@ public sealed partial class ResearchTalk(string? file, Func<string, bool, Cancel
         var sources = Read(body);
         if (sources.Count == 0) return new($"I found no source I could read about {topic}.", false);
         var r = new Research(topic, now, sources);
-        lock (_lock)
+        if (Trial) _trial = r;
+        else lock (_lock)
         {
             _all.RemoveAll(x => x.Topic.Equals(topic, StringComparison.OrdinalIgnoreCase));
             _all.Add(r);

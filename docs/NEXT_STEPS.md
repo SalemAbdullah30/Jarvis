@@ -8,7 +8,9 @@
 - "Diagnose on my server too" (the phone's spelling of Server Two) went to the model, which opened Firefox. `DeviceTalk.Heard` puts it right first.
 - The dashboard has a section with the numbers for automations, tasks and failed runs.
 
-Verified: build without warnings, 451 tests. NOT RUN: the live system until `sudo deploy` has been run; the way back in `jarvis update`.
+Verified: build without warnings, 451 tests. Installed on 26 Dec at 21:23; every live check passed. Google and Canvas wait for him to connect them.
+Changed afterwards, live with the next deployment (built, NOT RUN): an account that isn't connected counts as waiting, the checks of a deployment stay out of
+his history, and deploy.sh refuses a checkout that lacks what's on GitHub. NOT RUN: the way back in `jarvis update`.
 
 ## 2026-12-26 (night): phase 2, automation by conversation and speaking up by himself
 

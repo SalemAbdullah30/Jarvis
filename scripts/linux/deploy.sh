@@ -26,6 +26,12 @@ if [ "${1:-}" = --undo ]; then
   echo "The version from before $(basename "$last") is back. Log out of Ubuntu and back in once."; exit 0
 fi
 
+# Several people or sessions may work on JARVIS at once: a checkout without what's on GitHub would take that off this server again.
+if branch=$(as_user git -C "$HERE" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null); then
+  as_user git -C "$HERE" fetch -q 2>/dev/null || echo "GitHub can't be reached; comparing with what was fetched last."
+  as_user git -C "$HERE" merge-base --is-ancestor "$branch" HEAD || die "this checkout lacks changes that are on GitHub ($branch): $(as_user git -C "$HERE" log --format=%h HEAD.."$branch" | tr '\n' ' '). Run git pull --rebase in $HERE first; nothing was changed."
+fi
+
 NEW=$(sudo -u "$WHO" mktemp -d); trap 'rm -rf "$NEW"' EXIT
 echo "Building…"
 sudo -u "$WHO" env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet publish "$HERE/src/Jarvis.Server/Jarvis.Server.csproj" -c Release -o "$NEW/app" -v quiet --disable-build-servers > "$NEW/log" 2>&1 || { tail -20 "$NEW/log"; die "the build failed; nothing was changed."; }
@@ -59,7 +65,7 @@ echo "JARVIS is updated and running."
 # One real request for each part. They aren't kept as his, and the reminder takes itself away again.
 echo "Checking the live system…"; fails=0
 ONLY=$*   # "sudo ~/jarvis/deploy weather prayer": after a small fix, only those checks
-ask() { local r; [ -z "$ONLY" ] || grep -qiE -- "${ONLY// /|}" <<< "$1 $2 ${3:-}" || return 0; if r=$(timeout 90 /usr/local/bin/jarvis ask --check "$1" 2>&1) && grep -qiE -- "$2" <<< "$r"; then echo "  ok    $1"; else echo "  FAIL  $1"; fails=$((fails+1)); fi; r=${r#JARVIS }; echo "        ${r:0:260}"; }
+ask() { local r; [ -z "$ONLY" ] || grep -qiE -- "${ONLY// /|}" <<< "$1 $2 ${3:-}" || return 0; if r=$(timeout 90 /usr/local/bin/jarvis ask --check "$1" 2>&1) && grep -qiE -- "$2" <<< "$r"; then if grep -q "isn't connected yet" <<< "$r"; then echo "  wait  $1 (that account waits for you to connect it)"; else echo "  ok    $1"; fi; else echo "  FAIL  $1"; fails=$((fails+1)); fi; r=${r#JARVIS }; echo "        ${r:0:260}"; }
 ask "check your automation system" "connected"
 if [ -z "$flows" ] && [ -f /opt/n8n/compose.yml ]; then
   ask "what's the weather" "degrees"; ask "and tomorrow?" "tomorrow in kuwait" weather; ask "what's the news" "top news"; ask "convert 100 dollars to dinars" "dinar"; ask "when is the next prayer" "next prayer in .* is .* at .*, in [0-9]"

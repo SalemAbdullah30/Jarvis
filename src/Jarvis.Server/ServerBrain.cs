@@ -151,6 +151,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             TurnResult result;
             _arabic = ArabicOrders.IsArabic(clean);
             _depth = 0;
+            assistant.Checking = skills.Research.Trial = from == From.Check;
             try { result = await DecideAsync(English(clean), from, owner ?? from != From.Room, acting.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { result = new TurnResult(ServerAct.Stop, actions.Last?.Id == before ? "Stopped." : "I stopped part-way. Say \"undo that\" to take back what was done.", "stopped"); }
             if (_arabic && ArabicRequests.Answer(result.Reply) is { } inArabic) result = result with { Reply = inArabic, Spoken = result.Reply };
