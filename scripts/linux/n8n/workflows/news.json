@@ -1,0 +1,119 @@
+{
+  "id": "jarvisNews000000",
+  "name": "Jarvis 03 - News",
+  "nodes": [
+    {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "webhookId": "eb5c29a1-0063-512f-9a55-c3560a7e27d0",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jarvis/v1/news",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "jarvisWebhookKey",
+          "name": "Jarvis Webhook Key"
+        }
+      },
+      "id": "5fe35f8a-cf7b-56a4-a0e7-201263b0fa73",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Feed",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "url": "={{ (() => { const t = String($json.body.topic).toLowerCase().trim(), ar = $json.body.language === 'ar', bbc = { top: 'world', world: 'world', tech: 'technology', technology: 'technology', business: 'business', science: 'science_and_environment', health: 'health' }; if (!ar && bbc[t]) return `https://feeds.bbci.co.uk/news/${bbc[t]}/rss.xml`; const where = ar ? 'hl=ar&gl=KW&ceid=KW:ar' : 'hl=en-US&gl=US&ceid=US:en'; return ar && t === 'top' ? `https://news.google.com/rss?${where}` : `https://news.google.com/rss/search?q=${encodeURIComponent(t)}%20when:3d&${where}`; })() }}",
+        "options": {}
+      },
+      "id": "5cda8fde-4cef-522f-bfb8-974424ae9518",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "name": "Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const q = $('Webhook').first().json.body;\nconst ar = q.language === 'ar';\nconst bad = message => [{ json: { ok: false, message } }];\n\nconst clean = s => String(s ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim();\nconst seen = new Set(), items = [];\nfor (const { json: a } of $input.all()) {\n  const source = / - [^-]{2,40}$/, title = clean(a.title).replace(String(a.link).includes('news.google') ? source : /$^/, '');\n  const key = title.toLowerCase().slice(0, 40);\n  if (!title || seen.has(key)) continue;\n  seen.add(key);\n  const text = clean(a.contentSnippet ?? a.content);\n  items.push({ title, text: text.startsWith(title.slice(0, 30)) ? '' : text.slice(0, 400), link: a.link });\n  if (items.length === 6) break;\n}\nconst top = String(q.topic).toLowerCase() === 'top';\nif (!items.length) return bad(ar ? 'ما لقيت أخبار.' : `I found no news${top ? '' : ` about ${q.topic}`}.`);\nconst five = items.slice(0, 4).map((x, k) => `${k + 1}: ${x.title}`);\nreturn [{ json: { ok: true, message: `${ar ? 'أهم الأخبار' : top ? 'The top news' : `News about ${q.topic}`}. ${five.join(ar ? '؛ ' : '; ')}.`, items } }];"
+      },
+      "id": "ba4b5de4-1346-52df-8ca6-9fd1d23bfe08",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "49ef4b07-c549-5a2d-82f3-df740cae2633",
+      "position": [
+        660,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Feed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feed": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 40
+  }
+}

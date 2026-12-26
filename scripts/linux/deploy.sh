@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Puts the JARVIS in this checkout on this server, without GitHub.   sudo bash scripts/linux/deploy.sh          build and install
-#                                                                    sudo bash scripts/linux/deploy.sh --undo   the version before it
-# Changes only: /opt/jarvis/app, JARVIS's GNOME extension, and GNOME's accessibility switch for you (how JARVIS reads buttons and text).
+# Puts the JARVIS in this checkout on this server, without GitHub.   sudo ~/jarvis/deploy          build and install
+#                                                                    sudo ~/jarvis/deploy --undo   the version before it
+# Changes only: /opt/jarvis/app, the workflows that come with JARVIS (n8n/install-workflows.sh), JARVIS's GNOME extension, and GNOME's accessibility switch for you (how JARVIS reads buttons and text).
 # First it copies the app, the extension, the settings and what JARVIS remembers to /opt/jarvis/backup/DATE (root's, the last three are
 # kept). If the new one doesn't start, the old one goes back by itself. Settings, memory and paired phones aren't touched.
 set -Eeuo pipefail   # E: the way back below also counts inside functions
@@ -34,6 +34,8 @@ B=$R/backup/$(date +%Y%m%d-%H%M%S); install -d -m 700 $R/backup "$B"; chown root
 cp -a $R/app $R/config $R/data "$B/"; [ ! -d "$EXT" ] || cp -a "$EXT" "$B/extension"
 echo "Saved the current version in $B."
 
+flows=""; [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
+
 chown -R jarvis:jarvis "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.new
 trap 'trap - ERR; echo "That went wrong halfway; putting the old version back." >&2; back "$B"' ERR
 systemctl stop jarvis; rm -rf $R/app; mv $R/app.new $R/app; extension "$HERE/scripts/linux/gnome-extension/$UUID"
@@ -48,9 +50,27 @@ as_user systemctl --user restart jarvis-desktop || echo "The desktop helper didn
 as_user gsettings set org.gnome.desktop.interface toolkit-accessibility true || echo "Couldn't turn accessibility on: JARVIS may not see buttons in Firefox."
 ls -1d $R/backup/*/ | head -n -3 | xargs -r rm -rf
 
+echo "JARVIS is updated and running."
+[ "$(as_user gnome-extensions info $UUID 2>/dev/null | grep -oP 'Version: \K\d+')" = "$(grep -oP '"version": \K\d+' "$EXT/metadata.json")" ] || echo "Log out of Ubuntu and back in once (on the TV), so the new window control starts."
+[ -z "$flows" ] || echo "$flows"
+
+# One real request for each part. They aren't kept as his, and the reminder takes itself away again.
+echo "Checking the live system…"; fails=0
+ask() { local r; if r=$(timeout 90 /usr/local/bin/jarvis ask --check "$1" 2>&1) && grep -qiE -- "$2" <<< "$r"; then echo "  ok    $1"; else echo "  FAIL  $1"; fails=$((fails+1)); fi; r=${r#JARVIS }; echo "        ${r:0:260}"; }
+ask "check your automation system" "connected"
+if [ -z "$flows" ] && [ -f /opt/n8n/compose.yml ]; then
+  ask "what's the weather" "degrees"; ask "and tomorrow?" "tomorrow"; ask "what's the news" "top news"; ask "convert 100 dollars to dinars" "dinar"; ask "when is the next prayer" " at "
+  ask "who was Ibn Battuta" "wikipedia"; ask "is github.com up" "is up"; ask "translate good morning to arabic" "صباح"; ask "what time is it in London" "london"; ask "شلون الجو بكرة" "بكرة"
+fi
+ask "remind me tomorrow at 5 pm about the update check" "remind you"; ask "cancel the reminder about the update check" "cancelled"
+ask "morning briefing" "servers"; ask "is any maintenance needed" "server"; ask "how is the server doing" "processor"
+! grep -q "update check" $R/data/agenda.json 2>/dev/null || { echo "  FAIL  the check's reminder is still there"; fails=$((fails+1)); }
+if [ -f $R/n8n.key ] && [ -d /var/lib/docker/volumes/n8n_data/_data ]; then
+  if grep -rqFf <(tr -d '[:space:]' < $R/n8n.key; echo) /var/lib/docker/volumes/n8n_data/_data; then echo "  FAIL  JARVIS's key is in plain text in n8n's data"; fails=$((fails+1)); else echo "  ok    JARVIS's key is nowhere in n8n's data"; fi
+fi
+[ $fails = 0 ] && echo "ALL CHECKS PASSED." || echo "$fails CHECK(S) FAILED; the others passed."
+echo "To go back:  sudo ~/jarvis/deploy --undo"
 if ! command -v tesseract >/dev/null; then
   a=""; { true < /dev/tty; } 2>/dev/null && read -r -p "Also install Tesseract (about 5 MB, from Ubuntu), so JARVIS can read windows that don't describe themselves? [y/N] " a < /dev/tty || true
   [[ ! $a =~ ^[Yy] ]] || apt-get install -y -qq tesseract-ocr >/dev/null || echo "Tesseract didn't install; everything else works without it."
 fi
-echo "JARVIS is updated and running. Log out of Ubuntu and back in once (on the TV): then he can move and arrange windows."
-echo "To go back:  sudo bash $HERE/scripts/linux/deploy.sh --undo"

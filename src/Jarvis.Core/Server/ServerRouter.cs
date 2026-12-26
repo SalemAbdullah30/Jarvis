@@ -17,6 +17,10 @@ public enum ServerAct
     Control,
     /// <summary>An approved n8n workflow, or whether n8n answers (Automations.AutomationDialog).</summary>
     Automation,
+    /// <summary>Reminders, timers, scheduled requests and routines (Assistant.AgendaTalk, RoutineBook).</summary>
+    Agenda,
+    /// <summary>The morning or evening briefing (Assistant.DayBrief).</summary>
+    Briefing,
     /// <summary>"Remember that …", "what do you remember?", "forget …": kept in data/memory.json on this server.</summary>
     Memory,
     /// <summary>Something to do on the PC (he named it): passed to the JARVIS running there.</summary>

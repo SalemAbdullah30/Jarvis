@@ -1,5 +1,12 @@
 # Next steps
 
+## 2026-12-26 (evening): a personal assistant
+
+How it works: docs/LINUX_SERVER.md, "The assistant" and "Automations (n8n)". Agenda, routines, briefings, recall, upkeep, Arabic requests, eight n8n workflows, several requests in one sentence, `sudo ~/jarvis/deploy` with its own checks on the live system.
+
+Verified before installing: the Core tests; the workflows' code against the live sources. The deploy script checks the rest on the real server.
+Not there: a room microphone (none is connected; Arabic in the room also needs a multilingual whisper model), an Arabic voice, calendar and email (need his account), any driver for lights, TV or speakers, the Windows PC's agent.
+
 ## 2026-12-26: JARVIS runs approved n8n workflows
 
 How it works: docs/LINUX_SERVER.md, "Automations (n8n)". Code: `src/Jarvis.Core/Automations` (list, client, dialog), wired in `ServerBrain` and `ServerApp`.

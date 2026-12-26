@@ -107,7 +107,7 @@ namespace Jarvis.Server
                     "pair" or "pair-phone" => Pair(await Post(http, "local/pair", new JsonObject()), config.Link.Port),
                     "pair-pc" => await PairPcAsync(http, args),
                     "enroll" => await EnrollAsync(http),
-                    "ask" => Ask(await Post(http, "local/ask", new JsonObject { ["text"] = string.Join(' ', args.Where(a => a != "--speak")), ["speak"] = args.Contains("--speak") })),
+                    "ask" => Ask(await Post(http, "local/ask", new JsonObject { ["text"] = string.Join(' ', args.Where(a => a is not ("--speak" or "--check"))), ["speak"] = args.Contains("--speak"), ["check"] = args.Contains("--check") })),
                     "say" => Said(await Post(http, "local/say", new JsonObject { ["text"] = string.Join(' ', args) })),
                     "mute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = "off" })),
                     "unmute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = config.Listen.Mode == "off" ? "addressed" : config.Listen.Mode })),

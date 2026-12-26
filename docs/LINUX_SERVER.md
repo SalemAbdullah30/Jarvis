@@ -253,3 +253,18 @@ Watcher, every minute (containers and the SSH report every other one)
   out, and fails with a warning when it finds the key in n8n's data.
 - **Its installation** is in `/opt/n8n`; the same files are in `scripts/linux/n8n`, with placeholders for this server's Tailscale name (`compose.yml`) and for the devices that may open n8n (`Caddyfile`). `/opt/n8n/.env` holds
   `N8N_RUNNERS_AUTH_TOKEN` and is never in Git. Backups: every night at 03:30, the last 14 in `/var/backups/n8n` (root only); how to restore one is at the top of `backup.py`.
+- **The workflows that come with JARVIS** (weather, news, currency, prayer times, Wikipedia, website check, translation, world time) are in `scripts/linux/n8n/workflows`; `registry.json` there says what he may say for each.
+  `sudo ~/jarvis/deploy` imports and publishes them with JARVIS's key and puts the list in `/opt/jarvis/config/automations.d/assistant.json`. An entry with the same id in `automations.json` wins. They use free public
+  sources without an account; what's looked up or translated goes to those sites. Without a fitting phrase, a word from `hints` lets the model choose among them; anything but a report is asked about first.
+
+## The assistant: agenda, routines, briefings, memory
+
+By rule, not by the model (`src/Jarvis.Core/Assistant`, `src/Jarvis.Server/Assistant.cs`). On the TV's speaker and as a notification on the iPhone; from 23:00 to 7:00 only timers and alarms are said out loud.
+
+- **Reminders, timers, scheduled requests:** "remind me tomorrow at 5 to call mum", "make it 6", "snooze", "set a timer for 10 minutes", "every weekday at 9 open Firefox", "what's on my agenda?", "cancel the reminder about …".
+  Only what's done by rule can be scheduled. Missed by over 15 minutes (server off), a request is skipped; a reminder is told late. Kept in `data/agenda.json`.
+- **Routines:** "create a routine called movie night: open Firefox, set the volume to 60", "movie night", "what are my routines?". Kept in `data/routines.json`.
+- **Briefings:** "good morning", "evening briefing" any time. By themselves only after he chose a time: "set my morning briefing to 7:30", "evening briefing every weekday at 9 pm", "when is my morning briefing?", "turn off my briefings".
+- **Past conversations:** "what did I ask you yesterday?", "what did you tell me about the router?", "delete our conversation history". `data/history.jsonl`, 90 days, never with passwords or codes in it.
+- **Maintenance:** "is any maintenance needed?". Something urgent on this server is told once a week at most, at 11:00; "stop suggestions" ends it. He only advises.
+- **City:** "set my city to Dubai" for the weather and prayer times. **Arabic** for all of this in writing; the room voice and speech-to-text only know English.

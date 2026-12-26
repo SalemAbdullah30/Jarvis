@@ -86,7 +86,8 @@ public static class Vectors
     }
 }
 
-public sealed record PastTurn(DateTime At, string Said, string Reply, string? Vector = null);
+/// <param name="Talk">Said in conversation with the model, not a report, news or an order.</param>
+public sealed record PastTurn(DateTime At, string Said, string Reply, string? Vector = null, bool Talk = false);
 
 /// <summary>
 /// What the owner and JARVIS said to each other, kept on this PC (data\history.jsonl) so he can ask

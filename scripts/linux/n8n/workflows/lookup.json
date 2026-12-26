@@ -1,0 +1,131 @@
+{
+  "id": "jarvisLookup0000",
+  "name": "Jarvis 06 - Look something up",
+  "nodes": [
+    {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "webhookId": "c8808ba5-83af-5fff-aaae-a442c25f5b2c",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jarvis/v1/lookup",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "jarvisWebhookKey",
+          "name": "Jarvis Webhook Key"
+        }
+      },
+      "id": "6d4b381f-a99a-5b43-b272-b8cb7a3282a9",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Wikipedia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://' + (/[\\u0600-\\u06FF]/.test($json.body.topic) || $json.body.language === 'ar' ? 'ar' : 'en') + '.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exsentences=4&gsrsearch=' + encodeURIComponent($json.body.topic) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "jarvis-home-assistant/1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "id": "cc8f8e47-c701-51af-9f34-2aa872968f7b",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "name": "Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const q = $('Webhook').first().json.body;\nconst ar = q.language === 'ar';\nconst bad = message => [{ json: { ok: false, message } }];\n\nconst r = $input.first().json;\nif (r.error) return bad('Wikipedia is not answering.');\nconst page = Object.values(r.query?.pages ?? {})[0];\nlet text = String(page?.extract ?? '').replace(/\\s+/g, ' ');\nfor (let before = ''; before !== text;) { before = text; text = text.replace(/\\s*\\([^()]*\\)/g, ''); }\ntext = text.replace(/ ([,.;])/g, '$1').trim();\nif (!text) return bad(`I find nothing about ${q.topic} on Wikipedia.`);\nconst parts = text.match(/.+?(?:[.!؟](?=\\s+\\S)|$)/g) ?? [text];\nlet message = '';\nfor (const s of parts) { if (message && (message + s).length > 420) break; message += s; }\nreturn [{ json: { ok: true, message: `${message.trim().slice(0, 800)} (Wikipedia)` } }];"
+      },
+      "id": "aee8562f-0284-510a-90b7-c837a8be2604",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "10acf943-4247-50d0-92c2-cccf912b584c",
+      "position": [
+        660,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Wikipedia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wikipedia": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 40
+  }
+}

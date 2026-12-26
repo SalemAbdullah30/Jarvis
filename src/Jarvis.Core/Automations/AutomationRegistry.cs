@@ -18,6 +18,10 @@ public sealed class AutomationParameter
     public double? Min { get; set; }
     public double? Max { get; set; }
     public List<string> Options { get; set; } = [];
+    /// <summary>What a text has to look like. A phrase that would fill it with something else isn't this workflow's ("is my server up" isn't a website).</summary>
+    public string Pattern { get; set; } = "";
+
+    public bool Fits(string said) => Pattern.Length == 0 || Regex.IsMatch(said.Trim(), Pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     /// <summary>What he said as this parameter's value, or what's wrong with it.</summary>
     public (object? Value, string? Problem) Read(string said)
@@ -58,6 +62,8 @@ public sealed class Automation
     public string Permission { get; set; } = Confirm;
     /// <summary>What he says to run it. {name} stands for a parameter: "add {item} to my shopping list".</summary>
     public List<string> Phrases { get; set; } = [];
+    /// <summary>Words that hint at this workflow when no phrase fits: only then the model is asked whether he means it.</summary>
+    public List<string> Hints { get; set; } = [];
     public List<AutomationParameter> Parameters { get; set; } = [];
     public double TimeoutSeconds { get; set; } = 10;
     /// <summary>Its answer is for him only: read out, but not kept in JARVIS's log.</summary>
@@ -77,6 +83,21 @@ public sealed partial class AutomationRegistry
     public Automation? Find(string id) => Workflows.FirstOrDefault(w => w.Enabled && w.Id == id);
 
     public static AutomationRegistry Load(string file, out string? problem)
+    {
+        problem = null;
+        // The workflows that come with JARVIS (scripts/linux/n8n/workflows) are in automations.d; his own list goes first and wins.
+        var shipped = Path.Combine(Path.ChangeExtension(file, ".d"), "assistant.json");
+        var mine = One(file, out problem);
+        if (One(shipped, out var bad) is { Workflows.Count: > 0 } more)
+        {
+            var both = new AutomationRegistry { N8nUrl = mine.N8nUrl, Workflows = [.. mine.Workflows, .. more.Workflows.Where(w => mine.Workflows.All(m => m.Id != w.Id))] };
+            if ((bad = both.Problem()) is null) return both;
+        }
+        problem ??= bad;
+        return mine;
+    }
+
+    private static AutomationRegistry One(string file, out string? problem)
     {
         problem = null;
         if (!File.Exists(file)) return new();
@@ -112,13 +133,14 @@ public sealed partial class AutomationRegistry
             {
                 if (!ParameterName().IsMatch(p.Name) || p.Name == N8nClient.RequestId) return $"{w.Id}: \"{p.Name}\" isn't a usable parameter name";
                 if (p.Type is not ("text" or "number" or "choice")) return $"{w.Id}: {p.Name}: type must be text, number or choice";
+                try { p.Fits("x"); } catch (Exception ex) when (ex is ArgumentException) { return $"{w.Id}: {p.Name}: the pattern isn't a usable expression"; }
                 if (p.Type == "choice" && p.Options.Count == 0) return $"{w.Id}: {p.Name}: a choice needs options";
                 if (p.Default is { } d && p.Read(d).Problem is { } wrong) return $"{w.Id}: {p.Name}: the default doesn't fit ({wrong})";
             }
             foreach (var phrase in w.Phrases)
             {
                 var used = Placeholder().Matches(phrase).Select(m => m.Groups[1].Value).ToList();
-                if (Placeholder().Replace(phrase, "").Count(char.IsLetter) < 4) return $"{w.Id}: the phrase \"{phrase}\" is too loose";
+                if (Placeholder().Replace(phrase, "").Count(char.IsLetter) < 4 && !(used.Count > 1 && used.All(u => w.Parameters.Any(p => p.Name == u && p.Pattern.Length > 0)))) return $"{w.Id}: the phrase \"{phrase}\" is too loose";
                 if (used.Distinct().Count() != used.Count || used.Any(u => w.Parameters.All(p => p.Name != u))) return $"{w.Id}: the phrase \"{phrase}\" names a parameter that isn't there, or one twice";
             }
         }

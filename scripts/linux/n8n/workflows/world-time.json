@@ -1,0 +1,131 @@
+{
+  "id": "jarvisWorldtime0",
+  "name": "Jarvis 09 - World time",
+  "nodes": [
+    {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "webhookId": "733ef22c-9ce2-565f-a05b-a6a917980859",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jarvis/v1/world-time",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "jarvisWebhookKey",
+          "name": "Jarvis Webhook Key"
+        }
+      },
+      "id": "5822fbe4-2044-54e4-a790-fa7de1899a02",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Place",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&language=' + (/[\\u0600-\\u06FF]/.test($json.body.city) || $json.body.language === 'ar' ? 'ar' : 'en') + '&name=' + encodeURIComponent($json.body.city) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "jarvis-home-assistant/1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "id": "d8ad36f3-2b60-575c-a382-4b3d977ed35e",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "name": "Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const q = $('Webhook').first().json.body;\nconst ar = q.language === 'ar';\nconst bad = message => [{ json: { ok: false, message } }];\nconst place = $('Place').first().json;\nif (place.error) return bad('I could not reach the place finder.');\nconst p = place.results?.[0];\nif (!p) return bad(`I can't find a place called ${q.city}.`);\n\nconst at = new Date().toLocaleString(ar ? 'ar-u-nu-latn' : 'en-US', { timeZone: p.timezone, weekday: 'long', hour: 'numeric', minute: '2-digit' });\nreturn [{ json: { ok: true, message: ar ? `في ${p.name} الآن ${at}.` : `In ${p.name} it's ${at.replace(' at ', ', ')}.` } }];"
+      },
+      "id": "f479545b-ab27-59ab-8401-294bb6de4188",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "a2793c61-7ce3-5e9d-a951-9e6e4b003752",
+      "position": [
+        660,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Place",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Place": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 40
+  }
+}

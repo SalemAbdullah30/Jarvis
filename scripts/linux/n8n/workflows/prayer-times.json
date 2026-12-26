@@ -1,0 +1,169 @@
+{
+  "id": "jarvisPrayertime",
+  "name": "Jarvis 05 - Prayer times",
+  "nodes": [
+    {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "webhookId": "430fe2a2-cdb6-5f18-9498-77e9f3027f85",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jarvis/v1/prayer-times",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "jarvisWebhookKey",
+          "name": "Jarvis Webhook Key"
+        }
+      },
+      "id": "983b3ad3-d40b-5c5f-879e-9aafdfd39ca6",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Place",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&language=' + (/[\\u0600-\\u06FF]/.test($json.body.city) || $json.body.language === 'ar' ? 'ar' : 'en') + '&name=' + encodeURIComponent($json.body.city) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "jarvis-home-assistant/1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "id": "bf5b18a0-f4c9-526f-bc42-c679915ccd18",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "name": "Times",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.aladhan.com/v1/timings/' + new Date().toLocaleDateString('en-GB', { timeZone: $json.results?.[0]?.timezone ?? 'UTC' }).replaceAll('/', '-') + '?latitude=' + ($json.results?.[0]?.latitude ?? 'x') + '&longitude=' + ($json.results?.[0]?.longitude ?? 'x') + ({ KW: '&method=9', SA: '&method=4', AE: '&method=16', QA: '&method=10', EG: '&method=5', TR: '&method=13' }[$json.results?.[0]?.country_code] ?? '') }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "jarvis-home-assistant/1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "id": "cf7ec047-4a01-51fb-8d57-148d886809f9",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "name": "Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const q = $('Webhook').first().json.body;\nconst ar = q.language === 'ar';\nconst bad = message => [{ json: { ok: false, message } }];\nconst place = $('Place').first().json;\nif (place.error) return bad('I could not reach the place finder.');\nconst p = place.results?.[0];\nif (!p) return bad(`I can't find a place called ${q.city}.`);\n\nconst t = $input.first().json.data?.timings;\nif (!t) return bad('The prayer times service is not answering.');\nconst all = [['fajr', 'Fajr', 'الفجر'], ['sunrise', 'Sunrise', 'الشروق'], ['dhuhr', 'Dhuhr', 'الظهر'], ['asr', 'Asr', 'العصر'], ['maghrib', 'Maghrib', 'المغرب'], ['isha', 'Isha', 'العشاء']].map(([id, en, a]) => ({ id, name: ar ? a : en, at: t[en].slice(0, 5) }));\nconst clock = s => { const [h, m] = s.split(':').map(Number); return ar ? `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'صباحاً' : 'مساءً'}` : `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };\nconst now = new Date().toLocaleTimeString('en-GB', { timeZone: p.timezone, hour: '2-digit', minute: '2-digit' });\nconst prayers = all.filter(x => x.id !== 'sunrise');\nlet message;\nif (q.prayer === 'all') message = `${ar ? 'مواقيت الصلاة في' : 'Prayer times in'} ${p.name}: ${all.map(x => `${x.name} ${clock(x.at)}`).join(ar ? '، ' : ', ')}.`;\nelse {\n  const next = prayers.find(x => x.at > now), one = q.prayer === 'next' ? next ?? prayers[0] : all.find(x => x.id === q.prayer);\n  const min = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; }, left = (min(one.at) - min(now) + 1440) % 1440, h = Math.floor(left / 60), m = left % 60;\n  const passed = q.prayer !== 'next' && one.at <= now;\n  message = ar ? `${one.name} في ${p.name} الساعة ${clock(one.at)}${passed ? '' : `، بعد ${h ? `${h} ساعة و` : ''}${m} دقيقة`}.` : `${one.name} in ${p.name} ${passed ? 'was' : 'is'} at ${clock(one.at)}${passed ? '' : `, in ${h ? `${h} hour${h > 1 ? 's' : ''} and ` : ''}${m} minute${m === 1 ? '' : 's'}`}.`;\n}\nreturn [{ json: { ok: true, message } }];"
+      },
+      "id": "9229b118-0c8f-5793-873d-d0a5a2b5311e",
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "a00d8cc4-c534-5ac6-aa73-ab7b575aed4d",
+      "position": [
+        880,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Place",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Place": {
+      "main": [
+        [
+          {
+            "node": "Times",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Times": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 40
+  }
+}

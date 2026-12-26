@@ -35,7 +35,9 @@ internal sealed partial class RoomVoice : IDisposable
     /// <summary>Says it in the room. Returns null, or why it couldn't (the reply is still in the log and on the phone).</summary>
     public async Task<string?> SayAsync(string text, CancellationToken ct = default)
     {
-        if (!_settings.Enabled || string.IsNullOrWhiteSpace(text)) return null;
+        // The voice only knows English: Arabic words are left to the phone's screen.
+        if (Jarvis.Core.Server.ArabicOrders.IsArabic(text)) text = Arabic().Replace(text, " ");
+        if (!_settings.Enabled || !text.Any(char.IsAsciiLetterOrDigit)) return null;
         Stop();
         var mine = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _current = mine;
@@ -94,6 +96,9 @@ internal sealed partial class RoomVoice : IDisposable
 
     [GeneratedRegex(@"(?<=[.!?…])\s+")]
     private static partial Regex SentenceBreak();
+
+    [GeneratedRegex(@"[\p{IsArabic}]+(?:[\s،؛؟:.,\d]+[\p{IsArabic}]+)*")]
+    private static partial Regex Arabic();
 
     public void Dispose()
     {

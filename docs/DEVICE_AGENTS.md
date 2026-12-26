@@ -39,3 +39,8 @@ HTTP with JSON. The Ubuntu agent listens on 127.0.0.1 only and wants the shared 
 4. In the brain: one `DesktopLink` per computer, chosen by the name he says ("on my PC"), with an action memory for each.
 
 Home server 1 (Ubuntu) can run the Ubuntu agent as it is, once step 3 exists. Nothing is installed there without his yes.
+
+## Lights, the TV, speakers
+
+Prepared, nothing connected: `HomeDevices.cs` reads `config/home.json` (a list of `id`, `name`, `kind`: light, tv, speaker, climate or plug, `driver`, `address`, `room`, `enabled`) and hands "turn off the living room lights" or "dim the lights to 30"
+to an `IHomeDriver`, one class per brand or protocol. There is no driver yet, so he says that nothing is connected. A driver answers with what the device reported.

@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Jarvis.App.Speech;
+using Jarvis.Core.Assistant;
 using Jarvis.Core.Automations;
 using Jarvis.Core.Chat;
 using Jarvis.Core.Devices;
@@ -49,6 +50,7 @@ internal sealed class ServerApp : IDisposable
     private readonly AlertsDoor _alerts;
     private readonly AutomationRegistry _automations;
     private readonly N8nClient _n8n;
+    private readonly Assistant _assistant;
 
     public ServerApp(ServerConfig config, AppPaths paths)
     {
@@ -102,7 +104,20 @@ internal sealed class ServerApp : IDisposable
         if (badAutomations is not null) Log.Write($"config/automations.json isn't used: {badAutomations}.");
         _n8n = new N8nClient(_automations.N8nUrl, () => ServerPaths.N8nKey(paths));
         var automations = new AutomationDialog(_automations, _n8n.RunAsync, Log.Write);
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations);
+        var agenda = new Agenda(Path.Combine(paths.Data, "agenda.json"));
+        automations.City = () => agenda.City;
+        bool Runnable(string said) => _brain!.Runnable(said);
+        var agendaTalk = new AgendaTalk(agenda, Runnable);
+        var routines = new RoutineBook(Path.Combine(paths.Data, "routines.json"), Runnable);
+        var history = new ConversationHistory(Path.Combine(paths.Data, "history.jsonl"));
+        // A restart doesn't end a conversation: what was just said is still there for "and why is that?".
+        foreach (var t in history.Search("", null, DateTime.Now, config.Model.MemoryTurns).Where(t => t.Talk && DateTime.Now - t.At < TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes))) conversation.Record(t.Said, t.Reply, t.At, chat: true);
+        var recall = new RecallTalk(history);
+        var things = HomeDevices.Load(Path.Combine(paths.Root, "config", "home.json"), out var badHome);
+        if (badHome is not null) Log.Write($"config/home.json isn't used: {badHome}.");
+        _assistant = new Assistant(agenda, agendaTalk, automations, _watcher, _incidents, _registry, recall, _voice, Jarvis.Core.Config.Owner.Name) { Runnable = Runnable };
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []));
+        _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -143,6 +158,7 @@ internal sealed class ServerApp : IDisposable
         Log.Write($"Automations: {_automations.Workflows.Count(w => w.Enabled)} approved workflow(s) in n8n.");
         _alerts.Start();
         _watcher.Start();
+        _assistant.Start();
         _ = Task.Run(async () => Log.Write(!_config.Desktop.Enabled ? "Desktop control: off (desktop.enabled)."
             : await _desktop.ReadyAsync(CancellationToken.None) ? "Desktop control: ready (the Ubuntu desktop on the TV)."
             : "Desktop control: not reachable yet. Log out of Ubuntu and back in once, so the helper and the GNOME extension start."));
@@ -486,7 +502,7 @@ internal sealed class ServerApp : IDisposable
                 var text = s("text")?.Trim();
                 if (string.IsNullOrEmpty(text)) return Reply.Error(400, "nothing to ask");
                 var speak = json?["speak"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
-                var result = await _brain.HandleAsync(text, From.Console, speak, ct).ConfigureAwait(false);
+                var result = await _brain.HandleAsync(text, json?["check"]?.GetValue<bool>() == true ? From.Check : From.Console, speak, ct).ConfigureAwait(false);
                 return Reply.Json(200, new JsonObject { ["act"] = result.Act.ToString(), ["reply"] = result.Reply, ["problem"] = result.Problem });
             case ("POST", "/local/say"):
                 var say = s("text");
@@ -526,6 +542,7 @@ internal sealed class ServerApp : IDisposable
     {
         _link?.Dispose();
         _alerts.Dispose();
+        _assistant.Dispose();
         _watcher.Dispose();
         _push.Dispose();
         _loop?.Dispose();

@@ -1,0 +1,131 @@
+{
+  "id": "jarvisTranslate0",
+  "name": "Jarvis 08 - Translate",
+  "nodes": [
+    {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "webhookId": "308a9e91-b198-5baa-933b-a56e7f186fe1",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jarvis/v1/translate",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "jarvisWebhookKey",
+          "name": "Jarvis Webhook Key"
+        }
+      },
+      "id": "e818df3d-8407-56d3-a537-9e2c2a26b737",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Translation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent($json.body.text) + '&langpair=' + (/[\\u0600-\\u06FF]/.test($json.body.text) ? 'ar' : 'en') + '%7C' + ({ arabic: 'ar', english: 'en', french: 'fr', spanish: 'es', german: 'de', italian: 'it', turkish: 'tr', hindi: 'hi', urdu: 'ur' })[$json.body.to] }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "jarvis-home-assistant/1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "id": "c5a62175-866e-52b4-8fc7-d72e513b3d74",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "name": "Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const q = $('Webhook').first().json.body;\nconst ar = q.language === 'ar';\nconst bad = message => [{ json: { ok: false, message } }];\n\nconst r = $input.first().json, text = r.responseData?.translatedText;\nif (!text || Number(r.responseStatus) !== 200) return bad('The translation service gave no answer.');\nreturn [{ json: { ok: true, message: `In ${q.to[0].toUpperCase()}${q.to.slice(1)}: ${text}` } }];"
+      },
+      "id": "92d2437a-cedf-579c-8772-e1e29acebded",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "ca94c576-5a86-5af7-95dc-b2ffa828bace",
+      "position": [
+        660,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Translation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Translation": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 40
+  }
+}

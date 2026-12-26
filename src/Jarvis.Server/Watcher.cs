@@ -129,6 +129,18 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
         return n;
     }
 
+    /// <summary>Something for his phone that isn't an incident: a reminder, a briefing. Not sent now, it's tried again with the next rounds.</summary>
+    public async Task NotifyAsync(string title, string body, string topic, bool urgent, CancellationToken ct)
+    {
+        if (push.Targets.Count == 0) return;
+        var n = new Notice { Id = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant(), Made = DateTime.Now, Topic = topic, Title = title, Body = body, Details = body.Length > 500 ? body : "", Urgent = urgent, Sent = DateTime.Now };
+        incidents.Add(n);
+        var problem = await push.SendAsync(n, ct).ConfigureAwait(false);
+        if (problem is not null) incidents.Edit(() => (n.Problem, n.Sent) = (problem, null));
+        incidents.Save();
+        Log.Write(problem is null ? $"Sent to the phone: {topic}." : $"Not on the phone yet ({problem}): {topic}.");
+    }
+
     /// <summary>The phone says it showed one.</summary>
     public bool Arrived(string id)
     {

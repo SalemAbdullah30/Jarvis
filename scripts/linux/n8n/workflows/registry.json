@@ -1,0 +1,442 @@
+{
+ "workflows": [
+  {
+   "id": "weather",
+   "name": "the weather",
+   "description": "the weather and forecast for a city",
+   "path": "jarvis/v1/weather",
+   "permission": "anyone",
+   "phrases": [
+    "what's the weather",
+    "what's the weather {day}",
+    "what's the weather in {city} {day}",
+    "what's the weather in {city}",
+    "what's the weather like",
+    "what's the weather like {day}",
+    "what's the weather like in {city} {day}",
+    "what's the weather like in {city}",
+    "how's the weather",
+    "how's the weather {day}",
+    "how's the weather in {city} {day}",
+    "how's the weather in {city}",
+    "the weather",
+    "the weather {day}",
+    "the weather in {city} {day}",
+    "the weather in {city}",
+    "weather",
+    "weather {day}",
+    "weather in {city} {day}",
+    "weather in {city}",
+    "what's the forecast",
+    "what's the forecast {day}",
+    "what's the forecast in {city} {day}",
+    "what's the forecast in {city}",
+    "give me the weather",
+    "give me the weather {day}",
+    "give me the weather in {city} {day}",
+    "give me the weather in {city}",
+    "tell me the weather",
+    "tell me the weather {day}",
+    "tell me the weather in {city} {day}",
+    "tell me the weather in {city}",
+    "what's the temperature outside",
+    "what's the temperature outside {day}",
+    "what's the temperature outside in {city} {day}",
+    "what's the temperature outside in {city}",
+    "what's the weather for {day}",
+    "what's the weather {day} in {city}",
+    "will it rain {day}",
+    "will it rain in {city} {day}",
+    "is it going to rain {day}",
+    "is it raining outside",
+    "how hot is it outside",
+    "how cold is it outside",
+    "weather forecast"
+   ],
+   "hints": [
+    "umbrella",
+    "rain",
+    "raining",
+    "rainy",
+    "jacket",
+    "coat",
+    "sunny",
+    "forecast",
+    "weather",
+    "storm",
+    "windy",
+    "مطر",
+    "الطقس",
+    "الجو"
+   ],
+   "parameters": [
+    {
+     "name": "day",
+     "type": "choice",
+     "options": [
+      "today",
+      "now",
+      "right now",
+      "tomorrow",
+      "this week"
+     ],
+     "default": "today"
+    },
+    {
+     "name": "city",
+     "description": "a city",
+     "default": "Kuwait City",
+     "max_length": 60,
+     "pattern": "^[\\p{L} .,'-]+$",
+     "type": "text"
+    },
+    {
+     "name": "language",
+     "type": "choice",
+     "options": [
+      "en",
+      "ar"
+     ],
+     "default": "en"
+    }
+   ],
+   "timeout_seconds": 30
+  },
+  {
+   "id": "news",
+   "name": "the news",
+   "description": "the latest headlines, in general or about a topic",
+   "path": "jarvis/v1/news",
+   "permission": "anyone",
+   "phrases": [
+    "what's the news",
+    "what's the news today",
+    "what's in the news",
+    "what's happening in the world",
+    "the news",
+    "news",
+    "read me the news",
+    "tell me the news",
+    "give me the news",
+    "latest news",
+    "the latest news",
+    "any news",
+    "today's news",
+    "read me the headlines",
+    "{topic} news",
+    "news about {topic}",
+    "any news about {topic}",
+    "what's the news about {topic}",
+    "what's new in {topic}",
+    "tell me the news about {topic}",
+    "latest news about {topic}"
+   ],
+   "hints": [
+    "news",
+    "headlines",
+    "الاخبار"
+   ],
+   "parameters": [
+    {
+     "name": "topic",
+     "description": "what the news is about",
+     "default": "top",
+     "max_length": 60,
+     "pattern": "^(?!(?:open|close|read|show|play|stop|turn|tell|give|good|bad|some|my|your|any|the|this|that|it|no|great|big)\\b).+$",
+     "type": "text"
+    },
+    {
+     "name": "language",
+     "type": "choice",
+     "options": [
+      "en",
+      "ar"
+     ],
+     "default": "en"
+    }
+   ],
+   "timeout_seconds": 30
+  },
+  {
+   "id": "currency",
+   "name": "the exchange rate",
+   "description": "converts money between currencies",
+   "path": "jarvis/v1/currency",
+   "permission": "anyone",
+   "phrases": [
+    "convert {amount} {from} to {to}",
+    "convert {amount} {from} into {to}",
+    "how much is {amount} {from} in {to}",
+    "what's {amount} {from} in {to}",
+    "{amount} {from} in {to}",
+    "{amount} {from} to {to}",
+    "what's the exchange rate",
+    "what's the dollar rate",
+    "what's the exchange rate from {from} to {to}",
+    "what's the exchange rate of the {from}",
+    "how much is the {from}"
+   ],
+   "hints": [
+    "currency",
+    "dollars",
+    "dollar",
+    "euros",
+    "euro",
+    "dinars",
+    "riyals",
+    "dirhams",
+    "دولار"
+   ],
+   "parameters": [
+    {
+     "name": "amount",
+     "type": "number",
+     "default": "1",
+     "min": 0.001,
+     "max": 1000000000,
+     "pattern": "^[\\d.]+$"
+    },
+    {
+     "name": "from",
+     "description": "the currency he has",
+     "default": "dollars",
+     "max_length": 30,
+     "pattern": "^(?!.*\\b(?:minutes?|hours?|days?|percent|miles?|km|kilos?|kilometers?|kg|degrees?|celsius|fahrenheit|cups?|feet|inches|cm|meters?|pounds of|gigabytes?|gb|mb)\\b)[\\p{L}$ ]+$",
+     "type": "text"
+    },
+    {
+     "name": "to",
+     "description": "the currency he wants",
+     "default": "dinars",
+     "max_length": 30,
+     "pattern": "^(?!.*\\b(?:minutes?|hours?|days?|seconds?|percent|miles?|km|kilos?|kilometers?|kg|degrees?|celsius|fahrenheit|cups?|feet|inches|cm|meters?|gigabytes?|gb|mb)\\b)[\\p{L}$ ]+$",
+     "type": "text"
+    },
+    {
+     "name": "language",
+     "type": "choice",
+     "options": [
+      "en",
+      "ar"
+     ],
+     "default": "en"
+    }
+   ],
+   "timeout_seconds": 30
+  },
+  {
+   "id": "prayer-times",
+   "name": "prayer times",
+   "description": "the prayer times of a city",
+   "path": "jarvis/v1/prayer-times",
+   "permission": "anyone",
+   "phrases": [
+    "prayer times",
+    "what are the prayer times",
+    "prayer times in {city}",
+    "what are the prayer times in {city}",
+    "prayer times today",
+    "when is the next prayer",
+    "when's the {prayer} prayer",
+    "what's the {prayer} prayer",
+    "when's {prayer}",
+    "when's {prayer} in {city}",
+    "what time is {prayer}",
+    "what time is {prayer} today",
+    "what time is the {prayer} prayer",
+    "how long until {prayer}",
+    "how long until the {prayer} prayer"
+   ],
+   "hints": [
+    "prayer",
+    "prayers",
+    "pray",
+    "adhan",
+    "fajr",
+    "dhuhr",
+    "maghrib",
+    "isha",
+    "iftar",
+    "الصلاه",
+    "الصلاة"
+   ],
+   "parameters": [
+    {
+     "name": "prayer",
+     "type": "choice",
+     "options": [
+      "fajr",
+      "sunrise",
+      "dhuhr",
+      "asr",
+      "maghrib",
+      "isha",
+      "next",
+      "all"
+     ],
+     "default": "all"
+    },
+    {
+     "name": "city",
+     "description": "a city",
+     "default": "Kuwait City",
+     "max_length": 60,
+     "pattern": "^[\\p{L} .,'-]+$",
+     "type": "text"
+    },
+    {
+     "name": "language",
+     "type": "choice",
+     "options": [
+      "en",
+      "ar"
+     ],
+     "default": "en"
+    }
+   ],
+   "timeout_seconds": 30
+  },
+  {
+   "id": "lookup",
+   "name": "a look at Wikipedia",
+   "description": "says who or what something is, from Wikipedia",
+   "path": "jarvis/v1/lookup",
+   "permission": "anyone",
+   "phrases": [
+    "look up {topic}",
+    "search wikipedia for {topic}",
+    "who's {topic}",
+    "who was {topic}",
+    "who were {topic}",
+    "what does wikipedia say about {topic}"
+   ],
+   "hints": [
+    "wikipedia"
+   ],
+   "parameters": [
+    {
+     "name": "topic",
+     "description": "what to look up",
+     "max_length": 100,
+     "pattern": "^(?!(?:my|your|our|his|her|their|this|that|it|he|she|they|you|i|there|here|at|on|in|calling|talking|logged|connected|online|the best|the one)\\b).{2,}$",
+     "type": "text"
+    },
+    {
+     "name": "language",
+     "type": "choice",
+     "options": [
+      "en",
+      "ar"
+     ],
+     "default": "en"
+    }
+   ],
+   "timeout_seconds": 30
+  },
+  {
+   "id": "website-check",
+   "name": "the website check",
+   "description": "visits a website and says whether it's up",
+   "path": "jarvis/v1/website-check",
+   "permission": "anyone",
+   "phrases": [
+    "is {site} up",
+    "is {site} down",
+    "is {site} online",
+    "is {site} working",
+    "check the website {site}",
+    "check {site}",
+    "check if {site} is up"
+   ],
+   "hints": [
+    "website"
+   ],
+   "parameters": [
+    {
+     "name": "site",
+     "description": "the address of the site",
+     "max_length": 200,
+     "pattern": "^(?:https?://)?[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}(?:/\\S*)?$",
+     "type": "text"
+    }
+   ],
+   "timeout_seconds": 30
+  },
+  {
+   "id": "translate",
+   "name": "the translation",
+   "description": "translates a phrase",
+   "path": "jarvis/v1/translate",
+   "permission": "anyone",
+   "phrases": [
+    "translate {text} to {to}",
+    "translate {text} into {to}",
+    "translate {text}",
+    "how do you say {text} in {to}",
+    "how do i say {text} in {to}"
+   ],
+   "hints": [
+    "translate",
+    "translation"
+   ],
+   "parameters": [
+    {
+     "name": "text",
+     "description": "the phrase",
+     "max_length": 400,
+     "type": "text"
+    },
+    {
+     "name": "to",
+     "type": "choice",
+     "options": [
+      "arabic",
+      "english",
+      "french",
+      "spanish",
+      "german",
+      "italian",
+      "turkish",
+      "hindi",
+      "urdu"
+     ],
+     "default": "arabic"
+    }
+   ],
+   "timeout_seconds": 30
+  },
+  {
+   "id": "world-time",
+   "name": "the time elsewhere",
+   "description": "the time in another city",
+   "path": "jarvis/v1/world-time",
+   "permission": "anyone",
+   "phrases": [
+    "what time is it in {city}",
+    "what time is it now in {city}",
+    "what's the time in {city}",
+    "time in {city}"
+   ],
+   "hints": [],
+   "parameters": [
+    {
+     "name": "city",
+     "description": "a city",
+     "max_length": 60,
+     "pattern": "^[\\p{L} .,'-]+$",
+     "type": "text"
+    },
+    {
+     "name": "language",
+     "type": "choice",
+     "options": [
+      "en",
+      "ar"
+     ],
+     "default": "en"
+    }
+   ],
+   "timeout_seconds": 30
+  }
+ ]
+}

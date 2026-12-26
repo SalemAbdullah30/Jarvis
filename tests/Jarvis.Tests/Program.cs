@@ -6479,6 +6479,7 @@ DeviceTests.Add(t);
 WatchTests.Add(t);
 ControlTests.Add(t);
 AutomationTests.Add(t);
+AssistantTests.Add(t);
 
 return await t.Finish();
 

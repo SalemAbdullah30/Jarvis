@@ -1,0 +1,139 @@
+{
+  "id": "jarvisWebsiteche",
+  "name": "Jarvis 07 - Website check",
+  "nodes": [
+    {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "webhookId": "a94599f5-c36a-537d-b382-5259063448ec",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jarvis/v1/website-check",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "jarvisWebhookKey",
+          "name": "Jarvis Webhook Key"
+        }
+      },
+      "id": "e07af7df-5220-50cb-b1f6-d770a6d23cf9",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Visit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "={{ /^https?:/i.test($json.body.site) ? $json.body.site : 'https://' + $json.body.site }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "jarvis-home-assistant/1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "3c9d18c1-eeab-5465-85a0-b7db88d9c31b",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "name": "Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const q = $('Webhook').first().json.body;\nconst ar = q.language === 'ar';\nconst bad = message => [{ json: { ok: false, message } }];\n\nconst r = $input.first().json, name = String(q.site).replace(/^https?:\\/\\//i, '').replace(/\\/$/, '');\nif (!r.statusCode) return [{ json: { message: `${name} isn't answering. ${/ENOTFOUND|EAI_AGAIN/.test(JSON.stringify(r.error ?? '')) ? \"Its name can't be found.\" : /timeout|ETIMEDOUT|ECONNABORTED/i.test(JSON.stringify(r.error ?? '')) ? 'It took longer than 12 seconds.' : 'The connection failed.'}` } }];\nconst c = r.statusCode;\nreturn [{ json: { message: c < 400 ? `${name} is up and answers normally.` : c === 401 || c === 403 || c === 429 ? `${name} is up, but turns automatic visitors away (code ${c}).` : c >= 500 ? `${name} answers with a server error, code ${c}: it's having trouble.` : `${name} is up, but that page gives code ${c}.` } }];"
+      },
+      "id": "b51f3a0e-5bfe-5621-9db9-1115bd9dd469",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "18bbb403-cefc-5809-8285-b380ca624aff",
+      "position": [
+        660,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Visit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Visit": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 40
+  }
+}

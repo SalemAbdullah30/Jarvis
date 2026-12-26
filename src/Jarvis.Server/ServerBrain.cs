@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Jarvis.Core.Assistant;
 using Jarvis.Core.Chat;
 using Jarvis.Core.Devices;
 using Jarvis.Core.Server;
@@ -6,10 +7,11 @@ using Jarvis.Core.Server;
 namespace Jarvis.Server;
 
 /// <summary>Where a request came from: the room mic, the iPhone app, or the command line on the server.</summary>
-internal enum From { Room, Phone, Console }
+internal enum From { Room, Phone, Console, /** <summary>His own agenda: something he scheduled.</summary> */ Schedule, /** <summary>The checks after an update: answered like his own requests, but not remembered as something he said.</summary> */ Check }
 
 /// <param name="Private">Holds lines of a log, or what's on his screen: for him, not for JARVIS's own log.</param>
-internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, bool Private = false);
+/// <param name="Spoken">What the voice says instead of the reply: it only knows English.</param>
+internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, bool Private = false, string? Spoken = null);
 
 /// <summary>
 /// JARVIS's brain on the server. Each request is routed by fixed rules (ServerRouter): the server wakes the PC,
@@ -18,10 +20,13 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, 
 /// audit log (data/audit-YYYY-MM.log) with what he did and whether it worked.
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
-    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations)
+    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations,
+    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home)
 {
     // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
-    private readonly DesktopDialog _dialog = new(desktop, actions, async (system, user, schema, ct) =>
+    private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => AskJsonAsync(config, model, system, user, schema, ct), layouts: new LayoutBook(Path.Combine(paths.Data, "layouts.json")));
+    /// <summary>The model, able to answer only in the given shape.</summary>
+    private static async Task<string?> AskJsonAsync(ServerConfig config, OllamaChat model, string system, string user, JsonObject schema, CancellationToken ct)
     {
         using var needed = CancellationTokenSource.CreateLinkedTokenSource(ct, _late.Token);
         try
@@ -31,7 +36,10 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             return await model.AskJsonAsync(system, user, schema, keep, 240, needed.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; } // he has moved on
-    }, layouts: new LayoutBook(Path.Combine(paths.Data, "layouts.json")));
+    }
+
+    private bool _arabic; // the request being answered; one at a time
+    private int _depth;
     private readonly FileTalk _files = new(desktop, actions);
     private CancellationTokenSource _acting = new();
 
@@ -119,7 +127,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         answered?.Invoke(result);
         // Read out after the next request may start: a long answer used to hold up everything asked meanwhile.
         if (speak && result.Reply.Length > 0)
-            if (await voice.SayAsync(result.Reply, ct).ConfigureAwait(false) is { } voiceProblem)
+            if (await voice.SayAsync(result.Spoken ?? result.Reply, ct).ConfigureAwait(false) is { } voiceProblem)
                 Log.Write($"Voice: {voiceProblem}");
         return result;
     }
@@ -138,13 +146,20 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             var before = actions.Last?.Id;
             using var acting = CancellationTokenSource.CreateLinkedTokenSource(ct, _acting.Token);
             TurnResult result;
-            try { result = await DecideAsync(ArabicOrders.ToEnglish(clean) ?? clean, from, owner ?? from != From.Room, acting.Token).ConfigureAwait(false); }
+            _arabic = ArabicOrders.IsArabic(clean);
+            _depth = 0;
+            try { result = await DecideAsync(English(clean), from, owner ?? from != From.Room, acting.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { result = new TurnResult(ServerAct.Stop, actions.Last?.Id == before ? "Stopped." : "I stopped part-way. Say \"undo that\" to take back what was done.", "stopped"); }
+            if (_arabic && ArabicRequests.Answer(result.Reply) is { } inArabic) result = result with { Reply = inArabic, Spoken = result.Reply };
             // What he read out can be asked about. Measurements don't go in: a minute later the model would repeat old ones as if they were new.
             // Desktop orders don't go in: a small model starts answering everything
             // with "Firefox: minimized."; it gets them as facts beside the request instead (DesktopDialog.NoteFor).
             if (result.Act is ServerAct.Memory && result.Problem is null && !LongTermMemory.HasSecret(clean)) conversation.Record(clean, result.Reply, DateTime.Now, chat: true);
             _lastWasDevices = result.Act == ServerAct.ServerStatus;
+            if (result.Act != ServerAct.Agenda) agendaTalk.Elsewhere();
+            if (result.Act != ServerAct.Automation) automations.Elsewhere();
+            // Kept for "what did I ask you yesterday?". What his agenda does by itself isn't something he said.
+            if (from is not (From.Schedule or From.Check) && !result.Private && result.Problem != "superseded" && result.Act is not (ServerAct.Attention or ServerAct.Stop or ServerAct.EndConversation)) Keep_(new PastTurn(DateTime.Now, clean, result.Reply, Talk: result.Act == ServerAct.Chat && result.Problem is null));
             if (result.Act is not (ServerAct.Control or ServerAct.Attention)) control.Elsewhere();
             _lastWasTalk = result.Act == ServerAct.Chat && actions.Last?.Id == before;
             if (actions.Last is { } did && did.Id != before) _gate.Did(DateTime.UtcNow);
@@ -207,8 +222,10 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         }
         if (forgetAsked && No(request)) return new TurnResult(ServerAct.Memory, "Very well, I'll keep it.", null);
 
+        if (await AssistAsync(request, from, his, ct).ConfigureAwait(false) is { } assisted) return assisted;
+
         // "Check your automation system", and the approved workflows by their phrases: n8n is asked now, and its own answer is what he hears.
-        if (await automations.HandleAsync(request, from.ToString(), his, DateTime.Now, ct).ConfigureAwait(false) is { } automated) return Auto(automated);
+        if (await automations.HandleAsync(request, from.ToString(), his, DateTime.Now, ct, _arabic).ConfigureAwait(false) is { } automated) return Auto(automated);
 
         // "Do you mean Firefox or Calculator?" … "The calculator."
         if (await _dialog.AnswerAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } chosen) return Did(chosen);
@@ -300,6 +317,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 var (noted, kept) = _memoryTalk.Remember(fact, request, DateTime.Now);
                 return new TurnResult(ServerAct.Memory, noted, kept ? null : "not kept");
             default:
+                automations.Ask ??= (system, user, schema, stop) => AskJsonAsync(config, model, system, user, schema, stop);
+                if (await automations.InterpretAsync(request, from.ToString(), his, DateTime.Now, ct, _arabic).ConfigureAwait(false) is { } meant) return Auto(meant);
                 var steps = DesktopDialog.Compound(request);
                 if (steps && await PlanAsync(request, ct).ConfigureAwait(false) is { } first) return first;
                 if (await _dialog.InterpretAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } understood) return Did(understood);
@@ -307,6 +326,71 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 if (!steps && await PlanAsync(request, ct).ConfigureAwait(false) is { } planned) return planned;
                 return await ChatAsync(request, from, ct).ConfigureAwait(false);
         }
+    }
+
+    private static string English(string said) => ArabicRequests.ToEnglish(said) ?? ArabicOrders.ToEnglish(said) ?? said;
+
+    /// <summary>His agenda, routines, briefings, past conversations, maintenance, things in the house, and several requests in one sentence.</summary>
+    private async Task<TurnResult?> AssistAsync(string request, From from, bool his, CancellationToken ct)
+    {
+        var now = DateTime.Now;
+        if (DayBrief.Asks(request, now) is { } brief && his) return new TurnResult(ServerAct.Briefing, await assistant.BriefAsync(brief, _arabic, ct).ConfigureAwait(false), null);
+        if (routines.Called(request) is { } routine) return await StepsAsync(routine.Steps, from, his, ct).ConfigureAwait(false);
+        if (routines.Handle(request, his) is { } made) return Planned(made);
+        if (_depth < 3 && RoutineBook.Steps(request, One) is { Count: >= 2 } steps && RoutineBook.Several(steps) && !steps.All(OnDesktop) && !steps.All(s => devices.Talk.Parse(s, now) is not null) && (AgendaTalk.Sets(steps[0]) || TimeWords.Find(steps[0], now) is not { Exact: true })) return await StepsAsync(steps, from, his, ct).ConfigureAwait(false);
+        if (agendaTalk.Handle(request, his, now) is { } planned) return Planned(planned);
+        if (recall.Handle(request, his, now) is { } recalled) return new TurnResult(ServerAct.Memory, recalled.Say, null, Private: true);
+        if (Upkeep.Asks(request)) return new TurnResult(ServerAct.ServerStatus, await assistant.UpkeepAsync(ct).ConfigureAwait(false), null);
+        if (await home.HandleAsync(request, his, ct).ConfigureAwait(false) is { } switched) return new TurnResult(ServerAct.Control, switched.Say, switched.Ok ? null : "home device");
+        if (his && System.Text.RegularExpressions.Regex.Match(request, @"^(?:please )?(?:set |change )?my city (?:is|to) (?<x>[\p{L} '-]{2,40})[.!]?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } city)
+        {
+            agenda.City = city.Groups["x"].Value.Trim();
+            return new TurnResult(ServerAct.Memory, $"Your city is {agenda.City} now: weather and prayer times are for there.", null);
+        }
+        return Saying(request) is { } words && his ? new TurnResult(ServerAct.Chat, words, null) : null;
+    }
+
+    private static TurnResult Planned(AgendaReply r) => new(ServerAct.Agenda, r.Say, r.Ok ? null : "agenda");
+    private static string? Saying(string request) => System.Text.RegularExpressions.Regex.Match(request.Trim(), @"^say (?!(?:it|that|this|again|something|anything|more|hi to|what)\b)(.{2,200})$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m ? m.Groups[1].Value : null;
+    private static bool OnDesktop(string s) => ComputerOrders.Parse(s) is not null || ContextOrders.ParseAll(s).Count > 0;
+
+    /// <summary>One thing he can ask for that's done by rule: what may be scheduled, and what counts as a step.</summary>
+    private bool One(string said)
+    {
+        var s = English(said);
+        var now = DateTime.Now;
+        return AgendaTalk.Sets(s) || OnDesktop(s) || DayBrief.Asks(s, now) is not null || routines.Called(s) is not null || automations.Knows(s) || Upkeep.Asks(s) || Saying(s) is not null
+            || devices.Talk.Parse(s, now) is not null || ServerRouter.Route(s) is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus;
+    }
+
+    public bool Runnable(string said) => One(said) || RoutineBook.Steps(said, One) is { Count: >= 2 } steps && steps.All(One);
+
+    /// <summary>One after the other. A question ("Shall I …?") ends it there: the rest would run on without his answer.</summary>
+    private async Task<TurnResult> StepsAsync(IReadOnlyList<string> steps, From from, bool his, CancellationToken ct)
+    {
+        _depth++;
+        var said = new List<string>();
+        string? problem = null;
+        var act = ServerAct.Agenda;
+        for (var i = 0; i < steps.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_depth > 3) return new TurnResult(ServerAct.Agenda, "That routine calls itself, so I stopped.", "routine");
+            var r = await DecideAsync(English(steps[i]), from, his, ct).ConfigureAwait(false);
+            if (r.Reply.Length > 0) said.Add(r.Reply);
+            problem ??= r.Problem;
+            if (r.Reply.TrimEnd().EndsWith('?') && i < steps.Count - 1) { said.Insert(said.Count - 1, $"I haven't done \"{string.Join("\" and \"", steps.Skip(i + 1))}\" yet: first your answer."); break; }
+            if (steps.Count == 1) act = r.Act;
+        }
+        _depth--;
+        return new TurnResult(act, string.Join(" ", said), problem);
+    }
+
+    /// <summary>His conversations are his alone: the file is only readable by JARVIS.</summary>
+    private void Keep_(PastTurn turn)
+    {
+        history.Add(turn, turn.At);
+        try { File.SetUnixFileMode(Path.Combine(paths.Data, "history.jsonl"), UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch (IOException) { }
     }
 
     private static TurnResult On(Jarvis.Core.Control.ControlReply r) => new(ServerAct.Control, r.Say, r.Ok ? null : "control", r.Private);
@@ -378,6 +462,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         // stay as the model has them cached, which on this processor is the difference between one second and fifteen.
         var facts = desktopReady ? await _dialog.NoteForAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } seen ? $"(Facts about the desktop: {seen})\n" : "" : "";
         if (memory.Note(request) is { } remembered) facts += $"({Jarvis.Core.Config.Owner.Fill(remembered).Trim()})\n";
+        if (from != From.Room && recall.Note(request, DateTime.Now) is { } past) facts += $"({past})\n";
         var messages = conversation.Build(facts.Length == 0 ? request : $"{facts}\n{request}", DateTime.Now, situation, steady: true).ToList();
         var tools = desktopReady ? DesktopTools.Specs() : null;
         var trace = new List<ChatMessage>();

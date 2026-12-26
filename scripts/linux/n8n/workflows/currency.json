@@ -1,0 +1,131 @@
+{
+  "id": "jarvisCurrency00",
+  "name": "Jarvis 04 - Currency",
+  "nodes": [
+    {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "webhookId": "ddedd654-1f12-5188-9be7-0c1cf838e987",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jarvis/v1/currency",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "jarvisWebhookKey",
+          "name": "Jarvis Webhook Key"
+        }
+      },
+      "id": "eb5a4677-e28b-5d5b-8edb-054a38b4db73",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Rates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "https://open.er-api.com/v6/latest/USD",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "jarvis-home-assistant/1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "id": "2a374851-7334-5a41-915f-d4805dce75cc",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "name": "Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const q = $('Webhook').first().json.body;\nconst ar = q.language === 'ar';\nconst bad = message => [{ json: { ok: false, message } }];\n\nconst rates = $input.first().json.rates;\nif (!rates) return bad('The exchange rate service is not answering.');\nconst names = [[/^(us |american )?(dollars?|bucks|usd|\\$)$|^دولار/i, 'USD'], [/^(kuwaiti )?(dinars?|kwd|kd)$|^(ال)?دينار( كويتي)?$/i, 'KWD'], [/^(bahraini dinars?)$|بحريني/i, 'BHD'], [/^iraqi dinars?$|عراقي/i, 'IQD'], [/^jordanian dinars?$|[أا]ردني/i, 'JOD'],\n  [/^(saudi )?(riyals?|sar)$|^(ال)?ريال( سعودي)?$/i, 'SAR'], [/^qatari riyals?$|قطري/i, 'QAR'], [/^(uae |emirati )?(dirhams?|aed)$|^(ال)?درهم/i, 'AED'], [/^omani rials?$|عماني/i, 'OMR'], [/^euros?$|^(ال)?يورو$/i, 'EUR'],\n  [/^(british )?(pounds?|sterling|pounds sterling)$|سترليني|استرليني/i, 'GBP'], [/^egyptian pounds?$|^(ال)?جنيه( مصري)?$/i, 'EGP'], [/^(turkish )?liras?$|^(ال)?ليره?|^ليرة/i, 'TRY'], [/^(indian )?rupees?$|روبي/i, 'INR'], [/^pakistani rupees?$/i, 'PKR'], [/^(japanese )?yen$|^(ال)?ين$/i, 'JPY'], [/^(chinese )?yuan$|^يوان/i, 'CNY'], [/^(swiss )?francs?$/i, 'CHF'], [/^canadian dollars?$/i, 'CAD'], [/^australian dollars?$/i, 'AUD'], [/^(philippine )?pesos?$/i, 'PHP']];\nconst code = s => { s = String(s).trim(); return names.find(([p]) => p.test(s))?.[1] ?? (rates[s.toUpperCase()] ? s.toUpperCase() : null); };\nconst a = code(q.from), b = code(q.to);\nif (!a || !b) return bad(`I don't know the currency ${a ? q.to : q.from}.`);\nconst v = q.amount * rates[b] / rates[a], show = x => x.toLocaleString('en-US', { maximumFractionDigits: x < 10 ? 3 : 2 });\nconst say = c => { try { return new Intl.DisplayNames([ar ? 'ar' : 'en'], { type: 'currency' }).of(c); } catch { return c; } };\nreturn [{ json: { ok: true, message: ar ? `${show(q.amount)} ${say(a)} = ${show(v)} ${say(b)}.` : `${show(q.amount)} ${say(a)} is ${show(v)} ${say(b)}.` } }];"
+      },
+      "id": "efe2c3f1-dd80-5edc-8b53-0cb84c26240a",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "671a1a28-9212-5d4c-8815-9e1d20404b8a",
+      "position": [
+        660,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Rates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rates": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 40
+  }
+}

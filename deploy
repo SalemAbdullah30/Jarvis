@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# sudo ~/jarvis/deploy          builds, installs and checks this JARVIS;   sudo ~/jarvis/deploy --undo   goes back
+exec bash "$(dirname "$(readlink -f "$0")")/scripts/linux/deploy.sh" "$@"
