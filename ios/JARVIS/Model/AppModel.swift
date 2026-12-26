@@ -13,6 +13,8 @@ final class AppModel {
     private(set) var about: About?
     private(set) var serverTooOld = false
     private(set) var phone: PhoneState?
+    /// Server 2's microphone and speakers, when it can tell (nil for an older one).
+    var room: Room?
     /// Goes up each time the connection comes back, so an open screen loads again by itself.
     private(set) var connections = 0
     var tab: AppTab = .jarvis
@@ -57,7 +59,7 @@ final class AppModel {
         conversation.end()
         poller?.cancel()
         PairStore.clear()
-        (pairing, about, phone, serverTooOld, status) = (nil, nil, nil, false, .connecting)
+        (pairing, about, phone, room, serverTooOld, status) = (nil, nil, nil, nil, false, .connecting)
         conversation.clear()
         tab = .jarvis
     }
@@ -93,6 +95,7 @@ final class AppModel {
                 do {
                     about = try decode(await link.call(pairing, "/phone/about", timeout: 8))
                     serverTooOld = false
+                    if about?.private == true { room = (try? decode(await link.call(pairing, "/phone/audio", timeout: 10))) ?? room }
                 } catch LinkError.tooOld { (about, serverTooOld) = (nil, true) }
                 aboutAt = Date()
             }
@@ -132,19 +135,19 @@ final class AppModel {
         return try await link.call(pairing, path, body: try JSONSerialization.data(withJSONObject: body), timeout: timeout)
     }
 
-    struct Answer { let reply: String; let failed: Bool }
+    struct Answer { let reply: String; let failed: Bool; var pictures: [PhoneState.Shown] = []; var steps: [PhoneState.Step] = [] }
     private struct Asked: Decodable { let after: Int }
 
     /// A request in words, and his answer to exactly that one. A connection that breaks off while he works is waited out: the server keeps the answer.
     func ask(_ text: String, aloudOnServer: Bool, progress: (@MainActor (PhoneState) -> Void)? = nil) async throws -> Answer {
-        let asked: Asked = try await post("/phone/ask", ["text": text, "pc_quiet": !aloudOnServer], timeout: 12)
+        let asked: Asked = try await post("/phone/ask", ["text": text, "pc_quiet": !aloudOnServer, "pictures": about?.pictures == true], timeout: 12)
         let limit = Date().addingTimeInterval(180)
         while Date() < limit {
             try await Task.sleep(for: .milliseconds(350))
             let now: PhoneState
             do { now = try await get("/phone/state", timeout: 8) } catch let error as LinkError where error.isNetwork { try await Task.sleep(for: .seconds(1)); continue }
             progress?(now)
-            if now.turn > asked.after { return Answer(reply: now.last.problem ?? now.last.reply ?? "Done.", failed: now.last.problem != nil) }
+            if now.turn > asked.after { return Answer(reply: now.last.problem ?? now.last.reply ?? "Done.", failed: now.last.problem != nil, pictures: now.last.pictures ?? [], steps: now.last.steps ?? []) }
             if now.turn < asked.after, now.state == "ready" { throw LinkError.refused("Server 2 restarted before he answered. Ask again.", 0) }
         }
         throw LinkError.refused("He's still working on it. The answer will be in the history.", 0)

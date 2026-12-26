@@ -43,7 +43,7 @@ struct JarvisTab: View {
     }
 
     private func banner(_ text: String, _ symbol: String, _ color: Color) -> some View {
-        Label(text, systemImage: symbol).font(.footnote).foregroundStyle(color)
+        Label(text, systemImage: symbol).font(.footnote).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 10).background(Theme.surface)
     }
 
@@ -59,7 +59,7 @@ struct JarvisTab: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .task(id: End(last: talk.exchanges.last?.id, length: talk.exchanges.last?.reply.count ?? 0, asks: talk.asksYesOrNo, typing: typing)) {
+            .task(id: End(last: talk.exchanges.last?.id, length: (talk.exchanges.last?.reply.count ?? 0) + (talk.exchanges.last?.images.count ?? 0), asks: talk.asksYesOrNo, typing: typing)) {
                 try? await Task.sleep(for: .milliseconds(60)) // after the new text and the controls have their size
                 guard !Task.isCancelled, !talk.exchanges.isEmpty else { return }
                 withAnimation(.smooth(duration: 0.25)) { scroller.scrollTo("end", anchor: .bottom) }
@@ -203,9 +203,9 @@ private extension Conversation {
         switch phase {
         case .idle: return "Hold to talk, or tap once"
         case .listening: return handsFree ? "Listening. Just speak" : "Listening"
-        case .thinking: return "Thinking"
+        case .thinking: return doing ?? "Thinking"
         case .looking: return "Looking"
-        case .speaking: return speaker.speaking ? "Speaking on \(Speaker.route)" : "Speaking on Server 2"
+        case .speaking: return speaker.speaking ? "Speaking on \(Speaker.route)" : "Speaking on \(model?.room?.speaker.map { "Server 2, \($0)" } ?? "Server 2")"
         }
     }
 }
@@ -233,6 +233,18 @@ struct ExchangeView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .environment(\.layoutDirection, exchange.reply.isArabic ? .rightToLeft : .leftToRight)
                         .accessibilityLabel("Jarvis: \(exchange.reply)")
+                    ForEach(exchange.steps.indices, id: \.self) { i in
+                        let step = exchange.steps[i]
+                        Label(step.asked, systemImage: step.status == "done" ? "checkmark.circle" : step.status == "failed" ? "xmark.circle" : step.status == "asked" ? "questionmark.circle" : "circle.dashed")
+                            .font(.subheadline).foregroundStyle(step.status == "failed" ? Theme.warn : .secondary).accessibilityValue(step.status == "left" ? "not started" : step.status == "asked" ? "waits for your answer" : step.status)
+                    }
+                    ForEach(exchange.pictures) { picture in
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let image = exchange.images[picture.id] { Image(uiImage: image).resizable().scaledToFit().clipShape(.rect(cornerRadius: 12)).accessibilityLabel(picture.caption) }
+                            else { RoundedRectangle(cornerRadius: 12).fill(Theme.surface).aspectRatio(16 / 9, contentMode: .fit).overlay { ProgressView() } }
+                            note("\(picture.caption.isEmpty ? picture.source : picture.caption), \(Wall.exactTime(picture.taken))")
+                        }
+                    }
                     HStack(spacing: 14) {
                         note("\(exchange.at.formatted(date: .omitted, time: .shortened))\(exchange.heardOn.map { " · heard on \($0)" } ?? "")")
                         Button { talk.sayAgain(exchange.reply) } label: { Image(systemName: "speaker.wave.2") }.accessibilityLabel("Say it again on this iPhone")
@@ -252,6 +264,7 @@ struct OutputSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(Conversation.self) private var talk
     @Environment(\.dismiss) private var dismiss
+    @State private var problem: String?
 
     var body: some View {
         NavigationStack {
@@ -266,6 +279,10 @@ struct OutputSheet: View {
                     Text("Now: \(talk.destination.name).\(talk.destination.note.map { " \($0)" } ?? "")")
                 }
                 .row()
+                if talk.output == "server", let room = model.room, !room.outputs.isEmpty {
+                    Section("Server 2 plays on") { RoomSpeakers(problem: $problem) }
+                    if let problem { ProblemRow(text: problem).row() }
+                }
                 Section {
                     HStack {
                         Text("AirPods, Bluetooth, AirPlay")

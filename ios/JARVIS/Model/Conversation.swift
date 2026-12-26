@@ -13,6 +13,10 @@ struct Exchange: Identifiable, Equatable {
     var at = Date()
     /// Where it was really heard; nil when it wasn't read out.
     var heardOn: String?
+    var pictures: [PhoneState.Shown] = []
+    var images: [String: UIImage] = [:]
+    /// Of an order with several parts.
+    var steps: [PhoneState.Step] = []
 }
 
 @MainActor @Observable
@@ -22,6 +26,8 @@ final class Conversation {
     private(set) var exchanges: [Exchange] = []
     private(set) var phase = Phase.idle
     private(set) var handsFree = false
+    /// "2 of 4: go to YouTube", while he works through an order.
+    private(set) var doing: String?
     var problem: String?
 
     /// "iphone", "server", or "none" to only show the answers.
@@ -60,9 +66,11 @@ final class Conversation {
         case "iphone": return (Speaker.route, nil)
         default:
             guard let place = model?.about?.outputs.first(where: { $0.id == output }) else { return ("Server 2", nil) }
-            return place.available ? (place.name, nil) : (Speaker.route, "\(place.name) can't be used: \(place.problem ?? "it isn't there")")
+            return place.available ? (Self.room(place, model), nil) : (Speaker.route, "\(place.name) can't be used: \(place.problem ?? "it isn't there")")
         }
     }
+    /// "Server 2, the TV": also which of its speakers, when the server knows.
+    private static func room(_ place: About.Output, _ model: AppModel?) -> String { place.id == "server" ? model?.room?.speaker.map { "\(place.name), \($0)" } ?? place.name : place.name }
     private var onServer: Bool { output != "none" && output != "iphone" && (model?.about?.outputs.first { $0.id == output }?.available ?? (output == "server")) }
 
     // MARK: talking
@@ -194,6 +202,8 @@ final class Conversation {
     private func exchange(_ words: String) async {
         guard let model else { return }
         problem = nil
+        doing = nil
+        defer { doing = nil }
         let new = Exchange(said: words)
         withAnimation(.snappy) { exchanges = exchanges.suffix(40) + [new] } // older ones are in the history
         phase = .thinking
@@ -202,16 +212,24 @@ final class Conversation {
         do {
             let answer = try await model.ask(words, aloudOnServer: server) { [weak self] state in
                 guard let self, self.phase == .thinking || self.phase == .looking else { return }
-                self.phase = state.looking == true ? .looking : .thinking
+                self.phase = state.looking == true && state.live?.isEmpty != false ? .looking : .thinking
+                self.doing = state.doing.map { $0.of > 1 ? "\($0.step) of \($0.of): \($0.what)" : $0.what }
             }
             try Task.checkCancellation()
-            withAnimation(.snappy) { change { ($0.reply, $0.state, $0.at) = (answer.reply, answer.failed ? .failed : .answered, Date()) } }
+            withAnimation(.snappy) { change { ($0.reply, $0.state, $0.at, $0.pictures, $0.steps) = (answer.reply, answer.failed ? .failed : .answered, Date(), answer.pictures, answer.steps.count > 1 ? answer.steps : []) } }
             Haptic.done(!answer.failed)
+            for picture in answer.pictures { Task { await fetch(picture, new.id) } }
             if server { await followServer(new.id) } else if output != "none" { await aloud(answer.reply, id: new.id) }
         } catch is CancellationError { } catch {
             change { ($0.reply, $0.state) = (error.localizedDescription, .failed) }
             Haptic.done(false)
         }
+    }
+
+    private func fetch(_ picture: PhoneState.Shown, _ id: UUID) async {
+        guard let whole: PhoneState.Shown = try? await model?.post("/phone/picture", ["id": picture.id], timeout: 30), let data = whole.jpeg.flatMap({ Data(base64Encoded: $0) }), let image = UIImage(data: data),
+              let i = exchanges.firstIndex(where: { $0.id == id }) else { return }
+        withAnimation(.snappy) { exchanges[i].images[picture.id] = image }
     }
 
     private func aloud(_ text: String, id: UUID?) async {
@@ -237,7 +255,7 @@ final class Conversation {
             try? await Task.sleep(for: .milliseconds(300))
         }
         guard let i = exchanges.firstIndex(where: { $0.id == id }) else { return }
-        exchanges[i].heardOn = heard ? "Server 2" : nil
+        exchanges[i].heardOn = heard ? model?.room?.speaker.map { "Server 2, \($0)" } ?? "Server 2" : nil
         if !heard { self.problem = "Server 2 didn't say it out loud\(problem.map { ": \($0)" } ?? ".")" }
     }
 

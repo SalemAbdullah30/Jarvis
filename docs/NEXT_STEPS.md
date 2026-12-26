@@ -6,7 +6,9 @@ How it works: ios/README.md and docs/LINUX_SERVER.md, "The iPhone app (2.0)". Th
 machines, his day, automations, n8n, memory, history and his voice, signed as before and through Tailscale only. Version 0.1.0 stays on the "iphone" release and in the tag or
 branch `ios-0.1.0`; 2.x goes to "iphone-2". Same bundle identifier and Keychain entry, so the same certificate keeps the pairing.
 
-Verified: 463 tests; every new request, signed, against this server built and run on another Linux machine without cameras, models, n8n or accounts (so mostly what it says when
+It also shows what the server's own session added that night: pictures in the conversation, the steps of an order, live vision, and the room's microphone, speakers and volume.
+
+Verified: 490 tests with both merged; every new request, signed, against this server built and run on another Linux machine without cameras, models, n8n or accounts (so mostly what it says when
 those are missing). The app in the iPhone simulator, iOS 26.5, against a stand-in with made-up answers: pairing by name, by Tailscale address and by full name, a wrong code, plain
 HTTP to anywhere else blocked, conversation, a confirmed restart, interrupting, a connection lost in the middle of an answer, history, live preview, looking and reading,
 machines, day, forms, automations, memory, notifications, being unpaired; large text; a pairing in 0.1.0's format is read.

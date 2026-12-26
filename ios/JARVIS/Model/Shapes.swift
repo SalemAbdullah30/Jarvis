@@ -3,11 +3,19 @@ import Foundation
 // What the server answers (src/Jarvis.Server/PhoneApi.cs). Something that wasn't measured is nil, and is shown as that.
 
 struct PhoneState: Decodable {
-    struct Last: Decodable { let heard: String?; let reply: String?; let problem: String?; let at: String? }
+    struct Last: Decodable { let heard: String?; let reply: String?; let problem: String?; let at: String?; let pictures: [Shown]?; let steps: [Step]? }
+    /// A picture he was asked to show: its number here, the picture itself from /phone/picture.
+    struct Shown: Decodable, Equatable, Identifiable { let id: String; let source: String; let caption: String; let taken: String; let jpeg: String? }
+    /// "done", "failed", "asked" (waits for an answer) or "left" (not started).
+    struct Step: Decodable, Equatable { let asked: String; let status: String; let say: String }
+    struct Doing: Decodable, Equatable { let step: Int; let of: Int; let what: String }
     let state: String
     let turn: Int
     let looking: Bool?
     let speaking: Bool?
+    let live: [String]?
+    let liveUntil: String?
+    let doing: Doing?
     let voiceProblem: String?
     let last: Last
 }
@@ -23,6 +31,7 @@ struct About: Decodable, Equatable {
     let model: String
     let vision: Bool
     let listenMode: String
+    let pictures: Bool?
     let outputs: [Output]
 }
 
@@ -49,6 +58,33 @@ struct Camera: Decodable, Identifiable, Hashable {
 }
 struct CamerasReply: Decodable { let enabled: Bool; let ready: Bool; let problem: String?; let model: String; let cameras: [Camera] }
 struct PictureReply: Decodable { let taken: String; let camera: Camera; let jpeg: String }
+struct LiveReply: Decodable { let say: String?; let problem: String?; let live: [String]; let until: String? }
+
+/// The microphone and the speakers on Server 2.
+struct Room: Decodable {
+    struct Mic: Decodable, Identifiable, Hashable { let id: String; let name: String; let webcam: Bool }
+    struct Speaker: Decodable, Hashable { let name: String; let current: Bool }
+    let mode: String
+    let microphone: String?
+    let hearing: Bool
+    let problem: String?
+    let echoCancelled: Bool
+    let wakeReady: Bool
+    let wakeProblem: String?
+    let conversation: Bool
+    let lastWake: String?
+    let desktop: Bool
+    let microphoneId: String?
+    let microphones: [Mic]
+    let outputs: [Speaker]
+    let volume: Double?
+    let sensitivity: String
+    let conversationSeconds: Double
+    let interrupt: Bool
+    let voiceOnly: Bool
+    let problemChange: String?
+    var speaker: String? { outputs.first { $0.current }?.name }
+}
 struct LookReply: Decodable { let answer: String; let problem: String?; let taken: String?; let camera: Camera?; let jpeg: String? }
 
 struct DevicesReply: Decodable {

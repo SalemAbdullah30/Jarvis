@@ -171,7 +171,7 @@ you, never with sudo, and only the exact command you said yes to.
 |---|---|
 | "Take a photo of my desk and show it to me on the TV" | a new picture, full screen; "close the pictures" or Esc goes back to what was there |
 | "Show both cameras side by side" | moving pictures, ten minutes at most |
-| "Send my screen to my phone" | for the app; until the app can show pictures they go to the TV, and he says so |
+| "Send my screen to my phone" | in the conversation of the iPhone app 2.0; asked anywhere else they go to the TV, and he says so |
 | "Keep looking at me", "watch my desk", "stop looking" | live vision, `vision.live_minutes` (10) after you last asked about it |
 | "Did you see what I just did?", "what changed?" | while live vision is on: the last movement, with when it was |
 | "Find the PDF I downloaded yesterday", "open it", "put it in that folder" | files in your home folder; when several fit he asks which |

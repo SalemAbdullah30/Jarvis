@@ -20,6 +20,7 @@ struct SettingsTab: View {
                     link("Memory", "brain") { MemoryView() }
                     link("Notifications", "bell") { NotificationsView() }
                     link("Conversation history", "text.bubble") { HistoryView() }
+                    if model.room != nil { link("Room microphone and sound", "mic") { RoomView() } }
                 }
                 Section {
                     Picker("Language I speak", selection: $talk.language) { Text("English").tag("en"); Text("العربية").tag("ar") }.row()

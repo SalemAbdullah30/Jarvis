@@ -42,6 +42,7 @@ struct VisionTab: View {
                     actions
                     if let problem { Label(problem, systemImage: "exclamationmark.triangle").font(.subheadline).foregroundStyle(Theme.warn) }
                     results
+                    if model.about?.pictures == true, let all = cameras.value?.cameras.filter({ $0.connected && $0.place.isEmpty }), !all.isEmpty { LiveVision(cameras: all) }
                     Text("Pictures are taken only when you ask, looked at on Server 2, and not saved. What you see here is gone when you close the app.").font(.footnote).foregroundStyle(.secondary)
                 }
                 .padding(16)
