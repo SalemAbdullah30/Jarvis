@@ -30,6 +30,7 @@ internal static class AssistantTests
         });
         t.Test("Assistant: things that come back", () =>
         {
+            TimeWords.Weekend = TimeWords.WeekendIn("Asia/Kuwait"); // also on a build machine elsewhere
             foreach (var (said, at, say) in new[]
             {
                 ("every day at 9", "27 09:00", "every day at 9 AM"), ("every weekday at 7:30", "27 07:30", null), ("every monday and thursday at 6", "28 18:00", "every Monday and Thursday at 6 PM"), ("every morning", "27 08:00", "every day at 8 AM"),
