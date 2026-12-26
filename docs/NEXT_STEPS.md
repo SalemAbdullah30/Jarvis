@@ -1,5 +1,16 @@
 # Next steps
 
+## 2026-12-27 (00:45): the first run on the live server, and what it got wrong
+
+Run through the signed phone API with a temporary pairing ("Claude test"), each answer compared with GNOME's own list of windows, the disk, `wpctl` and `playerctl`.
+Worked: both cameras live side by side on the TV; "Open Firefox, go to YouTube, open my home folder and put both windows side by side" in 1.1 s; tabs listed, switched and closed; YouTube searched, first video played, paused,
+full screen and back; files found by day, moved, undone, renamed, trashed after a yes, restored (disposable files); sound to the TV and back; windows placed, side by side, undone, workspaces; a photo and a screenshot
+fetched by number; live vision on two cameras for 20 s with "what did I just do", stopped per camera and at once (6 % of one core; GPU memory 2.7 GB before, 5.3 of 6 with the vision model loaded).
+Wrong, corrected in 8f766fe and df15776, **NOT RUN live until the next deploy**: "Take a photo of my desk and show it to me on the TV" described it and showed nothing; the longer one showed it twice; "put it where it was before"
+put a photo from minutes earlier on the TV; "go back" left the browser; "go to YouTube" stayed on the open video; another tab "in Firefox"; one folder up from a folder in Documents; a folder beside an app.
+New and NOT RUN live: the planner's list of tools (measured with qwen3:1.7b by itself: 0.3 to 0.6 s a part; it also makes steps out of remarks, so a rule decides first), `last.steps`, `doing`, `/phone/tools`.
+The desktop key was replaced on 27 Dec: a developer's session had used it for a request. No copy of it was found in the logs, the repository or the session's files.
+
 ## 2026-12-27 (00:20): pictures, live vision, files and the browser
 
 How to use it, and what the app has to send: docs/LINUX_SERVER.md, "Pictures, live vision and everyday orders". From his three failed requests at 23:25 on 26 Dec ("… take a photo and show it to me").
