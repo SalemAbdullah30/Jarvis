@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **JARVIS shows you pictures:** "take a photo of my desk and show it to me on the TV", "show both cameras side by side", "send my screen to my phone". On the TV in a window of its
+  own (Esc closes it), or for the app, which fetches them over Tailscale. Kept in memory for a quarter of an hour, never on disk.
+- **Live vision:** "keep looking at me", "watch my desk", "did you see what I just did?", "stop looking". Movement is noticed without a model; it ends by itself after ten minutes.
+- **Files by description and by pointing:** "the PDF I downloaded yesterday", "put this document inside that folder", "the second one"; and several things in one sentence.
+- **The browser page:** "play the first video", "close the YouTube tab", "what tabs are open?", private windows, zoom. Web pages can be read and clicked by name.
+- **Sound output, settings pages and the screen lock** by voice.
 - **JARVIS understands what you ask of the cameras in your own words,** English or Arabic, several steps in a sentence, and follow-ups: "what about now?", "what changed?",
   "am I still doing that?", "switch back". Every answer comes from a frame taken after the question; what he saw earlier is a memory of its own, told with its time.
 - **JARVIS can see, when you ask:** "what am I holding?", "what's on my desk?", "can you read this?", "can you see me?", "switch cameras". Two webcams on the

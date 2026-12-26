@@ -137,6 +137,24 @@ extension (JARVIS desktop control) and a helper that runs as you when you log in
 The JARVIS service talks to the helper on 127.0.0.1 only, with a key only the two of them can read. Commands run as
 you, never with sudo, and only the exact command you said yes to.
 
+## Pictures, live vision and everyday orders
+
+| You say | What happens |
+|---|---|
+| "Take a photo of my desk and show it to me on the TV" | a new picture, full screen; "close the pictures" or Esc goes back to what was there |
+| "Show both cameras side by side" | moving pictures, ten minutes at most |
+| "Send my screen to my phone" | for the app; until the app can show pictures they go to the TV, and he says so |
+| "Keep looking at me", "watch my desk", "stop looking" | live vision, `vision.live_minutes` (10) after you last asked about it |
+| "Did you see what I just did?", "what changed?" | while live vision is on: the last movement, with when it was |
+| "Find the PDF I downloaded yesterday", "open it", "put it in that folder" | files in your home folder; when several fit he asks which |
+| "Open Firefox, go to YouTube, open my home folder and put both windows side by side" | one step after the other; "continue" does what a stop left |
+| "Play the first video", "close the YouTube tab", "what tabs are open?" | read from the page itself, not from a picture |
+| "Switch the sound to the TV", "open the wifi settings", "lock the screen" | checked afterwards; after a lock you need your password |
+
+"Desktop" in a sentence about a photo or a camera means your desk; a screenshot means the computer's screen.
+For the app: `/phone/ask` with `"pictures": true` says it can show them; `last.pictures` in `/phone/state` then lists `{id, source, caption, taken}`, and `POST /phone/picture {id}` gives the
+picture. `POST /phone/live {"on": true, "cameras": ["user", "desk"]}` switches live vision; `live` and `live_until` are in the state. Pictures and live vision are Tailscale only.
+
 ## Cameras
 
 Two webcams on the server, each with a job. They're known by USB maker and model, so another port, a replug or a restart changes nothing:

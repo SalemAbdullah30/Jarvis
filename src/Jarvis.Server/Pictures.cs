@@ -47,7 +47,12 @@ internal sealed class Pictures(ServerVisionSettings settings, Sight sight, Deskt
         var what = What(taken);
         var but = problems.Count > 0 ? $" But {string.Join(", and ", problems)}." : "";
         var say = told.Length > 0 ? " " + told : "";
-        if (order.Verb == PictureVerb.Take) return new("I have the screenshot. Say \"show it to me\" to see it.", null, [], hidden);
+        if (order.Verb == PictureVerb.Take)
+        {
+            // "Take a screenshot" has always meant a file in his Pictures; "show me that screenshot" now works as well.
+            var saved = await desktop.DoAsync(new(DesktopKind.Screenshot), ct).ConfigureAwait(false);
+            return new(saved.Ok ? saved.Say : $"I have the screenshot, but it wasn't saved: {saved.Say}", saved.Ok ? null : "not saved", [], hidden);
+        }
         if (toPhone) return new($"Here's {what}.{but}{say}", null, taken, hidden);
         StopLive();
         var shown = await desktop.ShowPicturesAsync([.. taken.Select(t => (t.Caption, t.Jpeg))], false, false, ct).ConfigureAwait(false);

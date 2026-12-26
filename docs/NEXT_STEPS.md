@@ -1,5 +1,14 @@
 # Next steps
 
+## 2026-12-27 (00:20): pictures, live vision, files and the browser
+
+How to use it, and what the app has to send: docs/LINUX_SERVER.md, "Pictures, live vision and everyday orders". From his three failed requests at 23:25 on 26 Dec ("… take a photo and show it to me").
+Verified: 482 tests; server and Windows app build without warnings. On the real desktop, piece by piece and not through JARVIS: the picture window on the 4K TV (first picture 385 ms, then 20 to 100 ms, 253 MB while
+open); reading a YouTube page (26 things before, 119 now, 0.37 s) and playing a video by clicking it by name; pausing with playerctl. Both real cameras together for 20 s: no movement seen on a still desk,
+8 % of one core. FilePick, HomeFiles and FileTalk on a real throwaway folder.
+NOT RUN until it's installed: all of it through JARVIS himself, by voice, phone or room; live vision with the model; "send to my phone" (the app can't show pictures yet); switching the real sound output; the lock.
+Still to do: the outcome of each step for the app; wider orders for the model's planner; the main PC.
+
 ## 2026-12-26 (23:15): the cameras, understood and never out of date
 
 From his test on the iPhone. What was wrong, from the live log:
