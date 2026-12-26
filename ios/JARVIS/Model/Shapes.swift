@@ -37,6 +37,29 @@ struct About: Decodable, Equatable {
 
 struct Empty: Decodable {}
 
+/// The TV as it reports itself. "say" and "ok" are about what was just asked.
+struct Tv: Decodable {
+    struct Input: Decodable { let port: Int; let computer: String; let name: String; let seen: Bool }
+    let say: String?
+    let ok: Bool?
+    let paired: Bool
+    let name: String
+    let connected: Bool
+    let problem: String?
+    let on: Bool?
+    let front: String?
+    let volume: Int?
+    let volumeMax: Int
+    let muted: Bool
+    let active: String
+    let activeName: String
+    let confirmed: Bool
+    let controlsActive: Bool
+    let heard: Bool?
+    let inputs: [Input]
+    let apps: [String]
+}
+
 struct HistoryReply: Decodable { let sessions: [PastSession] }
 struct PastSession: Decodable, Identifiable, Hashable {
     struct Turn: Decodable, Hashable { let at: String; let said: String; let reply: String }

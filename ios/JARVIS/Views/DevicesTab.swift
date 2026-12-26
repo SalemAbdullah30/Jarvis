@@ -42,6 +42,7 @@ struct DevicesTab: View {
                     }
                     .row()
                 }
+                Section { NavigationLink { TvView() } label: { Label("TV and the computer on it", systemImage: "tv") }.row() }
                 if let pc = list.value?.pc {
                     Section("Main PC") {
                         HStack {
