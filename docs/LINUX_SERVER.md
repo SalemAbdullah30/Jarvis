@@ -167,6 +167,8 @@ Two webcams on the server, each with a job. They're known by USB maker and model
   `scripts/linux/vision-model.sh` installs it; the deployment runs that.
 - **What it can't do well:** small or blurred things get the wrong name (a car key was "a remote control"). "Can you see me?" first asks which parts of a person are
   there, because a small model asked what you're wearing dresses an empty room.
+- **Dashboard:** `http://jarvis:47830/` shows whether they're connected. A preview needs that browser paired once (`jarvis pair`) and works over Tailscale or on the
+  server itself, never over plain Wi-Fi. It stops after a minute.
 - `jarvis cameras` lists what's plugged in and what it can do; `jarvis cameras test` takes a picture with each. Settings: `vision` in `server.json`.
 - Checks on the live system: `sudo ~/jarvis/deploy camera`, which also takes the desk camera off the USB bus and brings it back.
 
