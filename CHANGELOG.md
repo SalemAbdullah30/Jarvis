@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **"Hey Jarvis" in the room:** the server's microphone waits for the wake word (openWakeWord, on the processor), then it's a conversation without repeating it. Echo and noise are taken
+  out, talking over him stops him, and an unplugged microphone comes back by itself. His voice comes out of the TV or the speaker you choose. Settings: the dashboard, `jarvis mic`, or the app
+  (`/phone/audio`). Guide: `docs/LINUX_SERVER.md`, "The room microphone and the wake word".
 - **JARVIS shows you pictures:** "take a photo of my desk and show it to me on the TV", "show both cameras side by side", "send my screen to my phone". On the TV in a window of its
   own (Esc closes it), or for the app, which fetches them over Tailscale. Kept in memory for a quarter of an hour, never on disk.
 - **Live vision:** "keep looking at me", "watch my desk", "did you see what I just did?", "stop looking". Movement is noticed without a model; it ends by itself after ten minutes.

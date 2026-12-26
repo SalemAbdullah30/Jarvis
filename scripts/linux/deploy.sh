@@ -48,6 +48,8 @@ echo "Saved the current version in $B."
 
 bash "$HERE/scripts/linux/vision-model.sh" || noeyes="The vision model was NOT installed (see above): he can't look through the cameras until it is; everything else works."
 
+bash "$HERE/scripts/linux/wake-model.sh" || echo "The wake word models were NOT installed (see above): \"Hey Jarvis\" in the room won't work until they are; everything else does."
+
 [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
 
 chown -R jarvis:jarvis "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.new
@@ -96,6 +98,11 @@ eyes() { curl -s -m5 http://127.0.0.1:47830/status | python3 -I -c 'import json,
 if [ -z "$ONLY" ] || grep -qiw camera <<< "$ONLY"; then
   for i in $(seq 150); do [ "$(eyes)" = "it's getting ready" ] || break; sleep 2; done
   if [ "$(eyes)" = ok ]; then echo "  ok    his eyes are ready"; else echo "  FAIL  his eyes aren't ready: $(eyes)"; fails=$((fails+1)); fi; journalctl -u jarvis -n 200 --no-pager -o cat | grep "Eyes" | tail -1 | sed 's/^/        /'
+fi
+# The room microphone, once one is chosen (jarvis mic use NAME).
+if [ -z "$ONLY" ] || grep -qiw mic <<< "$ONLY"; then
+  for _ in $(seq 15); do m=$(/usr/local/bin/jarvis mic 2>&1) && break; grep -q "none chosen" <<< "$m" && break; sleep 2; done
+  if grep -q "none chosen" <<< "$m"; then echo "  wait  the room microphone: none chosen yet (jarvis mic use NAME)"; elif grep -q "^Microphone:.*: on" <<< "$m" && ! grep -q "isn't working" <<< "$m"; then echo "  ok    the room microphone"; else echo "  FAIL  the room microphone"; fails=$((fails+1)); fi; sed 's/^/        /' <<< "$m"
 fi
 # The cameras: "sudo ~/jarvis/deploy camera" does only these, and also takes the desk camera off the USB bus and brings it back, as pulling its plug would.
 ask "are the cameras connected" "is connected" camera; ask "what do you see through the desk camera" "[a-z]{3}" camera; ask "can you see me" "see" camera; ask "switch cameras" "using" camera

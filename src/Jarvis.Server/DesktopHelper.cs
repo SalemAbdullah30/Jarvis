@@ -27,6 +27,8 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
             Log.Write($"Desktop helper: {problem}");
             return 1;
         }
+        using var sound = new SoundDoor(config.Desktop.SoundPort, key);
+        if (sound.Start() is { } silent) Log.Write($"Room sound: {silent}");
         var shell = await GnomeShell.CallAsync("Version", CancellationToken.None);
         Log.Write(shell?["ok"]?.GetValue<bool>() == true
             ? $"Desktop helper on 127.0.0.1:{config.Desktop.Port} for {Environment.UserName}; GNOME Shell {shell["shell"]}, JARVIS extension {shell["version"]}."
@@ -140,13 +142,9 @@ internal sealed class Desktop
                 for (var i = 0; i < 15; i++) { if (await DesktopSession.LockedAsync(ct)) return (true, "Locked. You'll need your password to get back in."); await Task.Delay(200, ct); }
                 return (false, "I asked for the lock, but the screen isn't locked.");
             case DesktopKind.ListSound or DesktopKind.SetSound:
-                async Task<IReadOnlyList<SoundOutput>> Outputs() => SoundOutputs.Read((await Tool.RunAsync("wpctl", ["status"], TimeSpan.FromSeconds(5), ct)).Output);
-                var outputs = await Outputs();
-                if (c.Kind == DesktopKind.ListSound) return (outputs.Count > 0, SoundOutputs.List(outputs));
-                if (SoundOutputs.Find(c.Value, outputs) is not { } output) return (false, $"I can't tell which one that is. {SoundOutputs.List(outputs)}");
-                await Tool.RunAsync("wpctl", ["set-default", output.Id], TimeSpan.FromSeconds(5), ct);
-                await Task.Delay(300, ct);
-                return (await Outputs()).Any(o => o.Id == output.Id && o.Current) ? (true, $"Sound comes out of {output.Said} now.") : (false, $"The sound didn't move to {output.Said}.");
+                if (c.Kind == DesktopKind.SetSound) return await Speakers.SetAsync(c.Value, ct);
+                var outputs = await Speakers.AllAsync(ct);
+                return (outputs.Count > 0, SoundOutputs.List(outputs));
             case DesktopKind.Settings:
                 return await Launch.RunAsync(["gnome-control-center", c.Value], ct) ? (true, "Opening the settings.") : (false, "The settings didn't open.");
             case DesktopKind.OpenUrl:

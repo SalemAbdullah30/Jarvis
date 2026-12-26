@@ -7,7 +7,7 @@
 <link rel="icon" href="data:,">
 <title>JARVIS server</title>
 <style>
-/* The HUD's colours (hud.css, Graphite & Ice). Read-only: this page shows /status, never words heard or said. Camera pictures only for a browser paired with a code. */
+/* The HUD's colours (hud.css, Graphite & Ice). This page shows /status, never words heard or said. Camera pictures and changing the room's sound only for a browser paired with a code. */
 :root { --bg:#07090c; --card:#0e1217; --well:#0a0d11; --line:#1a222b; --text:#dde6ee; --dim:#8a97a6; --cyan:#7fdbff; --mint:#5be3a8; --coral:#ff8a73; --amber:#ffd27a; color-scheme:dark }
 * { box-sizing:border-box }
 body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 "Segoe UI",Ubuntu,system-ui,sans-serif }
@@ -28,7 +28,8 @@ dl div:first-child { border-top:0 } dt { color:var(--dim) } dd { margin:0; text-
 [hidden] { display:none !important } .camera { padding:12px 0; border-top:1px solid var(--line) } .camera:first-child { border-top:0; padding-top:0 } .camera > div { display:flex; justify-content:space-between; align-items:center; gap:12px }
 .camera img { display:block; width:100%; margin-top:12px; border-radius:12px; background:var(--well) } .camera p, #pair p { margin:8px 0 0; color:var(--dim); font-size:14px }
 button, input { font:inherit; color:var(--text); background:var(--well); border:1px solid var(--line); border-radius:10px; min-height:44px; padding:8px 14px } button { cursor:pointer } button:disabled { opacity:.45; cursor:default }
-button:focus-visible, input:focus-visible { outline:2px solid var(--cyan); outline-offset:2px } #pair { border-top:1px solid var(--line); padding-top:12px } #pair div { display:flex; gap:8px; margin-top:12px } #pair input { flex:1; min-width:0 }
+button:focus-visible, input:focus-visible { outline:2px solid var(--cyan); outline-offset:2px } #roomopen { margin-top:16px } #roomform { margin-top:12px } #roomform label { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:6px 0; color:var(--dim) } select { font:inherit; color:var(--text); background:var(--well); border:1px solid var(--line); border-radius:10px; min-height:44px; padding:8px 10px; max-width:62% } #roomform input { padding:0; width:62%; accent-color:var(--cyan) } select:focus-visible { outline:2px solid var(--cyan); outline-offset:2px } #level { margin-top:12px }
+#pair { border-top:1px solid var(--line); padding-top:12px } #pair div { display:flex; gap:8px; margin-top:12px } #pair input { flex:1; min-width:0 }
 </style>
 </head>
 <body>
@@ -38,8 +39,19 @@ button:focus-visible, input:focus-visible { outline:2px solid var(--cyan); outli
     <section><h2>Assistant</h2><dl id="parts"></dl></section>
     <section><h2>This server</h2><div id="meters"></div><dl id="facts"></dl></section>
     <section><h2>Automations and tasks</h2><dl id="autos"></dl><p class="hint">See and change them in the Jarvis Alerts app on your phone, or ask Jarvis.</p></section>
+    <section><h2>Room microphone and sound</h2><dl id="room"></dl><div id="level" class="bar" role="img" aria-label="How loud the room is"><i></i></div>
+      <p id="roomsay" class="hint" role="status" hidden></p><button id="roomopen" type="button">Change settings</button>
+      <form id="roomform" hidden>
+        <label>Microphone<select data-what="microphone"></select></label>
+        <label>Sound comes out of<select data-what="output"></select></label>
+        <label>Volume<input type="range" min="0" max="100" step="5" data-what="volume"></label>
+        <label>Listens for<select data-what="mode"><option value="wake">“Hey Jarvis”, then a conversation</option><option value="addressed">Anything said to him, no wake word</option><option value="name">Sentences with “Jarvis”</option><option value="off">Nothing (microphone off)</option></select></label>
+        <label>Wake word hears<select data-what="sensitivity"><option value="low">Only clear calls</option><option value="normal">Normally</option><option value="high">From further away</option></select></label>
+        <label>Keeps listening for<select data-what="conversation"><option value="20">20 seconds</option><option value="45">45 seconds</option><option value="90">1.5 minutes</option><option value="180">3 minutes</option></select></label>
+        <label>Talking over him<select data-what="interrupt"><option value="on">Stops him</option><option value="off">Only “Hey Jarvis” stops him</option></select></label>
+      </form></section>
     <section id="eyes" hidden><h2>Cameras</h2><div id="cameras"></div><dl id="vision"></dl>
-      <form id="pair" hidden><label for="code">To see pictures here, pair this browser once. On the server, run <b>jarvis pair</b> and type the code.</label>
+      <form id="pair" hidden><label for="code">To see pictures or change settings here, pair this browser once. On the server, run <b>jarvis pair</b> and type the code.</label>
         <div><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required><button>Pair</button></div><p id="pairsay" role="status"></p></form></section>
   </div>
 </main>
@@ -68,6 +80,7 @@ function show(s) {
   row(p, 'Speech to text', ...yes(s.speech_ready, 'Ready', 'Not set up'));
   row(p, 'Voice', ...yes(s.voice_ready, 'Ready', 'Not set up'));
   row(p, 'Room microphone', s.mic ? 'On' : s.listen_mode === 'off' ? 'Muted' : 'No sound coming in', s.mic ? 'ok' : s.listen_mode === 'off' ? 'off' : 'bad');
+  room(s.room);
   row(p, 'Desktop control', ...yes(s.desktop, 'Ready', 'Not connected'));
   row(p, 'Windows PC', !s.pc.linked ? 'Not linked' : s.pc.online ? 'On' : 'Off', s.pc.online ? 'ok' : 'off');
   row(p, 'Remembered facts', String(s.memory_facts));
@@ -84,6 +97,35 @@ function show(s) {
   if (h.gpu_temp_c != null) row($('facts'), 'Graphics card temperature', Math.round(h.gpu_temp_c) + ' °C');
   row($('facts'), 'Running for', uptime(h.uptime_seconds));
 }
+// The room's microphone and speaker. Anyone at home sees how it is; changing it needs this browser to be paired.
+function room(r) {
+  const l = $('room'); l.replaceChildren(); if (!r) return;
+  const modes = { wake: r.conversation ? 'In a conversation' : 'Waiting for “Hey Jarvis”', addressed: 'To what’s said to him', name: 'For “Jarvis”', off: 'Off' };
+  row(l, 'Microphone', !r.microphone ? 'None chosen' : r.microphone + (r.hearing ? '' : r.mode === 'off' ? ', off' : ', not connected'), r.hearing ? 'ok' : r.mode === 'off' ? 'off' : 'bad');
+  row(l, 'Listening', r.mode === 'wake' && r.wake_problem ? 'Wake word not working' : modes[r.mode] || r.mode, r.mode === 'wake' && r.wake_problem ? 'bad' : r.conversation ? 'ok' : '');
+  if (r.hearing) row(l, 'Echo and noise', r.echo_cancelled ? 'Removed' : 'Not removed', r.echo_cancelled ? 'ok' : 'bad');
+  if (r.last_wake) row(l, 'Last “Hey Jarvis”', new Date(r.last_wake).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  $('level').hidden = !r.hearing; $('level').firstChild.style.width = Math.max(0, Math.min(100, 100 + 100 * Math.log10(Math.max(r.level, 1e-5)) / 3)) + '%';
+  if (r.problem && r.mode !== 'off') say(r.problem); else if (!$('roomsay').dataset.kept) say('');
+}
+function say(text, keep) { $('roomsay').textContent = text; $('roomsay').hidden = !text; $('roomsay').dataset.kept = keep ? '1' : ''; }
+async function roomDo(change) {
+  const key = localStorage.getItem('jarvis-view'), ask = () => { $('eyes').hidden = false; $('pair').hidden = false; $('pair').dataset.camera = ''; $('code').focus(); say('Pair this browser first: run “jarvis pair” on the server and type the code.', true); };
+  if (!key) return ask();
+  try {
+    const a = await fetch('/room', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jarvis-View': key }, body: JSON.stringify(change || {}) }), j = await a.json();
+    if (a.status === 401) { localStorage.removeItem('jarvis-view'); return ask(); }
+    if (!a.ok) return say(j.error, true);
+    const fill = (what, all, now) => { const s = $('roomform').querySelector(`[data-what=${what}]`); s.replaceChildren(...all.map(x => { const o = document.createElement('option'); o.value = x.id; o.textContent = x.name; return o; })); s.value = now; };
+    fill('microphone', j.microphones, j.microphone_id); fill('output', j.outputs.map(o => ({ id: o.name, name: o.name === 'the TV' ? 'TV' : o.name })), (j.outputs.find(o => o.current) || {}).name);
+    for (const [what, value] of [['mode', j.mode], ['sensitivity', j.sensitivity], ['volume', j.volume], ['interrupt', j.interrupt ? 'on' : 'off']]) $('roomform').querySelector(`[data-what=${what}]`).value = value;
+    const c = $('roomform').querySelector('[data-what=conversation]'); if (![...c.options].some(o => +o.value === j.conversation_seconds)) c.add(new Option(j.conversation_seconds + ' seconds', j.conversation_seconds)); c.value = j.conversation_seconds;
+    $('roomform').hidden = false; $('roomopen').hidden = true; say(j.problem_change || (change ? 'Saved.' : ''), true); room(j);
+  } catch { say('The server didn’t answer.', true); }
+}
+$('roomopen').onclick = () => roomDo();
+$('roomform').onsubmit = e => e.preventDefault();
+$('roomform').onchange = e => { say('Saving…', true); roomDo({ what: e.target.dataset.what, value: e.target.value }); };
 // Cameras. A preview takes a new picture every second or so, only while it's open and this page is in view; it stops by itself after a minute.
 let viewing = null;
 const rows = {};
@@ -130,7 +172,7 @@ $('pair').onsubmit = async e => {
   try {
     const a = await fetch('/phone/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: $('code').value.trim(), kind: 'dashboard', name: 'Dashboard' }) }), j = await a.json();
     if (!a.ok) { $('pairsay').textContent = j.error; return; }
-    localStorage.setItem('jarvis-view', j.id + '.' + j.token); $('pair').hidden = true; $('code').value = $('pairsay').textContent = ''; view($('pair').dataset.camera);
+    localStorage.setItem('jarvis-view', j.id + '.' + j.token); $('pair').hidden = true; $('code').value = $('pairsay').textContent = ''; $('pair').dataset.camera ? view($('pair').dataset.camera) : roomDo();
   } catch { $('pairsay').textContent = 'The server didn’t answer.'; }
 };
 async function refresh() {

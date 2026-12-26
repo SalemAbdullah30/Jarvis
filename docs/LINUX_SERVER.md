@@ -46,7 +46,7 @@ The room mic starts off, so no speech-to-text process runs until there's a micro
 
 | When | Change |
 | --- | --- |
-| A microphone is connected | `listen.mode` to `"addressed"`, `listen.microphone` to its device (`arecord -l`) |
+| A microphone is connected | nothing in this file: `jarvis mic use NAME` ("The room microphone and the wake word", below) |
 | 16 GB RAM and a 6 GB card | the NVIDIA driver, then `ollama pull qwen3:4b` and `model.name` to `"qwen3:4b"` |
 | More than that | `model.name` `"qwen3:8b"`, `context_tokens` 8192, `keep_warm_minutes` 60 (the normal settings) |
 
@@ -72,7 +72,7 @@ new hardware: copy `/opt/jarvis/data` and `/opt/jarvis/config/server.json`.
 
 ## Talking to him in the room
 
-There's **no wake word**. He answers:
+With `"mode": "addressed"` there's **no wake word** (with one: the next section). He answers:
 
 - anything with "Jarvis" in it, at the start or the end ("turn on my PC, Jarvis");
 - requests said to him: "Can you open Steam on my second monitor?", "Turn on my PC.", "Is my PC on?",
@@ -86,6 +86,34 @@ conversation; "stop" stops him talking.
 
 Stricter: `"mode": "name"` (only sentences with "Jarvis"). Muted: `jarvis mute` closes the room mic until
 `jarvis unmute`.
+
+## The room microphone and the wake word
+
+`jarvis mic use L80` once: from then on, also after a restart, he waits for **"Hey Jarvis"**. A short tone means he's listening. Say the request in the same breath or after the tone, and go
+on talking without the wake word: he listens until 45 seconds after the last word (yours or his), or until "that's all". Talk over him and he stops; "Hey Jarvis" always stops him.
+
+- `jarvis mic` shows the microphone, the output, and whether all of it works. `jarvis mic output tv` or `l80`, `volume 0-100`, `mode wake | addressed | name | off`, `sensitivity low | normal | high`,
+  `conversation 10-180` (seconds), `interrupt on | off`. The same on the dashboard (this browser has to be paired once). Kept in `/opt/jarvis/data/room.json`, which goes before `server.json`.
+- **Which microphone:** by maker, model and serial number (PipeWire's name, `usb-Jieli_Technology_L80_00006F64096B22E7-00`), never by a card number. Unplugged, he looks for it every 2 seconds, and
+  never takes another one instead.
+- **Output:** the Ubuntu desktop's own ("play the sound on the TV" changes the same thing), at its volume. PipeWire remembers it.
+- **Others can wake him** until you run `jarvis enroll` once with this microphone. After that only your voice gives orders.
+- How: the microphone and speakers belong to the signed-in desktop, so the desktop helper passes the sound to the service on 127.0.0.1:47834 with its key (`SoundDoor.cs`). PipeWire's WebRTC canceller takes
+  out whatever plays on the output in use, and noise. The wake word model (`OnnxRuntime.cs`, 1.6 % of one core) listens to the sound as it came in and to the cleaned one, everything else to the cleaned
+  one. Whisper only runs after the wake word. Nothing here uses the graphics card, and no sound is kept. The desktop has to be signed in (it does that by itself after a restart); before that he speaks through ALSA.
+- openWakeWord's trained models are for non-commercial use (CC BY-NC-SA 4.0). `scripts/linux/wake-model.sh` fetches them, checked by SHA-256; they aren't in Git.
+
+For the app, signed like the rest and through Tailscale: `GET /phone/audio` gives how it is; `POST /phone/audio` with `{"what": …, "value": "…"}` changes one thing and gives the same back, with `problem_change`
+(a sentence for him) when it couldn't be done, else null. `what` and its values, always as text: `mode` wake, addressed, name, off; `microphone` an `id` from `microphones`; `output` a `name` from `outputs`; `volume` 0 to 100;
+`sensitivity` low, normal, high; `conversation` 10 to 180; `interrupt` on, off. A change takes up to 5 seconds. Errors are as everywhere: 401 not signed, 403 not through Tailscale.
+
+```json
+{"mode":"wake","microphone":"L80","hearing":true,"problem":null,"echo_cancelled":true,"wake_ready":true,"wake_problem":null,"level":0.004,"conversation":false,"last_wake":"2026-12-27T00:22:11",
+ "desktop":true,"microphone_id":"usb-…-00","microphones":[{"id":"usb-…-00","name":"L80","webcam":false}],"outputs":[{"name":"the TV","current":true}],"volume":85,
+ "sensitivity":"normal","conversation_seconds":45,"interrupt":true,"voice_only":false}
+```
+
+`/status` has the first eleven under `room`, for everyone at home. `desktop` false: nobody is signed in to Ubuntu, and the lists are empty.
 
 ## Controlling the Ubuntu desktop (the TV)
 
@@ -232,6 +260,8 @@ Remove: `powershell -ExecutionPolicy Bypass -File Install-JarvisCamera.ps1 -Unin
 | What you see | What to do |
 | --- | --- |
 | `jarvis status` says JARVIS isn't running | `journalctl -u jarvis -n 50` says why |
+| "L80: it isn't plugged in" | Plug it in; he finds it within 2 seconds. `jarvis mic` shows what PipeWire sees |
+| He speaks, but nothing is heard | `jarvis mic`: another output or a low volume? `jarvis mic output tv`, `jarvis mic volume 85` |
 | "Room mic: … cannot find card" | Wrong `microphone`: `arecord -l`, then e.g. `plughw:1,0` |
 | He hears himself | Use a headset-style mic or move the speaker away; he ignores the mic while he talks |
 | "Ollama isn't answering" | `curl 127.0.0.1:11434/api/tags`; start Ollama or publish its Docker port on 127.0.0.1 |

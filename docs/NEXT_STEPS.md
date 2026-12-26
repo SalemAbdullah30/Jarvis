@@ -11,6 +11,17 @@ put a photo from minutes earlier on the TV; "go back" left the browser; "go to Y
 New and NOT RUN live: the planner's list of tools (measured with qwen3:1.7b by itself: 0.3 to 0.6 s a part; it also makes steps out of remarks, so a rule decides first), `last.steps`, `doing`, `/phone/tools`.
 The desktop key was replaced on 27 Dec: a developer's session had used it for a request. No copy of it was found in the logs, the repository or the session's files.
 
+## 2026-12-27 (00:30): the L80 microphone, "Hey Jarvis", and sound through the desktop
+
+How it works and what the app has to send: docs/LINUX_SERVER.md, "The room microphone and the wake word". Code: `RoomAudio.cs`, `SoundDoor.cs`, `OnnxRuntime.cs`, `VoiceLoop.cs`, `Alsa.cs`.
+Verified on this server with the real L80, TV, models and echo canceller, by a second copy of the server beside the live one, which isn't changed until a deploy:
+- Him in the room: "Hey Jarvis", then "How are you today?", "Minimize Firefox", "Bring back Firefox" without it. Talking over an answer stopped it three times.
+- His voice on the TV at 85 %: whisper reads it in the plain sound and finds nothing in the cleaned one; a 17-second answer neither stopped nor woke him. Five made-up voices: "Hey Jarvis" 0.96 to 1.00, "Hey Travis" at most 0.23.
+  Only "Jarvis" in the middle of a sentence can also wake him (0.43 to 1.00).
+- The L80 turned off and on in PipeWire, and the helper restarted: hearing again within 2 to 4 seconds.
+**The L80's own output makes no sound in the room:** neither its microphone nor the BRIO's heard anything played there at 87 %. It takes sound without an error. Perhaps it's only a headphone socket.
+NOT RUN: the installed service; pulling the plug; a real restart of the machine; `jarvis enroll` with the L80; the app (the room screen isn't built in it).
+
 ## 2026-12-27 (00:20): pictures, live vision, files and the browser
 
 How to use it, and what the app has to send: docs/LINUX_SERVER.md, "Pictures, live vision and everyday orders". From his three failed requests at 23:25 on 26 Dec ("… take a photo and show it to me").

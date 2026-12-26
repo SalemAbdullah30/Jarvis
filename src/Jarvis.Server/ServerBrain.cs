@@ -74,7 +74,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     public static string Loggable(string text) => LongTermMemory.HasSecret(text) ? "(private, not logged)" : text;
 
     private readonly SemaphoreSlim _one = new(1, 1);
-    private ListenGate _gate = new(config.Listen.Mode, TimeSpan.FromSeconds(config.Listen.FollowUpSeconds));
+    private static ListenGate NewGate(ServerListenSettings listen, string mode) => new(mode, TimeSpan.FromSeconds(mode == "wake" ? listen.ConversationSeconds : listen.FollowUpSeconds));
+    private ListenGate _gate = NewGate(config.Listen, config.Listen.Mode);
     private string _listenMode = config.Listen.Mode;
     private string? _pendingForPc;
     private string? _pendingCommand;
@@ -83,16 +84,29 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     private DateTime _pendingForgetUntil;
     private string _lastReply = "";
 
-    /// <summary>addressed, name or off ("jarvis mute" / "jarvis unmute" change it until the next restart).</summary>
+    /// <summary>wake, addressed, name or off ("jarvis mute" / "jarvis unmute" change it until the next restart).</summary>
     public string ListenMode
     {
         get => _listenMode;
         set
         {
             _listenMode = value;
-            _gate = new ListenGate(value, TimeSpan.FromSeconds(config.Listen.FollowUpSeconds));
+            _gate = NewGate(config.Listen, value);
         }
     }
+
+    /// <summary>In a conversation in the room: he listens without his name or the wake word.</summary>
+    public bool Open => _gate.Open(DateTime.UtcNow);
+    /// <summary>While he thinks or talks the time to answer him doesn't run out.</summary>
+    public void StayOpen() { if (Open) _gate.KeepOpen(DateTime.UtcNow); }
+    /// <summary>The wake word: a short tone, and he listens.</summary>
+    public void Called()
+    {
+        _gate.KeepOpen(DateTime.UtcNow);
+        if (config.Listen.Tones) _ = Task.Run(() => SoundsAsync(Jarvis.Core.Audio.ToneGenerator.Start(config.Listen.ToneVolume)));
+        _ = Task.Run(() => PrimeAsync(CancellationToken.None)); // the model loads while he's still speaking
+    }
+
     public int Turns { get; private set; }
     public string LastHeard { get; private set; } = "";
     public string LastReply => _lastReply;
@@ -103,14 +117,18 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     public bool Busy => _one.CurrentCount == 0;
 
     /// <summary>A sentence from the room mic: judged first (was it said to him?), then answered out loud.</summary>
-    public async Task HeardInRoomAsync(string text, bool? ownerVoice, CancellationToken ct)
+    /// <param name="open">He was listening already when it was said.</param>
+    /// <param name="woke">It began with the wake word.</param>
+    public async Task HeardInRoomAsync(string text, bool? ownerVoice, CancellationToken ct, bool open = false, bool woke = false)
     {
-        var judged = _gate.Judge(text, DateTime.UtcNow, ownerVoice);
+        var judged = _gate.Judge(text, DateTime.UtcNow, ownerVoice, open, woke);
         if (!judged.ForJarvis)
         {
+            if (woke) _gate.Close(); // the TV, or somebody else, called him
             Log.Write($"Room mic: ignored a sentence ({judged.Why}).");
             return;
         }
+        if (woke && judged.Request.Length == 0) return; // only "Hey Jarvis": the tone was the answer, and he waits
         Log.Write($"Heard ({judged.Why}): \"{Loggable(judged.Request)}\"");
         if (judged.Why == "named" && config.Listen.Tones && !voice.Speaking)
             _ = Task.Run(() => SoundsAsync(Jarvis.Core.Audio.ToneGenerator.Start(config.Listen.ToneVolume)));
@@ -195,7 +213,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             if (from == From.Room)
             {
                 if (result.Act is ServerAct.Chat or ServerAct.Attention or ServerAct.ServerStatus or ServerAct.Look || result.Reply.TrimEnd().EndsWith('?')) _gate.KeepOpen(DateTime.UtcNow);
-                else _gate.Close();
+                else if (result.Act == ServerAct.EndConversation) _gate.Close();
+                else _gate.Acted(DateTime.UtcNow);
             }
             Log.Write($"Reply ({result.Act}): \"{Kept(result)}\"{(result.Problem is null ? "" : $" [problem: {result.Problem}]")}");
             if (clock.Elapsed > TimeSpan.FromSeconds(8)) Log.Write($"That took {clock.Elapsed.TotalSeconds:0} seconds, {waited.TotalSeconds:0} of them behind another request.");
@@ -575,7 +594,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     private async Task<TurnResult?> PlanAsync(string request, CancellationToken ct) =>
         desktop.Enabled && (ArabicOrders.IsArabic(request) || !TalkKind.IsQuestion(request)) && await _dialog.PlanAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } planned ? Did(planned) : null;
 
-    private static bool EmergencyStop(string request) =>
+    public static bool EmergencyStop(string request) =>
         System.Text.RegularExpressions.Regex.IsMatch(ListenGate.StripName(ArabicOrders.ToEnglish(request) ?? request).Trim().TrimEnd('.', '!').ToLowerInvariant(),
             @"^(?:(?:please\s+)?(?:stop|abort|cancel|halt|freeze|enough)(?:\s+(?:it|that|everything|now|right now|what you're doing|please|jarvis))*|emergency stop)$");
 

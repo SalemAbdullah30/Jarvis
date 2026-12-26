@@ -33,6 +33,9 @@ internal sealed class ServerApp : IDisposable
     private readonly HttpClient _ollama;
     private readonly WhisperProcess _whisper;
     private readonly RoomSpeaker _speaker;
+    private readonly SoundLink _sound;
+    private readonly RoomSettings _room;
+    private readonly string _roomFile;
     private readonly RoomVoice _voice;
     private readonly SpeakerCheck _voiceOnly;
     private readonly PcLink _pc;
@@ -71,7 +74,11 @@ internal sealed class ServerApp : IDisposable
         _devices.Load();
         _ollama = new HttpClient { BaseAddress = new Uri(config.Model.OllamaUrl.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(config.Model.TimeoutSeconds) };
         _whisper = new WhisperProcess(config.Speech, paths.Resolve(config.Speech.ServerExe), paths.Resolve(config.Speech.Model));
-        _speaker = new RoomSpeaker(config.Listen.Speaker);
+        _roomFile = Path.Combine(paths.Data, "room.json");
+        _room = Stored.Read<RoomSettings>(_roomFile) ?? new RoomSettings();
+        _room.ApplyTo(config.Listen);
+        _sound = new SoundLink(config.Desktop, ServerPaths.DesktopKeyFile(paths));
+        _speaker = new RoomSpeaker(config.Listen.Speaker, _sound);
         _voice = new RoomVoice(config.Voice, paths, _speaker);
         _voiceOnly = new SpeakerCheck(config.VoiceOnly, paths, paths.Resolve(config.Voice.NativeFolder), Log.Write);
         _pc = new PcLink(config.Pc, Path.Combine(paths.Data, "pc-link.json"));
@@ -163,7 +170,7 @@ internal sealed class ServerApp : IDisposable
         _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts), _sight, _pictures, _live);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _phone = new PhoneApi(new(config, Version, agenda, tasks, runs, prefs, _memory, history, routines, _accounts, management, _assistant, _automations, automations, _registry, _monitor,
-            _incidents, _watcher, _push, _sight, _pictures, _live, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff));
+            _incidents, _watcher, _push, _sight, _pictures, _live, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff, RoomAsync, ChangeRoomAsync));
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -238,9 +245,10 @@ internal sealed class ServerApp : IDisposable
     {
         if (_loop is not null) return;
         _ = Task.Run(() => _whisper.EnsureReadyAsync(CancellationToken.None));
-        _loop = new VoiceLoop(_config, _brain, _speaker, _whisper, _voiceOnly, _paths.Resolve(_config.Listen.VadModel), _paths.Resolve(_config.Voice.NativeFolder));
+        _loop = new VoiceLoop(_config, _brain, _voice, _speaker, _sound, _whisper, _voiceOnly, _paths.Resolve(_config.Listen.VadModel), _paths.Resolve(_config.Listen.WakeFolder), _paths.Resolve(_config.Voice.NativeFolder));
         _loop.Start();
-        Log.Write(_config.Listen.Mode == "addressed"
+        Log.Write(_config.Listen.Mode == "wake" ? $"Listening in the room for \"Hey Jarvis\"; then a conversation until {_config.Listen.ConversationSeconds} seconds of quiet."
+            : _config.Listen.Mode == "addressed"
             ? "Listening in the room: no wake word; requests said to JARVIS and follow-ups are answered, other talk is ignored."
             : "Listening in the room: only sentences with \"Jarvis\" in them (and follow-ups).");
     }
@@ -249,6 +257,69 @@ internal sealed class ServerApp : IDisposable
     {
         _loop?.Dispose();
         _loop = null;
+    }
+
+    private readonly Lock _roomLock = new();
+
+    /// <summary>The room's microphone and speaker, and what can be chosen: for his app, the dashboard and "jarvis mic".</summary>
+    private async Task<JsonObject> RoomAsync(CancellationToken ct)
+    {
+        var devices = await _sound.TellAsync(new JsonObject { ["do"] = "devices" }, ct).ConfigureAwait(false);
+        var room = RoomNow();
+        room["desktop"] = devices is not null;
+        room["microphone_id"] = _config.Listen.RoomMicrophone;
+        room["microphones"] = devices?["mics"]?.DeepClone() ?? new JsonArray();
+        room["outputs"] = devices?["outputs"]?.DeepClone() ?? new JsonArray();
+        room["volume"] = devices?["volume"]?.DeepClone();
+        room["sensitivity"] = _config.Listen.WakeSensitivity;
+        room["conversation_seconds"] = _config.Listen.ConversationSeconds;
+        room["interrupt"] = _config.Listen.Interrupt;
+        room["voice_only"] = _voiceOnly.Active;
+        return room;
+    }
+
+    /// <summary>What's true right now, without asking the desktop.</summary>
+    private JsonObject RoomNow() => new()
+    {
+        ["mode"] = _brain.ListenMode, ["microphone"] = _config.Listen.RoomMicrophoneName, ["hearing"] = _loop?.MicRunning ?? false, ["problem"] = _loop?.MicProblem,
+        ["echo_cancelled"] = _loop?.EchoCancelled ?? false, ["wake_ready"] = _loop?.WakeReady ?? false, ["wake_problem"] = _loop?.WakeProblem, ["level"] = Math.Round(_loop?.Level ?? 0, 4),
+        ["conversation"] = _loop is not null && _brain.ListenMode != "off" && _brain.Open, ["last_wake"] = _loop?.LastWake?.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>One setting changed; then how everything is, with "problem_change" when it couldn't be done.</summary>
+    private async Task<JsonObject> ChangeRoomAsync(string what, string value, CancellationToken ct)
+    {
+        string? problem = null;
+        if (what is "output" or "volume")
+        {
+            var set = await _sound.TellAsync(new JsonObject { ["do"] = what, ["to"] = value }, ct).ConfigureAwait(false);
+            problem = set is null ? "The desktop on the server isn't there: nobody is signed in to Ubuntu." : set["ok"]?.GetValue<bool>() == true ? null : set["problem"]?.ToString();
+        }
+        else if (what == "microphone")
+        {
+            var devices = await _sound.TellAsync(new JsonObject { ["do"] = "devices" }, ct).ConfigureAwait(false);
+            var mics = (devices?["mics"] as JsonArray ?? []).Select(m => new RoomMic(m!["id"]!.ToString(), "", m["name"]!.ToString(), m["webcam"]!.GetValue<bool>())).ToList();
+            if (devices is null) problem = "The desktop on the server isn't there: nobody is signed in to Ubuntu.";
+            else if (RoomAudio.Find(value, mics) is not { } mic || !RoomAudio.ValidId(mic.Id)) problem = $"I can't tell which microphone that is. There is: {string.Join(", ", mics.Select(m => m.Name))}.";
+            else (_room.Microphone, _room.MicrophoneName) = (mic.Id, mic.Name);
+        }
+        else problem = _room.Change(what, value);
+        if (problem is null)
+        {
+            Log.Write($"Room: {what} is now {value}.");
+            if (what is not ("output" or "volume")) lock (_roomLock)
+            {
+                Stored.Write(_roomFile, _room);
+                _room.ApplyTo(_config.Listen);
+                if (what is "mode" or "conversation") _brain.ListenMode = _config.Listen.Mode;
+                StopMic();
+                if (_brain.ListenMode != "off") StartMic();
+            }
+            await Task.Delay(what is "output" or "volume" ? 0 : 2500, ct).ConfigureAwait(false); // the microphone needs a moment, and the answer should say how it went
+        }
+        var room = await RoomAsync(ct).ConfigureAwait(false);
+        room["problem_change"] = problem;
+        return room;
     }
 
     private async Task CheckModelAsync()
@@ -321,6 +392,9 @@ internal sealed class ServerApp : IDisposable
         string? S(string name) => json?[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
         if (request.Path.StartsWith("/local/", StringComparison.Ordinal)) return await LocalAsync(request, remote, json, S, ct).ConfigureAwait(false);
+
+        if (request is { Method: "POST", Path: "/room" })
+            return ViewerRefused(request, remote) ?? Reply.Json(200, S("what") is { Length: > 0 } what ? await ChangeRoomAsync(what, S("value") ?? "", ct).ConfigureAwait(false) : await RoomAsync(ct).ConfigureAwait(false));
 
         if (request is { Method: "POST", Path: Jarvis.Core.Vision.CameraNetwork.PreviewPath }) return await PreviewAsync(request, remote, S("camera"), ct).ConfigureAwait(false);
 
@@ -415,13 +489,19 @@ internal sealed class ServerApp : IDisposable
         return Reply.Error(404, "not found");
     }
 
+    /// <summary>What may only be done from a browser he paired with a code, and never over the open home network. Null: go ahead.</summary>
+    private Reply? ViewerRefused(HttpRequestHead request, IPAddress remote)
+    {
+        if (!Jarvis.Core.Vision.CameraNetwork.Private(remote)) return Reply.Error(403, "This works through Tailscale only, or on the server itself.");
+        var given = request.Headers.GetValueOrDefault("X-Jarvis-View", "").Split('.');
+        return given.Length != 2 || _devices.Find(given[0]) is not { Kind: "dashboard" } viewer || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given[1]), Encoding.UTF8.GetBytes(viewer.Token))
+            ? Reply.Error(401, "This browser isn't paired yet.") : null;
+    }
+
     /// <summary>One picture for the dashboard's preview. Only for a browser he paired with a code, and never over the open home network.</summary>
     private async Task<Reply> PreviewAsync(HttpRequestHead request, IPAddress remote, string? camera, CancellationToken ct)
     {
-        if (!Jarvis.Core.Vision.CameraNetwork.Private(remote)) return Reply.Error(403, "Previews work through Tailscale only, or on the server itself.");
-        var given = request.Headers.GetValueOrDefault("X-Jarvis-View", "").Split('.');
-        if (given.Length != 2 || _devices.Find(given[0]) is not { Kind: "dashboard" } viewer || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given[1]), Encoding.UTF8.GetBytes(viewer.Token)))
-            return Reply.Error(401, "This browser isn't paired for previews.");
+        if (ViewerRefused(request, remote) is { } refused) return refused;
         if (_sight.Book.All().FirstOrDefault(c => c.Id == camera) is not { } chosen) return Reply.Error(404, "No such camera.");
         var shot = await _sight.Book.TakeAsync(chosen, false, ct).ConfigureAwait(false);
         return shot.Jpeg is { } jpeg ? new Reply(200, "image/jpeg", jpeg) : Reply.Error(503, Jarvis.Core.Vision.VisionTalk.Capital(shot.Problem ?? "no picture") + ".");
@@ -499,6 +579,7 @@ internal sealed class ServerApp : IDisposable
         ["state"] = PhoneState()["state"]!.GetValue<string>(),
         ["listen_mode"] = _brain.ListenMode,
         ["mic"] = _loop?.MicRunning ?? false,
+        ["room"] = RoomNow(),
         ["voice_ready"] = _voice.MissingFiles() is null,
         ["speech_ready"] = _whisper.MissingFiles() is null,
         ["model"] = _config.Model.Name,
@@ -637,12 +718,15 @@ internal sealed class ServerApp : IDisposable
                 return Reply.Json(pairProblem is null ? 200 : 400, new JsonObject { ["ok"] = pairProblem is null, ["problem"] = pairProblem, ["pc"] = _pc.PcName });
             case ("POST", "/local/listen"):
                 var mode = s("mode");
-                if (mode is not ("addressed" or "name" or "off")) return Reply.Error(400, "mode must be addressed, name or off");
+                if (mode == "") mode = _config.Listen.Mode == "off" ? "addressed" : _config.Listen.Mode; // unmute: as it was
+                if (mode is not ("wake" or "addressed" or "name" or "off")) return Reply.Error(400, "mode must be wake, addressed, name or off");
                 _brain.ListenMode = mode;
                 if (mode != "off") StartMic();
                 else StopMic(); // muted means the mic is closed, not just ignored
                 Log.Write(mode == "off" ? "Muted: the room mic is ignored until unmuted." : $"Listening again ({mode}).");
                 return Reply.Json(200, new JsonObject { ["mode"] = mode });
+            case ("POST", "/local/room"):
+                return Reply.Json(200, s("what") is { Length: > 0 } what ? await ChangeRoomAsync(what, s("value") ?? "", ct).ConfigureAwait(false) : await RoomAsync(ct).ConfigureAwait(false));
             case ("POST", "/local/enroll"):
                 if (_voiceOnly.MissingFiles() is { } missing) return Reply.Json(503, new JsonObject { ["problem"] = missing });
                 StartMic();

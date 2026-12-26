@@ -206,6 +206,108 @@ internal static class ServerTests
             t.False(off.Judge("Jarvis, open Steam.", now).ForJarvis);
         });
 
+        t.Test("wake word: closed until it's heard, then a conversation that an action doesn't end but the clock and \"that's all\" do", () =>
+        {
+            var gate = new ListenGate("wake", TimeSpan.FromSeconds(45));
+            t.False(gate.Judge("Open Steam.", now).ForJarvis);
+            var first = gate.Judge("Hey Jarvis, open Steam.", now, woke: true);
+            t.True(first.ForJarvis);
+            t.Equal("Open Steam.", first.Request);
+            gate.KeepOpen(now);
+            t.True(gate.Judge("How was your day?", now.AddSeconds(40)).ForJarvis);
+            gate.Acted(now.AddSeconds(40));
+            t.True(gate.Judge("And close it again.", now.AddSeconds(80)).ForJarvis);
+            t.False(gate.Judge("Is it raining?", now.AddSeconds(90)).ForJarvis);
+            t.True(gate.Judge("Is it raining?", now.AddSeconds(90), open: true).ForJarvis, "began while he listened, understood later");
+            t.False(gate.Judge("Hey Jarvis, open Steam.", now, ownerVoice: false, open: true, woke: true).ForJarvis, "the TV said it");
+            gate.KeepOpen(now);
+            gate.Close();
+            t.False(gate.Judge("How was your day?", now.AddSeconds(1)).ForJarvis);
+            var addressed = new ListenGate("addressed", TimeSpan.FromSeconds(20));
+            addressed.KeepOpen(now);
+            addressed.Acted(now);
+            t.False(addressed.Open(now), "without the wake word an action still ends the conversation");
+            t.True(ServerConfig.Parse("{\"listen\":{\"mode\":\"wake\"}}").Validate().Count == 0);
+        });
+
+        t.Test("wake word: what whisper makes of it comes off the request", () =>
+        {
+            t.Equal("What time is it?", RoomAudio.AfterWake("Hey Jarvis, what time is it?"));
+            t.Equal("What time is it in London?", RoomAudio.AfterWake("Hey, Jobs, what time is it in London?"));
+            t.Equal("", RoomAudio.AfterWake("Hey Jarvis."));
+            t.Equal("", RoomAudio.AfterWake("Hey Travis"));
+            t.Equal("Stop.", RoomAudio.AfterWake("Hey Jarvis. Hey Jarvis, stop."));
+            t.Equal("What time is it?", RoomAudio.AfterWake("What time is it?"));
+            t.True(RoomAudio.OwnVoice("the weather in Kuwait is clear", "Good evening. The weather in Kuwait is clear, sir."));
+            t.False(RoomAudio.OwnVoice("no, tell me about tomorrow", "Good evening. The weather in Kuwait is clear, sir."));
+            t.False(RoomAudio.OwnVoice("Stop.", "I won't stop."), "too short to tell: his word counts");
+        });
+
+        t.Test("wake word: one call for one \"Hey Jarvis\", none for a single middling score", () =>
+        {
+            int Calls(params float[] scores) { var g = new WakeGate(0.5f); return scores.Count(g.Hear); }
+            t.Equal(1, Calls(0, 0.2f, 0.97f, 0.99f, 0.98f, 0.9f, 0.6f, 0));
+            t.Equal(1, Calls(0.55f, 0.6f, 0.62f));
+            t.Equal(0, Calls(0, 0.6f, 0.1f, 0.6f, 0));
+            t.Equal(2, Calls([0.99f, .. new float[30], 0.99f]));
+            t.True(RoomAudio.WakeThreshold("high") < RoomAudio.WakeThreshold("normal") && RoomAudio.WakeThreshold("normal") < RoomAudio.WakeThreshold("low"));
+        });
+
+        t.Test("room microphone: known by maker, model and serial number, whatever its port or number", () =>
+        {
+            string Dump(int device, int node, string profile) => $$"""
+                [{"id":{{device}},"info":{"props":{"media.class":"Audio/Device","device.name":"alsa_card.usb-Jieli_Technology_L80_00006F64096B22E7-00"} } },
+                 {"id":35,"info":{"props":{"media.class":"Audio/Device","device.form-factor":"webcam"} } },
+                 {"id":{{node}},"info":{"props":{"media.class":"Audio/Source","node.name":"alsa_input.usb-Jieli_Technology_L80_00006F64096B22E7-00.{{profile}}","node.description":"L80 Mono","device.id":{{device}}} } },
+                 {"id":59,"info":{"props":{"media.class":"Audio/Source","node.name":"alsa_input.usb-046d_BRIO_4K_Stream_Edition_E1B94C03-02.analog-stereo","node.description":"BRIO 4K Stream Edition Analog Stereo","device.id":35} } },
+                 {"id":60,"info":{"props":{"media.class":"Audio/Source","node.name":"jarvis.mic","node.description":"JARVIS microphone"} } },
+                 {"id":61,"info":null}]
+                """;
+            var mics = RoomAudio.Mics(Dump(89, 91, "mono-fallback"));
+            t.Equal(2, mics.Count);
+            var l80 = RoomAudio.Find("l80", mics)!;
+            t.Equal("usb-Jieli_Technology_L80_00006F64096B22E7-00", l80.Id);
+            t.Equal("L80", l80.Name);
+            t.False(l80.Webcam);
+            t.True(mics[1].Webcam);
+            t.True(RoomAudio.ValidId(l80.Id));
+            t.Equal("alsa_input.usb-Jieli_Technology_L80_00006F64096B22E7-00.analog-mono", RoomAudio.Find(l80.Id, RoomAudio.Mics(Dump(120, 133, "analog-mono")))!.Node);
+            t.Null(RoomAudio.Find("speaker", mics));
+            t.Equal(0, RoomAudio.Mics("not json").Count);
+            t.Contains("target.object = \"" + l80.Node + "\"", RoomAudio.EchoConfig(l80.Node));
+        });
+
+        t.Test("room settings: go before server.json, and refuse what isn't possible", () =>
+        {
+            var room = new RoomSettings();
+            var listen = new ServerListenSettings { Mode = "off" };
+            room.ApplyTo(listen);
+            t.Equal("off", listen.Mode);
+            t.Null(room.Change("mode", "wake"));
+            t.Null(room.Change("conversation", "60"));
+            t.Null(room.Change("interrupt", "off"));
+            t.True(room.Change("mode", "loud") is not null && room.Change("conversation", "5") is not null && room.Change("nothing", "x") is not null);
+            room.ApplyTo(listen);
+            t.Equal("wake", listen.Mode);
+            t.Equal(60, listen.ConversationSeconds);
+            t.False(listen.Interrupt);
+        });
+
+        t.Test("a quiet microphone is made louder, a loud one isn't cut", () =>
+        {
+            byte[] Tone(int peak) => [.. Enumerable.Range(0, 1600).SelectMany(i => BitConverter.GetBytes((short)(peak * Math.Sin(i * 0.2))))];
+            var gain = new AutoGain();
+            var quiet = Tone(100);
+            gain.Apply(quiet);
+            t.True(Enumerable.Range(0, 1600).Max(i => BitConverter.ToInt16(quiet, 2 * i)) > 700);
+            var loud = Tone(30000);
+            gain.Apply(loud);
+            t.Equal(1f, gain.Gain);
+            t.True(Enumerable.Range(0, 1600).Max(i => BitConverter.ToInt16(loud, 2 * i)) < 30001);
+            for (var i = 0; i < 200; i++) gain.Apply(Tone(100));
+            t.Equal(8f, gain.Gain);
+        });
+
         t.Test("a long stretch about someone else is left alone, even mid-conversation", () =>
         {
             var gate = new ListenGate("addressed", TimeSpan.FromSeconds(20));

@@ -30,6 +30,9 @@ internal sealed partial class RoomVoice : IDisposable
 
     public bool Speaking => _speaker.Speaking;
 
+    /// <summary>What he's saying, or said last: to recognise his own voice in the microphone.</summary>
+    public string Saying { get; private set; } = "";
+
     public Task WarmAsync() => _settings.Enabled && _kokoro.MissingFiles() is null ? _kokoro.WarmAsync() : Task.CompletedTask;
 
     /// <summary>Says it in the room. Returns null, or why it couldn't (the reply is still in the log and on the phone).</summary>
@@ -39,6 +42,7 @@ internal sealed partial class RoomVoice : IDisposable
         if (Jarvis.Core.Server.ArabicOrders.IsArabic(text)) text = Arabic().Replace(text, " ");
         if (!_settings.Enabled || !text.Any(char.IsAsciiLetterOrDigit)) return null;
         Stop();
+        Saying = text;
         var mine = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _current = mine;
         RoomSpeaker.Playback? playback = null;
@@ -50,7 +54,7 @@ internal sealed partial class RoomVoice : IDisposable
                 if (unknown.Count > 0) _kokoro.LearnForms(unknown);
                 if (problem is not null) return problem;
                 if (samples is null || samples.Length == 0) continue;
-                playback ??= _speaker.Open(_kokoro.SampleRate);
+                playback ??= await _speaker.OpenAsync(_kokoro.SampleRate, mine.Token).ConfigureAwait(false);
                 if (playback is null) return "the speaker couldn't be opened.";
                 if (!await playback.WriteAsync(samples, mine.Token).ConfigureAwait(false)) break;
             }
