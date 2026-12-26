@@ -1,0 +1,26 @@
+# What the n8n containers may reach: the public internet and each other. Never this server, the home network, or Tailscale.
+table inet n8n_guard
+delete table inet n8n_guard
+table inet n8n_guard {
+	set private4 {
+		type ipv4_addr; flags interval
+		elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 }
+	}
+	chain forward {
+		type filter hook forward priority -150; policy accept;
+		iifname != { "br-n8n", "br-n8n-code" } return
+		ct state established,related accept
+		iifname "br-n8n" oifname "br-n8n" accept
+		iifname "br-n8n-code" oifname "br-n8n-code" accept
+		iifname "br-n8n-code" counter drop
+		oifname "tailscale0" counter drop
+		meta nfproto ipv6 counter drop
+		ip daddr @private4 counter drop
+	}
+	chain input {
+		type filter hook input priority -150; policy accept;
+		iifname != { "br-n8n", "br-n8n-code" } return
+		ct state established,related accept
+		counter drop
+	}
+}

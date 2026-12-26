@@ -1,0 +1,17 @@
+[Unit]
+Description=Firewall for the n8n containers (no access to this server, the home network or Tailscale)
+Before=docker.service network-pre.target shutdown.target
+DefaultDependencies=no
+Conflicts=shutdown.target
+After=local-fs.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /opt/n8n/guard.nft
+ExecReload=/usr/sbin/nft -f /opt/n8n/guard.nft
+
+# Docker doesn't start without it, so the containers never run unguarded.
+[Install]
+RequiredBy=docker.service

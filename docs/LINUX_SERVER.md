@@ -251,3 +251,5 @@ Watcher, every minute (containers and the SSH report every other one)
   or later:** older ones write the key into every run record, in plain text. An editor tab that still shows the older node can save it back, so reload n8n's tabs after such a change. After a publish n8n
   answers with the version before for some seconds, until its publication queue is empty. In the workflow's settings, don't save successful, failed or manual runs. The nightly backup leaves run records
   out, and fails with a warning when it finds the key in n8n's data.
+- **Its installation** is in `/opt/n8n`; the same files are in `scripts/linux/n8n`, with placeholders for this server's Tailscale name (`compose.yml`) and for the devices that may open n8n (`Caddyfile`). `/opt/n8n/.env` holds
+  `N8N_RUNNERS_AUTH_TOKEN` and is never in Git. Backups: every night at 03:30, the last 14 in `/var/backups/n8n` (root only); how to restore one is at the top of `backup.py`.

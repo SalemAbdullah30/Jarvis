@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up n8n (database, encryption key, files)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/n8n/backup.py
+Nice=15
+IOSchedulingClass=idle
+UMask=0077
