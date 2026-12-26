@@ -224,6 +224,10 @@ public sealed class ServerVisionSettings
     public int ContextTokens { get; set; } = 4096;
     /// <summary>How long it stays in the graphics card's memory after an answer, for a follow-up question.</summary>
     public int KeepSeconds { get; set; } = 45;
+    /// <summary>Live vision ends by itself this long after he last asked about it.</summary>
+    public int LiveMinutes { get; set; } = 10;
+    /// <summary>The least time between two looks by the model while watching; movement in between is still noticed.</summary>
+    public int LiveLookSeconds { get; set; } = 12;
     /// <summary>The cameras on this server, by USB maker and model (and serial number, for two of the same kind), never by /dev/video number.</summary>
     public List<ServerCameraSettings> Cameras { get; set; } =
     [

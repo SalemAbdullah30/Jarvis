@@ -6475,6 +6475,7 @@ t.Test("11 Dec: the iPhone link pairs with a one-off code and only takes signed,
 ServerTests.Add(t);
 VisionTests.Add(t);
 PictureTests.Add(t);
+LiveTests.Add(t);
 PhoneAppTests.Add(t);
 ContextTests.Add(t);
 WiderTests.Add(t);

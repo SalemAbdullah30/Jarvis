@@ -24,7 +24,7 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, 
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
     PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations,
-    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight, Pictures pictures)
+    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight, Pictures pictures, LiveVision live)
 {
     // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
     private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => AskJsonAsync(config, model, system, user, schema, ct), layouts: new LayoutBook(Path.Combine(paths.Data, "layouts.json")));
@@ -53,6 +53,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     {
         var busy = Busy;
         Interlocked.Exchange(ref _acting, new CancellationTokenSource()).Cancel();
+        if (live.On) { busy = true; live.Stop(live.Roles, "he said so"); }
         if (pictures.LiveRoles.Count > 0) { busy = true; _ = Task.Run(() => pictures.CloseAsync(CancellationToken.None)); }
         if (busy) _ = Task.Run(desktop.HaltAsync);
         return busy;
@@ -144,6 +145,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private async Task<TurnResult> AnswerAsync(string request, From from, System.Diagnostics.Stopwatch clock, CancellationToken ct, bool? owner, CancellationToken superseded, bool showsPictures)
     {
+        live.GiveWay();
         await _one.WaitAsync(ct).ConfigureAwait(false);
         var waited = clock.Elapsed;
         _late.Token = superseded;
@@ -239,6 +241,14 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (forgetAsked && No(request)) return new TurnResult(ServerAct.Memory, "Very well, I'll keep it.", null);
 
         // "What am I holding?", "look at my desk", "switch cameras": from a picture taken now.
+        // "Keep looking at me", "did you see what I just did?", "stop watching". Pictures on the TV are closed with the cameras.
+        if (await live.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } watching)
+        {
+            if (!live.On && pictures.LiveRoles.Count > 0) await pictures.CloseAsync(ct).ConfigureAwait(false);
+            _looked = true;
+            return new TurnResult(ServerAct.Look, watching.Say, watching.Problem, watching.Private);
+        }
+
         // "Take a photo of my desk and show it to me on the TV": the picture itself, not words about it. With an order for something else in the same breath, step by step below.
         if (Pictured(request) is { } wanted && !(_depth < 3 && RoutineBook.Steps(request, Step) is { Count: >= 2 } apart && RoutineBook.Several(apart) && apart.Any(s => Pictured(s) is null && One(s))))
         {
@@ -467,7 +477,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     }
 
     /// <summary>One step of what he asks for now. A look counts here, and not in <see cref="Runnable"/>: the cameras are for when he asks, not for a schedule.</summary>
-    private bool Step(string said) => Pictured(English(said)) is not null || Jarvis.Core.Vision.VisionTalk.Parse(English(said)) is not null || One(said);
+    private bool Step(string said) => Pictured(English(said)) is not null || Jarvis.Core.Vision.LiveTalk.Parse(English(said), live.On) is not null || Jarvis.Core.Vision.VisionTalk.Parse(English(said)) is not null || One(said);
 
     private Jarvis.Core.Vision.PictureOrder? Pictured(string said) => Jarvis.Core.Vision.PictureTalk.Parse(said, pictures.Recent(DateTime.Now));
 

@@ -50,11 +50,26 @@ public sealed record JpegPicture(int Width, int Height, double Brightness, doubl
     /// <summary>Null when it isn't a whole baseline JPEG.</summary>
     public static JpegPicture? Read(ReadOnlySpan<byte> d)
     {
-        try { return Decode(d); }
+        try { return Decode(d, null); }
         catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentOutOfRangeException) { return null; }
     }
 
-    private static JpegPicture? Decode(ReadOnlySpan<byte> d)
+    /// <summary>How bright each part of the picture is, row by row; to tell whether anything moved. Null when it isn't a whole baseline JPEG.</summary>
+    public static byte[]? Map(ReadOnlySpan<byte> d, int columns, int rows)
+    {
+        var map = new Cells(columns, rows);
+        try { return Decode(d, map) is null ? null : [.. map.Sum.Select((sum, i) => (byte)Math.Round(map.Count[i] == 0 ? 0 : sum / map.Count[i]))]; }
+        catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentOutOfRangeException) { return null; }
+    }
+
+    private sealed class Cells(int columns, int rows)
+    {
+        public readonly int Columns = columns, Rows = rows;
+        public readonly double[] Sum = new double[columns * rows];
+        public readonly int[] Count = new int[columns * rows];
+    }
+
+    private static JpegPicture? Decode(ReadOnlySpan<byte> d, Cells? map)
     {
         if (d.Length < 4 || d[0] != 0xFF || d[1] != 0xD8) return null;
         var quant = new int[4];
@@ -118,7 +133,8 @@ public sealed record JpegPicture(int Width, int Height, double Brightness, doubl
         }
         if (width == 0 || height == 0 || scan.Count != parts.Count || scan.Any(p => p.H == 0 || p.V == 0 || dc[p.Dc] is null || ac[p.Ac] is null)) return null;
         int maxH = parts.Max(p => p.H), maxV = parts.Max(p => p.V);
-        var units = ((width + 8 * maxH - 1) / (8 * maxH)) * ((height + 8 * maxV - 1) / (8 * maxV));
+        int across = (width + 8 * maxH - 1) / (8 * maxH), down = (height + 8 * maxV - 1) / (8 * maxV);
+        var units = across * down;
         double sum = 0, squares = 0;
         long blocks = 0;
         var bitsLeft = 0;
@@ -148,6 +164,10 @@ public sealed record JpegPicture(int Width, int Height, double Brightness, doubl
                     sum += light;
                     squares += light * light;
                     blocks++;
+                    if (map is null) continue;
+                    var cell = (unit / across * p.V + b / p.H) * map.Rows / (down * p.V) * map.Columns + (unit % across * p.H + b % p.H) * map.Columns / (across * p.H);
+                    map.Sum[cell] += light;
+                    map.Count[cell]++;
                 }
         }
         var mean = sum / blocks;
