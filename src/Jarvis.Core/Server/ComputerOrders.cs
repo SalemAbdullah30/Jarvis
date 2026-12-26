@@ -175,6 +175,11 @@ public static partial class ComputerOrders
 
     private static ContextOrder? Tabs(string t, string request)
     {
+        // "Open another tab in Firefox": that browser's.
+        if (InBrowser().Match(t) is { Success: true, Index: > 0 } b && Tabs(t[..b.Index], request) is { } inside && !inside.Value.StartsWith("url:", StringComparison.Ordinal))
+            return inside.Kind == DesktopKind.Browser ? inside with { Target = new(RefKind.Named, b.Groups["name"].Value) } : inside;
+        // "Go to YouTube" is the site, also when a window has that word in its title.
+        if (GoToSite().Match(t) is { Success: true } go && Sites.TryGetValue(go.Groups["site"].Value, out var home)) return Act(DesktopKind.Browser, value: "url:" + home);
         string? key = NewTab().IsMatch(t) ? "new_tab" : CloseTab().IsMatch(t) ? "close_tab" : ReopenTab().IsMatch(t) ? "reopen_tab" : NextTab().IsMatch(t) ? "next_tab" : PreviousTab().IsMatch(t) ? "previous_tab"
             : GoBack().IsMatch(t) ? "back" : GoForward().IsMatch(t) ? "forward" : Reload().IsMatch(t) ? "reload" : ListTabs().IsMatch(t) ? "tabs" : ToTop().IsMatch(t) ? "top" : ToBottom().IsMatch(t) ? "bottom" : Private().IsMatch(t) ? "private"
             : Bookmark().IsMatch(t) ? "bookmark" : MuteTab().IsMatch(t) ? "mute_tab" : VideoFull().IsMatch(t) ? "video_full" : Zoom().Match(t) is { Success: true } zoom ? (zoom.Groups["in"].Success ? "zoom_in" : zoom.Groups["out"].Success ? "zoom_out" : "zoom_reset") : null;
@@ -251,9 +256,9 @@ public static partial class ComputerOrders
     }
 
     private const string Count = @"(?<n>first|1st|top|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|last)";
-    [GeneratedRegex("^" + Count + @"\s+(?<kind>video|result|link|song|article|tab)$")]
+    [GeneratedRegex("^" + Count + @"\s+(?<kind>video|result|link|song|article|tab|one)$")]
     private static partial Regex CountedName();
-    [GeneratedRegex(@"^(?:play|open|click|click on|select|choose|go to|watch|start|press)\s+(?:the\s+)?" + Count + @"\s+(?:search\s+|youtube\s+)?(?<kind>video|result|link|song|article)(?:\s+(?:on|in)\s+(?:the\s+)?(?:page|list|results|youtube))?$")]
+    [GeneratedRegex(@"^(?:play|open|click|click on|select|choose|go to|watch|start|press)\s+(?:the\s+)?" + Count + @"\s+(?:search\s+|youtube\s+)?(?<kind>video|result|link|song|article|(?<=^(?:play|watch|click|click on)\s.*)one)(?:\s+(?:on|in)\s+(?:the\s+)?(?:page|list|results|youtube))?$")]
     private static partial Regex Nth();
     [GeneratedRegex(@"^(?:close|shut)\s+(?:the |my )(?<name>.+?)\s+tab$")]
     private static partial Regex CloseCalled();
@@ -326,6 +331,22 @@ public static partial class ComputerOrders
     private static partial Regex OrderWord();
     [GeneratedRegex(@"^(?:open|launch|start)(?:\s+up)?\s+")]
     private static partial Regex OpenWord();
+
+    [GeneratedRegex(@"\s+(?:in|on)\s+(?:the\s+|my\s+)?(?<name>firefox|brave|chrome|chromium|browser)$")]
+    private static partial Regex InBrowser();
+    [GeneratedRegex(@"^(?:go to|navigate to|visit|browse to|take me to)\s+(?:the\s+)?(?<site>[a-z ]+?)(?:\s+(?:website|site|page|home\s?page))?$")]
+    private static partial Regex GoToSite();
+    [GeneratedRegex(@"^(?:open|put|show|show me)\s+(?<a>.+?)\s+(?:right\s+)?(?:beside|next to|alongside)\s+(?<b>.+)$")]
+    private static partial Regex Neighbours();
+
+    /// <summary>"Open my documents folder beside Firefox": a folder isn't a window yet, so it's opened first. Null: neither is a folder.</summary>
+    public static IReadOnlyList<string>? FolderBeside(string request)
+    {
+        if (Neighbours().Match(Plain(request)) is not { Success: true } m) return null;
+        var (a, b) = (m.Groups["a"].Value, m.Groups["b"].Value);
+        static bool Folder(string s) => Files.FileOrders.Parse("open " + s) is { Verb: Files.FileVerb.OpenFolder };
+        return Folder(a) && !Folder(b) ? [$"open {a}", $"put it next to {b}"] : Folder(b) && !Folder(a) ? [$"open {b}", $"put {a} next to it"] : null;
+    }
 
     [GeneratedRegex(@"^(?:open\s+|make\s+|give me\s+)?(?:a |another )?new\s+tab$|^open\s+(?:a|another)\s+tab$")]
     private static partial Regex NewTab();

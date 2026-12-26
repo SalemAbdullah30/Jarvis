@@ -68,6 +68,16 @@ public static partial class PictureTalk
         return new(PictureVerb.Show, source, roles, to, tell, !take && !photo && Moving().IsMatch(s));
     }
 
+    /// <summary>"Take a photo of my desk" + "show it to me on the TV" is one order: the second part is about the picture of the first.</summary>
+    public static IReadOnlyList<string> Join(IReadOnlyList<string> steps)
+    {
+        var all = new List<string>();
+        foreach (var s in steps)
+            if (all.Count > 0 && Parse(all[^1]) is { Verb: not PictureVerb.Close, Source: not PictureSource.Last, To: null } && Parse(s, true) is { Source: PictureSource.Last, Verb: PictureVerb.Show }) all[^1] += " and " + s;
+            else all.Add(s);
+        return all;
+    }
+
     [GeneratedRegex(@"[^\w\s']")] private static partial Regex NotWord();
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
     /// <summary>Asking about it, or not wanting it.</summary>

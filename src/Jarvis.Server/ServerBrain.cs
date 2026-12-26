@@ -14,7 +14,7 @@ internal enum From { Room, Phone, Console, /** <summary>His own agenda: somethin
 
 /// <param name="Private">Holds lines of a log, or what's on his screen: for him, not for JARVIS's own log.</param>
 /// <param name="Spoken">What the voice says instead of the reply: it only knows English.</param>
-internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, bool Private = false, string? Spoken = null, IReadOnlyList<Jarvis.Core.Vision.KeptPicture>? Pictures = null);
+internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, bool Private = false, string? Spoken = null, IReadOnlyList<Jarvis.Core.Vision.KeptPicture>? Pictures = null, IReadOnlyList<StepDone>? Steps = null);
 
 /// <summary>
 /// JARVIS's brain on the server. Each request is routed by fixed rules (ServerRouter): the server wakes the PC,
@@ -42,6 +42,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     }
 
     private (IReadOnlyList<string> Steps, DateTime At)? _unfinished; // what was still to do when he stopped it, or when it needed an answer first
+    /// <summary>The step under way, when there are several.</summary>
+    public (int Step, int Of, string What)? Doing { get; private set; }
     private bool _arabic; // the request being answered; one at a time
     private int _depth;
     private bool _phoneShows; // his app, when it last asked, could show pictures
@@ -262,7 +264,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         }
 
         // "Take a photo of my desk and show it to me on the TV": the picture itself, not words about it. With an order for something else in the same breath, step by step below.
-        if (Pictured(request) is { } wanted && !(_depth < 3 && RoutineBook.Steps(request, Step) is { Count: >= 2 } apart && RoutineBook.Several(apart) && apart.Any(s => Pictured(s) is null && One(s))))
+        if (Pictured(request) is { } wanted && !(_depth < 3 && RoutineBook.Steps(request, Step) is { Count: >= 2 } apart && RoutineBook.Several(apart) && Jarvis.Core.Vision.PictureTalk.Join(apart) is { Count: >= 2 } joined && joined.Any(s => Pictured(s) is null && One(s))))
         {
             _looked = wanted.Source == Jarvis.Core.Vision.PictureSource.Camera;
             var shown = await pictures.DoAsync(wanted, request, from == From.Phone, _phoneShows, DateTime.Now, ct).ConfigureAwait(false);
@@ -373,6 +375,13 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 if (await skills.Research.FollowUpAsync(request, _arabic, DateTime.Now, ct).ConfigureAwait(false) is { } more) return Researched(more);
                 automations.Ask ??= (system, user, schema, stop) => AskJsonAsync(config, model, system, user, schema, stop);
                 if (await automations.InterpretAsync(request, from.ToString(), his, DateTime.Now, ct, _arabic).ConfigureAwait(false) is { } meant) return Auto(meant);
+                // Files, the browser and pictures in words no rule knows: the model picks from the list of tools, in his words, and each step goes the way his own order would.
+                if (_depth == 0 && his && desktop.Enabled && !_arabic && ToolBook.Fits(request)
+                    && await ToolsAsync(request, ct).ConfigureAwait(false) is { } orders)
+                {
+                    Log.Write($"Planned: {orders.Count} step(s).");
+                    return await StepsAsync(orders, from, his, ct).ConfigureAwait(false);
+                }
                 var steps = DesktopDialog.Compound(request);
                 if (steps && await PlanAsync(request, ct).ConfigureAwait(false) is { } first) return first;
                 if (await _dialog.InterpretAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } understood) return Did(understood);
@@ -429,6 +438,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (TaskTalk.Creates(request) && skills.Tasks.Handle(request, his, now) is { } task) return Tasked(task);
         if (AutomationTalk.Creates(request) && skills.Managed.Handle(request, his, now) is { } alert) return Planned(alert);
         if (await skills.Research.HandleAsync(request, his, _arabic, now, ct).ConfigureAwait(false) is { } found) return Researched(found);
+        if (_depth < 3 && ComputerOrders.FolderBeside(request) is { } besides) return await StepsAsync(besides, from, his, ct).ConfigureAwait(false);
         // "Tell me what you see and tell me a joke": a look, and something else after it.
         if (_depth < 3 && his && RoutineBook.Steps(request, s => Step(s) || Jarvis.Core.Vision.VisionTalk.OtherThing(s)) is { Count: >= 2 } both && RoutineBook.Several(both) && both.Any(s => Jarvis.Core.Vision.VisionTalk.Parse(English(s)) is not null))
             return await StepsAsync(both, from, his, ct).ConfigureAwait(false);
@@ -500,7 +510,11 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     private async Task<TurnResult> StepsAsync(IReadOnlyList<string> steps, From from, bool his, CancellationToken ct)
     {
         _depth++;
+        steps = Jarvis.Core.Vision.PictureTalk.Join(steps);
         var said = new List<string>();
+        var done = new List<StepDone>();
+        var pictures = new List<Jarvis.Core.Vision.KeptPicture>();
+        var outer = Doing;
         string? problem = null;
         var hidden = false;
         var act = ServerAct.Agenda;
@@ -509,16 +523,30 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             if (ct.IsCancellationRequested) _unfinished = ([.. steps.Skip(i)], DateTime.Now);
             ct.ThrowIfCancellationRequested();
             if (_depth > 3) return new TurnResult(ServerAct.Agenda, "That routine calls itself, so I stopped.", "routine");
-            var r = await DecideAsync(English(steps[i]), from, his, ct).ConfigureAwait(false);
+            // "Open it and close it", and it didn't open: "it" would be something else now.
+            if (done.LastOrDefault() is { Status: "failed" or "left" } && ToolBook.Points(steps[i]))
+            {
+                done.Add(new(Loggable(steps[i]), "left", ""));
+                said.Add($"So I left \"{steps[i].TrimEnd('.')}\".");
+                continue;
+            }
+            Doing = (i + 1, steps.Count, Loggable(steps[i]));
+            TurnResult r;
+            try { r = await DecideAsync(English(steps[i]), from, his, ct).ConfigureAwait(false); }
+            finally { Doing = outer; }
             if (r.Reply.Length > 0) said.Add(r.Reply);
+            if (r.Pictures is { } some) pictures.AddRange(some);
+            if (r.Steps is { } within) done.AddRange(within);
+            else done.Add(new(Loggable(steps[i]), r.Problem is not null ? "failed" : r.Reply.TrimEnd().EndsWith('?') ? "asked" : "done", r.Private ? "" : r.Reply));
+            Log.Write($"Step {i + 1} of {steps.Count} ({r.Act}): {done[^1].Status}.");
             problem ??= r.Problem;
             hidden |= r.Private;
             if (i < steps.Count - 1 && (r.Reply.TrimEnd().EndsWith('?') || r.Problem == "stopped")) _unfinished = ([.. steps.Skip(i + 1)], DateTime.Now);
-            if (r.Reply.TrimEnd().EndsWith('?') && i < steps.Count - 1) { said.Insert(said.Count - 1, $"I haven't done \"{string.Join("\" and \"", steps.Skip(i + 1))}\" yet: first your answer."); break; }
+            if (r.Reply.TrimEnd().EndsWith('?') && i < steps.Count - 1) { said.Insert(said.Count - 1, $"I haven't done \"{string.Join("\" and \"", steps.Skip(i + 1))}\" yet: first your answer."); done.AddRange(steps.Skip(i + 1).Select(s => new StepDone(Loggable(s), "left", ""))); break; }
             if (steps.Count == 1) act = r.Act;
         }
         _depth--;
-        return new TurnResult(act, string.Join(" ", said), problem, hidden);
+        return new TurnResult(act, string.Join(" ", said), problem, hidden, Pictures: pictures.Count > 0 ? pictures : null, Steps: done);
     }
 
     /// <summary>His conversations are his alone: the file is only readable by JARVIS.</summary>
@@ -531,6 +559,18 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     private static TurnResult On(Jarvis.Core.Control.ControlReply r) => new(ServerAct.Control, r.Say, r.Ok ? null : "control", r.Private);
     private static TurnResult Auto(Jarvis.Core.Automations.AutomationReply r) => new(ServerAct.Automation, r.Say, r.Problem, r.Private);
     private static TurnResult Did(DialogReply reply) => new(ServerAct.Desktop, reply.Say, reply.Ok ? null : "desktop", reply.Private);
+
+    private async Task<IReadOnlyList<string>?> ToolsAsync(string request, CancellationToken ct)
+    {
+        var orders = new List<string>();
+        foreach (var part in ToolBook.Parts(request, Step))
+        {
+            if (Step(part)) { orders.Add(part); continue; }
+            if (ToolBook.Orders(await AskJsonAsync(config, model, ToolBook.System(), part, ToolBook.Schema(), ct).ConfigureAwait(false), part, Step) is not { } some) return null; // a part he'd have to hear about: nothing is done by halves
+            orders.AddRange(some);
+        }
+        return orders.Count > 0 ? orders : null;
+    }
 
     private async Task<TurnResult?> PlanAsync(string request, CancellationToken ct) =>
         desktop.Enabled && (ArabicOrders.IsArabic(request) || !TalkKind.IsQuestion(request)) && await _dialog.PlanAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } planned ? Did(planned) : null;

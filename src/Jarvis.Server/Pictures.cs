@@ -58,7 +58,7 @@ internal sealed class Pictures(ServerVisionSettings settings, Sight sight, Deskt
         var shown = await desktop.ShowPicturesAsync([.. taken.Select(t => (t.Caption, t.Jpeg))], false, false, ct).ConfigureAwait(false);
         if (shown is { } wrong) return new($"I have {what}, but I couldn't put {(taken.Count > 1 ? "them" : "it")} on the TV: {wrong}.{say}", "not shown", [], hidden);
         Log.Write($"Pictures: {taken.Count} on the TV ({string.Join(", ", taken.Select(t => t.Source))}); checked that the window is in front. Not written anywhere.");
-        return new($"{(note.Length > 0 ? note + $"{what} {(taken.Count > 1 ? "are" : "is")}" : $"Here's {what},")} on the TV.{but}{say}", null, [], hidden);
+        return new($"{(note.Length > 0 ? note + $"here's {what}, " : $"Here's {what}, ")}on the TV.{but}{say}", null, [], hidden);
     }
 
     private static string What(IReadOnlyList<KeptPicture> all) => string.Join(" and ", all.Select(p => p.Source switch { CameraRole.User => "you", CameraRole.Desk => "your desk", _ => "the screenshot" }));
@@ -66,7 +66,7 @@ internal sealed class Pictures(ServerVisionSettings settings, Sight sight, Deskt
     private async Task<(IReadOnlyList<KeptPicture> Taken, List<string> Problems, string Told, bool Private)> TakeAsync(PictureOrder order, string request, DateTime now, CancellationToken ct)
     {
         var problems = new List<string>();
-        if (order.Source == PictureSource.Last) return (_shelf.Last(now), ["there's no picture from the last minutes"], "", false);
+        if (order.Source == PictureSource.Last) return _shelf.Last(now) is { Count: > 0 } kept ? (kept, problems, "", false) : ([], ["there's no picture from the last minutes"], "", false);
         var at = now.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
         if (order.Source == PictureSource.Screen)
         {

@@ -101,7 +101,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
                 break;
         }
         // "Go back" is the page's when the browser was the last thing he used, else the window he was in before.
-        if (order is { Kind: DesktopKind.SwitchTo, Target.Kind: RefKind.Previous } && JustBack().IsMatch(request.Trim()) && memory.Last is { Kind: nameof(DesktopKind.Browser) or nameof(DesktopKind.Click) } onPage && now - onPage.At < ContextResolver.Recent
+        if (order is { Kind: DesktopKind.SwitchTo, Target.Kind: RefKind.Previous } && JustBack().IsMatch(request.Trim()) && memory.Last is { Kind: not (nameof(DesktopKind.SwitchTo) or nameof(DesktopKind.Open) or nameof(DesktopKind.Close) or nameof(DesktopKind.Minimize) or nameof(DesktopKind.Workspace) or FileTalk.Kind) } onPage && now - onPage.At < ContextResolver.Recent
             && (await desktop.StateAsync(ct).ConfigureAwait(false))?.Front is { } used && ComputerOrders.IsBrowser(used.AppId)) order = new(OrderVerb.Act, DesktopKind.Browser, new(RefKind.None), "back");
         if (await WiderAsync(order, request, now, ct).ConfigureAwait(false) is { } wider) return wider;
         if (!ContextOrders.TakesWindow(order.Kind)) return await PlainAsync(order, request, now, ct).ConfigureAwait(false);

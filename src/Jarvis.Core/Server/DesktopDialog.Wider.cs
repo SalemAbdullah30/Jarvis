@@ -28,7 +28,7 @@ public sealed partial class DesktopDialog
                 var asked = await desktop.DoAsync(new(DesktopKind.Settings, Value: order.Value), ct).ConfigureAwait(false);
                 return !asked.Ok ? new(asked.Say, false) : await ShownAsync(w => w.AppId.Contains("Settings", StringComparison.Ordinal), request, now, ct).ConfigureAwait(false) ? new("The settings are open.", true) : new("I asked for the settings, but no window came up.", false);
             case DesktopKind.Browser when order.Value == "new_window": return await AnotherAsync(request, now, ct).ConfigureAwait(false);
-            case DesktopKind.Browser: return await BrowserAsync(order.Value, request, now, ct).ConfigureAwait(false);
+            case DesktopKind.Browser: return await BrowserAsync(order.Value, request, now, ct, order.Target.Name).ConfigureAwait(false);
             case DesktopKind.Click or DesktopKind.DoubleClick or DesktopKind.RightClick or DesktopKind.Drag:
                 return await ClickAsync(order, request, now, ct).ConfigureAwait(false);
             case DesktopKind.ReadScreen:
@@ -263,10 +263,10 @@ public sealed partial class DesktopDialog
 
     // ------------------------------------------------------------ the browser
 
-    private async Task<DialogReply> BrowserAsync(string what, string request, DateTime now, CancellationToken ct)
+    private async Task<DialogReply> BrowserAsync(string what, string request, DateTime now, CancellationToken ct, string which = "")
     {
         if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
-        var browser = desk.Front is { } f && ComputerOrders.IsBrowser(f.AppId) ? f : desk.Windows.FirstOrDefault(w => ComputerOrders.IsBrowser(w.AppId));
+        var browser = which is not ("" or "browser") ? desk.Windows.FirstOrDefault(w => ComputerOrders.IsBrowser(w.AppId) && w.App.Contains(which, StringComparison.OrdinalIgnoreCase)) : desk.Front is { } f && ComputerOrders.IsBrowser(f.AppId) ? f : desk.Windows.FirstOrDefault(w => ComputerOrders.IsBrowser(w.AppId));
         DialogReply Remember(bool ok, string say, WindowInfo? w)
         {
             memory.Add(new ActionRecord(now, nameof(DesktopKind.Browser), request, ok, say) { App = w?.App ?? "", AppId = w?.AppId ?? "", WindowId = w?.Id ?? "", Value = what });
@@ -290,7 +290,7 @@ public sealed partial class DesktopDialog
             }
             return Remember(false, $"I asked for {site}, but no browser window came up.", null);
         }
-        if (browser is null) return new("No browser is open.", false);
+        if (browser is null) return new(which is "" or "browser" ? "No browser is open." : $"{char.ToUpperInvariant(which[0])}{which[1..]} isn't open.", false);
         if (!browser.Focused && !(await WindowAsync(DesktopKind.SwitchTo, "", Subject.Of(browser), request, now, ct).ConfigureAwait(false)).Ok) return new($"I couldn't bring {browser.App} to the front.", false);
         if (what == "tabs")
         {
@@ -386,6 +386,14 @@ public sealed partial class DesktopDialog
         }
         if (await desktop.ReadAsync("", ct).ConfigureAwait(false) is not { } seen) return new(await WhyNoReadingAsync(ct).ConfigureAwait(false), false);
         var found = ComputerOrders.Counted(order.Target.Name) is { } nth ? Nth(nth.Index, nth.Kind, seen.Things) : UiMatch.Find(order.Target.Name, seen.Things);
+        // A page that has just been opened has its title before its contents.
+        for (var i = 0; found.Count == 0 && i < 8 && desk.Front is { } page && ComputerOrders.IsBrowser(page.AppId) && memory.Last is { Kind: nameof(DesktopKind.Browser) or nameof(DesktopKind.Click) } just && now - just.At < TimeSpan.FromSeconds(10); i++)
+        {
+            await _wait(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
+            if (await desktop.ReadAsync("", ct).ConfigureAwait(false) is not { } more) break;
+            seen = more;
+            found = ComputerOrders.Counted(order.Target.Name) is { } again ? Nth(again.Index, again.Kind, seen.Things) : UiMatch.Find(order.Target.Name, seen.Things);
+        }
         if (found.Count == 0) return new($"I don't see {order.Target.Name} in {seen.App}.", false);
         var thing = found[0];
         if (order.Kind is DesktopKind.Click or DesktopKind.DoubleClick && !confirmed && ComputerOrders.Risky(thing.Name))

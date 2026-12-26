@@ -154,6 +154,8 @@ you, never with sudo, and only the exact command you said yes to.
 "Desktop" in a sentence about a photo or a camera means your desk; a screenshot means the computer's screen.
 For the app: `/phone/ask` with `"pictures": true` says it can show them; `last.pictures` in `/phone/state` then lists `{id, source, caption, taken}`, and `POST /phone/picture {id}` gives the
 picture. `POST /phone/live {"on": true, "cameras": ["user", "desk"]}` switches live vision; `live` and `live_until` are in the state. Pictures and live vision are Tailscale only.
+`last.steps` in the state lists `{asked, status, say}` (`done`, `failed`, `asked`: waits for your answer, `left`: not started), and `doing` is `{step, of, what}` while he works on that phone's request, else null.
+`GET /phone/tools` is the list of what he can do (`ToolBook.cs`): what each tool needs, whether it asks first, and how it's checked. The planner may use only those marked `free`.
 
 ## Cameras
 

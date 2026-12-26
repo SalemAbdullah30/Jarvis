@@ -5,6 +5,8 @@
 - **JARVIS shows you pictures:** "take a photo of my desk and show it to me on the TV", "show both cameras side by side", "send my screen to my phone". On the TV in a window of its
   own (Esc closes it), or for the app, which fetches them over Tailscale. Kept in memory for a quarter of an hour, never on disk.
 - **Live vision:** "keep looking at me", "watch my desk", "did you see what I just did?", "stop looking". Movement is noticed without a model; it ends by itself after ten minutes.
+- **Requests in your own words about files, the browser and pictures** ("I need somewhere to keep my physics notes"): the model picks from a fixed list of tools, only with words you said, and each step is
+  checked like any order. The app can see each step's outcome and what he's doing now. After a step that failed, "it" is left alone.
 - **Files by description and by pointing:** "the PDF I downloaded yesterday", "put this document inside that folder", "the second one"; and several things in one sentence.
 - **The browser page:** "play the first video", "close the YouTube tab", "what tabs are open?", private windows, zoom. Web pages can be read and clicked by name.
 - **Sound output, settings pages and the screen lock** by voice.

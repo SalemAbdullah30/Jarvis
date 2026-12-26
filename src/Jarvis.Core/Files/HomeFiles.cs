@@ -148,7 +148,9 @@ public sealed class HomeFiles(string home, Func<string, Task<bool>> trash, Func<
             if (found.Count > 1 && o.Pick.Length == 0)
                 return new(false, $"There are {found.Count} of those: {string.Join("; ", found.Take(4).Select(Rel))}. Say which folder it's in.");
             var it = found[0];
-            if (Refused(it) is { } refused) return new(false, refused);
+            // Documents itself can be opened or measured; it can't be moved, renamed or thrown away.
+            var safe = o.Verb is FileVerb.OpenFolder or FileVerb.Properties && Folders.Contains(Rel(it));
+            if (!safe && Refused(it) is { } refused) return new(false, refused);
             var name = Path.GetFileName(it);
             switch (o.Verb)
             {

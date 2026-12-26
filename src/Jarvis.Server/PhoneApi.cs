@@ -34,7 +34,7 @@ internal sealed class PhoneApi(PhoneParts p)
     public async Task<Reply?> HandleAsync(string method, string path, JsonObject? json, IPAddress remote, CancellationToken ct)
     {
         if ((method, path) is ("GET", "/phone/about")) return Reply.Json(200, await AboutAsync(CameraNetwork.Private(remote), ct).ConfigureAwait(false));
-        if ((method, path) is not (("GET", "/phone/cameras" or "/phone/devices" or "/phone/alerts" or "/phone/manage" or "/phone/workflows") or
+        if ((method, path) is not (("GET", "/phone/cameras" or "/phone/devices" or "/phone/alerts" or "/phone/manage" or "/phone/workflows" or "/phone/tools") or
             ("POST", "/phone/camera" or LookPath or "/phone/device" or "/phone/alerts" or "/phone/day" or "/phone/manage" or "/phone/workflows" or "/phone/history" or "/phone/speech" or "/phone/picture" or "/phone/live"))) return null;
         if (!CameraNetwork.Private(remote)) return Reply.Error(403, "This works through Tailscale only. Turn Tailscale on, and pair with the server's Tailscale name.");
         return (method, path) switch
@@ -42,6 +42,13 @@ internal sealed class PhoneApi(PhoneParts p)
             ("GET", "/phone/cameras") => Reply.Json(200, Cameras()),
             ("POST", "/phone/camera") => await PictureAsync(S(json, "camera"), ct).ConfigureAwait(false),
             ("POST", LookPath) => await LookAsync(json, ct).ConfigureAwait(false),
+            ("GET", "/phone/tools") => Reply.Json(200, new JsonObject
+            {
+                ["tools"] = new JsonArray([.. ToolBook.All.Select(t => (JsonNode)new JsonObject
+                {
+                    ["name"] = t.Name, ["area"] = t.Area, ["does"] = t.Does, ["what"] = t.What, ["where"] = t.Where, ["permission"] = t.Permission switch { ToolPermission.Free => "free", ToolPermission.Confirm => "confirm", _ => "only_his" }, ["checked"] = t.Checked,
+                })]),
+            }),
             ("GET", "/phone/devices") => Reply.Json(200, await MachinesAsync(ct).ConfigureAwait(false)),
             ("POST", "/phone/device") => await MachineAsync(S(json, "id"), ct).ConfigureAwait(false),
             ("GET", "/phone/alerts") => Reply.Json(200, Alerts()),

@@ -92,6 +92,52 @@ internal static class EverydayTests
             t.Equal("what is new on ubuntu", ComputerOrders.Here("what is new on ubuntu"));
         });
 
+        t.Test("everyday: what the live run of 27 Dec got wrong", () =>
+        {
+            // "Show it to me on the TV" is about the photo before it, not a window.
+            t.True(Jarvis.Core.Vision.PictureTalk.Join(["Take a photo of my desk", "show it to me on the TV"]).Count == 1);
+            t.True(Jarvis.Core.Vision.PictureTalk.Join(["close Firefox", "take a photo of my desk", "show it to me on the TV", "open Files"]).SequenceEqual(["close Firefox", "take a photo of my desk and show it to me on the TV", "open Files"]));
+            t.Equal(2, Jarvis.Core.Vision.PictureTalk.Join(["open Firefox", "show it to me on the TV"]).Count);
+            t.Equal("Browser Named:firefox new_tab", Desk("Open another tab in Firefox"));
+            t.Equal("Browser None url:https://www.youtube.com", Desk("go to YouTube"));
+            t.Equal("Click Named:first video", Desk("play the first video on YouTube"));
+            t.True(ComputerOrders.FolderBeside("open my documents folder beside Firefox")!.SequenceEqual(["open my documents folder", "put it next to firefox"]));
+            t.True(ComputerOrders.FolderBeside("open Firefox next to my home folder")!.SequenceEqual(["open my home folder", "put firefox next to it"]));
+            t.Null(ComputerOrders.FolderBeside("put Firefox next to the calculator"));
+            t.Equal("Arrange Several:it|firefox columns", Desk("put it next to firefox"));
+            t.True(ToolBook.Points("close it") && !ToolBook.Points("open Firefox"));
+        });
+
+        t.Test("everyday: the planner only picks from the list of tools, in his words, and every tool is an order the rules know", () =>
+        {
+            bool Known(string s) => FileOrders.Parse(s) is not null || ContextOrders.ParseAll(s).Count > 0 || Jarvis.Core.Vision.PictureTalk.Parse(s) is not null || Jarvis.Core.Vision.LiveTalk.Parse(s, false) is not null;
+            foreach (var tool in ToolBook.All)
+            {
+                var where = tool.Name switch { "place_window" => "left", "volume" => "up", "show_camera" or "live_vision" => "me", _ => "documents" };
+                var what = tool.Name switch { "settings" => "wifi", "open_site" => "youtube", _ => "budget" };
+                var order = tool.Words.Replace("{what}", what).Replace("{where}", where);
+                t.True(Known(order), $"{tool.Name}: {order}");
+            }
+            string Plan(string request, params string[] steps) => ToolBook.Orders("{\"steps\":[" + string.Join(",", steps.Select(s => s.Split('|')).Select(p => $"{{\"tool\":\"{p[0]}\",\"what\":\"{p[1]}\",\"where\":\"{p[2]}\"}}")) + "]}", request, Known) is { } o ? string.Join(" + ", o) : "-";
+            t.Equal("search youtube for some jazz", Plan("I feel like hearing some jazz on youtube", "search_youtube|some jazz|"));
+            t.Equal("create a folder named recipes", Plan("I need a folder for my recipe collection", "create_folder|recipes|"));
+            t.Equal("go to wikipedia + put browser on the right", Plan("get wikipedia up and stick it on the right", "open_site|Wikipedia|", "place_window|browser|right"));
+            t.Equal("-", Plan("I feel like hearing some jazz", "search_youtube|taylor swift|"), "not his words");
+            t.Equal("-", Plan("get rid of the budget file", "trash_file|budget|"), "never from the model");
+            t.Equal("-", Plan("lock it", "lock||"));
+            t.Equal("-", Plan("put mail somewhere", "place_window|mail|somewhere"));
+            t.Equal("-", Plan("websites are slow", "not_an_order||"));
+            t.Equal("take a photo of both cameras and show it to me on the tv", Plan("I'd like to see me and my desk on the tv", "show_camera||both"));
+            t.Equal("-", Plan("I want to buy a new screen", "search_web|new screen|", "new_tab||", "play_first||"), "running on");
+            t.Null(ToolBook.Orders("not json", "open the web", Known));
+            t.False(ToolBook.Fits("what is a website?"));
+            t.False(ToolBook.Fits("tell me a joke please"));
+            foreach (var remark in new[] { "I watched a great video yesterday", "my desktop is a mess", "the wifi is terrible today", "I took a lovely photo last week", "that website stole my money", "the screen is too bright", "I love this browser", "websites are so slow these days" }) t.False(ToolBook.Fits(remark), remark);
+            foreach (var wish in new[] { "I'm in the mood for some piano music on youtube", "I need somewhere to keep my physics notes, a folder", "could you dig out the budget file for me", "I want the browser out of my way" }) t.True(ToolBook.Fits(wish), wish);
+            t.Equal("find the file budget", Plan("could you dig out the budget file for me", "find_file|budget file|"));
+            t.True(ToolBook.Parts("have a look on youtube for cooking videos and play the first one", Known).SequenceEqual(["have a look on youtube for cooking videos", "play the first one"]));
+        });
+
         t.Test("everyday: the page and its tabs, sound, settings and the lock are understood", () =>
         {
             t.Equal("Browser None close:youtube", Desk("Close the YouTube tab"));

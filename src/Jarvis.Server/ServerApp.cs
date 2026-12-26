@@ -438,7 +438,7 @@ internal sealed class ServerApp : IDisposable
         void Answer(TurnResult r)
         {
             answered = true;
-            _turns.Done(phone, new(turn, ServerBrain.Loggable(text), r.Reply, r.Problem, DateTime.Now, r.Pictures));
+            _turns.Done(phone, new(turn, ServerBrain.Loggable(text), r.Reply, r.Problem, DateTime.Now, r.Pictures, r.Steps ?? [new(ServerBrain.Loggable(text), r.Problem is null ? r.Reply.TrimEnd().EndsWith('?') ? "asked" : "done" : "failed", r.Reply)]));
         }
         try
         {
@@ -466,7 +466,10 @@ internal sealed class ServerApp : IDisposable
             ["problem"] = last?.Problem is null ? null : last.Reply.Length > 0 ? last.Reply : last.Problem,
             ["at"] = last?.At.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture),
             ["pictures"] = new JsonArray([.. (last?.Pictures ?? []).Select(p => (JsonNode)PhoneApi.Picture(p, false))]),
+            ["steps"] = new JsonArray([.. (last?.Steps ?? []).Select(s => (JsonNode)new JsonObject { ["asked"] = s.Asked, ["status"] = s.Status, ["say"] = s.Say })]),
         };
+        // While he works on this phone's own request: "2 of 4, go to YouTube".
+        state["doing"] = _turns.Waiting(phone) && _brain.Doing is { } doing ? new JsonObject { ["step"] = doing.Step, ["of"] = doing.Of, ["what"] = doing.What } : null;
         return state;
     }
 
