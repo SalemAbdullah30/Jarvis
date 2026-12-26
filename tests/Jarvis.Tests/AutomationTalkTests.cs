@@ -88,6 +88,15 @@ internal static class AutomationTalkTests
             t.Contains("Only the owner", d.Say("notify me if RAM stays above 70%", his: false));
             d.Runs.Add(new(Now.AddHours(-1), "x", "the news", "workflow", false, "n8n unavailable")); t.Contains("the news", d.Say("did any automation fail?"));
         });
+        t.Test("Automations: \"stop sending that\" after a restart and about what he wasn't asked for; what was missed", () =>
+        {
+            var d = new Desk(); t.Contains("haven't sent you one", d.Say("Stop sending that notification."));
+            d.Say("every morning at 8 give me my briefing"); d.Runs.Add(new(Now.AddHours(-2), d.Agenda.Items[0].Id, "morning briefing", "briefing", true, "")); d.Talk.Elsewhere(); t.Contains("Paused: morning briefing", d.Say("stop sending me that notification"));
+            d = new Desk(); d.Runs.Add(new(Now.AddHours(-1), Prefs.Unusual, "Unusual on Server Two", "notice", true, "")); t.Contains("no more notifications about unusual usage", d.Say("stop sending that notification")); t.False(d.Prefs.Now.Wants(Prefs.Unusual));
+            var a = new Agenda(); var missed = new List<string>(); a.Missed = i => missed.Add(i.Text); a.Add(AgendaItem.Do, DayBrief.MorningRequest, Now, new Repeat(Days: Enum.GetValues<DayOfWeek>())); a.Add(AgendaItem.Do, "open firefox", Now, new Repeat(Days: Enum.GetValues<DayOfWeek>())); a.Add(AgendaItem.Do, "check your server health", Now, new Repeat(120));
+            t.Equal("morning briefing", string.Join(",", a.TakeDue(Now.AddHours(1)).Select(x => x.Item.Text))); t.Equal("open firefox", string.Join(",", missed));
+            foreach (var (heard, meant) in new[] { ("Wanna diagnose on my server too", "Check your server health"), ("run a diagnostic on server one", "How is Server One doing?"), ("How was my server too is doing", "How was my server two is doing"), ("add the server to my list", "add the server to my list"), ("diagnose my car", "diagnose my car") }) t.Equal(meant, DeviceTalk.Heard(heard));
+        });
         t.Test("Automations: an alert has to last, comes once, and again only after it was over", () =>
         {
             var d = new Desk(); d.Say("notify me if RAM goes above 85% for 5 minutes"); var w = new RuleWatch(d.Agenda); var told = new List<string>();

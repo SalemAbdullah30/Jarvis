@@ -105,7 +105,13 @@ public sealed class Agenda
         }
     }
 
-    /// <summary>What has come due. Repeating ones move on to their next time. A request missed by more than 15 minutes (server off) isn't carried out late; a reminder still is told.</summary>
+    /// <summary>Something scheduled that was skipped because the server was off at its time; wired up by the server, for the history.</summary>
+    public Action<AgendaItem>? Missed { get; set; }
+
+    /// <summary>
+    /// What has come due. Repeating ones move on to their next time. A request missed by more than 15 minutes (server off) isn't carried out late; a
+    /// briefing still is within three hours, and a reminder still is told.
+    /// </summary>
     public IReadOnlyList<(AgendaItem Item, TimeSpan Late)> TakeDue(DateTime now)
     {
         lock (_lock)
@@ -113,14 +119,18 @@ public sealed class Agenda
             var due = _state.Items.Where(i => i.Due <= now && !i.Paused).OrderBy(i => i.Due).ToList();
             if (due.Count == 0) return [];
             var tell = new List<(AgendaItem, TimeSpan)>();
+            var skipped = new List<AgendaItem>();
             foreach (var i in due)
             {
                 var late = now - i.Due;
-                if (late <= (i.Kind == AgendaItem.Do ? TimeSpan.FromMinutes(15) : i.Every is null ? TimeSpan.FromDays(2) : TimeSpan.FromHours(3)))
+                if (late <= (i.Kind == AgendaItem.Do ? i.Text is DayBrief.MorningRequest or DayBrief.EveningRequest or DayBrief.WeeklyRequest ? TimeSpan.FromHours(3) : TimeSpan.FromMinutes(15) : i.Every is null ? TimeSpan.FromDays(2) : TimeSpan.FromHours(3)))
                     tell.Add((new AgendaItem { Id = i.Id, Kind = i.Kind, Text = i.Text, Due = i.Due, Every = i.Every, OnlyProblems = i.OnlyProblems }, late));
+                // What comes several times a day is simply done the next time.
+                else if (i is { Kind: AgendaItem.Do, Every: not { Minutes: > 0 } }) skipped.Add(new AgendaItem { Id = i.Id, Kind = i.Kind, Text = i.Text, Due = i.Due, Every = i.Every });
                 if (i.Every is null) _state.Items.Remove(i); else i.Due = i.Every.Next(i.Due, now);
             }
             Save();
+            foreach (var i in skipped) Missed?.Invoke(i);
             return tell;
         }
     }

@@ -125,8 +125,8 @@ internal sealed class ServerApp : IDisposable
         var runs = new RunLog(Path.Combine(paths.Data, "automation-log.json"));
         var managed = new AutomationTalk(agenda, agendaTalk, runs, _registry, devices.Talk, prefs)
         {
-            RunNow = item => _assistant!.RunNow(item), LastIncidentAt = () => _watcher.LastTold?.At,
-            LastIncident = now => _watcher.LastTold is { } l && now - l.At < TimeSpan.FromHours(24) ? (l.Key, l.Title) : null,
+            RunNow = item => _assistant!.RunNow(item), LastIncidentAt = () => LastTold()?.At,
+            LastIncident = now => LastTold() is { } l && now - l.At < TimeSpan.FromHours(24) ? (l.Key, l.Title) : null,
         };
         var research = new ResearchTalk(Path.Combine(paths.Data, "research.json"), (topic, arabic, ct) => automations.BodyAsync("research", new() { ["topic"] = topic }, arabic, ct));
         _accounts = new Accounts(paths.Data);
@@ -146,6 +146,9 @@ internal sealed class ServerApp : IDisposable
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
+
+    /// <summary>The last incident his phone was told about; after a restart, from the history.</summary>
+    private (string Key, string Title, DateTime At)? LastTold() => _watcher.LastTold ?? (_incidents.All.Where(i => i.Told is not null).MaxBy(i => i.Told) is { } i ? (i.Key, Jarvis.Core.Watch.Telling.Title(i, _registry.Find(i.Device)?.Name ?? i.Device), i.Told!.Value) : null);
 
     /// <summary>His clock from now on, for the whole service. False when this machine doesn't know the zone.</summary>
     private static bool SetZone(string id)
@@ -437,6 +440,7 @@ internal sealed class ServerApp : IDisposable
         ["model"] = _config.Model.Name,
         ["model_ready"] = await ModelReadyAsync(ct).ConfigureAwait(false),
         ["memory_facts"] = _memory.All().Count,
+        ["automations"] = _assistant.Counts(),
         ["pc"] = new JsonObject { ["linked"] = _pc.Paired, ["online"] = _pc.Paired && await _pc.OnlineAsync(ct).ConfigureAwait(false), ["can_wake"] = _pc.CanWake },
         ["desktop"] = _config.Desktop.Enabled && await _desktop.ReadyAsync(ct).ConfigureAwait(false),
         ["health"] = (await HealthReader.ReadAsync(ct).ConfigureAwait(false)).ToJson(),

@@ -17,7 +17,7 @@
 set -euo pipefail
 
 # Raised whenever this script gains a step, so an update re-runs itself with the newest copy (see step 3).
-INSTALLER_VERSION=5
+INSTALLER_VERSION=6
 REPO="https://github.com/SalemAbdullah30/Jarvis"
 ROOT=/opt/jarvis
 SRC="$ROOT/src"
@@ -101,6 +101,18 @@ ok "code at $(gsrc log -1 --format='%h %s' | cut -c1-70)"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 dotnet publish "$SRC/src/Jarvis.Server/Jarvis.Server.csproj" -c Release -o "$TMP/app" --nologo -v quiet >"$TMP/build.log" 2>&1 \
   || { tail -30 "$TMP/build.log"; die "the build failed (log above)."; }
+# The version that runs now, its settings and what JARVIS remembers, as deploy.sh keeps them:  sudo bash /opt/jarvis/src/scripts/linux/deploy.sh --undo
+SAVED=""
+EXT=/usr/share/gnome-shell/extensions/jarvis-desktop@salemabdullah30.github.io
+if [ -s "$ROOT/app/jarvis-server.dll" ]; then
+  SAVED="$ROOT/backup/$(date +%Y%m%d-%H%M%S)"
+  install -d -m 700 -o root -g root "$ROOT/backup" "$SAVED"
+  cp -a "$ROOT/app" "$ROOT/config" "$ROOT/data" "$SAVED/"
+  [ ! -f /usr/local/bin/jarvis ] || cp -a /usr/local/bin/jarvis "$SAVED/jarvis.sh"
+  [ ! -d "$EXT" ] || cp -a "$EXT" "$SAVED/extension"
+  ls -1d "$ROOT"/backup/*/ | head -n -3 | xargs -r rm -rf
+  ok "the version before is saved in $SAVED"
+fi
 rm -rf "$ROOT/app" && mv "$TMP/app" "$ROOT/app"
 cp "$SRC/config/persona.md" "$SRC/config/server-persona.md" "$SRC/config/kokoro-words.txt" "$ROOT/config/"
 install -m 0755 "$SRC/scripts/linux/jarvis" /usr/local/bin/jarvis
@@ -182,8 +194,15 @@ if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
   for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10; do ufw allow from "$net" to any port 47830 proto tcp comment 'JARVIS (home network only)' >/dev/null; done
   ok "firewall: port 47830 open to the home network and Tailscale only"
 fi
-sleep 3
-systemctl is-active -q jarvis && ok "the jarvis service is running" || warn "the jarvis service didn't start: journalctl -u jarvis -n 40"
+up() { for _ in $(seq 20); do curl -fs -m2 http://127.0.0.1:47830/status >/dev/null && return 0; sleep 1; done; return 1; }
+if up; then ok "the jarvis service is running and answers"
+elif [ -n "$SAVED" ]; then
+  journalctl -u jarvis -n 20 --no-pager || true
+  systemctl stop jarvis; rm -rf "$ROOT/app"; cp -a "$SAVED/app" "$ROOT/app"
+  [ ! -f "$SAVED/jarvis.sh" ] || cp -a "$SAVED/jarvis.sh" /usr/local/bin/jarvis
+  systemctl start jarvis
+  up && die "the new version didn't start (log above). The one before is back and running." || die "neither version starts. The copy is in $SAVED; see journalctl -u jarvis -n 40"
+else warn "the jarvis service didn't start: journalctl -u jarvis -n 40"; fi
 
 # pull_model NAME: asks Ollama (on 127.0.0.1:11434) to download a model, showing progress every 10%.
 pull_model() {

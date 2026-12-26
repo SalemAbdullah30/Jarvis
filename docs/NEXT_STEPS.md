@@ -1,5 +1,15 @@
 # Next steps
 
+## 2026-12-26 (21:30): phase 2, what a review before installing found
+
+- "Stop sending that notification" forgot after a restart what "that" was, didn't cover what he says by himself, and with nothing sent went on to the model.
+- A scheduled request missed while the server was off left no trace; now it's in the history as skipped. A briefing still comes up to three hours late.
+- `jarvis update` replaced the app without a copy. It now saves the app, settings and data like deploy.sh, and goes back by itself when the new version doesn't answer.
+- "Diagnose on my server too" (the phone's spelling of Server Two) went to the model, which opened Firefox. `DeviceTalk.Heard` puts it right first.
+- The dashboard has a section with the numbers for automations, tasks and failed runs.
+
+Verified: build without warnings, 451 tests. NOT RUN: the live system until `sudo deploy` has been run; the way back in `jarvis update`.
+
 ## 2026-12-26 (night): phase 2, automation by conversation and speaking up by himself
 
 How it works: docs/LINUX_SERVER.md, "The assistant". Tasks, automations and alerts by talking, history, notification policy, weekly briefing and sections, time zone, research, read-only Google and Canvas, management tabs in Jarvis Alerts. `jarvis update` installs the n8n workflows too. Code: `src/Jarvis.Core/Assistant` (`TaskTalk`, `AutomationTalk`, `Prefs`, `Insight`, `Research`, `AccountsTalk`), `Accounts`, `Management`, `ConnectCli`.

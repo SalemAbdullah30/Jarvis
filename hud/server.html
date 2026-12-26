@@ -23,7 +23,7 @@ h2 { font-size:16px; font-weight:600; margin:0 0 12px }
 dl { margin:0 } dl div { display:flex; justify-content:space-between; gap:16px; padding:8px 0; border-top:1px solid var(--line) }
 dl div:first-child { border-top:0 } dt { color:var(--dim) } dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
 .ok { color:var(--mint) } .off { color:var(--dim) } .bad { color:var(--coral) }
-.meter { margin-bottom:16px } .meter p { display:flex; justify-content:space-between; margin:0 0 6px } .meter span:first-child { color:var(--dim) }
+.hint { color:var(--dim); margin:12px 0 0 } .meter { margin-bottom:16px } .meter p { display:flex; justify-content:space-between; margin:0 0 6px } .meter span:first-child { color:var(--dim) }
 .bar { height:8px; background:var(--well); border-radius:4px; overflow:hidden } .bar i { display:block; height:100%; width:0; background:var(--cyan) } .bar i.high { background:var(--amber) }
 </style>
 </head>
@@ -33,6 +33,7 @@ dl div:first-child { border-top:0 } dt { color:var(--dim) } dd { margin:0; text-
   <div class="cols">
     <section><h2>Assistant</h2><dl id="parts"></dl></section>
     <section><h2>This server</h2><div id="meters"></div><dl id="facts"></dl></section>
+    <section><h2>Automations and tasks</h2><dl id="autos"></dl><p class="hint">See and change them in the Jarvis Alerts app on your phone, or ask Jarvis.</p></section>
   </div>
 </main>
 <script>
@@ -54,7 +55,7 @@ function show(s) {
   const names = { ready: 'Ready', thinking: 'Thinking', speaking: 'Speaking', paused: 'Room mic muted' };
   $('state').textContent = names[s.state] || s.state; $('state').className = '';
   $('version').textContent = 'Version ' + s.version;
-  for (const id of ['parts', 'meters', 'facts']) $(id).replaceChildren();
+  for (const id of ['parts', 'meters', 'facts', 'autos']) $(id).replaceChildren();
   const p = $('parts'), yes = (ok, good, bad) => [ok ? good : bad, ok ? 'ok' : 'bad'];
   row(p, 'Language model', ...yes(s.model_ready, s.model, s.model + ' not available'));
   row(p, 'Speech to text', ...yes(s.speech_ready, 'Ready', 'Not set up'));
@@ -63,6 +64,11 @@ function show(s) {
   row(p, 'Desktop control', ...yes(s.desktop, 'Ready', 'Not connected'));
   row(p, 'Windows PC', !s.pc.linked ? 'Not linked' : s.pc.online ? 'On' : 'Off', s.pc.online ? 'ok' : 'off');
   row(p, 'Remembered facts', String(s.memory_facts));
+  const a = s.automations, l = $('autos');
+  row(l, 'Active automations', a.active + (a.paused ? `, ${a.paused} paused` : ''));
+  row(l, 'Scheduled in the next 7 days', String(a.reminders));
+  row(l, 'Open tasks', a.tasks + (a.overdue ? `, ${a.overdue} overdue` : ''), a.overdue ? 'bad' : '');
+  row(l, 'Runs in the last 7 days', a.runs + (a.failed ? `, ${a.failed} failed` : ''), a.failed ? 'bad' : '');
   const h = s.health;
   meter('Processor', h.cpu_percent, Math.round(h.cpu_percent) + '%');
   meter('Memory', 100 * h.mem_used_gb / h.mem_total_gb, h.mem_used_gb.toFixed(1) + ' of ' + h.mem_total_gb.toFixed(1) + ' GB');

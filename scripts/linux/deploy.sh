@@ -71,9 +71,10 @@ ask "remind me tomorrow at 5 pm about the update check" "remind you"; ask "cance
 ask "add a task to finish the update check essay by Friday, high priority with subtasks zebra notes and zebra draft" "Added: .*high priority, 2 steps"; ask "what are my tasks" "update check"; ask "mark zebra notes as done" "1 step"; ask "delete the task finish the update check essay" "Off your list"
 ask "every two hours check the server health" "every 2 hours.*only notify"; ask "show me all my active automations" "server health"; ask "pause it" "Paused: check the server health"; ask "delete it" "Deleted: check the server health"
 ask "notify me if swap drops below 1 percent for 3 hours" "swap stays below 1 percent"; ask "delete it" "Deleted: alert for swap below 1"
-ask "what's in my morning briefing" "weather"; ask "show me my notification settings" "Quiet hours|no quiet hours"; ask "check your server health" "processor"; ask "weekly briefing" "your week"
+ask "what's in my morning briefing" "weather"; ask "show me my notification settings" "Quiet hours|no quiet hours"; ask "check your server health" "processor"; ask "diagnose my server too" "processor"; ask "weekly briefing" "your week"
 ask "what's unfinished" "unfinished|task|researched|talked"; ask "any important emails" "email|connected|Gmail"; ask "what assignments are due this week" "Canvas"
 curl -s -m5 -X POST -H 'Content-Type: application/json' -d '{"auth":"not-a-phone-of-his-00","do":""}' http://127.0.0.1:47833/manage | grep -q "signed up" && echo "  ok    the management page refuses strangers" || { echo "  FAIL  the management page didn't refuse a stranger"; fails=$((fails+1)); }
+curl -s -m10 http://127.0.0.1:47830/status | grep -q '"automations":{"active":' && echo "  ok    the dashboard has the automations" || { echo "  FAIL  the dashboard has no automations"; fails=$((fails+1)); }
 ask "morning briefing" "servers"; ask "is any maintenance needed" "server"; ask "how is the server doing" "processor"
 python3 -I - $R/data <<'P' || { echo "  FAIL  something from these checks is still there"; fails=$((fails+1)); }
 import json, os, sys

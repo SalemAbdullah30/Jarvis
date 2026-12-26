@@ -145,7 +145,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             LastHeard = Loggable(request);
             // "Hey Jarvis" typed or said on the phone: his name is taken off, like the room mic does, so it gets
             // "Yes, sir?" rather than the model, and "Jarvis, turn on my PC" is the same as "turn on my PC".
-            var clean = from == From.Room ? request.Trim() : ListenGate.StripName(request);
+            var clean = DeviceTalk.Heard(from == From.Room ? request.Trim() : ListenGate.StripName(request));
             var before = actions.Last?.Id;
             using var acting = CancellationTokenSource.CreateLinkedTokenSource(ct, _acting.Token);
             TurnResult result;

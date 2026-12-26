@@ -114,9 +114,11 @@ public sealed partial class AutomationTalk(Agenda agenda, AgendaTalk talk, RunLo
     public Action<AgendaItem>? RunNow { get; set; }
     /// <summary>The last notification that came from the watch on his servers: its incident's key and title.</summary>
     public Func<DateTime, (string Key, string Title)?>? LastIncident { get; set; }
-    /// <summary>When the last notification of his own automations went out.</summary>
+    /// <summary>The last notification that wasn't an incident: one of his automations by its id, or a kind of <see cref="Prefs.Kinds"/>.</summary>
     private (string Id, DateTime At)? _sent;
     public void Sent(string id, DateTime now) => _sent = (id, now);
+    /// <summary>After a restart: from the history.</summary>
+    private (string Id, DateTime At)? LastSent() => _sent ?? (runs.All.LastOrDefault(r => r.Kind == "notice" ? Prefs.Kinds.ContainsKey(r.Id) : r.Kind == "alert" || r.Kind is "schedule" or "briefing" && agenda.Find(r.Id) is { OnlyProblems: false }) is { } r ? (r.Id, r.At) : null);
 
     private static readonly AgendaReply Only = new("Only the owner can change my automations. Ask me from your phone, or record your voice with jarvis enroll.", false);
 
@@ -147,14 +149,22 @@ public sealed partial class AutomationTalk(Agenda agenda, AgendaTalk talk, RunLo
         {
             if (!his) return Only;
             // What came last: his own automation, or the watch on his servers.
-            var mine = talk.Last(now) is { Automatic: true } said ? said : _sent is { } s && now - s.At < TimeSpan.FromHours(24) ? agenda.Find(s.Id) : null;
-            if (talk.Last(now) is null && LastIncident?.Invoke(now) is { } server && (mine is null || _sent!.Value.At < LastAt(now)))
+            var last = LastSent() is { } s && now - s.At < TimeSpan.FromHours(24) ? s : ((string Id, DateTime At)?)null;
+            var kind = last is { } k && Prefs.Kinds.ContainsKey(k.Id) ? k.Id : null;
+            var mine = talk.Last(now) is { Automatic: true } said ? said : last is { } its && kind is null ? agenda.Find(its.Id) : null;
+            if (talk.Last(now) is null && LastIncident?.Invoke(now) is { } server && (mine is null && kind is null || last!.Value.At < LastAt(now)))
             {
                 prefs.Edit(p => { if (!p.Hushed.Contains(server.Key)) p.Hushed.Add(server.Key); });
                 return new($"I won't send \"{server.Title}\" again unless it gets critical. It's still written down. Say \"resume all alerts\" to undo this.");
             }
-            if (mine is null) return null;
-            return Pause(mine, true, now);
+            if (mine is not null) return Pause(mine, true, now);
+            if (kind is not null)
+            {
+                prefs.Edit(p => p.On[kind] = false);
+                return new($"Off: no more notifications about {kind}. Say \"turn on {kind}\" to have them back.");
+            }
+            // Never on to the model: it would guess at something to stop.
+            return Regex.IsMatch(t, @"\b(?:notifications?|alerts?)\b") ? new("I haven't sent you one in the last day. Say \"show me my automations\", and then which one to pause.", false) : null;
         }
         if (Regex.IsMatch(t, @"^(?:resume|turn on|enable|unmute|bring back) (?:all )?(?:the |my )?(?:silenced |server )?(?:alerts|notifications)(?: again)?$") && prefs.Now.Hushed.Count > 0)
         {
@@ -245,7 +255,7 @@ public sealed partial class AutomationTalk(Agenda agenda, AgendaTalk talk, RunLo
         if (it && v is "stop" or "start" or "continue" && !noun) return null; // "stop it" means stop
         // Without "alert", "check", "automation"… only what can't be anything else: "pause the music" and "start Firefox" are for the desktop.
         if (!it && !noun && (run || !Regex.IsMatch(x, @"\b(?:briefings?|brief|summary|health|research|weather|news|automations?|checking)\b|\.[a-z]{2,}\b"))) return null;
-        var item = it ? talk.Last(now) is { Automatic: true } l ? l : noun && _sent is { } s ? agenda.Find(s.Id) : null : Match(x, now);
+        var item = it ? talk.Last(now) is { Automatic: true } l ? l : noun && LastSent() is { } s ? agenda.Find(s.Id) : null : Match(x, now);
         if (item is null) return noun && !it && Regex.IsMatch(m.Groups["noun"].Value, "^(?:automation|alert)s?$") ? new($"I have no automation about {x}. Say \"show me my automations\" to hear them.", false) : null;
         // A reminder is cancelled where reminders are; this is for what comes back by itself.
         if (!pause && !resume && !run && item.Kind == AgendaItem.Remind) return null;

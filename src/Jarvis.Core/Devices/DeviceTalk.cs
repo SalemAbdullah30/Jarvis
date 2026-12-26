@@ -163,6 +163,19 @@ public sealed partial class DeviceTalk(DeviceRegistry registry)
     /// <summary>The words that aren't about measuring or pointing: with any of these left, the sentence is about something else.</summary>
     private static List<string> Leftover(string t) => t.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !Known().IsMatch(w)).ToList();
 
+    /// <summary>"My server too" is how speech-to-text writes "Server Two", and "diagnose" is how he asks for its health: otherwise the model has to guess.</summary>
+    public static string Heard(string request)
+    {
+        var said = ServerToo().Replace(request, "server two");
+        if (Diagnose().Match(said.Trim()) is not { Success: true } m) return said;
+        return m.Groups["n"].Value.Equals("one", StringComparison.OrdinalIgnoreCase) || m.Groups["n"].Value == "1" ? "How is Server One doing?" : "Check your server health";
+    }
+
+    [GeneratedRegex(@"\bserver (?:too|to)(?=\s*[?.!,]*$|\s+(?:is|doing|does|has|status|health)\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex ServerToo();
+    [GeneratedRegex(@"^(?:(?:please|jarvis|can you|could you|i|wanna|want to|want you to|would like to|let's)[\s,]+)*(?:(?:run|do|start|give me|perform)\s+)?(?:an? |the |full |quick )*(?:diagnos(?:e|is|tics?)|diagnostic (?:check|test|scan)|check-?up)(?:\s+(?:on|of|for))?\s+(?:(?:my|the|your|this|home)\s+)*server(?:\s+(?<n>one|two|1|2))?\s*[?.!]*$", RegexOptions.IgnoreCase)]
+    private static partial Regex Diagnose();
+
     public static string Plain(string text)
     {
         var t = text.ToLowerInvariant().Replace('’', '\'');

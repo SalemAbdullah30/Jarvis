@@ -30,9 +30,24 @@ internal sealed class Assistant(Agenda agenda, AgendaTalk talk, AutomationDialog
     {
         Log.Write($"Agenda: {agenda.Items.Count} entries; the next is {(agenda.Items.FirstOrDefault() is { } next ? $"\"{ServerBrain.Loggable(next.Text)}\", {TimeWords.Say(next.Due, DateTime.Now)}" : "nothing")}.");
         automations.Ran = (w, ok, said, took) => { if (!ok || !_scheduled.Value) runs.Add(new(DateTime.Now, w.Id, w.Name, "workflow", ok, said, Math.Round(took.TotalSeconds, 1))); };
+        agenda.Missed = i => runs.Add(new(i.Due, i.Id, i.Text, "schedule", false, "Skipped: the server was off at that time."));
         watcher.Seen = SeenAsync;
         watcher.Hushed = i => prefs.Now.Hushed.Contains(i.Key);
         _ = Task.Run(LoopAsync);
+    }
+
+    /// <summary>For the dashboard: only numbers, never what they're about.</summary>
+    public System.Text.Json.Nodes.JsonObject Counts()
+    {
+        var now = DateTime.Now;
+        var week = runs.All.Where(r => r.Kind is not ("notice" or "alert") && now - r.At < TimeSpan.FromDays(7)).ToList();
+        var open = tasks.Open(now);
+        return new()
+        {
+            ["active"] = agenda.Items.Count(i => i is { Automatic: true, Paused: false }), ["paused"] = agenda.Items.Count(i => i is { Automatic: true, Paused: true }),
+            ["reminders"] = agenda.Items.Count(i => i is { Kind: not AgendaItem.Watch, Paused: false } && i.Due < now.AddDays(7)),
+            ["tasks"] = open.Count, ["overdue"] = open.Count(t => t.Overdue(now)), ["runs"] = week.Count, ["failed"] = week.Count(r => !r.Ok),
+        };
     }
 
     public void RunNow(AgendaItem item) => _ = Task.Run(() => SafelyAsync(() => FireAsync(item, TimeSpan.Zero, DateTime.Now, asked: true)));
@@ -59,7 +74,8 @@ internal sealed class Assistant(Agenda agenda, AgendaTalk talk, AutomationDialog
     private async Task TellAsync(Nudge n, DateTime now)
     {
         if (!watcher.Reaches || !Tact.Now(n, prefs.Now, agenda, incidents.MutedUntil(now) is not null, now)) return;
-        runs.Add(new(now, n.Key, n.Title, "notice", true, n.Say));
+        runs.Add(new(now, n.Kind, n.Title, "notice", true, n.Say));
+        managed.Sent(n.Kind, now);
         // The push service wants a short name of plain letters, the same for the same thing.
         var topic = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(n.Key)))[..20].ToLowerInvariant();
         await watcher.NotifyAsync(n.Title, n.Say, topic, n.Urgent, _stop.Token).ConfigureAwait(false);
