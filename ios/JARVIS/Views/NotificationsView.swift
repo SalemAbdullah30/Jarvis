@@ -83,7 +83,7 @@ struct NotificationsView: View {
             } footer: { Text("Notifications come through the Jarvis Alerts page on your Home Screen. This app doesn't send its own, so nothing comes twice.") }
         }
         if let m = all.value {
-            Section("Tell me by yourself about") {
+            Section("Tell me without being asked") {
                 ForEach(m.tells) { tell in Toggle(isOn: .init(get: { tell.on }, set: { on in Task { await change("tell", tell.id, on ? "on" : "off") } })) { VStack(alignment: .leading, spacing: 2) { Text(tell.name); Text(tell.what).font(.caption).foregroundStyle(.secondary) } }.row() }
                 Stepper("At most \(m.mostPerDay) a day", value: .init(get: { m.mostPerDay }, set: { n in Task { await change("most", "", "\(n)") } }), in: 1...50).row()
             }

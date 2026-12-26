@@ -186,6 +186,24 @@ without administrator rights, starts at Windows login, and connects again by its
 If it doesn't work: `%LOCALAPPDATA%\JARVIS\Camera\camera.log`; Windows Settings > Privacy & security > Camera > "Let desktop apps access your camera".
 Remove: `powershell -ExecutionPolicy Bypass -File Install-JarvisCamera.ps1 -Uninstall`, and on the server `jarvis devices`, `jarvis forget ID`.
 
+## The iPhone app (2.0)
+
+`ios/README.md` is about the app. On the server, `PhoneApi.cs` answers its screens with what the rest of JARVIS already keeps or measures. Every request is signed by a
+paired phone (`PhoneAuth`), as before, and all but `/phone/state`, `/phone/ask`, `/phone/stop` and `/phone/about` are answered through Tailscale only, like the cameras.
+
+| Path | What |
+| --- | --- |
+| `GET /phone/about` | version, the server's clock, where he can be heard and why not |
+| `GET /phone/cameras`, `POST /phone/camera`, `/phone/look` | the cameras, one picture, a question about a new picture or about one sent along. Nothing is kept |
+| `GET /phone/devices`, `POST /phone/device` | the machines, and one of them measured now |
+| `GET`, `POST /phone/alerts` | incidents and what was sent; mute, test |
+| `POST /phone/day` | one part of the day: agenda, weather, prayer, news, calendar, email, assignments, briefing |
+| `GET`, `POST /phone/manage` | scheduled tasks, alerts, tasks, memory, notification settings, briefing sections |
+| `GET`, `POST /phone/workflows` | the approved n8n workflows: run one, or turn one off (`data/workflows-off.json`; `automations.json` stays as written) |
+| `POST /phone/history`, `/phone/speech` | past conversations, his voice as a WAV |
+
+Restarting or stopping a container goes through `/phone/ask` in words, so the rules, the question and the check afterwards are the ones he always uses.
+
 ## Private by design
 
 - Audio lives in memory for one sentence and is never written to disk. Sentences that weren't for him are dropped

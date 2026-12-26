@@ -1,5 +1,20 @@
 # Next steps
 
+## 2026-12-27: the iPhone app 2.0.0, and the server's screens for it
+
+How it works: ios/README.md and docs/LINUX_SERVER.md, "The iPhone app (2.0)". The app is rebuilt in SwiftUI (iOS 17 and later) with five tabs; `PhoneApi.cs` gives it cameras,
+machines, his day, automations, n8n, memory, history and his voice, signed as before and through Tailscale only. Version 0.1.0 stays on the "iphone" release and in the tag or
+branch `ios-0.1.0`; 2.x goes to "iphone-2". Same bundle identifier and Keychain entry, so the same certificate keeps the pairing.
+
+Verified: 463 tests; every new request, signed, against this server built and run on another Linux machine without cameras, models, n8n or accounts (so mostly what it says when
+those are missing). The app in the iPhone simulator, iOS 26.5, against a stand-in with made-up answers: pairing by name, by Tailscale address and by full name, a wrong code, plain
+HTTP to anywhere else blocked, conversation, a confirmed restart, interrupting, a connection lost in the middle of an answer, history, live preview, looking and reading,
+machines, day, forms, automations, memory, notifications, being unpaired; large text; a pairing in 0.1.0's format is read.
+NOT RUN: anything on his iPhone (signing, keeping the pairing, microphone, speech, hands-free, Arabic speech, Face ID, the camera, AirPods and AirPlay); the new requests on the live
+Server 2 with its cameras, vision model, voice, n8n and Server One; the PC's cameras and Wake-on-LAN.
+Not there: speaking on the PC or a TV from the app (the PC's JARVIS has no request for it, and there is no TV driver); restarting or shutting down a whole server (not on
+the approved list, on purpose); names of Server 2's own containers (JARVIS has no Docker access there).
+
 ## 2026-12-26 (22:40): the vision model on the live service
 
 The first deployment couldn't look: "the vision model didn't get ready within 40 s". Cause: on this card NVIDIA's driver compiles the model's program at the first
