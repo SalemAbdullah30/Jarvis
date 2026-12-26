@@ -42,6 +42,8 @@ B=$R/backup/$(date +%Y%m%d-%H%M%S); install -d -m 700 $R/backup "$B"; chown root
 cp -a $R/app $R/config $R/data "$B/"; cp -a /usr/local/bin/jarvis "$B/jarvis.sh"; cp -a /etc/systemd/system/jarvis.service "$B/"; [ ! -d "$EXT" ] || cp -a "$EXT" "$B/extension"
 echo "Saved the current version in $B."
 
+eyes=""; bash "$HERE/scripts/linux/vision-model.sh" || eyes="The vision model was NOT installed (see above): he can't look through the cameras until it is; everything else works."
+
 flows=""; [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
 
 chown -R jarvis:jarvis "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.new
@@ -63,6 +65,7 @@ ls -1d $R/backup/*/ | head -n -3 | xargs -r rm -rf
 echo "JARVIS is updated and running."
 [ "$(as_user gnome-extensions info $UUID 2>/dev/null | grep -oP 'Version: \K\d+')" = "$(grep -oP '"version": \K\d+' "$EXT/metadata.json")" ] || echo "Log out of Ubuntu and back in once (on the TV), so the new window control starts."
 [ -z "$flows" ] || echo "$flows"
+[ -z "$eyes" ] || echo "$eyes"
 
 # One real request for each part. They aren't kept as his, and the reminder takes itself away again.
 echo "Checking the live system…"; fails=0
@@ -88,7 +91,7 @@ ask "are the cameras connected" "is connected" camera; ask "what do you see thro
 if grep -qiw camera <<< "$ONLY"; then
   for d in /sys/bus/usb/devices/*; do
     [ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" = 045e:0811 ] || continue
-    trap 'echo 1 > "$d/authorized"' EXIT; echo 0 > "$d/authorized"; sleep 1
+    trap 'echo 1 > "$d/authorized"; rm -rf "$NEW"' EXIT; echo 0 > "$d/authorized"; sleep 1
     r=$(timeout 60 /usr/local/bin/jarvis ask --check "look at my desk" 2>&1) || true
     if grep -q "can't look.*isn't connected" <<< "$r"; then echo "  ok    unplugged, he says so"; else echo "  FAIL  unplugged"; fails=$((fails+1)); fi; echo "        ${r:0:200}"
     echo 1 > "$d/authorized"; sleep 3; trap 'rm -rf "$NEW"' EXIT

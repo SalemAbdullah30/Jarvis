@@ -150,6 +150,27 @@ internal static class VisionTests
             t.True(far.Cameras().All(c => !c.Connected));
         });
 
+        t.Test("vision answers: a foot isn't a person, no hand holds nothing, and questions assume nobody", () =>
+        {
+            t.Equal("You're holding a pen.", VisionChat.Held("yes, the object is a pen.")!);
+            t.Equal("You're holding a pen.", VisionChat.Held("Yes, pen")!);
+            t.True(VisionChat.Held("no") is null && VisionChat.Held("No.") is null && VisionChat.Held("a phone") is null && VisionChat.Held("yes, a hand") is null);
+            t.Equal(0, VisionChat.Parts("none").Count);
+            t.Equal(0, VisionChat.Parts("You are sitting on a white floor and wearing a shirt with your hands on your lap").Count);
+            t.True(VisionChat.OnlyPart(VisionChat.Parts("face, body, hands")) is null);
+            t.Equal("I can only see a foot, not your face.", VisionChat.OnlyPart(VisionChat.Parts("foot"))!);
+            t.Equal("I see a rug. It is 4.5 m long.", VisionChat.Spoken("This image shows a rug. It is 4.5 m long. The rug appears to"));
+            t.Equal("No, there's nobody.", VisionChat.Spoken("You: No, there's nobody."));
+            t.Equal("A red cup", VisionChat.Spoken("a red cup"));
+            t.Equal("Hi", VisionChat.Answer("""{"choices":[{"message":{"content":" Hi "}}]}""")!);
+            t.True(VisionChat.Answer("{}") is null && VisionChat.Answer("no") is null);
+            t.Equal(VisionTalk.WhoIsThere, VisionTalk.Ask(VisionTalk.Parse("can you see me?")!));
+            t.Equal(VisionTalk.WhoIsThere, VisionTalk.Ask(VisionTalk.Parse("what am I wearing?")!));
+            foreach (var plain in new[] { "What's on my desk?", "look at my desk", "What is on my desk?", "what do you see", "remember what's on my desk" }) t.False(VisionTalk.Ask(VisionTalk.Parse(plain)!).Contains("question"));
+            foreach (var exact in new[] { "is my phone on my desk?", "how many cups are on my desk" }) t.True(VisionTalk.Ask(VisionTalk.Parse(exact)!).Contains(exact));
+            t.True(VisionChat.Request("q", Grey, 10)["messages"]![0]!["content"]![0]!["image_url"]!["url"]!.GetValue<string>().StartsWith("data:image/jpeg;base64,/9j"));
+        });
+
         t.Test("vision settings: the two cameras by USB identity; bad ones are named", () =>
         {
             var config = new ServerConfig();

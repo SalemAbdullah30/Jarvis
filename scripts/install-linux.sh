@@ -179,6 +179,7 @@ if [ ! -f "$ROOT/config/server.json" ]; then
 else
   ok "settings: $ROOT/config/server.json (kept as you left it)"
 fi
+bash "$SRC/scripts/linux/vision-model.sh" && ok "the model that looks through the cameras" || warn "the vision model wasn't installed (see above); everything else is. Again: sudo bash $SRC/scripts/linux/vision-model.sh"
 chown jarvis:jarvis "$ROOT"
 chown -R jarvis:jarvis "$ROOT"/{app,config,data,tools,models}
 chmod 0700 "$ROOT/data"

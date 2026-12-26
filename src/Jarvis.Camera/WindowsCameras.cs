@@ -46,7 +46,7 @@ internal sealed class WindowsCameras(IReadOnlyList<CameraJob> jobs) : ICameraSou
             if ((await FindAsync().ConfigureAwait(false)).Find(p => p.Usb == job.Usb) is not { } camera) return CameraShot.Failed($"the {job.Name} camera isn't connected");
             using var capture = new MediaCapture();
             await capture.InitializeAsync(new MediaCaptureInitializationSettings { VideoDeviceId = camera.Id, StreamingCaptureMode = StreamingCaptureMode.Video, PhotoCaptureSource = PhotoCaptureSource.VideoPreview });
-            var (width, height) = fine ? (1920u, 1080u) : (1280u, 720u);
+            var (width, height) = fine ? (1920u, 1080u) : (960u, 544u);
             var control = capture.VideoDeviceController;
             var best = control.GetAvailableMediaStreamProperties(MediaStreamType.VideoPreview).OfType<VideoEncodingProperties>()
                 .Where(v => v.Width <= width && v.Height <= height).OrderByDescending(v => v.Width * v.Height).FirstOrDefault();

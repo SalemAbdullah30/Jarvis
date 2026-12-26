@@ -137,6 +137,52 @@ extension (JARVIS desktop control) and a helper that runs as you when you log in
 The JARVIS service talks to the helper on 127.0.0.1 only, with a key only the two of them can read. Commands run as
 you, never with sudo, and only the exact command you said yes to.
 
+## Cameras
+
+Two webcams on the server, each with a job. They're known by USB maker and model, so another port, a replug or a restart changes nothing:
+
+| Role | Camera | USB | For |
+| --- | --- | --- | --- |
+| `user` | Logitech BRIO 4K | 046d:086b | looks at you |
+| `desk` | Microsoft LifeCam Studio | 045e:0811 | your desk, things, text |
+
+| You say | He does |
+| --- | --- |
+| "Look at me", "can you see me?" | one picture with the Logitech |
+| "What's on my desk?", "look at my desk" | one picture with the Microsoft |
+| "What am I holding?" | the Logitech, then the Microsoft if there's nothing in your hand |
+| "Can you read this?" | the Microsoft at full size, then the Logitech |
+| "What colour is it?", "look again" | a new picture each time, for a few minutes after an answer |
+| "Switch cameras", "use the desk camera" | that one for the next ten minutes |
+| "… on my PC" | the cameras of the main PC, once linked |
+| "Remember what's on my desk" | keeps the words, not the picture |
+| "Are the cameras connected?" | says which are |
+
+- **Only when you ask.** One picture is taken, looked at by a model on this server, and gone; nothing is recorded or written to disk. The camera closes four
+  seconds later. What was read from a paper isn't logged either.
+- **No picture, no answer.** Unplugged, in use by another program, a covered lens or a broken picture: he says so.
+- **The graphics card:** the vision model (`qwen3-vl:2b-instruct`, about 2.7 GB with a picture) fits beside `qwen3:1.7b` on a 6 GB card, so talking goes on as before.
+  It starts when you ask, in about a second, and closes 45 seconds after the last question (`vision.keep_seconds`). JARVIS runs it himself with the `llama-server`
+  that comes with Ollama, because Ollama gives every picture at least 1,024 tokens: 9 seconds a look instead of 2.5. Reading text uses that detail, and takes about 8.
+  `scripts/linux/vision-model.sh` installs it; the deployment runs that.
+- **What it can't do well:** small or blurred things get the wrong name (a car key was "a remote control"). "Can you see me?" first asks which parts of a person are
+  there, because a small model asked what you're wearing dresses an empty room.
+- `jarvis cameras` lists what's plugged in and what it can do; `jarvis cameras test` takes a picture with each. Settings: `vision` in `server.json`.
+- Checks on the live system: `sudo ~/jarvis/deploy camera`, which also takes the desk camera off the USB bus and brings it back.
+
+### The main PC's webcams
+
+A small program on the PC (`src/Jarvis.Camera`) calls the server over Tailscale and waits; it takes a picture only when the server asks. It opens no port, runs
+without administrator rights, starts at Windows login, and connects again by itself. To the brain they're cameras like the others.
+
+1. On the server: `~/jarvis/scripts/windows-camera/build.sh` makes `dist/jarvis-camera-windows.zip`. Send it: `sudo tailscale file cp ~/jarvis/dist/jarvis-camera-windows.zip PC-NAME:`
+2. On the PC, with Tailscale on: unpack it and double-click **Install JARVIS Camera.cmd**. It asks which camera looks at you and which at your desk.
+3. On the server: `jarvis pair`, and type the code on the PC. It then takes a test picture with each camera.
+4. Ask: "can you see me on my PC?"
+
+If it doesn't work: `%LOCALAPPDATA%\JARVIS\Camera\camera.log`; Windows Settings > Privacy & security > Camera > "Let desktop apps access your camera".
+Remove: `powershell -ExecutionPolicy Bypass -File Install-JarvisCamera.ps1 -Uninstall`, and on the server `jarvis devices`, `jarvis forget ID`.
+
 ## Private by design
 
 - Audio lives in memory for one sentence and is never written to disk. Sentences that weren't for him are dropped

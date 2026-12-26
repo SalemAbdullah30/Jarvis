@@ -84,7 +84,7 @@ internal sealed partial class V4l2Cameras : ICameraSource, IDisposable
                 for (var again = 0; again < 2; again++) // pulled out or reset since the last picture: found anew, once
                 {
                     if (Find(eye.Settings, Plugged()) is not { } there) { Close(eye); return CameraShot.Failed($"the {eye.Settings.Name} camera isn't connected"); }
-                    var (width, height) = fine ? (eye.Settings.Width, eye.Settings.Height) : (1280, 720);
+                    var (width, height) = fine ? (eye.Settings.Width, eye.Settings.Height) : (800, 448); // a bigger one takes the model longer and tells it no more
                     try
                     {
                         if (eye.Open is { } o && (o.Device != there.Device || o.Asked != (width, height))) Close(eye);

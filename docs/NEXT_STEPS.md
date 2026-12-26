@@ -1,5 +1,18 @@
 # Next steps
 
+## 2026-12-26 (22:10): two webcams, and a camera client for the main PC
+
+How it works: docs/LINUX_SERVER.md, "Cameras". Code: `src/Jarvis.Core/Vision`, `Sight`, `VisionProcess` and `V4l2Cameras` in the server, `src/Jarvis.Camera` for Windows.
+
+Verified on this server with the real cameras and models, by a second copy of the server beside the live one: 459 tests; both cameras at 800x448 and 1920x1080; every
+command by text, English and one in Arabic; follow-up questions; "remember what's on my desk"; a look in 3 to 5 s, reading 8 s a camera; both models together in 4.8 GB;
+the vision model closes when idle and with JARVIS; pairing, previews and refusals on the dashboard; a second computer's cameras over the Tailscale address, played by a
+Linux program with the client's own link code. Free photos: a person, a pen in a hand (two), a cup; a made-up receipt read word for word. An empty room and a foot weren't
+taken for him. That took a second try: asked with fixed fields, the model invented a man in a shirt and tie, so questions no longer assume anything.
+Checked by `sudo ~/jarvis/deploy camera`: the installed version, and the desk camera taken off USB and back.
+NOT RUN: him in front of the camera, a thing in his hand, his real desk (both cameras lay facing a carpet); by voice in the room; another USB port; a restart of the
+server; everything on Windows: the installer (its PowerShell was never executed), the exe, the start at login, his PC's cameras.
+
 ## 2026-12-26 (21:30): phase 2, what a review before installing found
 
 - "Stop sending that notification" forgot after a restart what "that" was, didn't cover what he says by himself, and with nothing sent went on to the model.

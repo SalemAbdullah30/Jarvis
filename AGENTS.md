@@ -26,6 +26,8 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
   exception to C#, owner's choice). Keep it a thin D-Bus layer; all logic stays in C#. `src/Jarvis.Server/ui-reader.js` belongs to the same
   exception: a thin reader of GNOME's accessibility tree (gjs), no logic. The owner runs GNOME 50 on Wayland.
   JARVIS is built to control several computers through device agents: `docs/DEVICE_AGENTS.md`. Tests: `scripts/linux/test.sh`.
+- `src/Jarvis.Camera`: the main PC's webcams for the server's JARVIS (WinRT, one self-contained exe, built on Linux by `scripts/windows-camera/build.sh`).
+  Cameras are `ICameraSource` (`Jarvis.Core/Vision`): the brain never knows which computer a picture comes from. Pictures are never written to disk or logged.
 - `tests/Jarvis.Tests`: a dependency-free test runner.
 
 ## Hard limits (never changed by a voice command or a config file)

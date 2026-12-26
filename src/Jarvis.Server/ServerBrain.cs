@@ -230,7 +230,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (forgetAsked && No(request)) return new TurnResult(ServerAct.Memory, "Very well, I'll keep it.", null);
 
         // "What am I holding?", "look at my desk", "switch cameras": from a picture taken now.
-        if (await sight.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } seen) return Saw(seen, request);
+        if (await sight.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } seen) return Saw(seen, request, his);
 
         if (await AssistAsync(request, from, his, ct).ConfigureAwait(false) is { } assisted) return assisted;
 
@@ -328,7 +328,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 return new TurnResult(ServerAct.Memory, noted, kept ? null : "not kept");
             default:
                 // "What colour is it?" just after he looked at something: looked at again, never guessed.
-                if (await sight.FollowUpAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } closer) return Saw(closer, request);
+                if (await sight.FollowUpAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } closer) return Saw(closer, request, his);
                 // "And who makes them?" after a research: from what was read.
                 if (await skills.Research.FollowUpAsync(request, _arabic, DateTime.Now, ct).ConfigureAwait(false) is { } more) return Researched(more);
                 automations.Ask ??= (system, user, schema, stop) => AskJsonAsync(config, model, system, user, schema, stop);
@@ -343,31 +343,15 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     }
 
     /// <summary>What was seen, as his answer. The words (never the picture) stay in the conversation, so he can be asked about them.</summary>
-    private TurnResult Saw(Seen seen, string request)
+    private TurnResult Saw(Seen seen, string request, bool his)
     {
         var say = seen.Say;
         if (seen is { Problem: null, Order: { } order, Camera: { } camera })
         {
             if (!LongTermMemory.HasSecret(say)) conversation.Record(request, say.Length > 600 ? say[..600] : say, DateTime.Now, chat: true);
-            if (order.Keep) say += " " + _memoryTalk.Remember($"on {DateTime.Now.ToString("d MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture)}, {(camera.Role == Jarvis.Core.Vision.CameraRole.Desk ? "on his desk" : "in front of the camera")}, you saw: {(say.Length > 300 ? say[..300] : say)}", request, DateTime.Now).Say;
-            LanguageModelBackSoon();
+            if (order.Keep && his) say += " " + _memoryTalk.Remember($"on {DateTime.Now.ToString("d MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture)}, {(camera.Role == Jarvis.Core.Vision.CameraRole.Desk ? "on his desk" : "in front of the camera")}, you saw: {(say.Length > 300 ? say[..300] : say)}", request, DateTime.Now).Say;
         }
         return new TurnResult(ServerAct.Look, say, seen.Problem, seen.Private);
-    }
-
-    private int _looks;
-    /// <summary>The vision model may have taken the language model's place on the graphics card. If that one was in use, it's put back once follow-up questions are over.</summary>
-    private void LanguageModelBackSoon()
-    {
-        var wasWarm = DateTime.UtcNow - _warmAt < TimeSpan.FromMinutes(config.Model.KeepWarmMinutes);
-        _warmAt = DateTime.MinValue;
-        if (!wasWarm && _looks == 0) return;
-        var mine = Interlocked.Increment(ref _looks);
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(TimeSpan.FromSeconds(config.Vision.KeepSeconds + 1)).ConfigureAwait(false);
-            if (Interlocked.CompareExchange(ref _looks, 0, mine) == mine) await PrimeAsync(CancellationToken.None).ConfigureAwait(false);
-        });
     }
 
     private static string English(string said) => ArabicRequests.ToEnglish(said) ?? ArabicOrders.ToEnglish(said) ?? said;

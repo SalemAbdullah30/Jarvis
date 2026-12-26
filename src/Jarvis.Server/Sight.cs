@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Jarvis.Core.Chat;
 using Jarvis.Core.Server;
 using Jarvis.Core.Vision;
@@ -9,13 +8,12 @@ namespace Jarvis.Server;
 internal sealed record Seen(string Say, string? Problem, LookOrder? Order = null, CameraInfo? Camera = null, bool Private = false);
 
 /// <summary>
-/// Looking, when he asks: one picture, one question to the vision model in Ollama here, and the picture is gone. An answer is only given from a picture
-/// taken for that question; without one he hears why. The vision model shares the graphics card with the language model: it's loaded when needed and
-/// leaves after a short while, or at once when Ollama needs the room.
+/// Looking, when he asks: one picture, one question to the vision model on this machine, and the picture is gone. An answer is only given from a picture
+/// taken for that question; without one he hears why. The vision model
+/// (<see cref="VisionProcess"/>) is loaded when needed and leaves after a short while.
 /// </summary>
-internal sealed class Sight(ServerVisionSettings settings, HttpClient ollama, CameraBook book)
+internal sealed class Sight(ServerVisionSettings settings, VisionProcess eyes, CameraBook book)
 {
-    private readonly OllamaChat _model = new(ollama, settings.Model, defaultThink: false, contextTokens: settings.ContextTokens);
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(3);
     private (LookOrder Order, CameraInfo Camera, string Said, DateTime At)? _last;
 
@@ -72,6 +70,22 @@ internal sealed class Sight(ServerVisionSettings settings, HttpClient ollama, Ca
         return order.Kind == LookKind.Look && first is { Connected: true } ? [first] : [first, second];
     }
 
+    /// <summary>What he hears about this picture; both null when what he asked about isn't in it.</summary>
+    private async Task<(string? Told, string? Trouble)> AskAsync(LookOrder order, byte[] jpeg, CancellationToken ct)
+    {
+        static string Fill(string s) => Jarvis.Core.Config.Owner.Fill(s);
+        var (text, trouble) = await eyes.AskAsync(Fill(VisionTalk.Ask(order)), jpeg, order.Kind == LookKind.Read ? 400 : 120, ct).ConfigureAwait(false);
+        if (text is null) return (null, trouble);
+        if (order.Kind == LookKind.Holding) return (VisionChat.Held(text), null);
+        if (!VisionTalk.AboutPerson(order.Kind)) return (VisionTalk.Empty(text) ? null : order.Kind == LookKind.Read ? text : VisionChat.Spoken(text), null);
+        var parts = VisionChat.Parts(text);
+        if (parts.Count == 0) return (null, null);
+        if (VisionChat.OnlyPart(parts) is { } only) return (only, null);
+        (text, trouble) = await eyes.AskAsync(Fill(VisionTalk.AskAboutHim(order)), jpeg, 100, ct).ConfigureAwait(false);
+        if (text is null) return (null, trouble);
+        return ((order.Kind == LookKind.SeeMe ? "Yes, I can see you. " : "") + VisionChat.Spoken(text), null);
+    }
+
     private async Task<Seen> LookAsync(LookOrder order, List<CameraInfo?> places, DateTime now, CancellationToken ct)
     {
         var there = places.OfType<CameraInfo>().DistinctBy(c => c.Id).ToList();
@@ -83,8 +97,7 @@ internal sealed class Sight(ServerVisionSettings settings, HttpClient ollama, Ca
         Looking = true;
         try
         {
-            JsonNode keep = $"{settings.KeepSeconds}s";
-            _ = _model.LoadAsync(keep, CancellationToken.None); // while the camera starts
+            _ = Task.Run(() => eyes.EnsureReadyAsync(CancellationToken.None), CancellationToken.None); // while the camera starts
             var looked = new List<CameraInfo>();
             var problems = new List<string>();
             foreach (var camera in there.Where(c => c.Connected))
@@ -93,15 +106,14 @@ internal sealed class Sight(ServerVisionSettings settings, HttpClient ollama, Ca
                 var shot = await book.TakeAsync(camera, order.Kind == LookKind.Read, ct).ConfigureAwait(false);
                 if (shot.Jpeg is null) { problems.Add(shot.Problem ?? $"{camera.Said} gave no picture"); continue; }
                 var taken = clock.Elapsed;
-                var answer = await _model.AskAsync([new ChatMessage("system", Jarvis.Core.Config.Owner.Fill(VisionTalk.System(order.Kind))),
-                    new ChatMessage("user", Jarvis.Core.Config.Owner.Fill(VisionTalk.Ask(order)), Images: [Convert.ToBase64String(shot.Jpeg)])], keep, order.Kind == LookKind.Read ? 400 : 160, ct, think: false, temperature: 0.1).ConfigureAwait(false);
+                var (told, trouble) = await AskAsync(order, shot.Jpeg, ct).ConfigureAwait(false);
                 Log.Write($"Looked through {camera.Id}: picture {taken.TotalSeconds:0.0} s, answer {(clock.Elapsed - taken).TotalSeconds:0.0} s. The picture isn't kept.");
-                if (!answer.Ok) return new($"I have the picture, but I can't look at it: {answer.Error}", "vision model");
+                if (trouble is not null) return new($"I have the picture, but I can't look at it: {trouble}", "vision model");
                 looked.Add(camera);
-                if (VisionTalk.Empty(answer.Text)) continue;
-                var say = (camera.Place.Length > 0 ? "Through your PC's camera: " : "") + answer.Text.Trim();
-                _last = (order, camera, answer.Text.Trim(), now);
-                return new(say, null, order, camera, Private: order.Kind == LookKind.Read || LongTermMemory.HasSecret(answer.Text));
+                if (told is null) continue;
+                var say = (camera.Place.Length > 0 ? "Through your PC's camera: " : "") + told;
+                _last = (order, camera, told, now);
+                return new(say, null, order, camera, Private: order.Kind == LookKind.Read || LongTermMemory.HasSecret(told));
             }
             if (looked.Count == 0) return new($"I can't look: {string.Join(", and ", problems)}.", "camera");
             _last = (order, looked[0], "nothing of what he asked about", now);

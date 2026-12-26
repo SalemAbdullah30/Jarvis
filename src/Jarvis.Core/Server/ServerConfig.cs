@@ -212,8 +212,15 @@ public sealed class ServerDesktopSettings
 public sealed class ServerVisionSettings
 {
     public bool Enabled { get; set; } = true;
-    /// <summary>A model in Ollama that takes pictures.</summary>
+    /// <summary>What it's called in Ollama's library, where the deploy script gets it from.</summary>
     public string Model { get; set; } = "qwen3-vl:2b-instruct";
+    /// <summary>Its two files, model.gguf and eyes.gguf.</summary>
+    public string Folder { get; set; } = "models/vision";
+    /// <summary>Where Ollama keeps llama-server and its graphics card libraries.</summary>
+    public string Runtime { get; set; } = "/usr/local/lib/ollama";
+    public int Port { get; set; } = 47836;
+    /// <summary>The most detail a picture gets. Time goes with it: 1024 is about 8 s on a GTX 1660, for reading; other questions use a smaller picture.</summary>
+    public int PictureTokens { get; set; } = 1024;
     public int ContextTokens { get; set; } = 4096;
     /// <summary>How long it stays in the graphics card's memory after an answer, for a follow-up question.</summary>
     public int KeepSeconds { get; set; } = 45;
@@ -232,7 +239,7 @@ public sealed class ServerCameraSettings
     public string Name { get; set; } = "";
     public string Usb { get; set; } = "";
     public string Serial { get; set; } = "";
-    /// <summary>For reading text; other questions use 1280x720.</summary>
+    /// <summary>For reading text; other questions use 800x448.</summary>
     public int Width { get; set; } = 1920;
     public int Height { get; set; } = 1080;
     public int WarmUpMs { get; set; } = 1000;

@@ -44,7 +44,7 @@
   "vision": {
     // Looking through the webcams when you ask ("what am I holding?", "look at my desk"). One picture, looked at here, kept nowhere.
     "enabled": true,
-    // A model in Ollama that takes pictures:  ollama pull qwen3-vl:2b-instruct
+    // From Ollama's library, installed in models/vision by scripts/linux/vision-model.sh. It runs beside the language model, only while he looks.
     "model": "qwen3-vl:2b-instruct",
     "keep_seconds": 45,
     // By USB maker and model, never by /dev/video number:  jarvis cameras  shows them. "user" looks at you, "desk" at your desk.

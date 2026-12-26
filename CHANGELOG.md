@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **JARVIS can see, when you ask:** "what am I holding?", "what's on my desk?", "can you read this?", "can you see me?", "switch cameras". Two webcams on the
+  home server, one picture per question, looked at by a local model and kept nowhere. Status and previews on the dashboard, and a camera client for the main PC
+  over Tailscale. Guide: `docs/LINUX_SERVER.md`, "Cameras".
 - **Wider control of the Ubuntu desktop:** moving, sizing and arranging windows, saved layouts, workspaces, "put everything back the way it
   was", clicking and dragging by name, reading the screen, browser tabs and pages, clipboard, files in the home folder (trash only, after a
   yes), common orders in Arabic, and "stop" as an emergency stop. Guide: `docs/LINUX_SERVER.md`; other computers later: `docs/DEVICE_AGENTS.md`.

@@ -54,6 +54,7 @@ internal sealed class ServerApp : IDisposable
     private readonly Accounts _accounts;
     private readonly Jarvis.Core.Vision.RemoteCameras _far = new(() => DateTime.UtcNow);
     private readonly V4l2Cameras _near;
+    private readonly VisionProcess _eyes;
     private readonly Sight _sight;
 
     public ServerApp(ServerConfig config, AppPaths paths)
@@ -145,7 +146,8 @@ internal sealed class ServerApp : IDisposable
         _assistant = new Assistant(agenda, agendaTalk, automations, _watcher, _incidents, _registry, recall, _voice, Jarvis.Core.Config.Owner.Name, prefs, tasks, taskTalk, runs, managed, research, _accounts, accountsTalk, _memory, history, new Usual(Path.Combine(paths.Data, "usual.json"))) { Runnable = Runnable };
         _alerts = new AlertsDoor(config.Link.AlertsPort, _pairing, _push, _watcher, new Management(agenda, tasks, runs, prefs, _memory, _accounts, _push, _assistant));
         _near = new V4l2Cameras(config.Vision.Enabled ? config.Vision.Cameras : []);
-        _sight = new Sight(config.Vision, _ollama, new Jarvis.Core.Vision.CameraBook(_near, _far));
+        _eyes = new VisionProcess(config.Vision, paths.Resolve(config.Vision.Folder));
+        _sight = new Sight(config.Vision, _eyes, new Jarvis.Core.Vision.CameraBook(_near, _far));
         _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts), _sight);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _brain.UseTones(_speaker.PlayWavAsync);
@@ -260,14 +262,14 @@ internal sealed class ServerApp : IDisposable
     });
 
     /// <summary>Whether Ollama answers and has the model. Quick: the dashboard asks every few seconds.</summary>
-    private async Task<bool> ModelReadyAsync(string model, CancellationToken ct)
+    private async Task<bool> ModelReadyAsync(CancellationToken ct)
     {
         using var quick = CancellationTokenSource.CreateLinkedTokenSource(ct);
         quick.CancelAfter(TimeSpan.FromSeconds(2));
         try
         {
             var tags = JsonNode.Parse(await _ollama.GetStringAsync("api/tags", quick.Token).ConfigureAwait(false));
-            return (tags?["models"] as JsonArray)?.Any(m => m?["name"]?.GetValue<string>() is { } n && (n == model || n == model + ":latest")) == true;
+            return (tags?["models"] as JsonArray)?.Any(m => m?["name"]?.GetValue<string>() is { } n && (n == _config.Model.Name || n == _config.Model.Name + ":latest")) == true;
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
         {
@@ -479,10 +481,10 @@ internal sealed class ServerApp : IDisposable
         ["voice_ready"] = _voice.MissingFiles() is null,
         ["speech_ready"] = _whisper.MissingFiles() is null,
         ["model"] = _config.Model.Name,
-        ["model_ready"] = await ModelReadyAsync(_config.Model.Name, ct).ConfigureAwait(false),
+        ["model_ready"] = await ModelReadyAsync(ct).ConfigureAwait(false),
         ["vision"] = new JsonObject
         {
-            ["enabled"] = _config.Vision.Enabled, ["model"] = _config.Vision.Model, ["model_ready"] = await ModelReadyAsync(_config.Vision.Model, ct).ConfigureAwait(false), ["looking"] = _sight.Looking,
+            ["enabled"] = _config.Vision.Enabled, ["model"] = _config.Vision.Model, ["model_ready"] = _eyes.MissingFiles() is null, ["looking"] = _sight.Looking,
             ["cameras"] = new JsonArray([.. _sight.Book.All().Select(c => (JsonNode)new JsonObject { ["id"] = c.Id, ["role"] = c.Role, ["name"] = c.Name, ["place"] = c.Place, ["connected"] = c.Connected })]),
         },
         ["memory_facts"] = _memory.All().Count,
@@ -647,6 +649,7 @@ internal sealed class ServerApp : IDisposable
         _voice.Dispose();
         _voiceOnly.Dispose();
         _whisper.Dispose();
+        _eyes.Dispose();
         _near.Dispose();
         _ollama.Dispose();
         _n8n.Dispose();
