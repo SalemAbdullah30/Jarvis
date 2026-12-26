@@ -1,5 +1,15 @@
 # Next steps
 
+## 2026-12-26 (22:40): the vision model on the live service
+
+The first deployment couldn't look: "the vision model didn't get ready within 40 s". Cause: on this card NVIDIA's driver compiles the model's program at the first
+start (46 s) and again at the first picture (46 s), and keeps the result in the account's home. The service may only write to data/, so nothing was kept, and each
+question started over and was cut off at 40 s. The copy tested before ran as the owner, whose cache was full. Now `CacheDirectory=jarvis` keeps it in
+/var/cache/jarvis, and JARVIS looks at a practice picture when he starts; a new driver or Ollama is compiled then, not when he's asked.
+Verified with the service's conditions (no writable home, empty cache): 92.5 s once, 1.7 s at every start after; the conversation model's first word 0.12 s during a
+look, 0.06 s otherwise. `qwen2.5vl:3b` compared and not chosen: a foot on an empty carpet, 3 to 4.4 s a look (2B: 2 to 2.5), out of memory reading text beside qwen3:1.7b.
+`sudo ~/jarvis/deploy --check camera` runs the live checks without installing, for after a restart. NOT RUN: a new NVIDIA driver on the live server.
+
 ## 2026-12-26 (22:10): two webcams, and a camera client for the main PC
 
 How it works: docs/LINUX_SERVER.md, "Cameras". Code: `src/Jarvis.Core/Vision`, `Sight`, `VisionProcess` and `V4l2Cameras` in the server, `src/Jarvis.Camera` for Windows.

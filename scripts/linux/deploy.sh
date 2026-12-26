@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Puts the JARVIS in this checkout on this server, without GitHub.   sudo ~/jarvis/deploy          build and install
 #                                                                    sudo ~/jarvis/deploy --undo   the version before it
+#                                                                    sudo ~/jarvis/deploy --check  only the checks, e.g. after a restart
 # Changes only: /opt/jarvis/app, the "jarvis" command and service, the workflows that come with JARVIS (n8n/install-workflows.sh), JARVIS's GNOME extension, and GNOME's accessibility switch for you (how JARVIS reads buttons and text).
 # First it copies the app, the extension, the settings and what JARVIS remembers to /opt/jarvis/backup/DATE (root's, the last three are
 # kept). If the new one doesn't start, the old one goes back by itself. Settings, memory and paired phones aren't touched.
@@ -27,6 +28,9 @@ if [ "${1:-}" = --undo ]; then
   echo "The version from before $(basename "$last") is back. Log out of Ubuntu and back in once."; exit 0
 fi
 
+CHECK=""; [ "${1:-}" != --check ] || { CHECK=1; shift; }
+NEW=""; flows=""; noeyes=""
+if [ -z "$CHECK" ]; then
 # Several people or sessions may work on JARVIS at once: a checkout without what's on GitHub would take that off this server again.
 if branch=$(as_user git -C "$HERE" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null); then
   as_user git -C "$HERE" fetch -q 2>/dev/null || echo "GitHub can't be reached; comparing with what was fetched last."
@@ -42,9 +46,9 @@ B=$R/backup/$(date +%Y%m%d-%H%M%S); install -d -m 700 $R/backup "$B"; chown root
 cp -a $R/app $R/config $R/data "$B/"; cp -a /usr/local/bin/jarvis "$B/jarvis.sh"; cp -a /etc/systemd/system/jarvis.service "$B/"; [ ! -d "$EXT" ] || cp -a "$EXT" "$B/extension"
 echo "Saved the current version in $B."
 
-noeyes=""; bash "$HERE/scripts/linux/vision-model.sh" || noeyes="The vision model was NOT installed (see above): he can't look through the cameras until it is; everything else works."
+bash "$HERE/scripts/linux/vision-model.sh" || noeyes="The vision model was NOT installed (see above): he can't look through the cameras until it is; everything else works."
 
-flows=""; [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
+[ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
 
 chown -R jarvis:jarvis "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.new
 trap 'trap - ERR; echo "That went wrong halfway; putting the old version back." >&2; back "$B"' ERR
@@ -63,6 +67,7 @@ as_user gsettings set org.gnome.desktop.interface toolkit-accessibility true || 
 ls -1d $R/backup/*/ | head -n -3 | xargs -r rm -rf
 
 echo "JARVIS is updated and running."
+fi
 [ "$(as_user gnome-extensions info $UUID 2>/dev/null | grep -oP 'Version: \K\d+')" = "$(grep -oP '"version": \K\d+' "$EXT/metadata.json")" ] || echo "Log out of Ubuntu and back in once (on the TV), so the new window control starts."
 [ -z "$flows" ] || echo "$flows"
 [ -z "$noeyes" ] || echo "$noeyes"
@@ -97,10 +102,10 @@ ask "are the cameras connected" "is connected" camera; ask "what do you see thro
 if grep -qiw camera <<< "$ONLY"; then
   for d in /sys/bus/usb/devices/*; do
     [ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" = 045e:0811 ] || continue
-    trap 'echo 1 > "$d/authorized"; rm -rf "$NEW"' EXIT; echo 0 > "$d/authorized"; sleep 1
+    trap 'echo 1 > "$d/authorized"; [ -z "$NEW" ] || rm -rf "$NEW"' EXIT; echo 0 > "$d/authorized"; sleep 1
     r=$(timeout 60 /usr/local/bin/jarvis ask --check "look at my desk" 2>&1) || true
     if grep -q "can't look.*isn't connected" <<< "$r"; then echo "  ok    unplugged, he says so"; else echo "  FAIL  unplugged"; fails=$((fails+1)); fi; echo "        ${r:0:200}"
-    echo 1 > "$d/authorized"; sleep 3; trap 'rm -rf "$NEW"' EXIT
+    echo 1 > "$d/authorized"; sleep 3; trap '[ -z "$NEW" ] || rm -rf "$NEW"' EXIT
     ask "is the desk camera connected" "Microsoft camera, on your desk, is connected" "camera, plugged in again"; ask "what is on my desk" "(you|there|see|desk|carpet|rug)" "camera, plugged in again"
     break
   done

@@ -47,6 +47,7 @@ internal sealed class VisionProcess : IDisposable
     {
         var clock = Stopwatch.StartNew();
         Directory.CreateDirectory(_cache);
+        for (var i = 0; i < 90 && CardMissing(); i++) await Task.Delay(1000).ConfigureAwait(false); // just after the server came up
         var (text, problem) = await LookAsync("Name the colour.", Practice, 5, TimeSpan.FromMinutes(5), CancellationToken.None).ConfigureAwait(false);
         Log.Write(text is not null ? $"Eyes ready: the vision model answered a practice picture in {clock.Elapsed.TotalSeconds:0.0} s." : $"Eyes NOT ready: {problem}");
         return problem;
@@ -67,9 +68,10 @@ internal sealed class VisionProcess : IDisposable
         {
             if (Running && await UpAsync(ct).ConfigureAwait(false)) return null;
             if (MissingFiles() is { } missing) return missing;
+            if (CardMissing()) return "the graphics card isn't ready.";
             Stop();
             var info = new ProcessStartInfo(_exe) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = "/" };
-            var cuda = Directory.GetDirectories(_settings.Runtime, "cuda_v*").Order(StringComparer.Ordinal).LastOrDefault();
+            var cuda = Cuda();
             info.Environment["LD_LIBRARY_PATH"] = cuda is null ? _settings.Runtime : $"{_settings.Runtime}:{cuda}";
             if (cuda is not null) info.Environment["GGML_BACKEND_PATH"] = Path.Combine(cuda, "libggml-cuda.so");
             info.Environment["CUDA_CACHE_PATH"] = _cache;
@@ -138,6 +140,11 @@ internal sealed class VisionProcess : IDisposable
             Rest();
         }
     }
+
+    private string? Cuda() => Directory.GetDirectories(_settings.Runtime, "cuda_v*").Order(StringComparer.Ordinal).LastOrDefault();
+
+    /// <summary>There's a card, but the driver's files for it aren't there yet. JARVIS isn't allowed to make them; without them the model would crawl on the processor.</summary>
+    private bool CardMissing() => Directory.Exists("/proc/driver/nvidia") && !File.Exists("/dev/nvidia-uvm");
 
     private void Rest() => _idle.Change(TimeSpan.FromSeconds(_settings.KeepSeconds), Timeout.InfiniteTimeSpan);
 

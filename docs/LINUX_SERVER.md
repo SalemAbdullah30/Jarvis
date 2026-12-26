@@ -165,6 +165,7 @@ Two webcams on the server, each with a job. They're known by USB maker and model
   It starts when you ask, in about a second, and closes 45 seconds after the last question (`vision.keep_seconds`). JARVIS runs it himself with the `llama-server`
   that comes with Ollama, because Ollama gives every picture at least 1,024 tokens: 9 seconds a look instead of 2.5. Reading text uses that detail, and takes about 8.
   `scripts/linux/vision-model.sh` installs it; the deployment runs that.
+- **After a new NVIDIA driver or Ollama** his eyes take a minute or two to get ready, once; he says so if you ask. `journalctl -u jarvis | grep Eyes` shows it.
 - **What it can't do well:** small or blurred things get the wrong name (a car key was "a remote control"). "Can you see me?" first asks which parts of a person are
   there, because a small model asked what you're wearing dresses an empty room.
 - **Dashboard:** `http://jarvis:47830/` shows whether they're connected. A preview needs that browser paired once (`jarvis pair`) and works over Tailscale or on the
