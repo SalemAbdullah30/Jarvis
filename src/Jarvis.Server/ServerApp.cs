@@ -146,7 +146,8 @@ internal sealed class ServerApp : IDisposable
         _assistant = new Assistant(agenda, agendaTalk, automations, _watcher, _incidents, _registry, recall, _voice, Jarvis.Core.Config.Owner.Name, prefs, tasks, taskTalk, runs, managed, research, _accounts, accountsTalk, _memory, history, new Usual(Path.Combine(paths.Data, "usual.json"))) { Runnable = Runnable };
         _alerts = new AlertsDoor(config.Link.AlertsPort, _pairing, _push, _watcher, new Management(agenda, tasks, runs, prefs, _memory, _accounts, _push, _assistant));
         _near = new V4l2Cameras(config.Vision.Enabled ? config.Vision.Cameras : []);
-        _eyes = new VisionProcess(config.Vision, paths.Resolve(config.Vision.Folder));
+        _eyes = new VisionProcess(config.Vision, paths.Resolve(config.Vision.Folder),
+            Path.Combine(Environment.GetEnvironmentVariable("CACHE_DIRECTORY") ?? paths.Resolve("data"), "gpu"));
         _sight = new Sight(config.Vision, _eyes, new Jarvis.Core.Vision.CameraBook(_near, _far));
         _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts), _sight);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
@@ -208,6 +209,7 @@ internal sealed class ServerApp : IDisposable
             : await _desktop.ReadyAsync(CancellationToken.None) ? "Desktop control: ready (the Ubuntu desktop on the TV)."
             : "Desktop control: not reachable yet. Log out of Ubuntu and back in once, so the helper and the GNOME extension start."));
         _ = Task.Run(_voice.WarmAsync);
+        if (_config.Vision.Enabled) _eyes.Prepare();
         if (_config.Listen.Mode != "off") StartMic();
         else Log.Write("Room mic: off (listen.mode is off).");
 
@@ -484,7 +486,7 @@ internal sealed class ServerApp : IDisposable
         ["model_ready"] = await ModelReadyAsync(ct).ConfigureAwait(false),
         ["vision"] = new JsonObject
         {
-            ["enabled"] = _config.Vision.Enabled, ["model"] = _config.Vision.Model, ["model_ready"] = _eyes.MissingFiles() is null, ["looking"] = _sight.Looking,
+            ["enabled"] = _config.Vision.Enabled, ["model"] = _config.Vision.Model, ["model_ready"] = _eyes.Ready, ["problem"] = _eyes.Problem, ["looking"] = _sight.Looking,
             ["cameras"] = new JsonArray([.. _sight.Book.All().Select(c => (JsonNode)new JsonObject { ["id"] = c.Id, ["role"] = c.Role, ["name"] = c.Name, ["place"] = c.Place, ["connected"] = c.Connected })]),
         },
         ["memory_facts"] = _memory.All().Count,

@@ -42,7 +42,7 @@ B=$R/backup/$(date +%Y%m%d-%H%M%S); install -d -m 700 $R/backup "$B"; chown root
 cp -a $R/app $R/config $R/data "$B/"; cp -a /usr/local/bin/jarvis "$B/jarvis.sh"; cp -a /etc/systemd/system/jarvis.service "$B/"; [ ! -d "$EXT" ] || cp -a "$EXT" "$B/extension"
 echo "Saved the current version in $B."
 
-eyes=""; bash "$HERE/scripts/linux/vision-model.sh" || eyes="The vision model was NOT installed (see above): he can't look through the cameras until it is; everything else works."
+noeyes=""; bash "$HERE/scripts/linux/vision-model.sh" || noeyes="The vision model was NOT installed (see above): he can't look through the cameras until it is; everything else works."
 
 flows=""; [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
 
@@ -65,7 +65,7 @@ ls -1d $R/backup/*/ | head -n -3 | xargs -r rm -rf
 echo "JARVIS is updated and running."
 [ "$(as_user gnome-extensions info $UUID 2>/dev/null | grep -oP 'Version: \K\d+')" = "$(grep -oP '"version": \K\d+' "$EXT/metadata.json")" ] || echo "Log out of Ubuntu and back in once (on the TV), so the new window control starts."
 [ -z "$flows" ] || echo "$flows"
-[ -z "$eyes" ] || echo "$eyes"
+[ -z "$noeyes" ] || echo "$noeyes"
 
 # One real request for each part. They aren't kept as his, and the reminder takes itself away again.
 echo "Checking the live system…"; fails=0
@@ -86,6 +86,12 @@ ask "what's in my morning briefing" "weather"; ask "show me my notification sett
 ask "what's unfinished" "unfinished|task|researched|talked"; ask "any important emails" "email|connected|Gmail"; ask "what assignments are due this week" "Canvas"
 curl -s -m5 -X POST -H 'Content-Type: application/json' -d '{"auth":"not-a-phone-of-his-00","do":""}' http://127.0.0.1:47833/manage | grep -q "signed up" && echo "  ok    the management page refuses strangers" || { echo "  FAIL  the management page didn't refuse a stranger"; fails=$((fails+1)); }
 curl -s -m10 http://127.0.0.1:47830/status | grep -q '"automations":{"active":' && echo "  ok    the dashboard has the automations" || { echo "  FAIL  the dashboard has no automations"; fails=$((fails+1)); }
+# The first start after a new driver or Ollama compiles the vision model's program for the graphics card, once.
+eyes() { curl -s -m5 http://127.0.0.1:47830/status | python3 -I -c 'import json,sys; v=json.load(sys.stdin)["vision"]; print("ok" if v["model_ready"] else v.get("problem") or "?")' 2>/dev/null; }
+if [ -z "$ONLY" ] || grep -qiw camera <<< "$ONLY"; then
+  for i in $(seq 150); do [ "$(eyes)" = "it's getting ready" ] || break; sleep 2; done
+  if [ "$(eyes)" = ok ]; then echo "  ok    his eyes are ready"; else echo "  FAIL  his eyes aren't ready: $(eyes)"; fails=$((fails+1)); fi; journalctl -u jarvis -n 200 --no-pager -o cat | grep "Eyes" | tail -1 | sed 's/^/        /'
+fi
 # The cameras: "sudo ~/jarvis/deploy camera" does only these, and also takes the desk camera off the USB bus and brings it back, as pulling its plug would.
 ask "are the cameras connected" "is connected" camera; ask "what do you see through the desk camera" "[a-z]{3}" camera; ask "can you see me" "see" camera; ask "switch cameras" "using" camera
 if grep -qiw camera <<< "$ONLY"; then

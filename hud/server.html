@@ -100,7 +100,7 @@ function cameras(v) {
     r.state.textContent = c.connected ? 'Connected' : 'Not connected'; r.state.className = c.connected ? 'ok' : 'bad'; r.show.disabled = !c.connected && viewing !== c.id; label(c.id);
   }
   for (const id of Object.keys(rows)) if (!v.cameras.some(c => c.id === id)) { if (viewing === id) stop(); rows[id].box.remove(); delete rows[id]; }
-  $('vision').replaceChildren(); row($('vision'), 'Vision model', v.model_ready ? v.model : v.model + ' not available', v.model_ready ? 'ok' : 'bad');
+  $('vision').replaceChildren(); row($('vision'), 'Vision model', v.model_ready ? v.model : v.model + ': ' + v.problem, v.model_ready ? 'ok' : 'bad');
   if (v.looking) row($('vision'), 'Right now', 'Looking', 'ok');
 }
 function label(id) { const r = rows[id]; if (r) { r.show.textContent = viewing === id ? 'Stop preview' : 'Preview'; r.show.setAttribute('aria-label', r.show.textContent + ', ' + r.label); } }

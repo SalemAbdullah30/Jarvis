@@ -21,6 +21,8 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/opt/jarvis/data
+# /var/cache/jarvis: what NVIDIA's driver compiles for this graphics card. Without it that takes a minute at every start of the vision model.
+CacheDirectory=jarvis
 
 [Install]
 WantedBy=multi-user.target
