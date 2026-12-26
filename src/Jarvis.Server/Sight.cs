@@ -114,6 +114,38 @@ internal sealed class Sight : IDisposable
         return new(string.Join(" ", all.Select(s => s.Say)), all.Select(s => s.Problem).FirstOrDefault(p => p is not null), all[^1].Order, all[^1].Camera, all.Any(s => s.Private));
     }
 
+    /// <summary>For the app: one named camera, or a picture from the phone itself. The picture goes back with the answer, so he sees what was looked at.</summary>
+    public async Task<(Seen Seen, byte[]? Jpeg)> ShowAsync(LookOrder order, string? cameraId, byte[]? own, DateTime now, CancellationToken ct)
+    {
+        CameraInfo? camera = null;
+        if (own is null && (camera = _book.All().FirstOrDefault(c => c.Id == cameraId)) is null) return (new("That camera isn't set up.", "camera"), null);
+        Looking = true;
+        try
+        {
+            var (jpeg, log) = (own, "a picture from the phone");
+            if (camera is not null)
+            {
+                (var shot, log) = await TakeAsync(camera, order.Kind == LookKind.Read, ct).ConfigureAwait(false);
+                if (shot.Jpeg is null) return (new($"I can't look: {shot.Problem ?? $"{camera.Said} gave no picture"}.", "camera", null, camera), null);
+                jpeg = shot.Jpeg;
+            }
+            var clock = Stopwatch.StartNew();
+            var (told, trouble) = await AskAsync(order, jpeg!, null, ct).ConfigureAwait(false);
+            Log.Write($"Looked ({order.Kind}, for the app): {log}, model {clock.Elapsed.TotalSeconds:0.0} s. The picture isn't written anywhere.");
+            if (trouble is not null) return (new($"I have the picture, but I can't look at it: {trouble}", "vision model", null, camera), jpeg);
+            var secret = order.Kind == LookKind.Read || told is not null && LongTermMemory.HasSecret(told);
+            if (camera is not null)
+            {
+                // "What colour is it?" said to him afterwards looks through the same camera again; a photo from the phone can't be looked at twice.
+                Keep(order, camera, told ?? "", told is null || secret ? [] : await ClaimsAsync(jpeg!, false, told, ct).ConfigureAwait(false), jpeg!, now, secret);
+                (_elsewhere, _talkedSince) = (false, false);
+            }
+            var none = camera is not null ? VisionTalk.NothingSeen(order.Kind, [camera]) : order.Kind == LookKind.Read ? "I can't make out any text in this picture." : "I don't see that in this picture.";
+            return (new(told ?? none, null, order, camera, Private: secret), jpeg);
+        }
+        finally { Looking = false; }
+    }
+
     private Seen Switch(LookOrder order, DateTime now)
     {
         var current = _book.Current(now) ?? _book.For(CameraRole.User, null, now);

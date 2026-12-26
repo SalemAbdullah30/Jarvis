@@ -91,6 +91,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     public string LastHeard { get; private set; } = "";
     public string LastReply => _lastReply;
     public string? LastProblem { get; private set; }
+    /// <summary>Why the last answer that should be heard in the room wasn't; null when it was.</summary>
+    public string? LastVoiceProblem { get; private set; }
     public DateTime LastAt { get; private set; } = DateTime.MinValue;
     public bool Busy => _one.CurrentCount == 0;
 
@@ -131,8 +133,10 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         answered?.Invoke(result);
         // Read out after the next request may start: a long answer used to hold up everything asked meanwhile.
         if (speak && result.Reply.Length > 0)
-            if (await voice.SayAsync(result.Spoken ?? result.Reply, ct).ConfigureAwait(false) is { } voiceProblem)
-                Log.Write($"Voice: {voiceProblem}");
+        {
+            LastVoiceProblem = await voice.SayAsync(result.Spoken ?? result.Reply, ct).ConfigureAwait(false);
+            if (LastVoiceProblem is { } voiceProblem) Log.Write($"Voice: {voiceProblem}");
+        }
         return result;
     }
 
@@ -342,6 +346,23 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 if (!steps && await PlanAsync(request, ct).ConfigureAwait(false) is { } planned) return planned;
                 return await ChatAsync(request, from, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>A look asked for on the app's Vision screen, in its turn like any other request.</summary>
+    public async Task<(Seen Seen, byte[]? Jpeg)> LookAsync(Jarvis.Core.Vision.LookOrder order, string? camera, byte[]? own, CancellationToken ct)
+    {
+        await _one.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            using var acting = CancellationTokenSource.CreateLinkedTokenSource(ct, _acting.Token);
+            var (seen, jpeg) = await sight.ShowAsync(order, camera, own, DateTime.Now, acting.Token).ConfigureAwait(false);
+            var result = Saw(seen, order.Question, his: true);
+            if (seen is { Private: false, Problem: null }) Keep_(new PastTurn(DateTime.Now, order.Question, result.Reply));
+            Audit(From.Phone, order.Question, result);
+            return (seen, jpeg);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return (new("Stopped.", "stopped"), null); }
+        finally { _one.Release(); }
     }
 
     /// <summary>

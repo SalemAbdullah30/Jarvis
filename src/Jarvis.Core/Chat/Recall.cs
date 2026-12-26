@@ -105,6 +105,8 @@ public sealed partial class ConversationHistory
 
     /// <summary>He wants it forgotten: all of it, or that day. What else remembers goes along.</summary>
     public event Action<DateTime?>? Forgotten;
+    /// <summary>Everything that's kept, oldest first.</summary>
+    public IReadOnlyList<PastTurn> All() { lock (_lock) return Load().ToList(); }
 
     public int Count { get { lock (_lock) return Load().Count; } }
 
