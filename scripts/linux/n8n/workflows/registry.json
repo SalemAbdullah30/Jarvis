@@ -236,7 +236,6 @@
     "prayer times in {city}",
     "what are the prayer times in {city}",
     "prayer times today",
-    "when is the next prayer",
     "when's the {prayer} prayer",
     "what's the {prayer} prayer",
     "when's {prayer}",
@@ -245,7 +244,14 @@
     "what time is {prayer} today",
     "what time is the {prayer} prayer",
     "how long until {prayer}",
-    "how long until the {prayer} prayer"
+    "how long until the {prayer} prayer",
+    "{prayer} prayer",
+    "the {prayer} prayer",
+    "how much time until the {prayer} prayer",
+    "how much time is left until the {prayer} prayer",
+    "how long is left until the {prayer} prayer",
+    "when's the {prayer} prayer in {city}",
+    "which prayer is {prayer}"
    ],
    "hints": [
     "prayer",

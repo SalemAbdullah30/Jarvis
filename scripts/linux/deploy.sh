@@ -27,7 +27,7 @@ fi
 
 NEW=$(sudo -u "$WHO" mktemp -d); trap 'rm -rf "$NEW"' EXIT
 echo "Building…"
-sudo -u "$WHO" env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet publish "$HERE/src/Jarvis.Server/Jarvis.Server.csproj" -c Release -o "$NEW/app" -v quiet > "$NEW/log" 2>&1 || { tail -20 "$NEW/log"; die "the build failed; nothing was changed."; }
+sudo -u "$WHO" env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet publish "$HERE/src/Jarvis.Server/Jarvis.Server.csproj" -c Release -o "$NEW/app" -v quiet --disable-build-servers > "$NEW/log" 2>&1 || { tail -20 "$NEW/log"; die "the build failed; nothing was changed."; }
 [ -s "$NEW/app/jarvis-server.dll" ] && [ -s "$NEW/app/ui-reader.js" ] || die "the build isn't complete; nothing was changed."
 
 B=$R/backup/$(date +%Y%m%d-%H%M%S); install -d -m 700 $R/backup "$B"; chown root:root $R/backup
@@ -56,11 +56,12 @@ echo "JARVIS is updated and running."
 
 # One real request for each part. They aren't kept as his, and the reminder takes itself away again.
 echo "Checking the live system…"; fails=0
-ask() { local r; if r=$(timeout 90 /usr/local/bin/jarvis ask --check "$1" 2>&1) && grep -qiE -- "$2" <<< "$r"; then echo "  ok    $1"; else echo "  FAIL  $1"; fails=$((fails+1)); fi; r=${r#JARVIS }; echo "        ${r:0:260}"; }
+ONLY=$*   # "sudo ~/jarvis/deploy weather prayer": after a small fix, only those checks
+ask() { local r; [ -z "$ONLY" ] || grep -qiE -- "${ONLY// /|}" <<< "$1 $2 ${3:-}" || return 0; if r=$(timeout 90 /usr/local/bin/jarvis ask --check "$1" 2>&1) && grep -qiE -- "$2" <<< "$r"; then echo "  ok    $1"; else echo "  FAIL  $1"; fails=$((fails+1)); fi; r=${r#JARVIS }; echo "        ${r:0:260}"; }
 ask "check your automation system" "connected"
 if [ -z "$flows" ] && [ -f /opt/n8n/compose.yml ]; then
-  ask "what's the weather" "degrees"; ask "and tomorrow?" "tomorrow"; ask "what's the news" "top news"; ask "convert 100 dollars to dinars" "dinar"; ask "when is the next prayer" " at "
-  ask "who was Ibn Battuta" "wikipedia"; ask "is github.com up" "is up"; ask "translate good morning to arabic" "صباح"; ask "what time is it in London" "london"; ask "شلون الجو بكرة" "بكرة"
+  ask "what's the weather" "degrees"; ask "and tomorrow?" "tomorrow in kuwait" weather; ask "what's the news" "top news"; ask "convert 100 dollars to dinars" "dinar"; ask "when is the next prayer" "next prayer in .* is .* at .*, in [0-9]"
+  ask "who was Ibn Battuta" "wikipedia"; ask "is github.com up" "is up"; ask "translate good morning to arabic" "صباح"; ask "what time is it in London" "london"; ask "شلون الجو بكرة" "بكرة" weather
 fi
 ask "remind me tomorrow at 5 pm about the update check" "remind you"; ask "cancel the reminder about the update check" "cancelled"
 ask "morning briefing" "servers"; ask "is any maintenance needed" "server"; ask "how is the server doing" "processor"

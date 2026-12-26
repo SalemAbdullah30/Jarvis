@@ -27,6 +27,40 @@
       ]
     },
     {
+      "name": "Place known?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "id": "43aa2add-a045-5b7e-8730-c282e1ed0b7e",
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "known",
+              "leftValue": "={{ !!$json.body.place }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
       "name": "Place",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -44,12 +78,12 @@
           ]
         },
         "options": {
-          "timeout": 12000
+          "timeout": 6000
         }
       },
       "id": "5e839911-5e25-55cc-bd18-3555ffd9fd62",
       "position": [
-        220,
+        440,
         0
       ]
     },
@@ -60,7 +94,7 @@
       "onError": "continueRegularOutput",
       "parameters": {
         "method": "GET",
-        "url": "={{ 'https://api.open-meteo.com/v1/forecast?latitude=' + ($json.results?.[0]?.latitude ?? 'x') + '&longitude=' + ($json.results?.[0]?.longitude ?? 'x') + '&current=temperature_2m,apparent_temperature,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,wind_gusts_10m_max&timezone=auto&forecast_days=6' }}",
+        "url": "={{ 'https://api.open-meteo.com/v1/forecast?latitude=' + (($('Webhook').first().json.body.place ?? $json.results?.[0])?.latitude ?? 'x') + '&longitude=' + (($('Webhook').first().json.body.place ?? $json.results?.[0])?.longitude ?? 'x') + '&current=temperature_2m,apparent_temperature,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,wind_gusts_10m_max&timezone=auto&forecast_days=6' }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -71,12 +105,12 @@
           ]
         },
         "options": {
-          "timeout": 12000
+          "timeout": 6000
         }
       },
       "id": "362eb275-7567-543d-be1c-ed9fa26deb3d",
       "position": [
-        440,
+        660,
         0
       ]
     },
@@ -87,11 +121,11 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const q = $('Webhook').first().json.body;\nconst ar = q.language === 'ar';\nconst bad = message => [{ json: { ok: false, message } }];\nconst place = $('Place').first().json;\nif (place.error) return bad('I could not reach the place finder.');\nconst p = place.results?.[0];\nif (!p) return bad(`I can't find a place called ${q.city}.`);\n\nconst f = $input.first().json;\nif (!f.daily) return bad('The weather service is not answering.');\nconst n = Math.round, d = f.daily, week = q.day === 'this week', i = q.day === 'tomorrow' ? 1 : 0;\nconst sky = c => {\n  const s = c <= 1 ? ['clear', 'صحو'] : c === 2 ? ['partly cloudy', 'غائم جزئياً'] : c === 3 ? ['cloudy', 'غائم'] : c < 50 ? ['foggy', 'ضباب'] : c < 60 ? ['drizzly', 'رذاذ'] : c < 70 ? ['rainy', 'ممطر'] : c < 78 ? ['snowy', 'ثلوج'] : c < 83 ? ['showery', 'زخات مطر'] : c < 90 ? ['snow showers', 'زخات ثلج'] : ['stormy', 'عواصف رعدية'];\n  return s[ar ? 1 : 0];\n};\nlet message;\nif (week) {\n  const parts = d.time.slice(0, 6).map((t, k) => `${new Date(t + 'T12:00:00Z').toLocaleDateString(ar ? 'ar' : 'en-GB', { weekday: 'long', timeZone: 'UTC' })} ${sky(d.weather_code[k])}, ${ar ? `${n(d.temperature_2m_min[k])}–${n(d.temperature_2m_max[k])}` : `${n(d.temperature_2m_min[k])} to ${n(d.temperature_2m_max[k])}`}`);\n  message = `${p.name}: ${parts.join(ar ? '؛ ' : '; ')}.`;\n} else {\n  const hi = n(d.temperature_2m_max[i]), lo = n(d.temperature_2m_min[i]), rain = d.precipitation_probability_max[i] ?? 0, gust = n(d.wind_gusts_10m_max[i] ?? 0);\n  if (ar) message = i ? `بكرة في ${p.name}: ${sky(d.weather_code[1])}، من ${lo} إلى ${hi} درجة.` : `الجو في ${p.name} ${sky(f.current.weather_code)}، ${n(f.current.temperature_2m)} درجة، والعظمى ${hi} والصغرى ${lo}.`;\n  else message = i ? `Tomorrow in ${p.name}: ${sky(d.weather_code[1])}, ${lo} to ${hi} degrees.` : `It's ${n(f.current.temperature_2m)} degrees and ${sky(f.current.weather_code)} in ${p.name}, with a high of ${hi} and a low of ${lo}.`;\n  if (rain >= 30) message += ar ? ` احتمال المطر ${rain} بالمئة.` : ` ${rain} percent chance of rain${rain >= 50 ? '; take an umbrella' : ''}.`;\n  if (gust >= 50) message += ar ? ` رياح قوية حتى ${gust} كيلومتر في الساعة.` : ` Strong wind, gusts up to ${gust} kilometres an hour.`;\n  if (hi >= 45) message += ar ? ' حر شديد، اشرب ماء.' : ' Dangerous heat at midday; drink plenty.';\n}\nreturn [{ json: { ok: true, message } }];"
+        "jsCode": "const q = $('Webhook').first().json.body;\nconst ar = q.language === 'ar';\nconst bad = message => [{ json: { ok: false, message } }];\n// Passing trouble on the way: Jarvis may ask once more.\nconst again = message => [{ json: { ok: false, message, retry: true } }];\nconst found = q.place ? null : $('Place').first().json;\nif (found?.error) return again('I could not reach the place finder.');\nconst p = q.place ?? found.results?.[0];\nif (!p) return bad(`I can't find a place called ${q.city}.`);\n\nconst f = $input.first().json;\nif (!f.daily) return again('The weather service is not answering.');\nconst n = Math.round, d = f.daily, week = q.day === 'this week', i = q.day === 'tomorrow' ? 1 : 0;\nconst sky = c => {\n  const s = c <= 1 ? ['clear', 'صحو'] : c === 2 ? ['partly cloudy', 'غائم جزئياً'] : c === 3 ? ['cloudy', 'غائم'] : c < 50 ? ['foggy', 'ضباب'] : c < 60 ? ['drizzly', 'رذاذ'] : c < 70 ? ['rainy', 'ممطر'] : c < 78 ? ['snowy', 'ثلوج'] : c < 83 ? ['showery', 'زخات مطر'] : c < 90 ? ['snow showers', 'زخات ثلج'] : ['stormy', 'عواصف رعدية'];\n  return s[ar ? 1 : 0];\n};\nlet message;\nif (week) {\n  const parts = d.time.slice(0, 6).map((t, k) => `${new Date(t + 'T12:00:00Z').toLocaleDateString(ar ? 'ar' : 'en-GB', { weekday: 'long', timeZone: 'UTC' })} ${sky(d.weather_code[k])}, ${ar ? `${n(d.temperature_2m_min[k])}–${n(d.temperature_2m_max[k])}` : `${n(d.temperature_2m_min[k])} to ${n(d.temperature_2m_max[k])}`}`);\n  message = `${p.name}: ${parts.join(ar ? '؛ ' : '; ')}.`;\n} else {\n  const hi = n(d.temperature_2m_max[i]), lo = n(d.temperature_2m_min[i]), rain = d.precipitation_probability_max[i] ?? 0, gust = n(d.wind_gusts_10m_max[i] ?? 0);\n  if (ar) message = i ? `بكرة في ${p.name}: ${sky(d.weather_code[1])}، من ${lo} إلى ${hi} درجة.` : `الجو في ${p.name} ${sky(f.current.weather_code)}، ${n(f.current.temperature_2m)} درجة، والعظمى ${hi} والصغرى ${lo}.`;\n  else message = i ? `Tomorrow in ${p.name}: ${sky(d.weather_code[1])}, ${lo} to ${hi} degrees.` : `It's ${n(f.current.temperature_2m)} degrees and ${sky(f.current.weather_code)} in ${p.name}, with a high of ${hi} and a low of ${lo}.`;\n  if (rain >= 30) message += ar ? ` احتمال المطر ${rain} بالمئة.` : ` ${rain} percent chance of rain${rain >= 50 ? '; take an umbrella' : ''}.`;\n  if (gust >= 50) message += ar ? ` رياح قوية حتى ${gust} كيلومتر في الساعة.` : ` Strong wind, gusts up to ${gust} kilometres an hour.`;\n  if (hi >= 45) message += ar ? ' حر شديد، اشرب ماء.' : ' Dangerous heat at midday; drink plenty.';\n}\nreturn [{ json: { ok: true, message, place: { name: p.name, latitude: p.latitude, longitude: p.longitude, timezone: p.timezone, country_code: p.country_code } } }];"
       },
       "id": "24986247-93ca-54e7-8aac-b0d6875aa72e",
       "position": [
-        660,
+        880,
         0
       ]
     },
@@ -105,7 +139,7 @@
       },
       "id": "28d14996-c9f1-57f4-8334-9fe1dcb0f72a",
       "position": [
-        880,
+        1100,
         0
       ]
     }
@@ -115,7 +149,7 @@
       "main": [
         [
           {
-            "node": "Place",
+            "node": "Place known?",
             "type": "main",
             "index": 0
           }
@@ -149,6 +183,24 @@
         [
           {
             "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Place known?": {
+      "main": [
+        [
+          {
+            "node": "Forecast",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Place",
             "type": "main",
             "index": 0
           }

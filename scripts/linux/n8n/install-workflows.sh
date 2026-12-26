@@ -24,7 +24,11 @@ for f in sorted(glob.glob(sys.argv[2] + '/*.json')):
     if hook['typeVersion'] < 2.3 or hook['credentials']['httpHeaderAuth']['id'] != 'jarvisWebhookKey': sys.exit(f + ": older webhooks write JARVIS's key into n8n's data")
     r = c.execute('SELECT nodes, settings, versionId, activeVersionId FROM workflow_entity WHERE id = ?', (w['id'],)).fetchone()
     ours = r is not None and key(json.loads(r['nodes'])) == key(w['nodes']) and all(json.loads(r['settings'] or '{}').get(k) == v for k, v in w['settings'].items() if k.startswith('save'))
-    if ours and r['activeVersionId'] == r['versionId']: print(w['id'], path, 'same')
+    # n8n answers with the version before until its publication queue is empty.
+    live = c.execute('SELECT publishedVersionId FROM workflow_published_version WHERE workflowId = ?', (w['id'],)).fetchone()
+    busy = c.execute("SELECT 1 FROM workflow_publication_outbox WHERE workflowId = ? AND status IN ('pending','in_progress')", (w['id'],)).fetchone()
+    done = not busy and (live is None or live[0] == r['versionId']) if r else False
+    if ours and done and r['activeVersionId'] == r['versionId']: print(w['id'], path, 'same')
     else: print(w['id'], path, r['versionId'] if ours else '-'); todo.append(w)
 json.dump(todo, open(sys.argv[3] + '/todo.json', 'w')); os.chmod(sys.argv[3] + '/todo.json', 0o644)
 P
@@ -39,7 +43,7 @@ if grep -qv ' same$' "$X/before"; then
   publish=$(while read -r id _ v; do [ "$v" = same ] || [ "$v" = - ] || echo "n8n publish:workflow --id=$id --versionId=$v;"; done < "$X/after")
   [ -z "$publish" ] || cli "$publish" >> "$X/log" 2>&1 || true
 fi
-bad=0; state > "$X/end"
+bad=0; for _ in $(seq 40); do state > "$X/end"; grep -qv ' same$' "$X/end" || break; sleep 1; done
 while read -r id path v; do
   # Published and guarded: without the key it answers 403, before it's published 404.
   code=0; for _ in $(seq 60); do code=$(curl -s -m5 -o /dev/null -w '%{http_code}' -X POST "$URL/webhook/$path" || true); [ "$code" = 403 ] && break; sleep 1; done

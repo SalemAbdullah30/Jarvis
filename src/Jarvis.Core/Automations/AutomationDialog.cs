@@ -158,7 +158,7 @@ public sealed partial class AutomationDialog(AutomationRegistry registry, Func<A
     {
         if (registry.Find(id) is not { Permission: Automation.Anyone } w) return null;
         Fill(w, values, arabic);
-        var r = await run(w, values, ct).ConfigureAwait(false);
+        var r = await FetchedAsync(w, values, ct).ConfigureAwait(false);
         if (r.Outcome != RunOutcome.Answered || Tell(w, r) is not { Problem: null } told) { log?.Invoke($"Automation {id} for a briefing: {r.Outcome}{(r.Status > 0 ? $" (HTTP {r.Status})" : "")}."); return null; }
         return (told.Say, Items(r.Body as JsonObject).Select(i => i.Title).ToList());
     }
@@ -168,9 +168,29 @@ public sealed partial class AutomationDialog(AutomationRegistry registry, Func<A
 
     private static int Which(string n) => n.ToLowerInvariant() switch { "last" => -1, "first" or "one" or "1" or "1st" => 0, "second" or "two" or "2" or "2nd" => 1, "third" or "three" or "3" or "3rd" => 2, "fourth" or "four" or "4" or "4th" => 3, "fifth" or "five" or "5" or "5th" => 4, _ => 0 };
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, JsonNode> _places = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A city found once is sent along the next time, so "and tomorrow?" is about the very same place and nobody has to look it up again.
+    /// A report that says itself it met passing trouble ("retry") is asked for once more; anything that could change something never is.
+    /// </summary>
+    private async Task<RunResult> FetchedAsync(Automation w, Dictionary<string, object?> values, CancellationToken ct)
+    {
+        var city = values.GetValueOrDefault("city") is string c ? $"{c}|{values.GetValueOrDefault("language")}" : null;
+        var send = city is not null && _places.TryGetValue(city, out var place) ? new(values) { ["place"] = place.DeepClone() } : values;
+        var r = await run(w, send, ct).ConfigureAwait(false);
+        if (w.Permission == Automation.Anyone && r.Outcome == RunOutcome.Answered && r.Body?["retry"]?.ToString() == "true")
+        {
+            log?.Invoke($"Automation {w.Id}: passing trouble in {r.Took.TotalSeconds:0.00} seconds, asking once more.");
+            r = await run(w, send, ct).ConfigureAwait(false);
+        }
+        if (city is not null && r.Outcome == RunOutcome.Answered && r.Body?["place"] is JsonObject found) _places[city] = found.DeepClone();
+        return r;
+    }
+
     private async Task<AutomationReply> RunAsync(Automation w, Dictionary<string, object?> values, CancellationToken ct)
     {
-        var r = await run(w, values, ct).ConfigureAwait(false);
+        var r = await FetchedAsync(w, values, ct).ConfigureAwait(false);
         _items = Items(r.Body as JsonObject);
         log?.Invoke($"Automation {w.Id}: {r.Outcome}{(r.Status > 0 ? $" (HTTP {r.Status})" : "")} in {r.Took.TotalSeconds:0.00} seconds, request {r.RequestId}.");
         return Tell(w, r);
