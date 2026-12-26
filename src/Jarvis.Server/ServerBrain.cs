@@ -24,8 +24,9 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, 
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
     PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations,
-    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight, Pictures pictures, LiveVision live)
+    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight, Pictures pictures, LiveVision live, Jarvis.Core.Tv.TvTalk tv)
 {
+    private bool _elsewhere; // another computer is on the TV, and he didn't say "on Server 2": nothing is done on this one unseen
     // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
     private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => AskJsonAsync(config, model, system, user, schema, ct), layouts: new LayoutBook(Path.Combine(paths.Data, "layouts.json")));
     /// <summary>The model, able to answer only in the given shape.</summary>
@@ -228,6 +229,22 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private async Task<TurnResult> DecideAsync(string request, From from, bool his, CancellationToken ct)
     {
+        // The TV and the computer on it. First: "yes" after "do you see Server 1?" is about that.
+        _elsewhere = !tv.Here;
+        desktop.Blocked = () => _elsewhere ? tv.Refusal : null;
+        tv.Announce = from == From.Room ? async words => { await voice.SayAsync(words, ct).ConfigureAwait(false); } : null;
+        try
+        {
+            if (await tv.HandleAsync(request, his, DateTime.Now, ct).ConfigureAwait(false) is { } switched) return new TurnResult(ServerAct.Control, switched.Say, switched.Ok ? null : "tv");
+        }
+        finally { tv.Announce = null; }
+        if (_elsewhere)
+        {
+            if (Jarvis.Core.Tv.TvTalk.ForHome(request) is { } here) (request, _elsewhere) = (here, false);
+            else if ((OnDesktop(request) || Jarvis.Core.Files.FileOrders.Parse(request) is not null || ComputerOrders.AsksAboutScreen(request) || ServerRouter.CommandIn(request) is not null)
+                && !RoutineBook.Steps(request, Step).Any(Jarvis.Core.Tv.TvTalk.Knows)) return new TurnResult(ServerAct.Desktop, tv.Refusal, "another computer");
+        }
+
         // "Shall I run the shopping list with item milk?" … "Yes." → that workflow, with that, once.
         if (await automations.AnswerAsync(request, from.ToString(), his, DateTime.Now, ct).ConfigureAwait(false) is { } agreed) return Auto(agreed);
 
@@ -287,6 +304,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         {
             _looked = wanted.Source == Jarvis.Core.Vision.PictureSource.Camera;
             var shown = await pictures.DoAsync(wanted, request, from == From.Phone, _phoneShows, DateTime.Now, ct).ConfigureAwait(false);
+            // It's on this computer's screen; that's only on the TV while the TV shows this computer.
+            if (tv.ShowsMe == false && shown is { Problem: null } && shown.Say.Contains("on the TV", StringComparison.Ordinal))
+                return new TurnResult(ServerAct.Look, $"It's on Server 2's screen, but the TV is {(tv.State.On == false ? "off" : $"showing {tv.Front}")}. Say \"switch back to Jarvis\" to see it.", "the TV shows something else", shown.Private, Pictures: shown.ForPhone);
             return new TurnResult(ServerAct.Look, shown.Say, shown.Problem, shown.Private, Pictures: shown.ForPhone);
         }
 
@@ -395,7 +415,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 automations.Ask ??= (system, user, schema, stop) => AskJsonAsync(config, model, system, user, schema, stop);
                 if (await automations.InterpretAsync(request, from.ToString(), his, DateTime.Now, ct, _arabic).ConfigureAwait(false) is { } meant) return Auto(meant);
                 // Files, the browser and pictures in words no rule knows: the model picks from the list of tools, in his words, and each step goes the way his own order would.
-                if (_depth == 0 && his && desktop.Enabled && !_arabic && ToolBook.Fits(request)
+                if (_depth == 0 && his && desktop.Enabled && !_elsewhere && !_arabic && ToolBook.Fits(request)
                     && await ToolsAsync(request, ct).ConfigureAwait(false) is { } orders)
                 {
                     Log.Write($"Planned: {orders.Count} step(s).");
@@ -403,7 +423,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 }
                 var steps = DesktopDialog.Compound(request);
                 if (steps && await PlanAsync(request, ct).ConfigureAwait(false) is { } first) return first;
-                if (await _dialog.InterpretAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } understood) return Did(understood);
+                if (!_elsewhere && await _dialog.InterpretAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } understood) return Did(understood);
                 // An order in words no rule knows, or in Arabic: the model writes it as steps, which are done and checked like his own.
                 if (!steps && await PlanAsync(request, ct).ConfigureAwait(false) is { } planned) return planned;
                 return await ChatAsync(request, from, ct).ConfigureAwait(false);
@@ -513,7 +533,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     {
         var s = English(said);
         var now = DateTime.Now;
-        return AgendaTalk.Sets(s) || OnDesktop(s) || Jarvis.Core.Files.FileOrders.Parse(s) is not null || DayBrief.Asks(s, now) is not null || routines.Called(s) is not null || automations.Knows(s) || Upkeep.Asks(s) || Saying(s) is not null
+        return AgendaTalk.Sets(s) || Jarvis.Core.Tv.TvTalk.Knows(s) || OnDesktop(s) || Jarvis.Core.Files.FileOrders.Parse(s) is not null || DayBrief.Asks(s, now) is not null || routines.Called(s) is not null || automations.Knows(s) || Upkeep.Asks(s) || Saying(s) is not null
             || TaskTalk.Creates(s) || TaskTalk.Reports(s) || ResearchTalk.Topic(s) is not null || AccountsTalk.Asks(s) || AutomationTalk.AsksHealth(s) || Asking.Suggestions(s) || Asking.Unfinished(s)
             || devices.Talk.Parse(s, now) is not null || ServerRouter.Route(s) is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus;
     }
@@ -592,7 +612,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     }
 
     private async Task<TurnResult?> PlanAsync(string request, CancellationToken ct) =>
-        desktop.Enabled && (ArabicOrders.IsArabic(request) || !TalkKind.IsQuestion(request)) && await _dialog.PlanAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } planned ? Did(planned) : null;
+        desktop.Enabled && !_elsewhere && (ArabicOrders.IsArabic(request) || !TalkKind.IsQuestion(request)) && await _dialog.PlanAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } planned ? Did(planned) : null;
 
     public static bool EmergencyStop(string request) =>
         System.Text.RegularExpressions.Regex.IsMatch(ListenGate.StripName(ArabicOrders.ToEnglish(request) ?? request).Trim().TrimEnd('.', '!').ToLowerInvariant(),
@@ -662,7 +682,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (from != From.Room && recall.Note(request, DateTime.Now) is { } past) facts += $"({past})\n";
         if (sight.Note(request, DateTime.Now) is { } looked) facts += $"({looked})\n";
         var messages = conversation.Build(facts.Length == 0 ? request : $"{facts}\n{request}", DateTime.Now, situation, steady: true).ToList();
-        var tools = desktopReady ? DesktopTools.Specs() : null;
+        var tools = desktopReady && !_elsewhere ? DesktopTools.Specs() : null;
         var trace = new List<ChatMessage>();
         var fresh = false;
         for (var round = 0; round < 4; round++)

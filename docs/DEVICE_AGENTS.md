@@ -38,9 +38,17 @@ HTTP with JSON. The Ubuntu agent listens on 127.0.0.1 only and wants the shared 
    key file of the Ubuntu agent is for one machine and isn't enough for this.
 4. In the brain: one `DesktopLink` per computer, chosen by the name he says ("on my PC"), with an action memory for each.
 
-Home server 1 (Ubuntu) can run the Ubuntu agent as it is, once step 3 exists. Nothing is installed there without his yes.
+## Home server 1: prepared, not installed
 
-## Lights, the TV, speakers
+Production runs there, so it gets the Ubuntu agent in its **limited** form (`desktop.limited`, rules in `AgentLimits.cs`, checked on that machine): windows, media, volume and https pages, and it can play his voice. No commands, files, clicks,
+typing, clipboard, screenshots or microphone, and nothing with a terminal, Docker tool, editor or password manager. At most 400 MB and 40 % of one core.
+It listens on 127.0.0.1 there. JARVIS comes in over Tailscale by SSH, with a key that can only reach those two ports; no port is opened, and Docker, the websites and sshd's settings aren't touched.
+`scripts/linux/agent/package.sh` makes the package on server 2; `install.sh` in it is run on server 1 by the owner, tells what it does, wants "install" typed, and `--remove` undoes it.
+Still to build once he agrees: the tunnel and a second `DesktopLink` on server 2, chosen by `TvTalk.Settings.Active`, with an action memory of its own so "undo" never crosses machines. NOT RUN: any of it on server 1.
+
+The TV has its own driver (`Jarvis.Core/Tv`, `TvLink.cs`; docs/LINUX_SERVER.md, "The TV, and which computer is on it").
+
+## Lights, speakers
 
 Prepared, nothing connected: `HomeDevices.cs` reads `config/home.json` (a list of `id`, `name`, `kind`: light, tv, speaker, climate or plug, `driver`, `address`, `room`, `enabled`) and hands "turn off the living room lights" or "dim the lights to 30"
 to an `IHomeDriver`, one class per brand or protocol. There is no driver yet, so he says that nothing is connected. A driver answers with what the device reported.

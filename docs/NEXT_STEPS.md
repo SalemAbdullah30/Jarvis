@@ -1,5 +1,15 @@
 # Next steps
 
+## 2026-12-27 (03:00): the Android TV, and which computer is on it
+
+How to use it, what this TV does and doesn't obey, and the app's part: docs/LINUX_SERVER.md, "The TV, and which computer is on it". Code: `Jarvis.Core/Tv/TvTalk.cs`, `TvLink.cs`, `tv-remote.py`.
+Verified on his real TV with this code, in a throwaway program and not yet the service: pairing; volume, mute, power off and on, Home, YouTube, Netflix and Prime Video, each as the TV reported it; an app that isn't installed is said to be
+missing; started with a wrong address it found the TV by its Bluetooth address in about 20 s. HDMI 1 came up: **he saw it**. The limited agent ran for a moment on spare ports here: it refused commands, files, pictures, typing, terminals and the microphone.
+493 tests; server and Windows app build without warnings.
+**Not confirmed: HDMI 2.** The TV opens its inputs, but server 1's cable is faulty and a new one is coming, so nobody has seen its picture there.
+**His voice isn't heard while the TV shows HDMI 2**, until a speaker is connected or the agent on server 1 is approved. A test tone at normal volume wasn't found by the BRIO's microphone, so which input is showing can't be checked by sound that way.
+NOT RUN: all of it through the installed service, by voice and from the app; the output moving to another speaker; a real change of the TV's address; anything on server 1 (see docs/DEVICE_AGENTS.md).
+
 ## 2026-12-27 (00:45): the first run on the live server, and what it got wrong
 
 Run through the signed phone API with a temporary pairing ("Claude test"), each answer compared with GNOME's own list of windows, the disk, `wpctl` and `playerctl`.

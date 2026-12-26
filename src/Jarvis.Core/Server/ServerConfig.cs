@@ -223,6 +223,8 @@ public sealed class ServerDesktopSettings
     public int SoundPort { get; set; } = 47834;
     /// <summary>The longest a command he runs for you may take, in seconds.</summary>
     public int CommandSeconds { get; set; } = 120;
+    /// <summary>For an agent on a machine with production on it: only what AgentLimits lists.</summary>
+    public bool Limited { get; set; }
 }
 
 /// <summary>Looking through cameras: only when he asks, on this server only, and no picture is kept.</summary>

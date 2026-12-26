@@ -50,6 +50,16 @@ bash "$HERE/scripts/linux/vision-model.sh" || noeyes="The vision model was NOT i
 
 bash "$HERE/scripts/linux/wake-model.sh" || echo "The wake word models were NOT installed (see above): \"Hey Jarvis\" in the room won't work until they are; everything else does."
 
+bash "$HERE/scripts/linux/tv-library.sh" || echo "The TV's library was NOT installed (see above): he can't switch the TV until it is; everything else works."
+# A TV that was paired from your account before this version: its pairing becomes JARVIS's own, and only his.
+MINE=$(getent passwd "$WHO" | cut -d: -f6)/.local/share/jarvis-tv
+if [ -f "$MINE/tv.json" ] && [ ! -e $R/data/tv ]; then
+  install -d -m 700 -o jarvis -g jarvis $R/data/tv
+  for f in tv.json cert.pem key.pem; do install -m 600 -o jarvis -g jarvis "$MINE/$f" $R/data/tv/; done
+  rm -f "$MINE"/{tv.json,cert.pem,key.pem}; rmdir "$MINE" 2>/dev/null || true
+  echo "The TV's pairing is JARVIS's now."
+fi
+
 [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
 
 chown -R jarvis:jarvis "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.new

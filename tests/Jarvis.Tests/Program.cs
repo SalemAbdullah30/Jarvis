@@ -6477,6 +6477,7 @@ VisionTests.Add(t);
 PictureTests.Add(t);
 LiveTests.Add(t);
 EverydayTests.Add(t);
+TvTests.Add(t);
 PhoneAppTests.Add(t);
 ContextTests.Add(t);
 WiderTests.Add(t);

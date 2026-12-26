@@ -16,6 +16,9 @@ internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile
 
     public bool Enabled => settings.Enabled;
 
+    /// <summary>Why nothing may be done here now, or null: he's working on another computer, and wouldn't see what happens on this one.</summary>
+    public Func<string?>? Blocked { get; set; }
+
     private string? Key()
     {
         try { return File.ReadAllText(keyFile).Trim() is { Length: >= 32 } k ? k : null; }
@@ -48,6 +51,7 @@ internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile
 
     public async Task<DesktopOutcome> DoAsync(DesktopCommand c, CancellationToken ct)
     {
+        if (Blocked?.Invoke() is { } blocked) return new(false, blocked);
         var r = await SendAsync(HttpMethod.Post, "desktop/do", new JsonObject
         {
             ["kind"] = c.Kind.ToString(), ["target"] = c.Target, ["value"] = c.Value, ["window"] = c.WindowId, ["app"] = c.AppId,
@@ -86,6 +90,7 @@ internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile
 
     public async Task<Jarvis.Core.Files.FileOutcome> FileAsync(Jarvis.Core.Files.FileOrder o, bool back, CancellationToken ct)
     {
+        if (Blocked?.Invoke() is { } blocked) return new(false, blocked);
         var r = await SendAsync(HttpMethod.Post, "desktop/files", new JsonObject { ["verb"] = o.Verb.ToString(), ["name"] = o.Name, ["place"] = o.Place, ["to"] = o.To, ["pick"] = o.Pick, ["back"] = back }, ct).ConfigureAwait(false);
         return r is null ? new(false, NotRunning) : new(r["ok"]?.GetValue<bool>() == true, r["say"]?.ToString() ?? "That didn't work.", r["from"]?.ToString() ?? "", r["to"]?.ToString() ?? "", Many: (r["many"] as JsonArray)?.Select(x => x!.ToString()).ToList());
     }
@@ -126,6 +131,7 @@ internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile
     /// <summary>Runs a command as the desktop's user. Only after Salem said yes to this exact command.</summary>
     public async Task<(int Exit, string Output, bool TimedOut)?> RunAsync(string command, CancellationToken ct)
     {
+        if (Blocked?.Invoke() is { } blocked) return (-1, blocked, false);
         var r = await SendAsync(HttpMethod.Post, "desktop/run", new JsonObject { ["command"] = command }, ct).ConfigureAwait(false);
         if (r is null) return null;
         return (r["exit"]?.GetValue<int>() ?? -1, r["output"]?.ToString() ?? "", r["timed_out"]?.GetValue<bool>() == true);

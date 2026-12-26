@@ -87,6 +87,36 @@ conversation; "stop" stops him talking.
 Stricter: `"mode": "name"` (only sentences with "Jarvis"). Muted: `jarvis mute` closes the room mic until
 `jarvis unmute`.
 
+## The TV, and which computer is on it
+
+`jarvis tv pair` once: the TV shows a code, you type it. From then on JARVIS is one of its remotes (Android TV Remote protocol v2, the library androidtvremote2). No ADB, no developer options.
+
+- **Say:** "Switch to Server 1", "switch back to Jarvis", "HDMI 2", "turn the TV off", "TV volume 30", "mute the TV", "open Netflix on the TV", "press home on the TV" and then just "down", "OK", "what's on the TV?".
+  Without "TV", volume and YouTube are the computer's, as before.
+- **Done means the TV reported it:** on or off, volume, muted, the app in front. It does **not** report which HDMI input is showing, only that its inputs are open, so after a switch he asks "Do you see Server 1?".
+  Say no, and your orders stay with the computer you were on. Arrows and OK aren't reported either; he says "sent".
+- **The computer you're on** is who your orders are for. With Server 1 on the TV nothing is opened, closed or typed on Server 2 unseen (`DesktopLink.Blocked`); "open Firefox on Server 2" does it there anyway. Conversation, memory,
+  the microphone and the cameras don't change with it. He can't control Server 1 itself: `scripts/linux/agent` is ready for that and isn't installed.
+- **His voice** goes over HDMI 1, so it isn't heard while the TV shows something else. With a speaker on Server 2: `jarvis tv sound NAME`; the desktop's output then moves there and back by itself. The iPhone app always answers on the phone.
+- **Known limit:** what the TV plays from another input doesn't pass through this PC, so the echo canceller can't take it out. Speech in a film can count as a follow-up for 45 seconds after the last word, and "Hey Jarvis" in it wakes him.
+  `jarvis enroll` keeps other voices from giving orders.
+- **Another address:** he finds the TV again by the Bluetooth address it announces, and only talks to the certificate it was paired with. A lost connection comes back by itself (1 to 30 seconds).
+- `jarvis tv` shows how it is; the other forms are in `jarvis help`. Pairing, inputs and the chosen computer: `/opt/jarvis/data/tv`, only for the service. `scripts/linux/tv-library.sh` fetches the library, checked by SHA-256.
+- Found on this TV (Changhong/MediaTek, Android 11): it ignores the keys `TV_INPUT_HDMI_1`, `_2` and `TV_INPUT`. A link to MediaTek's own input does it (`HW5` is HDMI 1, `HW6` HDMI 2). After the Home key Android holds back anything
+  opened for 5 seconds, so he steps through the TV's settings instead. `market://launch` links are refused and end the connection, so apps open by their web address: YouTube, Netflix and Prime Video.
+
+For the app, signed like the rest and through Tailscale: `GET /phone/tv` gives how it is; `POST /phone/tv` with `{"what": …, "value": "…"}` does one thing and gives the same back, with `say` (for him) and `ok`. `what` and its values, always as text:
+`input` 1, 2, server1, server2; `seen` yes, no (after `input`: does he see it); `power` on, off; `volume` up, down, 0 to 100; `mute` on, off; `app` one of `apps`; `key` home, back, up, down, left, right, ok, settings;
+`sound` a speaker's name or none; `pair` an address or empty, then `code`. A switch takes 2 to 9 seconds.
+
+```json
+{"say": null, "ok": null, "paired": true, "name": "Family Room TV", "connected": true, "problem": null, "on": true, "front": "HDMI 1, Server 2", "volume": 27, "volume_max": 100, "muted": false,
+ "active": "server2", "active_name": "Server 2", "confirmed": true, "controls_active": true, "heard": true, "away_sound": "",
+ "inputs": [{"port": 1, "computer": "server2", "name": "Server 2", "seen": true}], "apps": ["YouTube", "Netflix", "Prime Video"]}
+```
+
+`front` is null when it's off or doesn't say; `heard` is whether his voice can be heard in the room, null when that isn't known; `confirmed` is false until he has said that he sees the computer.
+
 ## The room microphone and the wake word
 
 `jarvis mic use L80` once: from then on, also after a restart, he waits for **"Hey Jarvis"**. A short tone means he's listening. Say the request in the same breath or after the tone, and go
