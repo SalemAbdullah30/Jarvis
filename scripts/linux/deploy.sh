@@ -40,7 +40,7 @@ fi
 NEW=$(sudo -u "$WHO" mktemp -d); trap 'rm -rf "$NEW"' EXIT
 echo "Building…"
 sudo -u "$WHO" env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet publish "$HERE/src/Jarvis.Server/Jarvis.Server.csproj" -c Release -o "$NEW/app" -v quiet --disable-build-servers > "$NEW/log" 2>&1 || { tail -20 "$NEW/log"; die "the build failed; nothing was changed."; }
-[ -s "$NEW/app/jarvis-server.dll" ] && [ -s "$NEW/app/ui-reader.js" ] || die "the build isn't complete; nothing was changed."
+[ -s "$NEW/app/jarvis-server.dll" ] && [ -s "$NEW/app/ui-reader.js" ] && [ -s "$NEW/app/picture-window.js" ] || die "the build isn't complete; nothing was changed."
 
 B=$R/backup/$(date +%Y%m%d-%H%M%S); install -d -m 700 $R/backup "$B"; chown root:root $R/backup
 cp -a $R/app $R/config $R/data "$B/"; cp -a /usr/local/bin/jarvis "$B/jarvis.sh"; cp -a /etc/systemd/system/jarvis.service "$B/"; [ ! -d "$EXT" ] || cp -a "$EXT" "$B/extension"

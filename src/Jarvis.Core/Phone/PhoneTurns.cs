@@ -6,7 +6,7 @@ namespace Jarvis.Core.Phone;
 /// </summary>
 public sealed class PhoneTurns
 {
-    public sealed record Answer(int Turn, string Heard, string Reply, string? Problem, DateTime At);
+    public sealed record Answer(int Turn, string Heard, string Reply, string? Problem, DateTime At, IReadOnlyList<Vision.KeptPicture>? Pictures = null);
 
     private sealed class Line { public int Asked; public Answer? Last; public readonly Dictionary<int, string> Waiting = []; public CancellationTokenSource Newest = new(); }
 

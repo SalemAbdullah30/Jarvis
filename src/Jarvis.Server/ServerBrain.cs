@@ -14,7 +14,7 @@ internal enum From { Room, Phone, Console, /** <summary>His own agenda: somethin
 
 /// <param name="Private">Holds lines of a log, or what's on his screen: for him, not for JARVIS's own log.</param>
 /// <param name="Spoken">What the voice says instead of the reply: it only knows English.</param>
-internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, bool Private = false, string? Spoken = null);
+internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, bool Private = false, string? Spoken = null, IReadOnlyList<Jarvis.Core.Vision.KeptPicture>? Pictures = null);
 
 /// <summary>
 /// JARVIS's brain on the server. Each request is routed by fixed rules (ServerRouter): the server wakes the PC,
@@ -24,7 +24,7 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, 
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
     PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations,
-    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight)
+    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight, Pictures pictures)
 {
     // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
     private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => AskJsonAsync(config, model, system, user, schema, ct), layouts: new LayoutBook(Path.Combine(paths.Data, "layouts.json")));
@@ -43,6 +43,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private bool _arabic; // the request being answered; one at a time
     private int _depth;
+    private bool _phoneShows; // his app, when it last asked, could show pictures
     private bool _looked; // in this request, if only as one of its steps
     private readonly FileTalk _files = new(desktop, actions);
     private CancellationTokenSource _acting = new();
@@ -52,6 +53,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     {
         var busy = Busy;
         Interlocked.Exchange(ref _acting, new CancellationTokenSource()).Cancel();
+        if (pictures.LiveRoles.Count > 0) { busy = true; _ = Task.Run(() => pictures.CloseAsync(CancellationToken.None)); }
         if (busy) _ = Task.Run(desktop.HaltAsync);
         return busy;
     }
@@ -117,7 +119,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     /// <param name="superseded">He has asked something newer from the same place: a reply still being thought up is dropped, an action never is.</param>
     /// <param name="answered">Told the reply as soon as it's there, before it's read out.</param>
-    public async Task<TurnResult> HandleAsync(string request, From from, bool speak, CancellationToken ct, bool? owner = null, Action<TurnResult>? answered = null, CancellationToken superseded = default)
+    public async Task<TurnResult> HandleAsync(string request, From from, bool speak, CancellationToken ct, bool? owner = null, Action<TurnResult>? answered = null, CancellationToken superseded = default, bool showsPictures = false)
     {
         if (from != From.Room) voice.Stop(); // still reading out the last answer: he has moved on
         if (EmergencyStop(request) && Halt())
@@ -129,7 +131,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             return stopped;
         }
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var result = await AnswerAsync(request, from, clock, ct, owner, superseded).ConfigureAwait(false);
+        var result = await AnswerAsync(request, from, clock, ct, owner, superseded, showsPictures).ConfigureAwait(false);
         answered?.Invoke(result);
         // Read out after the next request may start: a long answer used to hold up everything asked meanwhile.
         if (speak && result.Reply.Length > 0)
@@ -140,7 +142,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         return result;
     }
 
-    private async Task<TurnResult> AnswerAsync(string request, From from, System.Diagnostics.Stopwatch clock, CancellationToken ct, bool? owner, CancellationToken superseded)
+    private async Task<TurnResult> AnswerAsync(string request, From from, System.Diagnostics.Stopwatch clock, CancellationToken ct, bool? owner, CancellationToken superseded, bool showsPictures)
     {
         await _one.WaitAsync(ct).ConfigureAwait(false);
         var waited = clock.Elapsed;
@@ -158,6 +160,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             _depth = 0;
             assistant.Checking = skills.Research.Trial = sight.Trial = from == From.Check;
             _looked = false;
+            if (from == From.Phone) _phoneShows = showsPictures;
             try { result = await DecideAsync(English(clean), from, owner ?? from != From.Room, acting.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { result = new TurnResult(ServerAct.Stop, actions.Last?.Id == before ? "Stopped." : "I stopped part-way. Say \"undo that\" to take back what was done.", "stopped"); }
             if (_arabic && ArabicRequests.Answer(result.Reply) is { } inArabic) result = result with { Reply = inArabic, Spoken = result.Reply };
@@ -236,6 +239,14 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (forgetAsked && No(request)) return new TurnResult(ServerAct.Memory, "Very well, I'll keep it.", null);
 
         // "What am I holding?", "look at my desk", "switch cameras": from a picture taken now.
+        // "Take a photo of my desk and show it to me on the TV": the picture itself, not words about it. With an order for something else in the same breath, step by step below.
+        if (Pictured(request) is { } wanted && !(_depth < 3 && RoutineBook.Steps(request, Step) is { Count: >= 2 } apart && RoutineBook.Several(apart) && apart.Any(s => Pictured(s) is null && One(s))))
+        {
+            _looked = wanted.Source == Jarvis.Core.Vision.PictureSource.Camera;
+            var shown = await pictures.DoAsync(wanted, request, from == From.Phone, _phoneShows, DateTime.Now, ct).ConfigureAwait(false);
+            return new TurnResult(ServerAct.Look, shown.Say, shown.Problem, shown.Private, Pictures: shown.ForPhone);
+        }
+
         if (await sight.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } seen) return Saw(seen, request, his);
 
         if (await AssistAsync(request, from, his, ct).ConfigureAwait(false) is { } assisted) return assisted;
@@ -456,7 +467,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     }
 
     /// <summary>One step of what he asks for now. A look counts here, and not in <see cref="Runnable"/>: the cameras are for when he asks, not for a schedule.</summary>
-    private bool Step(string said) => Jarvis.Core.Vision.VisionTalk.Parse(English(said)) is not null || One(said);
+    private bool Step(string said) => Pictured(English(said)) is not null || Jarvis.Core.Vision.VisionTalk.Parse(English(said)) is not null || One(said);
+
+    private Jarvis.Core.Vision.PictureOrder? Pictured(string said) => Jarvis.Core.Vision.PictureTalk.Parse(said, pictures.Recent(DateTime.Now));
 
     public bool Runnable(string said) => One(said) || RoutineBook.Steps(said, One) is { Count: >= 2 } steps && steps.All(One);
 

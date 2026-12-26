@@ -76,6 +76,7 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
                 // His stop: whatever is under way here ends now, a held mouse button and a running command included.
                 Interlocked.Exchange(ref _running, new CancellationTokenSource()).Cancel();
                 await UiReader.InputAsync(new JsonObject { ["type"] = "button", ["down"] = false }, CancellationToken.None);
+                await PictureWindow.CloseAsync(CancellationToken.None);
                 Log.Write("Stopped by him.");
                 return Reply.Json(200, new JsonObject { ["ok"] = true });
             case ("GET", "/desktop/windows"):
@@ -88,6 +89,13 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
                     ? DesktopSpeech.Volume((await Tool.RunAsync("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], TimeSpan.FromSeconds(5), ct)).Output) : null;
                 var (ok, say) = await new Desktop().DoAsync(new DesktopCommand(kind, S("target"), S("value"), S("window"), S("app")), ct);
                 return Reply.Json(200, new JsonObject { ["ok"] = ok, ["say"] = say, ["volume_before"] = sound?.Percent, ["muted_before"] = sound?.Muted });
+            case ("POST", BrainRoutes.PicturesPath):
+                var pictures = (json["pictures"] as JsonArray ?? []).Select(p => (p?["caption"]?.ToString() ?? "", Convert.FromBase64String(p?["jpeg"]?.ToString() ?? ""))).ToList();
+                return Reply.Json(200, await PictureWindow.ShowAsync(pictures, json["live"]?.GetValue<bool>() == true, json["more"]?.GetValue<bool>() == true, ct));
+            case ("POST", "/desktop/pictures/close"):
+                return Reply.Json(200, new JsonObject { ["ok"] = true, ["closed"] = await PictureWindow.CloseAsync(ct) });
+            case ("POST", "/desktop/capture"):
+                return Reply.Json(200, await PictureWindow.CaptureAsync(ct));
             case ("POST", "/desktop/run"):
                 var command = S("command");
                 if (command.Trim().Length == 0) return Reply.Error(400, "no command");

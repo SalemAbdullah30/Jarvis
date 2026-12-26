@@ -56,6 +56,7 @@ internal sealed class ServerApp : IDisposable
     private readonly V4l2Cameras _near;
     private readonly VisionProcess _eyes;
     private readonly Sight _sight;
+    private readonly Pictures _pictures;
     private readonly PhoneApi _phone;
 
     public ServerApp(ServerConfig config, AppPaths paths)
@@ -155,10 +156,12 @@ internal sealed class ServerApp : IDisposable
             Path.Combine(Environment.GetEnvironmentVariable("CACHE_DIRECTORY") ?? paths.Resolve("data"), "gpu"));
         _sight = new Sight(config.Vision, _eyes, new Jarvis.Core.Vision.CameraBook(_near, _far), new Jarvis.Core.Vision.VisualMemory(Path.Combine(paths.Data, "seen.jsonl")));
         history.Forgotten += _sight.Forget;
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts), _sight);
+        _pictures = new Pictures(config.Vision, _sight, _desktop);
+        history.Forgotten += _ => _pictures.Shelf.Clear();
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts), _sight, _pictures);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _phone = new PhoneApi(new(config, Version, agenda, tasks, runs, prefs, _memory, history, routines, _accounts, management, _assistant, _automations, automations, _registry, _monitor,
-            _incidents, _watcher, _push, _sight, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff));
+            _incidents, _watcher, _push, _sight, _pictures, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff));
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -378,9 +381,10 @@ internal sealed class ServerApp : IDisposable
                 var text = S("text")?.Trim();
                 if (string.IsNullOrEmpty(text) || text.Length > 2000) return Reply.Error(400, "Say or type something first.");
                 var quiet = json?["pc_quiet"] is JsonValue q && q.TryGetValue<bool>(out var b) && b;
+                var shows = json?["pictures"] is JsonValue v && v.TryGetValue<bool>(out var can) && can && Jarvis.Core.Vision.CameraNetwork.Private(remote);
                 Log.Write($"Phone ({who!.Name}): \"{ServerBrain.Loggable(text)}\"");
                 var (turn, fresh) = _turns.Ask(who.Id, text);
-                if (fresh) _ = Task.Run(() => AnswerPhoneAsync(who.Id, turn, text, !quiet), CancellationToken.None);
+                if (fresh) _ = Task.Run(() => AnswerPhoneAsync(who.Id, turn, text, !quiet, shows), CancellationToken.None);
                 else Log.Write("That's the request already being worked on; it isn't done twice.");
                 return Reply.Json(200, new JsonObject { ["after"] = turn - 1 });
             case ("POST", "/phone/stop"):
@@ -426,17 +430,17 @@ internal sealed class ServerApp : IDisposable
 
     private readonly PhoneTurns _turns = new();
 
-    private async Task AnswerPhoneAsync(string phone, int turn, string text, bool speak)
+    private async Task AnswerPhoneAsync(string phone, int turn, string text, bool speak, bool shows)
     {
         var answered = false;
         void Answer(TurnResult r)
         {
             answered = true;
-            _turns.Done(phone, new(turn, ServerBrain.Loggable(text), r.Reply, r.Problem, DateTime.Now));
+            _turns.Done(phone, new(turn, ServerBrain.Loggable(text), r.Reply, r.Problem, DateTime.Now, r.Pictures));
         }
         try
         {
-            await _brain.HandleAsync(text, From.Phone, speak, CancellationToken.None, answered: Answer, superseded: _turns.Superseded(phone, turn)).ConfigureAwait(false);
+            await _brain.HandleAsync(text, From.Phone, speak, CancellationToken.None, answered: Answer, superseded: _turns.Superseded(phone, turn), showsPictures: shows).ConfigureAwait(false);
         }
         catch (Exception ex) when (!answered)
         {
@@ -459,6 +463,7 @@ internal sealed class ServerApp : IDisposable
             ["heard"] = last?.Heard ?? "", ["reply"] = last?.Reply ?? "",
             ["problem"] = last?.Problem is null ? null : last.Reply.Length > 0 ? last.Reply : last.Problem,
             ["at"] = last?.At.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture),
+            ["pictures"] = new JsonArray([.. (last?.Pictures ?? []).Select(p => (JsonNode)PhoneApi.Picture(p, false))]),
         };
         return state;
     }
@@ -471,7 +476,7 @@ internal sealed class ServerApp : IDisposable
         ["pc"] = "Home server",
         ["mode"] = Muted ? "Muted" : "Home server",
         ["gaming"] = false,
-        ["looking"] = _sight.Looking, ["speaking"] = _voice.Speaking, ["voice_problem"] = _brain.LastVoiceProblem,
+        ["looking"] = _sight.Looking || _pictures.LiveRoles.Count > 0, ["live"] = new JsonArray([.. _pictures.LiveRoles.Select(r => (JsonNode)r)]), ["speaking"] = _voice.Speaking, ["voice_problem"] = _brain.LastVoiceProblem,
         ["last"] = new JsonObject
         {
             // The app shows "problem" in place of the reply, so it gets his full sentence, never an internal code.
@@ -660,6 +665,7 @@ internal sealed class ServerApp : IDisposable
         _voice.Dispose();
         _voiceOnly.Dispose();
         _whisper.Dispose();
+        _pictures.Dispose();
         _sight.Dispose();
         _eyes.Dispose();
         _near.Dispose();

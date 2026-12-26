@@ -17,7 +17,7 @@ namespace Jarvis.Server;
 /// <summary>What the app shows and changes, all of it already kept or measured by the rest of the server.</summary>
 internal sealed record PhoneParts(ServerConfig Config, string Version, Agenda Agenda, TaskBook Tasks, RunLog Runs, PrefsBook Prefs, LongTermMemory Memory, ConversationHistory History,
     RoutineBook Routines, Accounts Accounts, Management Management, Assistant Assistant, AutomationRegistry Workflows, AutomationDialog Automations, DeviceRegistry Machines, DeviceMonitor Monitor,
-    Incidents Incidents, Watcher Watcher, PushSender Push, Sight Sight, VisionProcess Eyes, ServerBrain Brain, RoomVoice Voice, PcLink Pc, IReadOnlyList<HomeDevice> Home, Func<string, bool> Runnable, string WorkflowsOff);
+    Incidents Incidents, Watcher Watcher, PushSender Push, Sight Sight, Pictures Pictures, VisionProcess Eyes, ServerBrain Brain, RoomVoice Voice, PcLink Pc, IReadOnlyList<HomeDevice> Home, Func<string, bool> Runnable, string WorkflowsOff);
 
 /// <summary>
 /// The iPhone app's screens (version 2 of the app): cameras, machines, his day, automations, memory. Every request is already checked as signed by a
@@ -35,7 +35,7 @@ internal sealed class PhoneApi(PhoneParts p)
     {
         if ((method, path) is ("GET", "/phone/about")) return Reply.Json(200, await AboutAsync(CameraNetwork.Private(remote), ct).ConfigureAwait(false));
         if ((method, path) is not (("GET", "/phone/cameras" or "/phone/devices" or "/phone/alerts" or "/phone/manage" or "/phone/workflows") or
-            ("POST", "/phone/camera" or LookPath or "/phone/device" or "/phone/alerts" or "/phone/day" or "/phone/manage" or "/phone/workflows" or "/phone/history" or "/phone/speech"))) return null;
+            ("POST", "/phone/camera" or LookPath or "/phone/device" or "/phone/alerts" or "/phone/day" or "/phone/manage" or "/phone/workflows" or "/phone/history" or "/phone/speech" or "/phone/picture"))) return null;
         if (!CameraNetwork.Private(remote)) return Reply.Error(403, "This works through Tailscale only. Turn Tailscale on, and pair with the server's Tailscale name.");
         return (method, path) switch
         {
@@ -51,6 +51,7 @@ internal sealed class PhoneApi(PhoneParts p)
             ("POST", "/phone/manage") => Change(S(json, "what"), S(json, "id"), S(json, "value"), json?["item"] as JsonObject),
             ("GET", "/phone/workflows") => Reply.Json(200, await WorkflowsAsync(ct).ConfigureAwait(false)),
             ("POST", "/phone/workflows") => await RunOrSwitchAsync(json, ct).ConfigureAwait(false),
+            ("POST", "/phone/picture") => p.Pictures.Shelf.Find(S(json, "id"), DateTime.Now) is { } kept ? Reply.Json(200, Picture(kept, true)) : Reply.Error(404, "That picture is gone. Pictures are kept for a quarter of an hour."),
             ("POST", "/phone/history") => Reply.Json(200, Sessions(S(json, "query"))),
             _ => await SpeechAsync(S(json, "text"), ct).ConfigureAwait(false),
         };
@@ -70,7 +71,7 @@ internal sealed class PhoneApi(PhoneParts p)
         return new()
         {
             ["api"] = Level, ["version"] = p.Version, ["private"] = isPrivate, ["now"] = At(DateTime.Now), ["zone"] = TimeZoneInfo.Local.Id, ["owner"] = p.Config.OwnerName,
-            ["model"] = p.Config.Model.Name, ["vision"] = p.Config.Vision.Enabled, ["listen_mode"] = p.Brain.ListenMode,
+            ["model"] = p.Config.Model.Name, ["vision"] = p.Config.Vision.Enabled, ["listen_mode"] = p.Brain.ListenMode, ["pictures"] = true,
             // Where he can be heard. A place without a way to speak there is listed with the reason, never as if it worked.
             ["outputs"] = Rows(
             [
@@ -100,6 +101,14 @@ internal sealed class PhoneApi(PhoneParts p)
     // ------------------------------------------------------------ cameras
 
     private static JsonObject Camera(CameraInfo c) => new() { ["id"] = c.Id, ["role"] = c.Role, ["name"] = c.Name, ["place"] = c.Place, ["connected"] = c.Connected, ["problem"] = c.Problem is { } why ? VisionTalk.Capital(why) + "." : null };
+
+    /// <summary>A picture he asked to be shown. In an answer only its number; the picture itself is fetched with it.</summary>
+    public static JsonObject Picture(KeptPicture k, bool whole)
+    {
+        var o = new JsonObject { ["id"] = k.Id, ["source"] = k.Source, ["caption"] = k.Caption, ["taken"] = At(k.At) };
+        if (whole) o["jpeg"] = Convert.ToBase64String(k.Jpeg);
+        return o;
+    }
 
     private JsonObject Cameras() => new()
     {

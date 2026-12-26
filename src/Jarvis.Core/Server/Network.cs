@@ -87,10 +87,13 @@ public static class BrainRoutes
     /// The biggest body each door accepts: a chat with tools and a screenshot (8 MB), 60 s of 16 kHz speech (4 MB),
     /// and small JSON for everything else.
     /// </summary>
+    public const string PicturesPath = "/desktop/pictures";
+
     public static int MaxBody(string path) =>
         path.StartsWith(ModelPrefix, StringComparison.Ordinal) ? 8 * 1024 * 1024
         : path.StartsWith(SpeechPrefix, StringComparison.Ordinal) ? 4 * 1024 * 1024
         : path.StartsWith(Jarvis.Core.Vision.CameraNetwork.FramePrefix, StringComparison.Ordinal) ? Jarvis.Core.Vision.CameraNetwork.MaxFrame
         : path == "/phone/look" ? 6 * 1024 * 1024 // a photo from the iPhone, as text
+        : path == PicturesPath ? 8 * 1024 * 1024 // on the desktop helper, which only this machine reaches
         : 16 * 1024;
 }

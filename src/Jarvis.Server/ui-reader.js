@@ -57,14 +57,25 @@ function nameOf(o, itsRole) {
 
 function read(root, at) {
     const things = [];
-    const queue = [[root, String(at)]];
+    const queue = [[root, String(at), false, false]];
     let cut = false;
+    const into = (o, where, web, hidden) => {
+        const n = Math.min(attempt(() => o.get_child_count(), 0), 300);
+        for (let i = 0; i < n; i++) {
+            const child = attempt(() => o.get_child_at_index(i));
+            if (child) queue.push([child, `${where}/${i}`, web, hidden]);
+        }
+    };
     while (queue.length) {
         if (things.length >= LIMIT || GLib.get_monotonic_time() > until) { cut = true; break; }
-        const [o, where] = queue.shift();
+        const [o, where, web, hidden] = queue.shift();
         const states = attempt(() => o.get_state_set());
-        if (o !== root && states && !states.contains(Atspi.StateType.SHOWING)) continue;
+        const showing = o === root || !states || states.contains(Atspi.StateType.SHOWING);
+        // On a web page a box without a size of its own says it isn't showing, while what's in it is. Two of those inside each other is really out of sight.
+        if (!showing && (!web || hidden && !states.contains(Atspi.StateType.VISIBLE))) continue;
         const itsRole = roleOf(o);
+        const page = web || itsRole === 'document web';
+        if (!showing) { into(o, where, page, true); continue; }
         const label = nameOf(o, itsRole);
         const box = attempt(() => o.get_component_iface()?.get_extents(Atspi.CoordType.WINDOW));
         if (o !== root && (label || itsRole === 'document web') && (!box || box.width > 0)) {
@@ -75,11 +86,7 @@ function read(root, at) {
         }
         // A button's label inside the button says nothing new.
         if (label && PRESS.has(itsRole) && !['list item', 'menu', 'combo box', 'page tab', 'table cell', 'tree item'].includes(itsRole)) continue;
-        const n = Math.min(attempt(() => o.get_child_count(), 0), 300);
-        for (let i = 0; i < n; i++) {
-            const child = attempt(() => o.get_child_at_index(i));
-            if (child) queue.push([child, `${where}/${i}`]);
-        }
+        into(o, where, page, false);
     }
     // Whether places count from the frame or from the surface with its shadow differs between toolkits; the window's own size tells which.
     const all = attempt(() => root.get_component_iface()?.get_extents(Atspi.CoordType.WINDOW));
