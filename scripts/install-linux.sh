@@ -17,7 +17,7 @@
 set -euo pipefail
 
 # Raised whenever this script gains a step, so an update re-runs itself with the newest copy (see step 3).
-INSTALLER_VERSION=4
+INSTALLER_VERSION=5
 REPO="https://github.com/SalemAbdullah30/Jarvis"
 ROOT=/opt/jarvis
 SRC="$ROOT/src"
@@ -173,6 +173,10 @@ chmod 0700 "$ROOT/data"
 install -m 0644 "$SRC/scripts/linux/jarvis.service" /etc/systemd/system/jarvis.service
 systemctl daemon-reload
 systemctl enable -q jarvis
+# The n8n workflows that come with JARVIS, published and registered. They're for this version of him, so before he starts.
+if [ -f /opt/n8n/compose.yml ]; then
+  bash "$SRC/scripts/linux/n8n/install-workflows.sh" && ok "n8n workflows installed" || warn "the n8n workflows weren't all installed (see above); everything else is. Again: sudo bash $SRC/scripts/linux/n8n/install-workflows.sh"
+fi
 systemctl restart jarvis
 if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
   for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10; do ufw allow from "$net" to any port 47830 proto tcp comment 'JARVIS (home network only)' >/dev/null; done

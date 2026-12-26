@@ -54,7 +54,7 @@ The room mic starts off, so no speech-to-text process runs until there's a micro
 
 `http://SERVER:47830/` shows how JARVIS and the server are doing (read-only, home network only, no words heard or said).
 
-"Remember that …", "what do you remember (about …)?" and "forget …" are kept in `/opt/jarvis/data/memory.json`. Moving to
+"Remember that …", "what do you remember (about …)?", "forget number 2", "correct number 2 to …" and "forget …" are kept in `/opt/jarvis/data/memory.json`. Moving to
 new hardware: copy `/opt/jarvis/data` and `/opt/jarvis/config/server.json`.
 
 ## Then, once
@@ -259,12 +259,22 @@ Watcher, every minute (containers and the SSH report every other one)
 
 ## The assistant: agenda, routines, briefings, memory
 
-By rule, not by the model (`src/Jarvis.Core/Assistant`, `src/Jarvis.Server/Assistant.cs`). On the TV's speaker and as a notification on the iPhone; from 23:00 to 7:00 only timers and alarms are said out loud.
+By rule, not by the model (`src/Jarvis.Core/Assistant`, `src/Jarvis.Server/Assistant.cs`). On the TV's speaker and as a notification on the iPhone; in his quiet hours (23:00 to 7:00 until he changes them) only timers and alarms are said out loud.
 
 - **Reminders, timers, scheduled requests:** "remind me tomorrow at 5 to call mum", "make it 6", "snooze", "set a timer for 10 minutes", "every weekday at 9 open Firefox", "what's on my agenda?", "cancel the reminder about …".
   Only what's done by rule can be scheduled. Missed by over 15 minutes (server off), a request is skipped; a reminder is told late. Kept in `data/agenda.json`.
 - **Routines:** "create a routine called movie night: open Firefox, set the volume to 60", "movie night", "what are my routines?". Kept in `data/routines.json`.
 - **Briefings:** "good morning", "evening briefing" any time. By themselves only after he chose a time: "set my morning briefing to 7:30", "evening briefing every weekday at 9 pm", "when is my morning briefing?", "turn off my briefings".
+  Morning, evening and weekly ("weekly briefing every Sunday at 6 pm"). "What's in my morning briefing?", "remove news from my morning briefing", "add prayer times to my weekly briefing". What isn't connected is left out.
+- **Tasks** (`data/tasks.json`): "add a task to finish the essay by Friday, high priority, with subtasks outline and draft", "add milk to my to-do list", "I need to submit the lab report by Monday at 5 pm", "what are my tasks?", "what's overdue?", "mark number 2 as done", "move the essay to Sunday", "make it high priority", "weekly task summary". One that repeats moves to its next date when it's done.
+- **Automations** (`data/agenda.json`): "every two hours, check your server health", "notify me if RAM stays above 85 percent on Server One", "notify me if github.com goes down", "show me my automations", "pause/resume/delete the health check", "change the RAM alert to 90", "stop sending that notification", "did any automation fail?". They can only do what he can ask for by rule; nothing here takes code.
+  A check that comes several times a day tells only when something is wrong, and once when it's fine again ("tell me every time" changes that). An alert has to last, comes once, and again after an hour at the earliest. In quiet hours both wait. The last 300 runs are in `data/automation-log.json`.
+- **Speaking up by himself:** a deadline that's near or has passed, an important reminder an hour ahead, usage far above what's normal on that server (learned for two days first, `data/usual.json`), the same thing failing three times. Each once, at most six a day, none in quiet hours unless urgent. Off until he says "turn on task nudges": the evening list of what's still open. "Show me my notification settings", "quiet hours from 11 pm to 7 am", "turn off unusual usage", "at most 3 notifications a day", "stop suggestions".
+- **Research:** "research solid state batteries", "is it true that …", then "what does Reuters say?", "how sure are you?", "compare them", "tell me more", "give me the links", "what did you find about …?". n8n reads Bing News, Google News, Wikipedia and Crossref (free, no account); JARVIS compares. Every sentence is a source's own, with who and when; what two publishers say, what one says, and what's only expected are kept apart. He compares words, he can't check facts.
+- **Email, calendar, Canvas (read only):** `jarvis connect google FILE` (docs/GOOGLE_SETUP.md) and `jarvis connect canvas` (Canvas > Calendar > Calendar Feed), on the server only, never in a chat. "Any important emails?", "what's on my calendar tomorrow?", "what assignments are due this week?". The sign-ins are in `data/google.json` and `data/canvas.json`, for the service alone. Canvas's feed doesn't say what was handed in. `jarvis disconnect google` erases it.
+- **Time zone:** "set my time zone to Oregon". What's set for 8 o'clock stays at 8 o'clock.
+- **Unfinished, suggestions:** "what's unfinished?", "any suggestions?": from his tasks, servers, habits and what he said he likes.
+- **On the iPhone:** the Jarvis Alerts app has tabs for automations, tasks, history and settings (also what JARVIS remembers). Tailscale only, and only for a phone that signed up for notifications.
 - **Past conversations:** "what did I ask you yesterday?", "what did you tell me about the router?", "delete our conversation history". `data/history.jsonl`, 90 days, never with passwords or codes in it.
 - **Maintenance:** "is any maintenance needed?". Something urgent on this server is told once a week at most, at 11:00; "stop suggestions" ends it. He only advises.
 - **City:** "set my city to Dubai" for the weather and prayer times. **Arabic** for all of this in writing; the room voice and speech-to-text only know English.

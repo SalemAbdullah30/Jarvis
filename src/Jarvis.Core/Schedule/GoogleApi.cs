@@ -94,10 +94,10 @@ public static class GoogleApi
         }
     }
 
-    public static string EventsUrl(DateTime dayLocal, TimeZoneInfo zone)
+    public static string EventsUrl(DateTime dayLocal, TimeZoneInfo zone, int days = 1)
     {
         var start = new DateTimeOffset(dayLocal.Date, zone.GetUtcOffset(dayLocal.Date));
-        var end = new DateTimeOffset(dayLocal.Date.AddDays(1), zone.GetUtcOffset(dayLocal.Date.AddDays(1)));
+        var end = new DateTimeOffset(dayLocal.Date.AddDays(days), zone.GetUtcOffset(dayLocal.Date.AddDays(days)));
         return "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=20" +
                $"&timeMin={Uri.EscapeDataString(start.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture))}" +
                $"&timeMax={Uri.EscapeDataString(end.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture))}";
@@ -118,8 +118,8 @@ public static class GoogleApi
                 if (!item.TryGetProperty("start", out var start)) continue;
                 if (start.TryGetProperty("dateTime", out var dt) && DateTimeOffset.TryParse(dt.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var at))
                     list.Add(new CalendarEvent(title, at, false));
-                else if (start.TryGetProperty("date", out _))
-                    list.Add(new CalendarEvent(title, null, true));
+                else if (start.TryGetProperty("date", out var on))
+                    list.Add(new CalendarEvent(title, null, true, DateOnly.TryParse(on.GetString(), CultureInfo.InvariantCulture, out var d) ? d : null));
             }
         }
         catch (JsonException)
@@ -130,8 +130,11 @@ public static class GoogleApi
 
     public const string UnreadQuery = "is:unread in:inbox category:primary newer_than:2d";
 
-    public static string MessagesUrl(int max) =>
-        $"https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults={max}&q={Uri.EscapeDataString(UnreadQuery)}";
+    /// <summary>What Gmail itself marked as important.</summary>
+    public const string ImportantQuery = "is:unread in:inbox is:important newer_than:4d";
+
+    public static string MessagesUrl(int max, string query = UnreadQuery) =>
+        $"https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults={max}&q={Uri.EscapeDataString(query)}";
 
     public static string MessageUrl(string id) =>
         $"https://gmail.googleapis.com/gmail/v1/users/me/messages/{Uri.EscapeDataString(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject";
@@ -166,7 +169,8 @@ public static class GoogleApi
                 if (string.Equals(name, "From", StringComparison.OrdinalIgnoreCase)) from = Sender(value);
                 else if (string.Equals(name, "Subject", StringComparison.OrdinalIgnoreCase)) subject = value.Trim();
             }
-            return new MailItem(from, subject.Length > 120 ? subject[..120] + "…" : subject);
+            var snippet = doc.RootElement.TryGetProperty("snippet", out var sn) ? System.Text.RegularExpressions.Regex.Replace(System.Net.WebUtility.HtmlDecode(sn.GetString() ?? ""), @"[\p{C}\s]+", " ").Trim() : "";
+            return new MailItem(from, subject.Length > 120 ? subject[..120] + "…" : subject, snippet.Length > 140 ? snippet[..140].TrimEnd() + "…" : snippet);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {

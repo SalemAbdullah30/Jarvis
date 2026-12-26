@@ -24,6 +24,14 @@
   button:disabled { opacity: .5; }
   button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   article h2 { font-size: 18px; margin: 0 0 4px; } time { color: #9fb0c0; font-size: 14px; } article p { margin-top: 8px; white-space: pre-line; }
+  nav { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -20px 14px; padding: 2px 20px; }
+  nav button { width: auto; margin: 0; padding: 10px 16px; background: #11161d; color: #c9d6e2; flex: none; } nav [aria-selected=true] { background: #5cd6ff; color: #07090c; }
+  section h2 { font-size: 18px; margin: 0 0 8px; }
+  .row { padding: 12px 0; border-top: 1px solid #222b35; } .row:first-of-type { border-top: 0; } .row p { margin: 2px 0 0; color: #9fb0c0; font-size: 15px; overflow-wrap: anywhere; } .row b { font-weight: 600; overflow-wrap: anywhere; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .acts button { width: auto; margin: 0; min-height: 44px; padding: 8px 14px; font-size: 15px; background: #222b35; color: #e8eef4; } .acts .bad { color: #ff9d94; }
+  .late { color: #ff9d94 !important; } .steps { list-style: none; padding: 0; margin: 8px 0 0; } .steps label, .switch { display: flex; gap: 12px; align-items: center; min-height: 44px; margin: 0; }
+  input[type=checkbox] { width: 24px; height: 24px; flex: none; padding: 0; accent-color: #5cd6ff; }
+  .times { display: flex; gap: 12px; align-items: end; } .times label { flex: 1; } input[type=time] { font-size: 17px; letter-spacing: 0; }
   [hidden] { display: none; }
 </style>
 </head>
@@ -41,6 +49,7 @@
   </form>
 </section>
 <section id="note" role="status" hidden><p id="say"></p></section>
+<nav id="tabs" role="tablist" aria-label="Sections" hidden></nav>
 <main id="list"></main>
 <script>
 const $ = id => document.getElementById(id);
@@ -49,13 +58,66 @@ const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').
 const iPhone = /iPhone|iPad/.test(navigator.userAgent);
 const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 
+// ---- managing: automations, tasks, history, settings. The server only answers a phone that signed up (its subscription's own secret).
+let tab = 'Alerts', state = null, secret = '', kept = [];
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const button = (text, act, cls) => { const b = el('button', text, cls); b.type = 'button'; b.onclick = act; return b; };
+async function ask(what = '', id = '', value = '') {
+  const r = await fetch('/manage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ auth: secret, do: what, id, value }) });
+  const answer = await r.json();
+  if (!r.ok) throw new Error(answer.error);
+  state = answer; say(answer.problem || '');
+}
+const change = (...a) => () => ask(...a).then(draw).catch(x => { say('That didn’t work: ' + x.message); draw(); });
+// Two taps for what can't be taken back.
+const twice = (text, act) => { const b = button(text, () => { if (b.dataset.sure) act(); else { b.dataset.sure = 1; b.textContent = 'Sure? ' + text; setTimeout(() => { delete b.dataset.sure; b.textContent = text; }, 4000); } }, 'bad'); return b; };
+function row(title, about, acts = [], late) {
+  const r = el('div', null, 'row'); r.append(el('b', title)); if (about) r.append(el('p', about, late ? 'late' : ''));
+  if (acts.length) { const a = el('div', null, 'acts'); a.append(...acts); r.append(a); }
+  return r;
+}
+function card(title, rows, empty) { const s = el('section'); s.append(el('h2', title)); if (rows.length) s.append(...rows); else s.append(el('p', empty)); return s; }
+const run = r => row(r.name, `${r.at}: ${r.ok ? '' : r.alert ? 'alert. ' : 'failed. '}${r.said}`, [], !r.ok);
+
+const views = {
+  Alerts: () => kept,
+  Automations: s => [
+    card('Automations', s.automations.map(a => row(a.name, `${a.when}${a.paused ? ' (paused)' : ''}${a.last ? `. Last: ${a.last}` : ''}`,
+      [button(a.paused ? 'Resume' : 'Pause', change(a.paused ? 'resume' : 'pause', a.id)), ...(a.can_run ? [button('Run now', change('run', a.id))] : []), twice('Delete', change('delete', a.id))])), 'None yet. Tell Jarvis, for example: every morning at 8 give me my briefing.'),
+    card('Next 7 days', s.upcoming.map(u => row(u.name, u.when, u.repeats ? [] : [twice('Cancel', change('delete', u.id))])), 'Nothing is coming up.')],
+  Tasks: s => [card('Tasks', s.tasks.map(t => {
+    const r = row(t.name, t.about, [button('Done', change('done', t.id)), twice('Remove', change('drop', t.id))], t.late);
+    if (t.steps.length) {
+      const ul = el('ul', null, 'steps');
+      t.steps.forEach((x, i) => { const li = el('li'), l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = x.done; c.onchange = change('step', t.id, String(i)); l.append(c, el('span', x.name)); li.append(l); ul.append(li); });
+      r.insertBefore(ul, r.lastChild);
+    }
+    return r;
+  }), 'No open tasks. Tell Jarvis, for example: add a task to finish the essay by Friday.')],
+  History: s => [card('Failed in the last 7 days', s.failed.map(run), 'Nothing failed.'), card('Latest runs', s.history.map(run), 'Nothing has run yet.')],
+  Settings: s => {
+    const tells = s.tells.map(k => { const r = el('div', null, 'row'), l = el('label', null, 'switch'), c = el('input'); c.type = 'checkbox'; c.checked = k.on; c.onchange = change('tell', k.id, k.on ? 'off' : 'on'); l.append(c, el('b', k.name)); r.append(l, el('p', k.what)); return r; });
+    const times = el('div', null, 'times'), [from, to] = ['From', 'To'].map((n, i) => { const l = el('label', n), t = el('input'); t.type = 'time'; t.value = i ? s.quiet_to : s.quiet_from; l.append(t); times.append(l); return t; });
+    const quiet = card('Quiet hours', [el('p', 'Only urgent things reach you then. The same time twice means none.'), times, button('Save quiet hours', () => change('quiet', '', `${from.value}-${to.value}`)())]);
+    return [card('Notifications without asking', tells), quiet, ...(s.hushed ? [card('Silenced server alerts', [row(`${s.hushed} silenced`, 'They still come when critical.', [button('Turn them on again', change('hushed'))])])] : []),
+      card('What Jarvis remembers', s.memory.map(m => row(m.name, '', [twice('Forget', change('forget', m.id))])), 'Nothing yet.'), card('Accounts', [el('p', s.accounts), el('p', `Time zone: ${s.zone}.`)])];
+  },
+};
+function draw() {
+  $('tabs').hidden = !secret;
+  if (secret) $('tabs').replaceChildren(...Object.keys(views).map(n => { const b = button(n, async () => { tab = n; say(''); if (n !== 'Alerts') { if (!state) $('list').replaceChildren(el('p', 'Loading…')); await ask().catch(x => { say(`Can’t reach the server. Is Tailscale on? (${x.message})`); }); } draw(); }); b.role = 'tab'; b.ariaSelected = String(n === tab); return b; }));
+  document.querySelector('nav [aria-selected=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  $('list').replaceChildren(...(tab === 'Alerts' ? kept : state ? views[tab](state) : []));
+}
+
 async function show() {
-  const kept = await caches.open('alerts').then(c => c.match('/kept')).then(r => r ? r.json() : []).catch(() => []);
-  $('list').replaceChildren(...kept.map(n => {
+  const all = await caches.open('alerts').then(c => c.match('/kept')).then(r => r ? r.json() : []).catch(() => []);
+  kept = all.map(n => {
     const a = document.createElement('article'), h = document.createElement('h2'), t = document.createElement('time'), p = document.createElement('p');
     h.textContent = n.title; t.textContent = new Date(n.at * 1000).toLocaleString(); p.textContent = n.details || n.body;
     a.append(h, t, p); return a;
-  }));
+  });
+  if (tab === 'Alerts') draw();
   return kept.length;
 }
 
@@ -64,6 +126,7 @@ async function start() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) { say('This browser can’t receive notifications.'); return; }
   await navigator.serviceWorker.register('/sw.js');
   const on = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  if (on && Notification.permission === 'granted' && localStorage.on) secret = on.toJSON().keys.auth;
   const count = await show();
   if (on && Notification.permission === 'granted' && localStorage.on) { if (!count) say('Notifications are on. Nothing has happened yet.'); }
   else $('setup').hidden = false;
@@ -81,7 +144,7 @@ $('form').addEventListener('submit', async e => {
     const r = await fetch('/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: $('code').value, name: iPhone ? 'iPhone' : 'browser', endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth }) });
     const answer = await r.json();
     if (!r.ok) { say(answer.error); return; }
-    localStorage.on = '1';
+    localStorage.on = '1'; secret = sub.keys.auth; draw();
     $('setup').hidden = true;
     say('Notifications are on. A test is on its way.');
   } catch (x) { say('That didn’t work: ' + x.message); }

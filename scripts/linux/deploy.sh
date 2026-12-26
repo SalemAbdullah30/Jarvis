@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts the JARVIS in this checkout on this server, without GitHub.   sudo ~/jarvis/deploy          build and install
 #                                                                    sudo ~/jarvis/deploy --undo   the version before it
-# Changes only: /opt/jarvis/app, the workflows that come with JARVIS (n8n/install-workflows.sh), JARVIS's GNOME extension, and GNOME's accessibility switch for you (how JARVIS reads buttons and text).
+# Changes only: /opt/jarvis/app, the "jarvis" command, the workflows that come with JARVIS (n8n/install-workflows.sh), JARVIS's GNOME extension, and GNOME's accessibility switch for you (how JARVIS reads buttons and text).
 # First it copies the app, the extension, the settings and what JARVIS remembers to /opt/jarvis/backup/DATE (root's, the last three are
 # kept). If the new one doesn't start, the old one goes back by itself. Settings, memory and paired phones aren't touched.
 set -Eeuo pipefail   # E: the way back below also counts inside functions
@@ -16,6 +16,7 @@ up() { for _ in $(seq 20); do curl -fs -m2 http://127.0.0.1:47830/status >/dev/n
 extension() { rm -rf "$EXT.new"; cp -r "$1" "$EXT.new"; chown -R root:root "$EXT.new"; chmod -R a+rX "$EXT.new"; rm -rf "$EXT"; mv "$EXT.new" "$EXT"; }
 back() { # the copy in $1 back in place
   systemctl stop jarvis; rm -rf $R/app; cp -a "$1/app" $R/app
+  [ ! -f "$1/jarvis.sh" ] || cp -a "$1/jarvis.sh" /usr/local/bin/jarvis
   [ ! -d "$1/extension" ] || extension "$1/extension"
   systemctl start jarvis; as_user systemctl --user restart jarvis-desktop || true; up; }
 
@@ -31,7 +32,7 @@ sudo -u "$WHO" env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet publish 
 [ -s "$NEW/app/jarvis-server.dll" ] && [ -s "$NEW/app/ui-reader.js" ] || die "the build isn't complete; nothing was changed."
 
 B=$R/backup/$(date +%Y%m%d-%H%M%S); install -d -m 700 $R/backup "$B"; chown root:root $R/backup
-cp -a $R/app $R/config $R/data "$B/"; [ ! -d "$EXT" ] || cp -a "$EXT" "$B/extension"
+cp -a $R/app $R/config $R/data "$B/"; cp -a /usr/local/bin/jarvis "$B/jarvis.sh"; [ ! -d "$EXT" ] || cp -a "$EXT" "$B/extension"
 echo "Saved the current version in $B."
 
 flows=""; [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
@@ -39,6 +40,7 @@ flows=""; [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install
 chown -R jarvis:jarvis "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.new
 trap 'trap - ERR; echo "That went wrong halfway; putting the old version back." >&2; back "$B"' ERR
 systemctl stop jarvis; rm -rf $R/app; mv $R/app.new $R/app; extension "$HERE/scripts/linux/gnome-extension/$UUID"
+install -m 0755 "$HERE/scripts/linux/jarvis" /usr/local/bin/jarvis
 systemctl start jarvis
 trap - ERR
 if ! up; then
@@ -62,10 +64,27 @@ ask "check your automation system" "connected"
 if [ -z "$flows" ] && [ -f /opt/n8n/compose.yml ]; then
   ask "what's the weather" "degrees"; ask "and tomorrow?" "tomorrow in kuwait" weather; ask "what's the news" "top news"; ask "convert 100 dollars to dinars" "dinar"; ask "when is the next prayer" "next prayer in .* is .* at .*, in [0-9]"
   ask "who was Ibn Battuta" "wikipedia"; ask "is github.com up" "is up"; ask "translate good morning to arabic" "صباح"; ask "what time is it in London" "london"; ask "شلون الجو بكرة" "بكرة" weather
+  ask "research solid state batteries" "I read [0-9]+ source"; ask "how sure are you" "source" research
 fi
 ask "remind me tomorrow at 5 pm about the update check" "remind you"; ask "cancel the reminder about the update check" "cancelled"
+# Everything made here is removed again by the next line; the last check looks for leftovers.
+ask "add a task to finish the update check essay by Friday, high priority with subtasks zebra notes and zebra draft" "Added: .*high priority, 2 steps"; ask "what are my tasks" "update check"; ask "mark zebra notes as done" "1 step"; ask "delete the task finish the update check essay" "Off your list"
+ask "every two hours check the server health" "every 2 hours.*only notify"; ask "show me all my active automations" "server health"; ask "pause it" "Paused: check the server health"; ask "delete it" "Deleted: check the server health"
+ask "notify me if swap drops below 1 percent for 3 hours" "swap stays below 1 percent"; ask "delete it" "Deleted: alert for swap below 1"
+ask "what's in my morning briefing" "weather"; ask "show me my notification settings" "Quiet hours|no quiet hours"; ask "check your server health" "processor"; ask "weekly briefing" "your week"
+ask "what's unfinished" "unfinished|task|researched|talked"; ask "any important emails" "email|connected|Gmail"; ask "what assignments are due this week" "Canvas"
+curl -s -m5 -X POST -H 'Content-Type: application/json' -d '{"auth":"not-a-phone-of-his-00","do":""}' http://127.0.0.1:47833/manage | grep -q "signed up" && echo "  ok    the management page refuses strangers" || { echo "  FAIL  the management page didn't refuse a stranger"; fails=$((fails+1)); }
 ask "morning briefing" "servers"; ask "is any maintenance needed" "server"; ask "how is the server doing" "processor"
-! grep -q "update check" $R/data/agenda.json 2>/dev/null || { echo "  FAIL  the check's reminder is still there"; fails=$((fails+1)); }
+python3 -I - $R/data <<'P' || { echo "  FAIL  something from these checks is still there"; fails=$((fails+1)); }
+import json, os, sys
+def edit(name, change):
+    f = os.path.join(sys.argv[1], name)
+    if os.path.exists(f):
+        return change(json.load(open(f)))
+left = edit('agenda.json', lambda a: [i for i in a['Items'] if 'update check' in i['Text'] or i['Text'] == 'check the server health' or (i.get('Rule') or {}).get('Value') == 1]) or []
+left += edit('tasks.json', lambda a: [i for i in a['Items'] if 'update check' in i['Title'].lower() and not i.get('Done')]) or []
+sys.exit(1 if left else 0)
+P
 if [ -f $R/n8n.key ] && [ -d /var/lib/docker/volumes/n8n_data/_data ]; then
   if grep -rqFf <(tr -d '[:space:]' < $R/n8n.key; echo) /var/lib/docker/volumes/n8n_data/_data; then echo "  FAIL  JARVIS's key is in plain text in n8n's data"; fails=$((fails+1)); else echo "  ok    JARVIS's key is nowhere in n8n's data"; fi
 fi

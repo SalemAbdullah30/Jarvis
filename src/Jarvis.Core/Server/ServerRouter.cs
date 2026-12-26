@@ -17,6 +17,10 @@ public enum ServerAct
     Control,
     /// <summary>An approved n8n workflow, or whether n8n answers (Automations.AutomationDialog).</summary>
     Automation,
+    /// <summary>His own tasks (Assistant.TaskTalk).</summary>
+    Tasks,
+    /// <summary>Comparing sources on the web (Assistant.ResearchTalk).</summary>
+    Research,
     /// <summary>Reminders, timers, scheduled requests and routines (Assistant.AgendaTalk, RoutineBook).</summary>
     Agenda,
     /// <summary>The morning or evening briefing (Assistant.DayBrief).</summary>

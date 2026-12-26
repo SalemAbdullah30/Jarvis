@@ -49,8 +49,9 @@ public static partial class TimeWords
     private const string Month = @"(?:january|february|march|april|may|june|july|august|september|october|november|december)";
 
     /// <summary>Friday and Saturday where he lives now; elsewhere Saturday and Sunday. Follows the server's time zone.</summary>
-    public static IReadOnlyList<DayOfWeek> Weekend { get; set; } =
-        TimeZoneInfo.Local.Id is "Asia/Kuwait" or "Asia/Riyadh" or "Asia/Bahrain" or "Asia/Qatar" or "Asia/Muscat" or "Asia/Baghdad" or "Asia/Amman" or "Africa/Cairo" or "Arab Standard Time" or "Arabian Standard Time"
+    public static IReadOnlyList<DayOfWeek> Weekend { get; set; } = WeekendIn(TimeZoneInfo.Local.Id);
+
+    public static IReadOnlyList<DayOfWeek> WeekendIn(string zone) => zone is "Asia/Kuwait" or "Asia/Riyadh" or "Asia/Bahrain" or "Asia/Qatar" or "Asia/Muscat" or "Asia/Baghdad" or "Asia/Amman" or "Africa/Cairo" or "Arab Standard Time" or "Arabian Standard Time"
             ? [DayOfWeek.Friday, DayOfWeek.Saturday] : [DayOfWeek.Saturday, DayOfWeek.Sunday];
 
     public static string Clock(DateTime t) => t.ToString(t.Minute == 0 ? "h tt" : "h:mm tt", CultureInfo.InvariantCulture);

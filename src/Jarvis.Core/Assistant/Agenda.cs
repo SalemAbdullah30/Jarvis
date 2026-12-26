@@ -1,6 +1,3 @@
-using System.Text.Encodings.Web;
-using System.Text.Json;
-
 namespace Jarvis.Core.Assistant;
 
 /// <summary>Something to come. "remind": he's told Text. "do": Text is a request, carried out as if he said it then.</summary>
@@ -12,7 +9,20 @@ public sealed class AgendaItem
     /// <summary>His own clock: a move to another time zone keeps 8 o'clock at 8 o'clock.</summary>
     public DateTime Due { get; set; }
     public Repeat? Every { get; set; }
-    public const string Remind = "remind", Do = "do", Timer = "timer";
+    /// <summary>Kept, but it doesn't come until he resumes it.</summary>
+    public bool Paused { get; set; }
+    /// <summary>Told only when something is wrong, and once more when it's fine again; every run is in the history.</summary>
+    public bool OnlyProblems { get; set; }
+    /// <summary>He has been told about the trouble it found, so not at every run.</summary>
+    public bool Told { get; set; }
+    public WatchRule? Rule { get; set; }
+    public DateTime? LastRun { get; set; }
+    public bool? LastOk { get; set; }
+    public const string Remind = "remind", Do = "do", Timer = "timer", Watch = "watch";
+
+    /// <summary>Comes back by itself: what he calls an automation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Automatic => Kind == Watch || Every is not null;
 }
 
 /// <summary>Reminders, timers and scheduled requests, in data/agenda.json. Safe from any thread. Nothing is lost by a restart.</summary>
@@ -25,9 +35,10 @@ public sealed class Agenda
         public bool Proactive { get; set; } = true;
         public string City { get; set; } = "";
         public Dictionary<string, DateTime> Told { get; set; } = [];
+        public DateTime Day { get; set; }
+        public int SentToday { get; set; }
     }
 
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly string? _file;
     private readonly Lock _lock = new();
     private readonly State _state = new();
@@ -35,13 +46,7 @@ public sealed class Agenda
     public Agenda(string? file = null)
     {
         _file = file;
-        if (file is null || !File.Exists(file)) return;
-        try { _state = JsonSerializer.Deserialize<State>(File.ReadAllText(file), Json) ?? _state; }
-        catch (Exception ex) when (ex is IOException or JsonException)
-        {
-            // Never write over something that couldn't be read: it may be his only copy.
-            try { File.Copy(file, file + ".unreadable", overwrite: true); } catch (IOException) { }
-        }
+        _state = Stored.Read<State>(file) ?? _state;
     }
 
     public IReadOnlyList<AgendaItem> Items { get { lock (_lock) return _state.Items.OrderBy(i => i.Due).ToList(); } }
@@ -56,6 +61,35 @@ public sealed class Agenda
         var item = new AgendaItem { Id = Guid.NewGuid().ToString("N")[..8], Kind = kind, Text = text.Trim(), Due = due, Every = every };
         lock (_lock) { _state.Items.Add(item); Save(); }
         return item;
+    }
+
+    public AgendaItem? Find(string id) { lock (_lock) return _state.Items.Find(i => i.Id == id); }
+
+    public AgendaItem Watch(WatchRule rule)
+    {
+        var item = new AgendaItem { Id = Guid.NewGuid().ToString("N")[..8], Kind = AgendaItem.Watch, Text = "alert", Due = DateTime.MaxValue, Rule = rule };
+        lock (_lock) { _state.Items.Add(item); Save(); }
+        return item;
+    }
+
+    public bool Edit(string id, Action<AgendaItem> change) { lock (_lock) { if (_state.Items.Find(i => i.Id == id) is not { } item) return false; change(item); Save(); return true; } }
+
+    /// <summary>Paused, or going again from its next time on: what it missed meanwhile isn't made up for.</summary>
+    public bool Pause(string id, bool paused, DateTime now) => Edit(id, i =>
+    {
+        i.Paused = paused;
+        i.Told = false;
+        if (!paused && i.Every is { } every && i.Due <= now) i.Due = every.Next(i.Due, now);
+    });
+
+    /// <summary>His clock was set to another time zone: what runs by the length of time goes on as it was, what's set for an hour of the day stays at it.</summary>
+    public void Shift(TimeSpan by)
+    {
+        lock (_lock)
+        {
+            foreach (var i in _state.Items.Where(i => i.Kind == AgendaItem.Timer || i.Every is { Minutes: > 0 })) i.Due += by;
+            Save();
+        }
     }
 
     public bool Remove(string id) { lock (_lock) { var gone = _state.Items.RemoveAll(i => i.Id == id) > 0; if (gone) Save(); return gone; } }
@@ -76,18 +110,33 @@ public sealed class Agenda
     {
         lock (_lock)
         {
-            var due = _state.Items.Where(i => i.Due <= now).OrderBy(i => i.Due).ToList();
+            var due = _state.Items.Where(i => i.Due <= now && !i.Paused).OrderBy(i => i.Due).ToList();
             if (due.Count == 0) return [];
             var tell = new List<(AgendaItem, TimeSpan)>();
             foreach (var i in due)
             {
                 var late = now - i.Due;
                 if (late <= (i.Kind == AgendaItem.Do ? TimeSpan.FromMinutes(15) : i.Every is null ? TimeSpan.FromDays(2) : TimeSpan.FromHours(3)))
-                    tell.Add((new AgendaItem { Id = i.Id, Kind = i.Kind, Text = i.Text, Due = i.Due, Every = i.Every }, late));
+                    tell.Add((new AgendaItem { Id = i.Id, Kind = i.Kind, Text = i.Text, Due = i.Due, Every = i.Every, OnlyProblems = i.OnlyProblems }, late));
                 if (i.Every is null) _state.Items.Remove(i); else i.Due = i.Every.Next(i.Due, now);
             }
             Save();
             return tell;
+        }
+    }
+
+    public bool WasTold(string what, TimeSpan within, DateTime now) { lock (_lock) return _state.Told.TryGetValue(what, out var at) && now - at < within && now >= at; }
+
+    /// <summary>One more notification he didn't ask for today; false when that's enough for one day.</summary>
+    public bool Another(int most, DateTime now)
+    {
+        lock (_lock)
+        {
+            if (_state.Day != now.Date) (_state.Day, _state.SentToday) = (now.Date, 0);
+            if (_state.SentToday >= most) return false;
+            _state.SentToday++;
+            Save();
+            return true;
         }
     }
 
@@ -107,8 +156,6 @@ public sealed class Agenda
     private void Save()
     {
         if (_file is null) return;
-        Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-        File.WriteAllText(_file + ".tmp", JsonSerializer.Serialize(_state, Json));
-        File.Move(_file + ".tmp", _file, overwrite: true);
+        Stored.Write(_file, _state);
     }
 }

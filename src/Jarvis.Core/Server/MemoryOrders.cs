@@ -32,7 +32,7 @@ public static partial class MemoryOrders
     [GeneratedRegex(@"^forget\s+(?:everything|all)(?:\s+(?:you know|you remember|i(?:'ve)? told you)(?:\s+about me)?)?$", RegexOptions.IgnoreCase)]
     private static partial Regex Everything();
 
-    [GeneratedRegex(@"^(?:what|tell me what)\s+(?:do\s+)?you\s+remember(?:\s+about\s+(?<topic>.+))?$|^what\s+have\s+i\s+(?:told|asked)\s+you\s+to\s+remember(?:\s+about\s+(?<topic>.+))?$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:what|tell me what)\s+(?:do\s+)?you\s+remember(?:\s+about\s+(?:me$|(?<topic>.+)))?$|^what\s+have\s+i\s+(?:told|asked)\s+you\s+to\s+remember(?:\s+about\s+(?:me$|(?<topic>.+)))?$|^what\s+do\s+you\s+know\s+about\s+me$|^(?:show|list|read|tell)\s+(?:me\s+)?(?:everything|all|what)\s+(?:that\s+)?you(?:'ve)?\s+(?:remember(?:ed)?|know\s+about\s+me|stored)$|^(?:show|list|read)\s+(?:me\s+)?(?:your|my)\s+memor(?:y|ies)$|^what(?:'s|\s+is)\s+in\s+your\s+memory$", RegexOptions.IgnoreCase)]
     private static partial Regex RecallAll();
 
     [GeneratedRegex(@"^(?:remember|keep in mind|don't forget)(?!\s+(?:to|when|how|if|me|him|her|them|it|this|the time)\b)(?:\s+that)?[\s,:]+(?<fact>.*\s.*)$", RegexOptions.IgnoreCase)]

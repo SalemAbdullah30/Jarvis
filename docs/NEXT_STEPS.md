@@ -1,5 +1,13 @@
 # Next steps
 
+## 2026-12-26 (night): phase 2, automation by conversation and speaking up by himself
+
+How it works: docs/LINUX_SERVER.md, "The assistant". Tasks, automations and alerts by talking, history, notification policy, weekly briefing and sections, time zone, research, read-only Google and Canvas, management tabs in Jarvis Alerts. `jarvis update` installs the n8n workflows too. Code: `src/Jarvis.Core/Assistant` (`TaskTalk`, `AutomationTalk`, `Prefs`, `Insight`, `Research`, `AccountsTalk`), `Accounts`, `Management`, `ConnectCli`.
+
+Verified before installing: all tests; the research workflow's code against the live sources; about 30 requests against the built server with an empty data folder; the management tabs in Firefox at phone size with made-up data.
+Checked by `sudo ~/jarvis/deploy` on the real server: the new requests, the new workflow, and that the management page refuses strangers.
+NOT RUN: signing in to Google and Canvas (needs his accounts), the tabs on the real iPhone, unusual usage (needs two days of readings), a change of time zone on the live server.
+
 ## 2026-12-26 (evening): a personal assistant
 
 How it works: docs/LINUX_SERVER.md, "The assistant" and "Automations (n8n)". Agenda, routines, briefings, recall, upkeep, Arabic requests, eight n8n workflows, several requests in one sentence, `sudo ~/jarvis/deploy` with its own checks on the live system.

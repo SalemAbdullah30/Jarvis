@@ -443,6 +443,33 @@
     }
    ],
    "timeout_seconds": 30
+  },
+  {
+   "id": "research",
+   "name": "the research",
+   "description": "reads several sources about a topic and compares them",
+   "path": "jarvis/v1/research",
+   "permission": "anyone",
+   "phrases": [],
+   "hints": [],
+   "parameters": [
+    {
+     "name": "topic",
+     "description": "what to look into",
+     "type": "text",
+     "max_length": 160
+    },
+    {
+     "name": "language",
+     "type": "choice",
+     "options": [
+      "en",
+      "ar"
+     ],
+     "default": "en"
+    }
+   ],
+   "timeout_seconds": 45
   }
  ]
 }

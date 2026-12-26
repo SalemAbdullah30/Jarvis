@@ -1,0 +1,235 @@
+{
+  "id": "jarvisResearch00",
+  "name": "Jarvis 10 - Research",
+  "nodes": [
+    {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "webhookId": "6678c8d4-cedd-5763-9fad-acdf4b003007",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jarvis/v1/research",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "jarvisWebhookKey",
+          "name": "Jarvis Webhook Key"
+        }
+      },
+      "id": "04feb483-9457-571d-b2ce-36ea08423e6f",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const q = $('Webhook').first().json.body, topic = String(q.topic).replace(/\\s+/g, ' ').trim();\nconst ar = q.language === 'ar' || /[\\u0600-\\u06FF]/.test(topic), e = encodeURIComponent(topic);\n// A question is searched by its words, not as a sentence.\nconst words = encodeURIComponent(topic.replace(/^(?:what|who|why|how|when|where|which|is|are|does|do|did|will|can)\\b\\s*/i, '').replace(/[?\"]/g, ''));\nreturn [\n  { json: { from: 'bing', url: `https://www.bing.com/news/search?q=${words}&format=rss&${ar ? 'mkt=ar-xa&setlang=ar' : 'mkt=en-us&setlang=en&cc=us'}` } },\n  { json: { from: 'google', url: `https://news.google.com/rss/search?q=${words}&${ar ? 'hl=ar&gl=KW&ceid=KW:ar' : 'hl=en-US&gl=US&ceid=US:en'}` } },\n  { json: { from: 'wikipedia', url: `https://${ar ? 'ar' : 'en'}.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=2&prop=extracts%7Cinfo%7Crevisions&rvprop=timestamp&inprop=url&exlimit=2&exintro=1&explaintext=1&gsrsearch=${words}` } },\n  { json: { from: 'crossref', url: `https://api.crossref.org/works?rows=4&filter=has-abstract:true,from-pub-date:2015&select=title,abstract,URL,published,container-title,publisher,score&query.bibliographic=${words}` } },\n];"
+      },
+      "id": "72b0710d-e7ec-5220-9d8b-cf114e2ad978",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "name": "Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (compatible; jarvis-home-assistant/1.0)"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 9000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "9975c03b-9dd0-5f7c-b4ee-77f5fd25f88e",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "name": "Pick",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const text = s => String(s ?? '').replace(/<!\\[CDATA\\[|\\]\\]>/g, '').replace(/<(script|style|noscript|svg|figure|aside|nav|footer|header|form)\\b[\\s\\S]*?<\\/\\1>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff))).replace(/&#(\\d+);/g, (_, d) => String.fromCodePoint(Math.min(+d, 0x10ffff))).replace(/&(nbsp|quot|apos|lt|gt|ndash|mdash|rsquo|lsquo|rdquo|ldquo|hellip);/g, (_, n) => ({ nbsp: ' ', quot: '\"', apos: \"'\", lt: '<', gt: '>', ndash: '–', mdash: '—', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', hellip: '…' })[n]).replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim();\n// Publishers with an editorial office, agencies, universities and public bodies: read first. Others only fill the gaps, and are marked as such.\nconst known = /(?:^|\\.)(?:reuters|apnews|bbc|npr|theguardian|nytimes|washingtonpost|wsj|ft|bloomberg|economist|aljazeera|cnn|cbsnews|nbcnews|abcnews|pbs|dw|france24|euronews|politico|axios|time|theatlantic|nature|science|sciencedaily|scientificamerican|newscientist|nationalgeographic|arstechnica|wired|theverge|techcrunch|engadget|zdnet|cnet|theregister|ieee|technologyreview|phys|space|nasa|who|cdc|nih|un|worldbank|imf|cnbc|forbes|businessinsider|fortune|marketwatch|espn|skysports|goal|theathletic|britannica|medicalnewstoday|mayoclinic|healthline|statnews|kuna|arabtimesonline|kuwaittimes|alqabas|alanba|aljarida|alarabiya|skynewsarabia|asharq|gulfnews|thenationalnews|usatoday|latimes|independent|telegraph|sky|yahoo)\\.(?:com|org|net|co\\.uk|gov|int|edu|co|io|kw|com\\.kw|net\\.kw|ae|de|tv)$|\\.(?:gov|edu|int|mil)$|\\.ac\\.uk$|\\.gov\\.[a-z]{2}$/i;\nconst host = u => (String(u).match(/^https?:\\/\\/([^\\/:?#]+)/i)?.[1] ?? '').toLowerCase().replace(/^www\\./, '');\nconst plan = $('Plan').all().map(i => i.json.from), found = $input.all().map(i => i.json), sources = [], seen = new Set();\nconst tag = (x, n) => text(x.match(new RegExp(`<${n}\\\\b[^>]*>([\\\\s\\\\S]*?)</${n}>`, 'i'))?.[1]);\nconst day = d => { const t = Date.parse(d); return Number.isNaN(t) ? '' : new Date(t).toISOString(); };\nfound.forEach((r, i) => {\n  const body = String(r.data ?? ''), from = plan[i];\n  if (from === 'bing' || from === 'google') for (const x of (body.match(/<item>[\\s\\S]*?<\\/item>/g) ?? []).slice(0, 15)) {\n    const link = tag(x, 'link'), real = from === 'bing' ? decodeURIComponent(link.match(/[?&]url=([^&]+)/)?.[1] ?? '') : link;\n    const name = tag(x, 'News:Source') || tag(x, 'source'), title = tag(x, 'title').replace(name && from === 'google' ? ` - ${name}` : /$^/, '');\n    const site = from === 'google' ? host(x.match(/<source url=\"([^\"]+)\"/)?.[1]) : host(real), key = title.toLowerCase().slice(0, 40);\n    if (!title || !/^https:\\/\\//.test(real) || seen.has(key)) continue;\n    seen.add(key);\n    sources.push({ title, publisher: (name || site).replace(/ on MSN(?:\\.com)?$/i, ''), url: real, published: day(tag(x, 'pubDate')), text: from === 'bing' ? tag(x, 'description') : '', kind: 'news', known: known.test(site), read: from === 'bing' });\n  }\n  if (from === 'wikipedia') { let j = {}; try { j = JSON.parse(body); } catch {} for (const p of Object.values(j.query?.pages ?? {}).sort((a, b) => a.index - b.index)) if (p.extract) sources.push({ title: p.title, publisher: 'Wikipedia', url: p.fullurl, published: day(p.revisions?.[0]?.timestamp), text: text(p.extract).slice(0, 2500), kind: 'encyclopedia', known: true }); }\n  if (from === 'crossref') { let j = {}; try { j = JSON.parse(body); } catch {} for (const w of j.message?.items ?? []) { const d = w.published?.['date-parts']?.[0] ?? []; sources.push({ title: text(w.title?.[0]), publisher: text(w['container-title']?.[0]) || text(w.publisher) || 'a paper', url: w.URL, published: d[0] ? day(`${d[0]}-${String(d[1] ?? 1).padStart(2, '0')}-${String(d[2] ?? 1).padStart(2, '0')}`) : '', text: text(w.abstract).replace(/^abstract\\s*/i, '').slice(0, 2000), kind: 'paper', known: true }); } }\n});\n// About the topic: at least half of its words, in the title or the summary.\nconst words = String($('Webhook').first().json.body.topic).toLowerCase().match(/[\\p{L}\\p{N}]{3,}/gu)?.filter(w => !/^(?:the|and|for|are|was|what|who|why|how|when|where|which|does|did|will|can|about|latest|news|new|with|from|true|that)$/.test(w)) ?? [];\nconst fits = (s, share) => { const t = `${s.title} ${s.text}`.toLowerCase(), n = words.filter(w => t.includes(w.length > 5 ? w.slice(0, -1) : w)).length; return !words.length || n >= Math.max(1, words.length * share); };\nconst news = sources.filter(s => s.kind === 'news' && fits(s, 0.5)).sort((a, b) => /\\.msn\\.com\\//.test(a.url) - /\\.msn\\.com\\//.test(b.url) || b.known - a.known), one = new Set();\nconst each = news.filter(s => !one.has(s.publisher) && one.add(s.publisher));\nconst read = each.filter(s => s.read).slice(0, 6), only = each.filter(s => !read.includes(s) && s.known).slice(0, 3);\n// One paper has to be about it in every word: scholarly search always finds something.\nconst rest = sources.filter(s => s.kind === 'encyclopedia' && fits(s, 0.6)).slice(0, 1).concat(sources.filter(s => s.kind === 'paper' && s.title && fits(s, 1)).slice(0, 2));\nconst out = [...read, ...rest, ...only.map(s => ({ ...s, kind: 'headline' }))];\nreturn out.length ? out.map(s => ({ json: { ...s, fetch: s.kind === 'news' ? s.url : 'https://en.wikipedia.org/robots.txt' } })) : [{ json: { none: true, fetch: 'https://en.wikipedia.org/robots.txt' } }];"
+      },
+      "id": "f9632d92-6908-5432-a387-a62dd351a0f0",
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "name": "Read",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.fetch }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (compatible; jarvis-home-assistant/1.0)"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 9000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "32ccbd39-6ce1-5a94-be47-46d8c6f51412",
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "name": "Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const text = s => String(s ?? '').replace(/<!\\[CDATA\\[|\\]\\]>/g, '').replace(/<(script|style|noscript|svg|figure|aside|nav|footer|header|form)\\b[\\s\\S]*?<\\/\\1>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff))).replace(/&#(\\d+);/g, (_, d) => String.fromCodePoint(Math.min(+d, 0x10ffff))).replace(/&(nbsp|quot|apos|lt|gt|ndash|mdash|rsquo|lsquo|rdquo|ldquo|hellip);/g, (_, n) => ({ nbsp: ' ', quot: '\"', apos: \"'\", lt: '<', gt: '>', ndash: '–', mdash: '—', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', hellip: '…' })[n]).replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim();\nconst picked = $('Pick').all().map(i => i.json), pages = $input.all().map(i => i.json), sources = [];\nif (picked[0]?.none) return [{ json: { ok: true, sources } }];\nlet size = 0;\npicked.forEach((s, i) => {\n  let words = s.text;\n  if (s.kind === 'news') {\n    const html = String(pages[i]?.data ?? '').slice(0, 1500000), part = html.match(/<article\\b[\\s\\S]*?<\\/article>/i)?.[0] ?? html;\n    const paragraphs = (part.replace(/<(script|style|noscript|aside|nav|footer|form)\\b[\\s\\S]*?<\\/\\1>/gi, ' ').match(/<p\\b[^>]*>[\\s\\S]*?<\\/p>/gi) ?? []).map(text).filter(p => p.length > 60 && /[.!?؟\"”]$/.test(p));\n    const own = paragraphs.join(' ');\n    if (own.length > 200) words = own;\n    if (!s.published) { const d = html.match(/(?:article:published_time|datePublished)[\"'\\s:]+(?:content=)?[\"']?(\\d{4}-\\d\\d-\\d\\d[^\"'<>]{0,20})/i)?.[1]; if (d && !Number.isNaN(Date.parse(d))) s.published = new Date(d).toISOString(); }\n    if (!words) s.kind = 'headline';\n  }\n  words = words.slice(0, 3500); size += words.length;\n  if (size < 28000) sources.push({ title: s.title.slice(0, 200), publisher: s.publisher.slice(0, 60), url: s.url.slice(0, 700), published: s.published, text: words, kind: s.kind, known: s.known });\n});\nreturn [{ json: { ok: true, sources } }];"
+      },
+      "id": "f0a5ed66-6a4d-58e9-880f-fefdd9f789fb",
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "759a4bcd-9cb3-5f68-91e9-6cfafbbbd481",
+      "position": [
+        1320,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan": {
+      "main": [
+        [
+          {
+            "node": "Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search": {
+      "main": [
+        [
+          {
+            "node": "Pick",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick": {
+      "main": [
+        [
+          {
+            "node": "Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 40
+  }
+}

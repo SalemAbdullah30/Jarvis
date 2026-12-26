@@ -51,12 +51,15 @@ internal sealed class ServerApp : IDisposable
     private readonly AutomationRegistry _automations;
     private readonly N8nClient _n8n;
     private readonly Assistant _assistant;
+    private readonly Accounts _accounts;
 
     public ServerApp(ServerConfig config, AppPaths paths)
     {
         _config = config;
         _paths = paths;
         Directory.CreateDirectory(paths.Data);
+        var prefs = new PrefsBook(Path.Combine(paths.Data, "preferences.json"));
+        if (prefs.Now.TimeZone.Length > 0 && !SetZone(prefs.Now.TimeZone)) Log.Write($"The time zone {prefs.Now.TimeZone} isn't known here; the server's own is used.");
         _devices = new DeviceStore(Path.Combine(paths.Data, "devices.json"));
         _devices.Load();
         _ollama = new HttpClient { BaseAddress = new Uri(config.Model.OllamaUrl.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(config.Model.TimeoutSeconds) };
@@ -76,11 +79,13 @@ internal sealed class ServerApp : IDisposable
         _monitor = new DeviceMonitor(Path.Combine(paths.Data, "monitor"));
         var watch = WatchSettings.Load(Path.Combine(paths.Root, "config", "watch.json"), out var badWatch);
         if (badWatch is not null) Log.Write($"config/watch.json isn't used, only the defaults: {badWatch}.");
+        void KeepQuiet() { if (prefs.Now.QuietChosen) (watch.QuietFrom, watch.QuietTo) = (prefs.Now.QuietFrom, prefs.Now.QuietTo); }
+        KeepQuiet();
+        prefs.Changed += KeepQuiet;
         _incidents = new Incidents(Path.Combine(paths.Data, "incidents.json"));
         _push = new PushSender(Path.Combine(paths.Data, "push"));
         var trend = new Trend();
         _watcher = new Watcher(_registry, _monitor, watch, _incidents, trend, _push);
-        _alerts = new AlertsDoor(config.Link.AlertsPort, _pairing, _push, _watcher);
         var devices = new DeviceDialog(_registry, _monitor);
         var actions = new ActionMemory(Path.Combine(paths.Data, "actions.json"));
         var incidentTalk = new WatchTalk(_registry, _incidents, trend, watch, devices.Talk)
@@ -115,11 +120,41 @@ internal sealed class ServerApp : IDisposable
         var recall = new RecallTalk(history);
         var things = HomeDevices.Load(Path.Combine(paths.Root, "config", "home.json"), out var badHome);
         if (badHome is not null) Log.Write($"config/home.json isn't used: {badHome}.");
-        _assistant = new Assistant(agenda, agendaTalk, automations, _watcher, _incidents, _registry, recall, _voice, Jarvis.Core.Config.Owner.Name) { Runnable = Runnable };
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []));
+        var tasks = new TaskBook(Path.Combine(paths.Data, "tasks.json"));
+        var taskTalk = new TaskTalk(tasks, agendaTalk.On);
+        var runs = new RunLog(Path.Combine(paths.Data, "automation-log.json"));
+        var managed = new AutomationTalk(agenda, agendaTalk, runs, _registry, devices.Talk, prefs)
+        {
+            RunNow = item => _assistant!.RunNow(item), LastIncidentAt = () => _watcher.LastTold?.At,
+            LastIncident = now => _watcher.LastTold is { } l && now - l.At < TimeSpan.FromHours(24) ? (l.Key, l.Title) : null,
+        };
+        var research = new ResearchTalk(Path.Combine(paths.Data, "research.json"), (topic, arabic, ct) => automations.BodyAsync("research", new() { ["topic"] = topic }, arabic, ct));
+        _accounts = new Accounts(paths.Data);
+        var accountsTalk = new AccountsTalk(_accounts);
+        var prefsTalk = new PrefsTalk(prefs, zone =>
+        {
+            var before = DateTime.Now;
+            if (!SetZone(zone)) return false;
+            agenda.Shift(DateTime.Now - before);
+            Log.Write($"Time zone: {zone}.");
+            return true;
+        });
+        _assistant = new Assistant(agenda, agendaTalk, automations, _watcher, _incidents, _registry, recall, _voice, Jarvis.Core.Config.Owner.Name, prefs, tasks, taskTalk, runs, managed, research, _accounts, accountsTalk, _memory, history, new Usual(Path.Combine(paths.Data, "usual.json"))) { Runnable = Runnable };
+        _alerts = new AlertsDoor(config.Link.AlertsPort, _pairing, _push, _watcher, new Management(agenda, tasks, runs, prefs, _memory, _accounts, _push, _assistant));
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts));
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
+    }
+
+    /// <summary>His clock from now on, for the whole service. False when this machine doesn't know the zone.</summary>
+    private static bool SetZone(string id)
+    {
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById(id, out _)) return false;
+        Environment.SetEnvironmentVariable("TZ", id);
+        TimeZoneInfo.ClearCachedData();
+        TimeWords.Weekend = TimeWords.WeekendIn(id);
+        return true;
     }
 
     private static string ReadOr(string file, string fallback)
@@ -490,6 +525,18 @@ internal sealed class ServerApp : IDisposable
                 return Reply.Json(200, new JsonObject { ["sent"] = test.Sent is not null, ["arrived"] = test.Arrived is not null, ["problem"] = test.Problem });
             case ("POST", "/local/alerts/forget"):
                 return Reply.Json(200, new JsonObject { ["forgotten"] = s("id") is { Length: > 0 } phone && _push.Remove(t => t.Id == phone) });
+            case ("POST", "/local/connect"):
+                var refused = s("kind") switch
+                {
+                    "google" => await _accounts.ConnectGoogleAsync(s("id") ?? "", s("secret") ?? "", s("refresh") ?? "", ct).ConfigureAwait(false),
+                    "canvas" => await _accounts.ConnectCanvasAsync(s("link") ?? "", ct).ConfigureAwait(false),
+                    _ => "google or canvas?",
+                };
+                return Reply.Json(refused is null ? 200 : 400, new JsonObject { ["problem"] = refused });
+            case ("POST", "/local/disconnect"):
+                if (s("kind") is not ("google" or "canvas")) return Reply.Error(400, "google or canvas?");
+                await _accounts.DisconnectAsync(s("kind")!).ConfigureAwait(false);
+                return Reply.Json(200, new JsonObject());
             case ("POST", "/local/pair"):
                 var code = _pairing.NewCode(DateTime.UtcNow);
                 Log.Write("Pairing code made (good for 3 minutes, one device).");
@@ -551,5 +598,6 @@ internal sealed class ServerApp : IDisposable
         _whisper.Dispose();
         _ollama.Dispose();
         _n8n.Dispose();
+        _accounts.Dispose();
     }
 }

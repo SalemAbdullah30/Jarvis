@@ -19,12 +19,16 @@ public sealed partial class AutomationDialog(AutomationRegistry registry, Func<A
     private sealed record Waiting(Automation Workflow, Dictionary<string, object?> Values, string From, DateTime Until);
     private Waiting? _waiting;
     private (Automation Workflow, Dictionary<string, object?> Values, bool Arabic, DateTime At)? _about;
-    private List<(string Title, string Text)> _items = [];
+    private List<Item> _items = [];
+    private sealed record Item(string Title, string Text, string Source, string Date, string Link);
 
     /// <summary>His own city, when he set one: used where a workflow asks for a city and he named none.</summary>
     public Func<string>? City { get; set; }
     /// <summary>The model, bound to a schema. It only picks from the approved list, and only when no phrase fits.</summary>
     public Func<string, string, JsonObject, CancellationToken, Task<string?>>? Ask { get; set; }
+
+    /// <summary>Told of every run: which, whether it worked, what it said (empty when that's private), and how long it took.</summary>
+    public Action<Automation, bool, string, TimeSpan>? Ran { get; set; }
 
     /// <summary>He has moved on to something else: "and tomorrow?" isn't about the weather any more.</summary>
     public void Elsewhere() => _about = null;
@@ -57,7 +61,7 @@ public sealed partial class AutomationDialog(AutomationRegistry registry, Func<A
             {
                 var n = Which(more.Groups["n"].Value);
                 if (n < 0) n = _items.Count - 1;
-                return n >= _items.Count ? new($"There were only {_items.Count}.") : new(_items[n].Text.Length > 0 ? $"{_items[n].Title}. {_items[n].Text}" : $"The headline is all I have: {_items[n].Title}.");
+                return n >= _items.Count ? new($"There were only {_items.Count}.") : new((_items[n].Text.Length > 0 ? $"{_items[n].Title}. {_items[n].Text}" : $"The headline is all I have: {_items[n].Title}.") + From(_items[n]));
             }
             if (AndNow().Match(t) is { Success: true } and && Instead(last.Workflow, last.Values, and.Groups["x"].Value.Trim()) is { } values)
                 return await GoAsync(last.Workflow, values, from, his, now, last.Arabic, ct).ConfigureAwait(false);
@@ -159,12 +163,27 @@ public sealed partial class AutomationDialog(AutomationRegistry registry, Func<A
         if (registry.Find(id) is not { Permission: Automation.Anyone } w) return null;
         Fill(w, values, arabic);
         var r = await FetchedAsync(w, values, ct).ConfigureAwait(false);
-        if (r.Outcome != RunOutcome.Answered || Tell(w, r) is not { Problem: null } told) { log?.Invoke($"Automation {id} for a briefing: {r.Outcome}{(r.Status > 0 ? $" (HTTP {r.Status})" : "")}."); return null; }
+        if (r.Outcome != RunOutcome.Answered || Tell(w, r) is not { Problem: null } told) { Ran?.Invoke(w, false, Tell(w, r).Say, r.Took); log?.Invoke($"Automation {id} for a briefing: {r.Outcome}{(r.Status > 0 ? $" (HTTP {r.Status})" : "")}."); return null; }
         return (told.Say, Items(r.Body as JsonObject).Select(i => i.Title).ToList());
     }
 
-    private static List<(string Title, string Text)> Items(JsonObject? body) =>
-        (body?["items"] as JsonArray ?? []).OfType<JsonObject>().Take(10).Select(i => (Clean(i["title"]?.ToString() ?? ""), Clean(i["text"]?.ToString() ?? ""))).Where(i => i.Item1.Length > 0).ToList();
+    private static List<Item> Items(JsonObject? body) =>
+        (body?["items"] as JsonArray ?? []).OfType<JsonObject>().Take(10).Select(i => new Item(S(i, "title"), S(i, "text"), S(i, "source"), S(i, "date"), S(i, "link"))).Where(i => i.Title.Length > 0).ToList();
+    private static string S(JsonObject i, string name) => Clean(i[name]?.ToString() ?? "");
+    /// <summary>Who wrote it and when, so he can judge it himself, and where to read it.</summary>
+    private static string From(Item i) => i.Source.Length == 0 ? "" : $" ({i.Source}{(DateTimeOffset.TryParse(i.Date, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d) ? $", {d.LocalDateTime.ToString("d MMMM", System.Globalization.CultureInfo.InvariantCulture)}" : "")}){(i.Link.StartsWith("https://", StringComparison.Ordinal) ? $"\n\n{i.Link}" : "")}";
+
+    /// <summary>The whole answer of an approved report, for what JARVIS makes something of himself (research). Null when it didn't work.</summary>
+    public async Task<JsonObject?> BodyAsync(string id, Dictionary<string, object?> values, bool arabic, CancellationToken ct)
+    {
+        if (registry.Find(id) is not { Permission: Automation.Anyone } w || w.Parameters.Any(p => values.TryGetValue(p.Name, out var v) && v is string s && !p.Fits(s))) return null;
+        Fill(w, values, arabic);
+        var r = await FetchedAsync(w, values, ct).ConfigureAwait(false);
+        var told = Tell(w, r);
+        Ran?.Invoke(w, r.Outcome == RunOutcome.Answered, told.Say, r.Took);
+        log?.Invoke($"Automation {id}: {r.Outcome}{(r.Status > 0 ? $" (HTTP {r.Status})" : "")} in {r.Took.TotalSeconds:0.00} seconds.");
+        return r.Outcome == RunOutcome.Answered ? r.Body as JsonObject : null;
+    }
 
     private static int Which(string n) => n.ToLowerInvariant() switch { "last" => -1, "first" or "one" or "1" or "1st" => 0, "second" or "two" or "2" or "2nd" => 1, "third" or "three" or "3" or "3rd" => 2, "fourth" or "four" or "4" or "4th" => 3, "fifth" or "five" or "5" or "5th" => 4, _ => 0 };
 
@@ -193,7 +212,9 @@ public sealed partial class AutomationDialog(AutomationRegistry registry, Func<A
         var r = await FetchedAsync(w, values, ct).ConfigureAwait(false);
         _items = Items(r.Body as JsonObject);
         log?.Invoke($"Automation {w.Id}: {r.Outcome}{(r.Status > 0 ? $" (HTTP {r.Status})" : "")} in {r.Took.TotalSeconds:0.00} seconds, request {r.RequestId}.");
-        return Tell(w, r);
+        var told = Tell(w, r);
+        Ran?.Invoke(w, r.Outcome == RunOutcome.Answered, told.Private ? "" : told.Say, r.Took);
+        return told;
     }
 
     /// <summary>What came back, in words. Only an answer from the workflow itself counts as it having worked.</summary>

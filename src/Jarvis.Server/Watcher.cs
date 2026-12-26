@@ -14,6 +14,12 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
     private readonly CancellationTokenSource _stop = new();
     private DateTime _savedAt;
     public DateTime? LastRound { get; private set; }
+    /// <summary>Every reading, for his own alerts and for what's usual on each machine.</summary>
+    public Func<DeviceAnswer, DateTime, Task>? Seen { get; set; }
+    /// <summary>Whether he said he doesn't want to hear about this again (critical is always told).</summary>
+    public Func<Incident, bool>? Hushed { get; set; }
+    /// <summary>The last incident his phone was told about, for "stop sending that".</summary>
+    public (string Key, string Title, DateTime At)? LastTold { get; private set; }
 
     public void Start()
     {
@@ -56,6 +62,7 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
         {
             if (!online && !a.Device.IsSelf) continue;
             news |= Judge(a, now);
+            if (Seen is not null) await Seen(a, now).ConfigureAwait(false);
         }
         await SendWaitingAsync(now, ct).ConfigureAwait(false);
         LastRound = now;
@@ -85,8 +92,12 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
 
         // Ones held back earlier (night, cooldown, mute) join in once they may be told.
         // Without a phone they're only written down; the ones still there when it signs up are told then.
-        var tell = push.Targets.Count == 0 ? [] : changes.Concat(incidents.Held(id).Where(h => changes.All(c => c.Incident.Id != h.Incident.Id))).Where(c => incidents.Tell(c, settings, now)).ToList();
-        if (tell.Count > 0) incidents.Add(Telling.Message(tell, a.Device.Name, i => incidents.Before(i, now).Count, now));
+        var tell = push.Targets.Count == 0 ? [] : changes.Concat(incidents.Held(id).Where(h => changes.All(c => c.Incident.Id != h.Incident.Id))).Where(c => (c.Incident.Level >= Level.Critical || Hushed?.Invoke(c.Incident) != true) && incidents.Tell(c, settings, now)).ToList();
+        if (tell.Count > 0)
+        {
+            incidents.Add(Telling.Message(tell, a.Device.Name, i => incidents.Before(i, now).Count, now));
+            if (tell.Find(c => c.Kind != ChangeKind.Over) is { } first) LastTold = (first.Incident.Key, Telling.Title(first.Incident, a.Device.Name), now);
+        }
         return changes.Count > 0 || tell.Count > 0;
     }
 
@@ -149,6 +160,9 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
         Log.Write($"Notification arrived on the phone: {incidents.Notices.FirstOrDefault(n => n.Id == id)?.Title}");
         return true;
     }
+
+    /// <summary>Whether there's a phone to tell.</summary>
+    public bool Reaches => push.Targets.Count > 0;
 
     public string Delivery(DateTime now)
     {

@@ -55,8 +55,12 @@ public sealed partial class LongTermMemory
         {
             var same = _facts.FirstOrDefault(f => string.Equals(f.Text, fact, StringComparison.OrdinalIgnoreCase));
             if (same is not null) return (true, $"I already know that: {same.Text}", same, null);
+            // The same thing in other words is no second fact; one that says more takes the place of the one that says less.
+            // Every word and number counts, in its order: "at 9" and "at 10", "I like" and "I don't like" are different things.
+            var words = Bare(fact);
+            if (_facts.FirstOrDefault(f => Bare(f.Text) is var w && (w.SequenceEqual(words) || words.Count >= 3 && w.Take(words.Count).SequenceEqual(words))) is { } again) return (true, $"I already know that: {again.Text}", again, null);
             // A newer fact about the same thing replaces the older one ("my main game is X" → "… is Y").
-            var replaced = _facts.FirstOrDefault(f => SameSubject(f.Text, fact));
+            var replaced = _facts.FirstOrDefault(f => SameSubject(f.Text, fact)) ?? _facts.FirstOrDefault(f => Bare(f.Text) is { Count: >= 3 } w && w.Count < words.Count && w.SequenceEqual(words.Take(w.Count)));
             if (replaced is not null) _facts.Remove(replaced);
             if (_facts.Count >= MaxFacts) _facts.RemoveAt(0);
             var added = new MemoryFact(Guid.NewGuid().ToString("N")[..10], fact, now);
@@ -68,6 +72,27 @@ public sealed partial class LongTermMemory
 
     /// <summary>What a fact is about, as its first words: "My favourite colour is teal" → "My favourite colour is". Null: no single value.</summary>
     public static string? SubjectOf(string fact) => Subject().Match(fact) is { Success: true } m ? m.Value.Trim() : null;
+
+    public bool Remove(string id) { lock (_lock) { var gone = _facts.RemoveAll(f => f.Id == id) > 0; if (gone) Save(); return gone; } }
+
+    /// <summary>The one he means by its place in the list he was read ("number 3"), or null.</summary>
+    public MemoryFact? Numbered(int n) { lock (_lock) return n >= 1 && n <= _facts.Count ? _facts[n - 1] : null; }
+
+    /// <summary>Other words for the same fact, at its place in the list.</summary>
+    public (bool Ok, string Message) Correct(string id, string text)
+    {
+        var fact = Tidy(text);
+        if (fact.Length is < 3 or > 300) return (false, "Say it in a short sentence.");
+        if (Secret().IsMatch(fact)) return (false, "I won't keep passwords, keys, codes or card numbers. Use a password manager for those.");
+        lock (_lock)
+        {
+            if (_facts.FindIndex(f => f.Id == id) is not (>= 0 and var i)) return (false, "That one is gone.");
+            var before = _facts[i].Text;
+            _facts[i] = _facts[i] with { Text = fact };
+            Save();
+            return (true, $"Corrected: {fact}. Before: {before}.");
+        }
+    }
 
     /// <summary>Removes the facts that match. Returns what was removed.</summary>
     public IReadOnlyList<MemoryFact> Forget(string what)
@@ -218,6 +243,8 @@ public sealed partial class LongTermMemory
         var factWords = Words(fact);
         return words.Count(w => factWords.Contains(w) || factWords.Any(f => f.Length > 4 && w.Length > 4 && (f.StartsWith(w[..4]) || w.StartsWith(f[..4]))));
     }
+
+    private static List<string> Bare(string text) => Regex.Matches(text.ToLowerInvariant().Replace('’', '\''), @"[\p{L}\p{N}']+").Select(m => m.Value).Where(w => w is not ("a" or "an" or "the" or "that")).ToList();
 
     private static HashSet<string> Words(string text) =>
         WordPattern().Matches(text.ToLowerInvariant()).Select(m => m.Value).Where(w => w.Length > 2 && !Stop.Contains(w)).ToHashSet();

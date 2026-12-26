@@ -45,6 +45,16 @@ Say **"connect Google"**. Your browser opens Google's sign-in page.
 The page says "JARVIS is connected", and JARVIS says so too. The sign-in is saved in
 `data\google-token.bin`, encrypted so only your Windows account can read it.
 
+## On the home server instead
+
+Steps 1 to 4 are the same; the file can stay in Downloads. Then, on the server:
+
+    jarvis connect google ~/Downloads/client_secret_….json
+
+It shows an address to open. In Firefox on the server the rest goes by itself; on another device, paste the address of the last page back.
+The sign-in is kept in `/opt/jarvis/data/google.json`, readable by JARVIS's own account only. Delete the downloaded file afterwards.
+`jarvis disconnect google` erases it.
+
 ## Later
 
 - "Disconnect Google" makes JARVIS forget the sign-in. You can also remove access at

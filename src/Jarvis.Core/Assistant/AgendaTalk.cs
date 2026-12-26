@@ -28,7 +28,10 @@ public sealed partial class AgendaTalk(Agenda agenda, Func<string, bool> runnabl
     /// <summary>Something else was the subject since: "make it 8" and "cancel that" aren't about the agenda any more.</summary>
     public void Elsewhere() => _lastId = null;
 
-    private void About(AgendaItem i, DateTime now) => (_lastId, _lastAt) = (i.Id, now);
+    /// <summary>What was just talked about, for "pause it" and "make it every four hours".</summary>
+    public AgendaItem? Last(DateTime now) => _lastId is not null && now - _lastAt < TimeSpan.FromMinutes(5) ? agenda.Find(_lastId) : null;
+    public AgendaItem? JustFired(DateTime now) => _fired is not null && now - _firedAt < TimeSpan.FromHours(24) ? agenda.Find(_fired.Id) : null;
+    public void About(AgendaItem i, DateTime now) => (_lastId, _lastAt) = (i.Id, now);
 
     public AgendaReply? Handle(string request, bool his, DateTime now)
     {
@@ -118,11 +121,17 @@ public sealed partial class AgendaTalk(Agenda agenda, Func<string, bool> runnabl
     {
         if (agenda.Items.Count >= 200) return new("My agenda is full, two hundred entries. Cancel some first.", false);
         if (when.Every is { Minutes: > 0 and < 5 }) return new("Every five minutes is the most often I'll do something by myself.", false);
+        // A check that comes several times a day is only worth a notification when it finds something.
+        var quietly = kind == AgendaItem.Do && when.Every is { Minutes: > 0 and < 1440 } && AutomationTalk.Judges(text);
+        // The same thing again is a change of its time, not a second one.
+        if (when.Every is not null && agenda.Items.FirstOrDefault(i => i.Kind == kind && i.Every is not null && i.Text.Equals(text.Trim(), StringComparison.OrdinalIgnoreCase)) is { } same) agenda.Remove(same.Id);
+        else if (agenda.Items.FirstOrDefault(i => i.Kind == kind && i.Every is null && i.Due == when.At && i.Text.Equals(text.Trim(), StringComparison.OrdinalIgnoreCase)) is { } twice) { About(twice, now); return new($"That's on my agenda already, {TimeWords.Say(twice.Due, now)}."); }
         var item = agenda.Add(kind, text, when.At, when.Every);
+        if (quietly) agenda.Edit(item.Id, i => i.OnlyProblems = true);
         About(item, now);
         var time = when.Every?.Say(when.At) ?? TimeWords.Say(when.At, now);
         var first = when.Every is not null && when.At.Date != now.Date && when.Every.Minutes == 0 ? $", starting {TimeWords.Say(when.At, now).Split(" at ")[0]}" : "";
-        return new(kind == AgendaItem.Do ? $"Scheduled {time}{first}: {text}." : text is Alarm or Wake ? $"Alarm set {time}{first}." : $"I'll remind you {time}{first}: {text}.");
+        return new(kind == AgendaItem.Do ? $"Scheduled {time}{first}: {text}.{(quietly ? " I'll only notify you when something is wrong. Say \"tell me every time\" to hear each result." : "")}" : text is Alarm or Wake ? $"Alarm set {time}{first}." : $"I'll remind you {time}{first}: {text}.");
     }
 
     /// <summary>
@@ -132,9 +141,14 @@ public sealed partial class AgendaTalk(Agenda agenda, Func<string, bool> runnabl
     private AgendaReply? Briefings(string said, string t, bool his, DateTime now)
     {
         if (BriefingWords().Match(t) is not { Success: true } b) return null;
-        var kinds = b.Groups["which"].Success ? [b.Groups["which"].Value == "morning" ? DayBrief.MorningRequest : DayBrief.EveningRequest] : new[] { DayBrief.MorningRequest, DayBrief.EveningRequest };
+        string[] every_ = [DayBrief.MorningRequest, DayBrief.EveningRequest, DayBrief.WeeklyRequest];
+        var one = b.Groups["which"].Success ? b.Groups["which"].Value : Regex.Match(t, @"\b(?:morning|evening|night)\b").Value;
+        var kinds = one is "week" or "weekly" ? [DayBrief.WeeklyRequest] : one == "morning" ? [DayBrief.MorningRequest] : one is "evening" or "night" or "nightly" ? new[] { DayBrief.EveningRequest } : every_;
+        // "Change my briefing to 9" with only one switched on, "a daily briefing at 8 am": it's plain which.
+        if (kinds.Length > 1 && agenda.Items.Where(i => i.Kind == AgendaItem.Do && every_.Contains(i.Text)).ToList() is [var only] && Regex.IsMatch(t, @"^(?:change|move|make|set|pause|turn off|cancel|stop|delete)\b")) kinds = [only.Text];
+        else if (kinds.Length > 1 && TimeWords.Find(said, now, alarm: true) is { } daily) kinds = [daily.At.Hour < 12 ? DayBrief.MorningRequest : DayBrief.EveningRequest];
         var there = agenda.Items.Where(i => i.Kind == AgendaItem.Do && kinds.Contains(i.Text)).ToList();
-        if (Regex.IsMatch(t, @"\b(?:turn off|switch off|cancel|stop|disable|delete|remove|no more)\b"))
+        if (Regex.IsMatch(t, @"^(?:turn off|switch off|cancel|stop|disable|delete|remove|no more)\b"))
         {
             if (!his) return Only;
             foreach (var i in there) agenda.Remove(i.Id);
@@ -143,15 +157,19 @@ public sealed partial class AgendaTalk(Agenda agenda, Func<string, bool> runnabl
         if (Regex.IsMatch(t, @"^(?:when|what time|at what time|is|are)\b"))
             return new(there.Count == 0 ? "No automatic briefing is set. Say, for example: set my morning briefing to 7:30." : string.Join(" ", there.Select(i => $"Your {i.Text} comes {i.Every?.Say(i.Due) ?? TimeWords.Say(i.Due, now)}.")));
         var ordered = Regex.IsMatch(t, @"\b(?:set|make|move|change|schedule|turn on|switch on|enable|send|put|start|every|each|daily)\b");
-        var when = TimeWords.Find(Regex.Replace(said, @"\b(?:morning|evening|night|nightly)(?= brief)", "", RegexOptions.IgnoreCase), now, alarm: true);
+        var when = TimeWords.Find(Regex.Replace(Regex.Replace(said, @"\b(?:morning|evening|night|nightly|weekly|daily)(?= (?:summary )?brief)", "", RegexOptions.IgnoreCase), @"\b(?:to|for) (?=(?:sun|mon|tues|wednes|thurs|fri|satur)day)", "on ", RegexOptions.IgnoreCase), now, alarm: true);
         if (when is null) return ordered && Regex.IsMatch(t, @"\b(?:set|schedule|turn on|switch on|enable|change|move)\b") ? new("At what time? Say, for example: set my morning briefing to 7:30.", false) : null;
         if (!ordered && !when.Exact) return null;
         if (!his) return Only;
-        if (kinds.Length > 1) return new("Which one, the morning or the evening briefing?", false);
+        if (kinds.Length > 1) return new("Which one, the morning, the evening or the weekly briefing?", false);
         // "Morning briefing at 7:30", said in the afternoon, still means half past seven in the morning.
         var clock = when.At.TimeOfDay;
-        if (!Regex.IsMatch(t, @"\d\s*[ap]\.?m\b|\b(?:noon|midnight|1[3-9]|2[0-3]):?\b")) clock = new TimeSpan(clock.Hours % 12 + (kinds[0] == DayBrief.MorningRequest ? 0 : 12), clock.Minutes, 0);
-        var every = when.Every is { Minutes: 0 } e ? e : new Repeat(Days: Enum.GetValues<DayOfWeek>());
+        if (!Regex.IsMatch(t, @"\d\s*[ap]\.?m\b|\b(?:noon|midnight|1[3-9]|2[0-3]):?\b")) clock = new TimeSpan(clock.Hours % 12 + (kinds[0] == DayBrief.EveningRequest ? 12 : 0), clock.Minutes, 0);
+        var weekly = kinds[0] == DayBrief.WeeklyRequest;
+        // A week begins on the day after the weekend, unless he names another.
+        var day = Regex.IsMatch(t, @"\b(?:sun|mon|tues|wednes|thurs|fri|satur)days?\b") ? when.At.DayOfWeek : there.FirstOrDefault()?.Every?.Days is [var had] ? had : (DayOfWeek)(((int)TimeWords.Weekend[^1] + 1) % 7);
+        if (TimeWords.Weekend.Contains(DayOfWeek.Sunday) && !Regex.IsMatch(t, @"\b(?:sun|mon|tues|wednes|thurs|fri|satur)days?\b") && there.Count == 0) day = DayOfWeek.Monday;
+        var every = weekly ? new Repeat(Days: [day]) : when.Every is { Minutes: 0 } e ? e : new Repeat(Days: Enum.GetValues<DayOfWeek>());
         foreach (var i in there) agenda.Remove(i.Id);
         var item = agenda.Add(AgendaItem.Do, kinds[0], every.Next(now.Date + clock, now), every);
         About(item, now);
@@ -163,7 +181,7 @@ public sealed partial class AgendaTalk(Agenda agenda, Func<string, bool> runnabl
         var what = c.Groups["what"].Value.Trim();
         if (c.Value.StartsWith("stop", StringComparison.Ordinal) && !c.Groups["noun"].Success && !c.Groups["all"].Success) return null; // "stop it" means stop
         var kinds = Regex.IsMatch(c.Value, @"\btimers?\b") ? [AgendaItem.Timer] : new[] { AgendaItem.Remind, AgendaItem.Do, AgendaItem.Timer };
-        var all = agenda.Items.Where(i => kinds.Contains(i.Kind)).ToList();
+        var all = agenda.Items.Where(i => kinds.Contains(i.Kind)).ToList(); // his alerts are AutomationTalk's
         if (c.Groups["all"].Success)
         {
             var some = Regex.IsMatch(c.Value, @"\breminders?\b") ? all.Where(i => i.Kind == AgendaItem.Remind).ToList() : all;
@@ -189,8 +207,8 @@ public sealed partial class AgendaTalk(Agenda agenda, Func<string, bool> runnabl
     {
         var what = m.Groups["what"].Value.Trim().ToLowerInvariant();
         var to = Regex.Replace(m.Groups["to"].Value.Trim(), @"\s*\binstead$", "", RegexOptions.IgnoreCase);
-        var item = Regex.IsMatch(what, @"^(?:it|that|this|the (?:reminder|alarm|timer)|)$") ? now - _lastAt < TimeSpan.FromMinutes(5) ? agenda.Items.FirstOrDefault(i => i.Id == _lastId) : null : Match_(agenda.Items, what, now);
-        if (item is null) return null;
+        var item = Regex.IsMatch(what, @"^(?:it|that|this|the (?:reminder|alarm|timer)|)$") ? now - _lastAt < TimeSpan.FromMinutes(5) ? agenda.Items.FirstOrDefault(i => i.Id == _lastId) : null : Match_(agenda.Items.Where(i => i.Kind != AgendaItem.Watch).ToList(), what, now);
+        if (item is null or { Kind: AgendaItem.Watch }) return null;
         if (Regex.IsMatch(to, @"^(?:\d{1,2}|" + Hours + ")$", RegexOptions.IgnoreCase)) to = "at " + to;
         if (TimeWords.Find(to, now, alarm: true) is not { } when || Label(when.Rest).Length > 3) return null;
         // "Make it 8": the day stays, and what repeats keeps repeating.
@@ -214,11 +232,11 @@ public sealed partial class AgendaTalk(Agenda agenda, Func<string, bool> runnabl
 
     /// <summary>What's to come today (or tomorrow), without the briefings themselves.</summary>
     public IReadOnlyList<(DateTime At, string Text)> On(DateTime day, DateTime now) =>
-        agenda.Items.Where(i => i.Kind == AgendaItem.Remind).Select(i => (At: i.Due.Date >= day.Date || i.Every is null ? i.Due : i.Every.Next(i.Due, day.Date.AddSeconds(-1)), i.Text)).Where(x => x.At.Date == day.Date && x.At > now).OrderBy(x => x.At).ToList();
+        agenda.Items.Where(i => i.Kind == AgendaItem.Remind && !i.Paused).Select(i => (At: i.Due.Date >= day.Date || i.Every is null ? i.Due : i.Every.Next(i.Due, day.Date.AddSeconds(-1)), i.Text)).Where(x => x.At.Date == day.Date && x.At > now).OrderBy(x => x.At).ToList();
 
     private string List(string t, DateTime now)
     {
-        var all = agenda.Items;
+        var all = (IReadOnlyList<AgendaItem>)agenda.Items.Where(i => i.Kind != AgendaItem.Watch && !i.Paused).ToList();
         if (Regex.IsMatch(t, @"\btimers?\b")) all = all.Where(i => i.Kind == AgendaItem.Timer).ToList();
         else if (Regex.IsMatch(t, @"\breminders?\b")) all = all.Where(i => i.Kind == AgendaItem.Remind).ToList();
         else if (Regex.IsMatch(t, @"\balarms?\b")) all = all.Where(i => i.Text is Alarm or Wake).ToList();
@@ -261,7 +279,7 @@ public sealed partial class AgendaTalk(Agenda agenda, Func<string, bool> runnabl
     private static partial Regex Polite();
     [GeneratedRegex(@"\b(?:remind me|give me a reminder|set (?:me )?(?:up )?a (?:\w+ )?reminder|create a reminder|make a reminder|add a reminder|don't let me forget|remember to remind me|tell me it's time|(?<=^)remember(?= to\b)|let me know(?= (?:at|in|every|when it's)\b)|notify me(?= (?:at|in|every|to|tomorrow|on)\b))\b(?:\s+again)?", RegexOptions.IgnoreCase)]
     private static partial Regex Reminding();
-    [GeneratedRegex(@"\b(?:(?<which>morning|evening|night|nightly) )?brief(?:ing|ings)\b")]
+    [GeneratedRegex(@"\b(?:(?<which>morning|evening|night|nightly|weekly|week) )?(?:summary )?brief(?:ing|ings)\b")]
     private static partial Regex BriefingWords();
     [GeneratedRegex(@"\b(?:timer|count ?down)\b")]
     private static partial Regex TimerWords();

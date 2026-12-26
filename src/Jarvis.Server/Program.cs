@@ -65,6 +65,7 @@ namespace Jarvis.Server
               jarvis servers             measures his machines now (config/devices.json)
               jarvis alerts              incidents, notifications and the phones that get them
               jarvis alerts pair         a code to sign an iPhone up for notifications;  jarvis alerts test | forget ID
+              jarvis connect             read-only Gmail, Google Calendar and Canvas;  jarvis disconnect google | canvas
               jarvis automations         the n8n workflows he may run (config/automations.json)
               jarvis devices             paired devices;  jarvis forget ID  to remove one
               jarvis check               check the settings and files without the service
@@ -113,6 +114,8 @@ namespace Jarvis.Server
                     "unmute" => Listen(await Post(http, "local/listen", new JsonObject { ["mode"] = config.Listen.Mode == "off" ? "addressed" : config.Listen.Mode })),
                     "devices" => Devices(await Get(http, "local/status")),
                     "servers" => Servers(await Get(http, "local/servers")),
+                    "connect" => await ConnectCli.RunAsync(args, body => Post(http, "local/connect", body)),
+                    "disconnect" when args is ["google" or "canvas"] => ConnectCli.Tell(await Post(http, "local/disconnect", new JsonObject { ["kind"] = args[0] }), "Disconnected; the sign-in is erased here."),
                     "automations" => Automations(await Get(http, "local/automations")),
                     "alerts" => args switch
                     {

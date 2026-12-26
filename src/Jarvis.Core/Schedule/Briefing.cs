@@ -4,9 +4,9 @@ using System.Text.Json;
 
 namespace Jarvis.Core.Schedule;
 
-public sealed record CalendarEvent(string Title, DateTimeOffset? Start, bool AllDay);
+public sealed record CalendarEvent(string Title, DateTimeOffset? Start, bool AllDay, DateOnly? Day = null);
 
-public sealed record MailItem(string From, string Subject);
+public sealed record MailItem(string From, string Subject, string Snippet = "");
 
 /// <summary>What goes into a briefing. Null parts were not available (not connected, offline) and are left out.</summary>
 public sealed record BriefFacts(

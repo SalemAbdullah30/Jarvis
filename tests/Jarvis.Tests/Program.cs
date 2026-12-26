@@ -6480,6 +6480,7 @@ WatchTests.Add(t);
 ControlTests.Add(t);
 AutomationTests.Add(t);
 AssistantTests.Add(t);
+AutomationTalkTests.Add(t);
 
 return await t.Finish();
 

@@ -11,9 +11,10 @@ namespace Jarvis.Server;
 /// <summary>
 /// The page where a phone signs up for notifications (hud/alerts.html). It has a door of its own, on this machine only; "tailscale serve"
 /// puts HTTPS in front, for the tailnet. It must stay apart from the main door: through the proxy everybody looks local, and there the
-/// command line's requests are. Nothing about the servers can be asked here: signing up needs a code, and what's shown came by push.
+/// command line's requests are. Signing up needs a code from the server. Only a phone that did can see and change his automations, tasks and
+/// preferences (/manage): each request carries the secret of its push subscription. Nothing here runs a command or touches a machine.
 /// </summary>
-internal sealed class AlertsDoor(int port, PhonePairing pairing, PushSender push, Watcher watcher) : IDisposable
+internal sealed class AlertsDoor(int port, PhonePairing pairing, PushSender push, Watcher watcher, Management management) : IDisposable
 {
     private LinkServer? _door;
 
@@ -66,6 +67,9 @@ internal sealed class AlertsDoor(int port, PhonePairing pairing, PushSender push
                 Log.Write($"Notifications: {target.Name} signed up.");
                 await watcher.TestAsync(ct).ConfigureAwait(false);
                 return Reply.Json(200, new JsonObject { ["ok"] = true });
+            case "/manage":
+                if (!management.Knows(S("auth"))) return Reply.Error(403, "This device isn’t signed up. Turn on notifications first.");
+                return management.Do(S("do"), S("id"), S("value")) is { } state ? Reply.Json(200, state) : Reply.Error(400, "not something this page can do");
             case "/arrived":
                 return Reply.Json(200, new JsonObject { ["ok"] = watcher.Arrived(S("id")) });
             default:

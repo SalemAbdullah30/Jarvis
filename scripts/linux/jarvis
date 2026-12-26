@@ -1,6 +1,7 @@
 #!/bin/sh
 # The "jarvis" command on the home server. It talks to the running service as the jarvis account.
 #   jarvis status | pair | pair-pc IP CODE | enroll | ask "..." | say "..." | mute | unmute | devices | servers | check
+#   jarvis connect google FILE | connect canvas | disconnect google|canvas     read-only accounts
 #   jarvis logs      follow the log
 #   jarvis update    get the newest version from GitHub and restart
 case "$1" in
@@ -8,6 +9,10 @@ case "$1" in
   update) exec sudo bash /opt/jarvis/src/scripts/install-linux.sh ;;
   restart) exec sudo systemctl restart jarvis ;;
 esac
+# His client file from Google is in his own folder, where the jarvis account can't look: handed over on standard input.
+if [ "$1 $2" = "connect google" ] && [ -n "$3" ]; then
+  exec sudo -u jarvis env JARVIS_HOME=/opt/jarvis /opt/jarvis/app/jarvis-server connect google < "$3"
+fi
 if [ "$(id -un)" = jarvis ]; then
   exec env JARVIS_HOME=/opt/jarvis /opt/jarvis/app/jarvis-server "$@"
 fi
