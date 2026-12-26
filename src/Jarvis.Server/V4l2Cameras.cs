@@ -89,9 +89,9 @@ internal sealed partial class V4l2Cameras : ICameraSource, IDisposable
                     {
                         if (eye.Open is { } o && (o.Device != there.Device || o.Asked != (width, height))) Close(eye);
                         eye.Open ??= new Stream(there.Device, width, height, eye.Settings.WarmUpMs);
-                        var jpeg = eye.Open.Fresh(ct);
+                        var shot = eye.Open.Fresh(ct);
                         eye.Used = DateTime.UtcNow;
-                        return new CameraShot(jpeg, null);
+                        return shot;
                     }
                     catch (IOException ex)
                     {
@@ -199,22 +199,39 @@ internal sealed partial class V4l2Cameras : ICameraSource, IDisposable
                 if (Call(_fd, 0x40045612, on) < 0) throw Problem("didn't start");
                 // Its light, focus and colours settle first: the first pictures are dark or blurred.
                 var until = Environment.TickCount64 + warmUpMs;
-                do Next(CancellationToken.None, 4000); while (Environment.TickCount64 < until);
+                do { Next(CancellationToken.None, 4000); _thrown++; } while (Environment.TickCount64 < until);
             }
             catch { Dispose(); throw; }
         }
 
-        /// <summary>A picture taken after this call: what already waited in the buffers is older and thrown away.</summary>
-        public byte[] Fresh(CancellationToken ct)
+        private int _thrown;
+
+        /// <summary>
+        /// A picture taken after this call. What already waited in the buffers is older and thrown away, and so is every frame the driver itself says was
+        /// taken before now (it stamps each with the kernel's clock).
+        /// </summary>
+        public CameraShot Fresh(CancellationToken ct)
         {
-            while (Ready(0)) Take();
-            for (var i = 0; i < 5; i++)
+            var asked = System.Diagnostics.Stopwatch.GetTimestamp();
+            while (Ready(0)) { Take(); _thrown++; }
+            var broken = 0;
+            for (var i = 0; i < 20; i++)
             {
                 var picture = Next(ct, 3000);
-                if (JpegPicture.Complete(picture) is { } whole) return whole;
+                // Without a stamp, the first frame may have been under way already; the one after it wasn't.
+                if (_stamp is { } at ? at < asked : i == 0) { _thrown++; continue; }
+                if (_damaged || JpegPicture.Complete(picture) is not { } whole) { if (++broken == 5) break; continue; }
+                var taken = _stamp is { } s ? DateTime.UtcNow - System.Diagnostics.Stopwatch.GetElapsedTime(s) : DateTime.UtcNow;
+                var shot = new CameraShot(whole, null) { Taken = taken, Detail = $"frame {_number}, {_thrown} older thrown away{(_stamp is null ? ", no driver time" : "")}" };
+                _thrown = 0;
+                return shot;
             }
-            throw new IOException("sends broken pictures");
+            throw new IOException(broken > 0 ? "sends broken pictures" : "only sends old pictures");
         }
+
+        private long? _stamp; // of the frame taken last, on Stopwatch's clock (the kernel's monotonic one)
+        private int _number;
+        private bool _damaged;
 
         private byte[] Next(CancellationToken ct, int patienceMs)
         {
@@ -242,11 +259,15 @@ internal sealed partial class V4l2Cameras : ICameraSource, IDisposable
             var (at, length) = _maps[Get(b, 0)];
             var picture = new byte[Math.Clamp(Get(b, 8), 0, length)];
             Marshal.Copy(at, picture, 0, picture.Length);
+            var flags = Get(b, 12);
+            (_number, _damaged) = (Get(b, 56), (flags & 0x40) != 0);
+            // V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC: seconds and microseconds of CLOCK_MONOTONIC, which is what Stopwatch reads here.
+            _stamp = (flags & 0xE000) == 0x2000 ? BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(24)) * System.Diagnostics.Stopwatch.Frequency + BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(32)) * (System.Diagnostics.Stopwatch.Frequency / 1_000_000) : null;
             if (Call(_fd, Queue, b) < 0) throw Problem("was disconnected");
             return picture;
         }
 
-        /// <summary>v4l2_buffer (88 bytes): index 0, type 4, bytesused 8, memory 60, offset 64, length 72.</summary>
+        /// <summary>v4l2_buffer (88 bytes): index 0, type 4, bytesused 8, flags 12, time 24 and 32, sequence 56, memory 60, offset 64, length 72.</summary>
         private static byte[] Buffer(int index)
         {
             var b = new byte[88];

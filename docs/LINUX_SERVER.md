@@ -152,14 +152,23 @@ Two webcams on the server, each with a job. They're known by USB maker and model
 | "What's on my desk?", "look at my desk" | one picture with the Microsoft |
 | "What am I holding?" | the Logitech, then the Microsoft if there's nothing in your hand |
 | "Can you read this?" | the Microsoft at full size, then the Logitech |
-| "What colour is it?", "look again" | a new picture each time, for a few minutes after an answer |
-| "Switch cameras", "use the desk camera" | that one for the next ten minutes |
+| "What colour is it?", "look again", "what about now?" | a new picture each time, after an answer |
+| "What changed?", "am I still doing that?", "is it still there?" | a new picture, checked against the last one of that camera (up to ten minutes) |
+| "What was I holding before?", "when did you last see me?" | no picture: what he remembers seeing, with the time |
+| "Switch cameras", "switch back", "use the desk camera" | that one for the next ten minutes |
+| "Switch cameras and look at me", "look at me, then at my desk" | each step in order; "me" and "my desk" always get their own camera |
 | "… on my PC" | the cameras of the main PC, once linked |
 | "Remember what's on my desk" | keeps the words, not the picture |
 | "Are the cameras connected?" | says which are |
 
-- **Only when you ask.** One picture is taken, looked at by a model on this server, and gone; nothing is recorded or written to disk. The camera closes four
-  seconds later. What was read from a paper isn't logged either.
+- **In your own words,** English or Arabic: the request is read by what it's about, not by set sentences. What only might be about the room ("is this tie straight?") gets a
+  yes or no from the vision model first, without a picture. Code: `src/Jarvis.Core/Vision/VisionTalk.Understand.cs`, `VisionArabic.cs`.
+- **Only when you ask.** A picture is looked at by a model on this server and never written to disk. The last one of each camera stays in memory for ten minutes, for
+  "what changed?"; a restart or "forget our conversations" drops it sooner. The camera closes four seconds later. What was read from a paper isn't logged either.
+- **Always a new picture.** The driver stamps each frame with the time; one from before the question, or the same one twice, is refused.
+- **Now and before are kept apart.** What was seen goes to `data/seen.jsonl` (words only, 30 days) and not into the conversation, where the language model repeated it as if it
+  were now. If the language model claims to see something, JARVIS looks instead.
+- **Why did he say that?** `journalctl -u jarvis | grep -E "Intent|Looked"`: how the request was understood, the camera, when it was asked, when the frame was taken, how old it was, and how long the model took.
 - **No picture, no answer.** Unplugged, in use by another program, a covered lens or a broken picture: he says so.
 - **The graphics card:** the vision model (`qwen3-vl:2b-instruct`, about 2.7 GB with a picture) fits beside `qwen3:1.7b` on a 6 GB card, so talking goes on as before.
   It starts when you ask, in about a second, and closes 45 seconds after the last question (`vision.keep_seconds`). JARVIS runs it himself with the `llama-server`

@@ -14,8 +14,12 @@ internal static class VisionTests
         public CameraInfo[] Now = cameras;
         public CameraShot Shot = new(Grey, null);
         public IReadOnlyList<CameraInfo> Cameras() => Now;
-        public Task<CameraShot> TakeAsync(string id, bool fine, CancellationToken ct) => Task.FromResult(Shot);
+        public Func<CameraShot>? Next;
+        public Task<CameraShot> TakeAsync(string id, bool fine, CancellationToken ct) => Task.FromResult(Next?.Invoke() ?? Shot);
     }
+
+    /// <summary>"SeeMe user + Look other": what he asked for, in a line.</summary>
+    private static string Said(IReadOnlyList<LookOrder> orders) => orders.Count == 0 ? "-" : string.Join(" + ", orders.Select(o => $"{o.Kind} {(o.Other ? "other" : o.Role ?? "-")}{(o.Claim is null ? "" : $" [{o.Claim}]")}"));
 
     private static CameraInfo Cam(string role, string place = "", string? problem = null) => new($"{(place.Length > 0 ? "pc" : "here")}:{role}", role, role == "user" ? "Logitech" : "Microsoft", place, problem);
 
@@ -67,6 +71,137 @@ internal static class VisionTests
             t.True(ListenGate.IsRequest("What am I holding?"));
             foreach (var (arabic, kind) in new[] { ("شنو ماسك؟", LookKind.Holding), ("شنو على مكتبي؟", LookKind.Look), ("تشوفني؟", LookKind.SeeMe), ("اقرأ لي هذا", LookKind.Read), ("بدل الكاميرا", LookKind.Switch) })
                 t.True(VisionTalk.Parse(Jarvis.Core.Assistant.ArabicRequests.ToEnglish(arabic) ?? "") is { } o && o.Kind == kind, arabic);
+        });
+
+        t.Test("vision: any wording of a look at him, at his desk or at a thing, in English", () =>
+        {
+            var wrong = new List<string>();
+            void Is(string said, string want, bool lately = false) { if (Said(VisionTalk.ParseAll(said, lately)) is var got && got != want) wrong.Add($"\"{said}\": {got}, not {want}"); }
+            foreach (var (said, want) in new[]
+            {
+                // The desk, whatever camera was used before.
+                ("Looking at the desk what do you see", "Look desk"), ("Look at my desk and tell me where you see", "Look desk"), ("have a look at my desk would you", "Look desk"), ("what's lying on my table right now?", "Look desk"),
+                ("Could you check the desk and tell me if my phone is there?", "Look desk"), ("tell me what's on the table", "Look desk"), ("is my desk messy", "Look desk"), ("I put something on my desk. What is it?", "Look desk"),
+                ("describe my desk", "Look desk"), ("how many cups are there on my desk", "Look desk"), ("do you see anything on the desk", "Look desk"), ("take a picture of my desk and describe it", "Look desk"),
+                // Him.
+                ("look at me again", "SeeMe user"), ("take another look at me", "SeeMe user"), ("describe me", "SeeMe user"), ("can you still see me?", "SeeMe user"), ("what do you see when you look at me", "SeeMe user"),
+                ("what am I doing right now", "AboutMe user"), ("which hand am I raising", "AboutMe user"), ("what gesture am I making", "AboutMe user"), ("tell me what I'm wearing", "AboutMe user"), ("how do I look", "AboutMe user"),
+                ("am I smiling", "AboutMe user"), ("what colour is my shirt", "AboutMe user"), ("how many fingers am I holding up", "AboutMe user"), ("is there somebody behind me", "AboutMe user"),
+                ("look at me and tell me what I'm holding", "Holding user"), ("guess what I'm holding", "Holding -"), ("what have I got in my hand", "Holding -"), ("what's this in my hand", "Holding -"),
+                // Several steps.
+                ("OK switch cameras and look at me", "SeeMe user"), ("Switch back, switch cameras and look at me again.", "SeeMe user"), ("switch cameras and tell me what you see", "Look other"),
+                ("go to the other camera, what's there?", "Look other"), ("use the desk camera and tell me what you see", "Look desk"), ("look at me, then look at my desk", "SeeMe user + Look desk"),
+                ("look at my desk and then at me", "Look desk"), ("look at me and then switch cameras and describe what you see", "SeeMe user + Look other"), ("flip the camera", "Switch other"), ("change to the other camera", "Switch other"),
+                ("what do you see now", "Look -"), ("tell me what you can see", "Look -"), ("read what's on my desk", "Read desk"), ("can you read the label", "Read -"), ("look closely at this", "Look -"),
+                // Before now: from memory, no picture.
+                ("what was I holding before", "Past user"), ("what was on my desk earlier", "Past desk"), ("what did you see", "Past -"), ("when did you last see me", "Past user"), ("was my phone on the desk earlier", "Past desk"), ("what was I wearing yesterday", "Past user"),
+                ("what changed on my desk", "Changed desk"), ("am I still giving a thumbs up", "Still user [giving a thumbs up]"),
+            }) Is(said, want);
+            // Only just after a look.
+            foreach (var (said, want) in new[]
+            {
+                ("what about now?", "Again -"), ("and now", "Again -"), ("how about now", "Again -"), ("look again", "Again -"), ("check again please", "Again -"), ("what changed?", "Changed -"), ("is anything different", "Changed -"), ("did anything change", "Changed -"),
+                ("notice anything different?", "Changed -"), ("what's missing now", "Changed -"), ("switch back", "Switch other"), ("go back", "Switch other"), ("switch back to me", "SeeMe user"), ("back to my desk", "Look desk"), ("now the other one", "-"),
+                ("am I still doing that?", "Still user"), ("am I still doing it", "Still user"), ("am I doing the same thing", "Still user"), ("am I still holding it", "Still user"), ("is it still there", "Still -"), ("is the juice box still there", "Still - [the juice box]"),
+            }) Is(said, want, lately: true);
+            foreach (var alone in new[] { "what about now?", "what changed?", "switch back", "go back", "is it still there" }) Is(alone, "-");
+            t.Equal("", string.Join("\n", wrong));
+        });
+
+        t.Test("vision: any wording in Arabic, standard and spoken", () =>
+        {
+            var wrong = new List<string>();
+            void Is(string said, string want, bool lately = false) { if (Said(VisionTalk.ParseAll(said, lately)) is var got && got != want) wrong.Add($"\"{said}\": {got}, not {want}"); }
+            foreach (var (said, want) in new[]
+            {
+                ("شوف مكتبي وقل لي شنو تشوف", "Look desk"), ("طالع الطاولة وخبرني شنو عليها", "Look desk"), ("ماذا يوجد على مكتبي؟", "Look desk"), ("في شي على الطاولة؟", "Look desk"), ("هل تراني الآن؟", "SeeMe user"),
+                ("بدل الكاميرا وشوفني", "SeeMe user"), ("ارجع للكاميرا الثانية", "Switch other"), ("انظر إلي", "SeeMe user"), ("شنو لابس؟", "AboutMe user"), ("شنو قاعد أسوي؟", "AboutMe user"), ("جارفس، شنو ماسك بيدي؟", "Holding -"),
+                ("شنو كنت ماسك قبل شوي؟", "Past user"), ("شنو كان على مكتبي؟", "Past desk"), ("ماذا ترى؟", "Look -"), ("شو شايف هلا؟", "Look -"), ("شنو تغير على مكتبي؟", "Changed desk"), ("بدل الكاميرا", "Switch other"),
+            }) Is(said, want);
+            foreach (var (said, want) in new[] { ("والحين؟", "Again -"), ("شوف مرة ثانية", "Again -"), ("شنو تغير؟", "Changed -"), ("لازلت أسوي نفس الشي؟", "Still user"), ("بعدني ماسكه؟", "Still user") }) Is(said, want, true);
+            foreach (var other in new[] { "ذكرني أنظف مكتبي بكرة", "افتح المتصفح", "شنو أحسن كاميرا أشتري", "شلون الجو", "شنو على الشاشة" }) Is(other, "-", true);
+            t.Equal("", string.Join("\n", wrong));
+        });
+
+        t.Test("vision: what only sounds like it opens no camera, and what might be is left to the judge", () =>
+        {
+            var wrong = new List<string>();
+            foreach (var other in new[] { "how do I organize my desk", "look up the price of a desk", "I need to clean my desk", "I need a new desk", "what's the best camera for beginners", "tell me about the history of cameras", "I'm holding a meeting tomorrow, how do I start it",
+                "what movies should I see", "what does love look like", "how far can an eagle see", "what should I wear in this weather", "can you see the future", "what am I doing wrong", "what changed on the server", "what's new in version 3", "is my server still on",
+                "switch to Firefox and close the calculator", "look at the logs of web", "are my containers still running", "what did you say", "what did I ask you yesterday", "what did we talk about", "read my email", "read me a story", "remind me to look at my desk", "open the camera app",
+                "how do I read faster", "what's the weather now", "show me my tasks", "check the server again", "what is this song", "am I free tomorrow", "am I late", "what do I have today", "tell me what changed on github", "have you seen the new movie", "I see", "see you later", "go back to Firefox" })
+            {
+                if (Said(VisionTalk.ParseAll(other)) is var got && got != "-") wrong.Add($"\"{other}\": {got}");
+                if (VisionTalk.MaybeVisual(other)) wrong.Add($"\"{other}\": maybe");
+            }
+            // With another order in it, the sentence is taken apart by the brain; each half is still understood.
+            t.Equal("-", Said(VisionTalk.ParseAll("look at my desk and remind me in 5 minutes to clean it")));
+            foreach (var maybe in new[] { "does my hair look messy", "is this tie straight", "can you spot my keys anywhere", "did I leave my wallet on the table", "does my shirt match my jacket", "is there anything next to me", "do you see my keys" })
+                if (!VisionTalk.MaybeVisual(maybe) && VisionTalk.Parse(maybe) is null) wrong.Add($"\"{maybe}\": not even maybe");
+            t.Equal("", string.Join("\n", wrong));
+            t.True(VisionTalk.ClaimsSight("I'm switching cameras. You are sitting on a rug in a living room, giving a thumbs-up.") && VisionTalk.ClaimsSight("I can see you holding a phone."));
+            t.False(VisionTalk.ClaimsSight("Paris is the capital of France.") || VisionTalk.ClaimsSight("I see what you mean."));
+        });
+
+        t.Test("vision: what's compared are claims, each checked in the new picture", () =>
+        {
+            t.Equal("sitting on a rug in a living room|wearing a black hoodie|holding a phone|giving a thumbs-up", string.Join("|", VisionChat.Doings("Yes, I can see you. You are sitting on a rug in a living room, wearing a black hoodie and holding a phone, giving a thumbs-up.")));
+            t.Equal("juice box|rug|cable", string.Join("|", VisionChat.Things("Juice box, rug, cable.")));
+            t.Equal("Is the person giving a thumbs-up in this picture? Answer yes or no.", VisionChat.Check("giving a thumbs-up"));
+            t.Equal("Is there a juice box in this picture? Answer yes or no.", VisionChat.Check("juice box"));
+            t.Equal("Is there an apple in this picture? Answer yes or no.", VisionChat.Check("the apple").Replace("the apple", "an apple"));
+            t.True(VisionChat.Yes("Yes.") && !VisionChat.Yes("no") && !VisionChat.Yes("I can't tell"));
+            t.Equal("You're not giving a thumbs-up any more. The juice box is gone. There's a mug now.", VisionChat.Difference(["giving a thumbs-up", "juice box"], ["mug"], "at 10:48 PM"));
+            t.Equal("You're not giving a thumbs-up any more.", VisionChat.Difference(["giving a thumbs-up", "thumb up"], [], "at 10:48 PM"));
+            t.Equal("You are wearing a suit, giving a thumbs-up.", VisionChat.Spoken("You are a man wearing a suit, giving a thumbs-up."));
+            t.Equal("You're holding a phone now.", VisionChat.Difference([], ["holding a phone"], "at 10:48 PM"));
+            t.Equal("I can't make out any change since at 10:48 PM.".Replace("since at", "since"), VisionChat.Difference([], [], "at 10:48 PM"));
+            t.Equal("Yes, you're still giving a thumbs-up.", VisionChat.StillSo(["giving a thumbs-up"], []));
+            t.Equal("No, you're not giving a thumbs-up any more. You're still holding a phone.", VisionChat.StillSo(["holding a phone"], ["giving a thumbs-up"]));
+            t.Equal("No, the juice box isn't there any more.", VisionChat.StillSo([], ["juice box"]));
+        });
+
+        t.Test("vision memory: what was seen is told with its time, never as now; words only", () =>
+        {
+            var seen = new VisualMemory(null);
+            t.True(seen.Tell("what did you see", null, now).Contains("haven't looked"));
+            seen.Add(new(now.AddDays(-1), "desk", "the Microsoft camera", "A red mug on a table."));
+            seen.Add(new(now.AddMinutes(-12), "user", "the Logitech camera", "Yes, I can see you. You are sitting on a rug, giving a thumbs-up."));
+            seen.Add(new(now.AddMinutes(-3), "desk", "the Microsoft camera", "I see a juice box on a rug."));
+            t.Equal("At 7:48 PM, through the Logitech camera: you were sitting on a rug, giving a thumbs-up.", seen.Tell("what was I doing before", "user", now));
+            seen.Add(new(now.AddMinutes(-2), "user", "the Logitech camera", "You are sitting on a rug and looking at a phone."));
+            seen.Add(new(now.AddMinutes(-1), "user", "the Logitech camera", "You are sitting on a rug and looking at a phone."));
+            t.Equal("At 7:48 PM, through the Logitech camera: you were sitting on a rug, giving a thumbs-up.", seen.Tell("what was I doing before", "user", now));
+            t.Equal("At 7:59 PM, through the Logitech camera: you were sitting on a rug and looking at a phone.", seen.Tell("when did you last see me", "user", now));
+            t.Equal("Yesterday at 8:00 PM, through the Microsoft camera: a red mug on a table.", seen.Tell("what was on my desk yesterday", "desk", now));
+            t.True(seen.Tell("did you see my keys", "desk", now).StartsWith("Not that I noticed. At 7:57 PM", StringComparison.Ordinal));
+            t.True(seen.Tell("was there a mug on my desk earlier", "desk", now).StartsWith("Yesterday", StringComparison.Ordinal));
+            seen.Forget();
+            t.Equal(0, seen.All.Count);
+        });
+
+        t.Test("vision: a picture from before the question, or the same one twice, is never used", () =>
+        {
+            var one = new Fake(Cam("user"));
+            var book = new CameraBook(one);
+            CameraShot Take() => book.TakeAsync(book.All()[0], false, default).GetAwaiter().GetResult();
+            one.Shot = new(Grey, null) { Taken = DateTime.UtcNow.AddSeconds(-5) };
+            t.True(Take() is { Jpeg: null, Problem: var old } && old!.Contains("old picture"));
+            one.Next = () => new([Grey[0], Grey[1], 0xFF, 0xFE, 0, 3, 7, .. Grey[2..]], null) { Taken = DateTime.UtcNow };
+            t.True(Take().Jpeg is not null);
+            t.True(Take() is { Jpeg: null, Problem: var stuck } && stuck!.Contains("same picture"));
+        });
+
+        t.Test("vision: which camera was used last, and back again", () =>
+        {
+            var book = new CameraBook(new Fake(Cam("user"), Cam("desk")));
+            t.Equal("here:desk", book.Next(book.Current(now) ?? book.For("user", null, now))!.Id);
+            book.Used(Cam("desk"), now);
+            t.Equal("here:desk", book.Current(now)!.Id);
+            t.Equal("here:user", book.Next(book.Current(now))!.Id);
+            book.Used(Cam("user"), now.AddSeconds(5));
+            t.Equal("here:desk", book.Next(book.Current(now.AddSeconds(6)))!.Id);
+            t.True(book.Current(now.AddMinutes(20)) is null && book.Chosen(now) is null);
         });
 
         t.Test("vision: the right camera, by job and place, and another computer's when this one's is away", () =>
@@ -167,7 +302,10 @@ internal static class VisionTests
             t.Equal(VisionTalk.WhoIsThere, VisionTalk.Ask(VisionTalk.Parse("can you see me?")!));
             t.Equal(VisionTalk.WhoIsThere, VisionTalk.Ask(VisionTalk.Parse("what am I wearing?")!));
             foreach (var plain in new[] { "What's on my desk?", "look at my desk", "What is on my desk?", "what do you see", "remember what's on my desk" }) t.False(VisionTalk.Ask(VisionTalk.Parse(plain)!).Contains("question"));
-            foreach (var exact in new[] { "is my phone on my desk?", "how many cups are on my desk" }) t.True(VisionTalk.Ask(VisionTalk.Parse(exact)!).Contains(exact));
+            t.True(VisionTalk.Ask(VisionTalk.Parse("is my phone on my desk?")!).Contains("is my phone in this picture?") && VisionTalk.Ask(VisionTalk.Parse("how many cups are on my desk")!).Contains("how many cups are in this picture"));
+            t.Equal("a cup, phone, keys, a cat, -, -", string.Join(", ", new[] { "did I leave a cup on the table", "is my phone on my desk?", "do you see my keys", "is there a cat here", "is my desk clean", "what's on my desk" }.Select(q => VisionTalk.Wanted(q) ?? "-")));
+            t.True(VisionTalk.Lost("I can't see the table or what is on it from the picture.") && !VisionTalk.Lost("I can't see a cup."));
+            t.Equal("You're not making a hand gesture.", VisionChat.Spoken("You're asking if you're making a hand gesture. You're not making a hand gesture."));
             t.True(VisionChat.Request("q", Grey, 10)["messages"]![0]!["content"]![0]!["image_url"]!["url"]!.GetValue<string>().StartsWith("data:image/jpeg;base64,/9j"));
         });
 

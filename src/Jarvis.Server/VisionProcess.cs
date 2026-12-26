@@ -113,7 +113,17 @@ internal sealed class VisionProcess : IDisposable
         return await LookAsync(ask, jpeg, words, TimeSpan.FromSeconds(40), ct).ConfigureAwait(false);
     }
 
-    private async Task<(string? Text, string? Problem)> LookAsync(string ask, byte[] jpeg, int words, TimeSpan patience, CancellationToken ct)
+    /// <summary>Whether a request needs a look at all: yes, no, or null when it can't be asked now. Without a picture, and it warms the model up for the look.</summary>
+    public async Task<bool?> JudgeAsync(string request, CancellationToken ct)
+    {
+        if (_preparing is { IsCompleted: false }) return null;
+        var (text, _) = await SendAsync(VisionChat.Words(VisionTalk.Judge(request), 3), TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+        return text is null ? null : VisionChat.Yes(text);
+    }
+
+    private Task<(string? Text, string? Problem)> LookAsync(string ask, byte[] jpeg, int words, TimeSpan patience, CancellationToken ct) => SendAsync(VisionChat.Request(ask, jpeg, words), patience, ct);
+
+    private async Task<(string? Text, string? Problem)> SendAsync(System.Text.Json.Nodes.JsonObject request, TimeSpan patience, CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(patience + TimeSpan.FromSeconds(20));
@@ -121,7 +131,7 @@ internal sealed class VisionProcess : IDisposable
         try
         {
             if (await StartAsync(patience, limit.Token).ConfigureAwait(false) is { } problem) return (null, problem);
-            using var content = new StringContent(VisionChat.Request(ask, jpeg, words).ToJsonString(), Encoding.UTF8, "application/json");
+            using var content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
             using var reply = await _http.PostAsync("v1/chat/completions", content, limit.Token).ConfigureAwait(false);
             var body = await reply.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false);
             if (!reply.IsSuccessStatusCode) return (null, $"the vision model answered with error {(int)reply.StatusCode}.");

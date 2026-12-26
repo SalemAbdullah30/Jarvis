@@ -1,5 +1,19 @@
 # Next steps
 
+## 2026-12-26 (23:15): the cameras, understood and never out of date
+
+From his test on the iPhone. What was wrong, from the live log:
+- "Looking at the desk what do you see" → "Which app do you mean?": vision was recognised by whole sentences; the rest went to the desktop, where the small model made up a window order.
+- "OK switch cameras and look at me" → an old thumbs-up: not recognised either, so it went to the conversation. **No picture was taken.** What was seen before was in the conversation's
+  history, and qwen3:1.7b said it again. The camera buffers weren't the cause. "What colour is it?" also gave the vision model the old answer, which it then half repeated.
+Now: requests are read by step (`VisionTalk.Understand.cs`); sightings are in `VisualMemory`, not in the conversation; frames are checked by the driver's clock (`V4l2Cameras.Fresh`,
+`CameraBook.TakeAsync`); "what changed" and "still" check single claims, yes or no, in the new picture.
+Measured: qwen3-vl isn't at fault and stays. Asked for the difference between two pictures it invents one when there's none; single claims were right 8 of 8 comparisons. qwen3:1.7b can't
+judge whether a request needs eyes (17 of 32), the vision model does it better (25 of 32), so rules come first and advice, prices and films never reach the judge.
+Verified by a second copy of this build beside the live one, through the signed `/phone/ask` the iPhone uses: his conversation and about 60 other requests, three in Arabic; scenes changed between requests
+(thumbs-up and none, a juice box there and gone) through the PC camera protocol, and the two real cameras: frames taken 9 to 18 ms after asking with the camera open, 1.1 to 1.9 s when it had to start.
+NOT RUN: him in front of the real camera, changing gestures; the main PC's own cameras; by voice in the room. Answers to Arabic are in English.
+
 ## 2026-12-26 (22:40): the vision model on the live service
 
 The first deployment couldn't look: "the vision model didn't get ready within 40 s". Cause: on this card NVIDIA's driver compiles the model's program at the first

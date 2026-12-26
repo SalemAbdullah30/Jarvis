@@ -148,7 +148,8 @@ internal sealed class ServerApp : IDisposable
         _near = new V4l2Cameras(config.Vision.Enabled ? config.Vision.Cameras : []);
         _eyes = new VisionProcess(config.Vision, paths.Resolve(config.Vision.Folder),
             Path.Combine(Environment.GetEnvironmentVariable("CACHE_DIRECTORY") ?? paths.Resolve("data"), "gpu"));
-        _sight = new Sight(config.Vision, _eyes, new Jarvis.Core.Vision.CameraBook(_near, _far));
+        _sight = new Sight(config.Vision, _eyes, new Jarvis.Core.Vision.CameraBook(_near, _far), new Jarvis.Core.Vision.VisualMemory(Path.Combine(paths.Data, "seen.jsonl")));
+        history.Forgotten += _sight.Forget;
         _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts), _sight);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _brain.UseTones(_speaker.PlayWavAsync);
@@ -651,6 +652,7 @@ internal sealed class ServerApp : IDisposable
         _voice.Dispose();
         _voiceOnly.Dispose();
         _whisper.Dispose();
+        _sight.Dispose();
         _eyes.Dispose();
         _near.Dispose();
         _ollama.Dispose();

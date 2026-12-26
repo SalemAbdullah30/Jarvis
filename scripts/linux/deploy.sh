@@ -99,6 +99,8 @@ if [ -z "$ONLY" ] || grep -qiw camera <<< "$ONLY"; then
 fi
 # The cameras: "sudo ~/jarvis/deploy camera" does only these, and also takes the desk camera off the USB bus and brings it back, as pulling its plug would.
 ask "are the cameras connected" "is connected" camera; ask "what do you see through the desk camera" "[a-z]{3}" camera; ask "can you see me" "see" camera; ask "switch cameras" "using" camera
+# Said in other words, several steps, and after a look: by the cameras, never the desktop or the conversation.
+ask "Looking at the desk what do you see" "[a-z]{3}" camera; ask "what about now" "[a-z]{3}" camera; ask "what changed" "change since|gone|now|any more" camera; ask "switch back, switch cameras and look at me again" "see (you|anyone)|only see" camera
 if grep -qiw camera <<< "$ONLY"; then
   for d in /sys/bus/usb/devices/*; do
     [ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" = 045e:0811 ] || continue

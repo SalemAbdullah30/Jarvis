@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **JARVIS understands what you ask of the cameras in your own words,** English or Arabic, several steps in a sentence, and follow-ups: "what about now?", "what changed?",
+  "am I still doing that?", "switch back". Every answer comes from a frame taken after the question; what he saw earlier is a memory of its own, told with its time.
 - **JARVIS can see, when you ask:** "what am I holding?", "what's on my desk?", "can you read this?", "can you see me?", "switch cameras". Two webcams on the
   home server, one picture per question, looked at by a local model and kept nowhere. Status and previews on the dashboard, and a camera client for the main PC
   over Tailscale. Guide: `docs/LINUX_SERVER.md`, "Cameras".
