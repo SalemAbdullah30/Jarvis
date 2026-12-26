@@ -103,6 +103,9 @@ public sealed partial class ConversationHistory
 
     public ConversationHistory(string file) => _file = file;
 
+    /// <summary>Everything that's kept, oldest first.</summary>
+    public IReadOnlyList<PastTurn> All() { lock (_lock) return Load().ToList(); }
+
     public int Count { get { lock (_lock) return Load().Count; } }
 
     /// <summary>Adds a turn. Returns false when it wasn't kept (empty, or it held a secret).</summary>

@@ -59,6 +59,15 @@ public static partial class VisionTalk
         return null;
     }
 
+    /// <summary>What the app's buttons and its question field ask. The camera is chosen there, so nothing in the words may change it.</summary>
+    public static LookOrder ForPhone(string kind, string question) => kind switch
+    {
+        "read" => new(LookKind.Read, null, null, "Can you read this?"),
+        "identify" => new(LookKind.Look, null, null, "What is the main object in this picture? Name it."),
+        _ when question.Length == 0 => new(LookKind.Look, null, null, "What do you see?"),
+        _ => new(Parse(question)?.Kind is LookKind.SeeMe or LookKind.AboutMe or LookKind.Holding or LookKind.Read ? Parse(question)!.Kind : LookKind.Look, null, null, question),
+    };
+
     /// <summary>"What colour is it?" just after an answer about a picture: it takes a new look, since a model without eyes would make it up.</summary>
     public static bool FollowsUp(string request)
     {

@@ -33,7 +33,7 @@ public sealed partial class AutomationDialog(AutomationRegistry registry, Func<A
     /// <summary>He has moved on to something else: "and tomorrow?" isn't about the weather any more.</summary>
     public void Elsewhere() => _about = null;
 
-    private readonly List<(Automation Workflow, Regex Pattern)> _phrases = registry.Workflows.Where(w => w.Enabled).SelectMany(w => w.Phrases.Select(p => (w, Pattern(p, w.Parameters)))).ToList();
+    private readonly List<(Automation Workflow, Regex Pattern)> _phrases = registry.Workflows.SelectMany(w => w.Phrases.Select(p => (w, Pattern(p, w.Parameters)))).ToList();
 
     /// <summary>His yes or no to "Shall I run …?". Null when nothing was asked, or this isn't an answer to it. Anything else he says ends the question.</summary>
     public async Task<AutomationReply?> AnswerAsync(string said, string from, bool his, DateTime now, CancellationToken ct)
@@ -78,7 +78,7 @@ public sealed partial class AutomationDialog(AutomationRegistry registry, Func<A
         (Automation?, Dictionary<string, object?>?, string?)? wrong = null;
         foreach (var (workflow, pattern) in _phrases)
         {
-            if (pattern.Match(t) is not { Success: true } m) continue;
+            if (!workflow.Enabled || pattern.Match(t) is not { Success: true } m) continue; // he can turn one off on his phone
             var values = new Dictionary<string, object?>();
             string? problem = null;
             foreach (var p in workflow.Parameters)
@@ -173,14 +173,22 @@ public sealed partial class AutomationDialog(AutomationRegistry registry, Func<A
     /// <summary>Who wrote it and when, so he can judge it himself, and where to read it.</summary>
     private static string From(Item i) => i.Source.Length == 0 ? "" : $" ({i.Source}{(DateTimeOffset.TryParse(i.Date, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d) ? $", {d.LocalDateTime.ToString("d MMMM", System.Globalization.CultureInfo.InvariantCulture)}" : "")}){(i.Link.StartsWith("https://", StringComparison.Ordinal) ? $"\n\n{i.Link}" : "")}";
 
+    /// <summary>One he started on the app's list, where what will run was shown to him.</summary>
+    public Task<AutomationReply> RunForPhoneAsync(Automation w, Dictionary<string, object?> values, CancellationToken ct)
+    {
+        Fill(w, values, false);
+        return RunAsync(w, values, ct);
+    }
+
     /// <summary>The whole answer of an approved report, for what JARVIS makes something of himself (research). Null when it didn't work.</summary>
-    public async Task<JsonObject?> BodyAsync(string id, Dictionary<string, object?> values, bool arabic, CancellationToken ct)
+    /// <param name="quietly">For a screen that refreshes itself: not in his automation history.</param>
+    public async Task<JsonObject?> BodyAsync(string id, Dictionary<string, object?> values, bool arabic, CancellationToken ct, bool quietly = false)
     {
         if (registry.Find(id) is not { Permission: Automation.Anyone } w || w.Parameters.Any(p => values.TryGetValue(p.Name, out var v) && v is string s && !p.Fits(s))) return null;
         Fill(w, values, arabic);
         var r = await FetchedAsync(w, values, ct).ConfigureAwait(false);
         var told = Tell(w, r);
-        Ran?.Invoke(w, r.Outcome == RunOutcome.Answered, told.Say, r.Took);
+        if (!quietly) Ran?.Invoke(w, r.Outcome == RunOutcome.Answered, told.Say, r.Took);
         log?.Invoke($"Automation {id}: {r.Outcome}{(r.Status > 0 ? $" (HTTP {r.Status})" : "")} in {r.Took.TotalSeconds:0.00} seconds.");
         return r.Outcome == RunOutcome.Answered ? r.Body as JsonObject : null;
     }

@@ -46,6 +46,33 @@ internal sealed class Sight(ServerVisionSettings settings, VisionProcess eyes, C
     /// <summary>Something else was talked about: "what colour is it?" isn't about the picture any more.</summary>
     public void Elsewhere() { if (_last is { } l) _last = l with { At = l.At - Fresh }; }
 
+    /// <summary>For the app: one named camera, or a picture from the phone itself. The picture goes back with the answer, so he sees what was looked at.</summary>
+    public async Task<(Seen Seen, byte[]? Jpeg)> ShowAsync(LookOrder order, string? cameraId, byte[]? own, DateTime now, CancellationToken ct)
+    {
+        CameraInfo? camera = null;
+        if (own is null && (camera = book.All().FirstOrDefault(c => c.Id == cameraId)) is null) return (new("That camera isn't set up.", "camera"), null);
+        Looking = true;
+        try
+        {
+            _ = Task.Run(() => eyes.EnsureReadyAsync(CancellationToken.None), CancellationToken.None);
+            var jpeg = own;
+            if (camera is not null)
+            {
+                var shot = await book.TakeAsync(camera, order.Kind == LookKind.Read, ct).ConfigureAwait(false);
+                if (shot.Jpeg is null) return (new($"I can't look: {shot.Problem ?? $"{camera.Said} gave no picture"}.", "camera", null, camera), null);
+                jpeg = shot.Jpeg;
+            }
+            var (told, trouble) = await AskAsync(order, jpeg!, ct).ConfigureAwait(false);
+            Log.Write($"Looked {(camera is null ? "at a picture from the phone" : $"through {camera.Id} for the phone")}. The picture isn't kept.");
+            if (trouble is not null) return (new($"I have the picture, but I can't look at it: {trouble}", "vision model", null, camera), jpeg);
+            // "What colour is it?" said to him afterwards looks through the same camera again; a photo can't be looked at twice.
+            _last = camera is null ? null : (order, camera, told ?? "nothing of what he asked about", now);
+            var none = camera is not null ? VisionTalk.NothingSeen(order.Kind, [camera]) : order.Kind == LookKind.Read ? "I can't make out any text in this picture." : "I don't see that in this picture.";
+            return (new(told ?? none, null, order, camera, Private: order.Kind == LookKind.Read || told is not null && LongTermMemory.HasSecret(told)), jpeg);
+        }
+        finally { Looking = false; }
+    }
+
     private Seen Switch(LookOrder order, DateTime now)
     {
         var current = book.Chosen(now) ?? book.For(CameraRole.User, null, now);

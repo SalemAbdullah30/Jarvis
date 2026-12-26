@@ -56,6 +56,7 @@ internal sealed class ServerApp : IDisposable
     private readonly V4l2Cameras _near;
     private readonly VisionProcess _eyes;
     private readonly Sight _sight;
+    private readonly PhoneApi _phone;
 
     public ServerApp(ServerConfig config, AppPaths paths)
     {
@@ -111,6 +112,9 @@ internal sealed class ServerApp : IDisposable
         };
         _automations = AutomationRegistry.Load(Path.Combine(paths.Root, "config", "automations.json"), out var badAutomations);
         if (badAutomations is not null) Log.Write($"config/automations.json isn't used: {badAutomations}.");
+        // Turned off on his phone; the list itself (automations.json) stays as he wrote it.
+        var workflowsOff = Path.Combine(paths.Data, "workflows-off.json");
+        foreach (var off in Stored.Read<List<string>>(workflowsOff) ?? []) if (_automations.Workflows.FirstOrDefault(w => w.Id == off) is { } w) w.Enabled = false;
         _n8n = new N8nClient(_automations.N8nUrl, () => ServerPaths.N8nKey(paths));
         var automations = new AutomationDialog(_automations, _n8n.RunAsync, Log.Write);
         var agenda = new Agenda(Path.Combine(paths.Data, "agenda.json"));
@@ -144,13 +148,16 @@ internal sealed class ServerApp : IDisposable
             return true;
         });
         _assistant = new Assistant(agenda, agendaTalk, automations, _watcher, _incidents, _registry, recall, _voice, Jarvis.Core.Config.Owner.Name, prefs, tasks, taskTalk, runs, managed, research, _accounts, accountsTalk, _memory, history, new Usual(Path.Combine(paths.Data, "usual.json"))) { Runnable = Runnable };
-        _alerts = new AlertsDoor(config.Link.AlertsPort, _pairing, _push, _watcher, new Management(agenda, tasks, runs, prefs, _memory, _accounts, _push, _assistant));
+        var management = new Management(agenda, tasks, runs, prefs, _memory, _accounts, _push, _assistant);
+        _alerts = new AlertsDoor(config.Link.AlertsPort, _pairing, _push, _watcher, management);
         _near = new V4l2Cameras(config.Vision.Enabled ? config.Vision.Cameras : []);
         _eyes = new VisionProcess(config.Vision, paths.Resolve(config.Vision.Folder),
             Path.Combine(Environment.GetEnvironmentVariable("CACHE_DIRECTORY") ?? paths.Resolve("data"), "gpu"));
         _sight = new Sight(config.Vision, _eyes, new Jarvis.Core.Vision.CameraBook(_near, _far));
         _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts), _sight);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
+        _phone = new PhoneApi(new(config, Version, agenda, tasks, runs, prefs, _memory, history, routines, _accounts, management, _assistant, _automations, automations, _registry, _monitor,
+            _incidents, _watcher, _push, _sight, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff));
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -380,7 +387,7 @@ internal sealed class ServerApp : IDisposable
                 _voice.Stop();
                 return Reply.Json(200, new JsonObject { ["ok"] = true });
             default:
-                return Reply.Error(404, "not found");
+                return await _phone.HandleAsync(request.Method, request.Path, json, remote, ct).ConfigureAwait(false) ?? Reply.Error(404, "not found");
         }
     }
 
@@ -463,6 +470,7 @@ internal sealed class ServerApp : IDisposable
         ["pc"] = "Home server",
         ["mode"] = Muted ? "Muted" : "Home server",
         ["gaming"] = false,
+        ["looking"] = _sight.Looking, ["speaking"] = _voice.Speaking, ["voice_problem"] = _brain.LastVoiceProblem,
         ["last"] = new JsonObject
         {
             // The app shows "problem" in place of the reply, so it gets his full sentence, never an internal code.
