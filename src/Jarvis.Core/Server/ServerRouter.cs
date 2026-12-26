@@ -93,7 +93,7 @@ public static partial class ServerRouter
     private static partial Regex Clock();
 
     /// <summary>"on my PC", "my gaming PC", "the PC": the Windows PC, not this server.</summary>
-    [GeneratedRegex(@"\b(?:my|the|our)\s+(?:main\s+|gaming\s+|windows\s+)?pc\b|\bon (?:the )?pc\b")]
+    [GeneratedRegex(@"\b(?:my|the|our)\s+(?:main\s+|gaming\s+|windows\s+)?pc\b|\b(?:my|the)\s+(?:main|gaming|windows)\s+(?:computer|machine|desktop)\b|\bon (?:the )?pc\b")]
     private static partial Regex NamesPc();
 
     [GeneratedRegex(@"\b(?:server|home server)\b.*\b(?:status|health|doing|running|ram|memory|cpu|processor|disk|storage|space|temperature|temp|hot|uptime|load)\b|\b(?:how(?:'s| is| are)\s+(?:the\s+)?(?:server|you running))\b|\bserver status\b|\bsystem status\b")]

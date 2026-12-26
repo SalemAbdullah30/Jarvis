@@ -23,6 +23,7 @@ public static partial class VisionTalk
         var words = request.Trim();
         var t = Normal(request);
         if (t.Length is 0 or > 400) return [];
+        t = Regex.Replace(t, @"\b(?<look>look|have a look|take a look) at me and (?:at )?my (?=" + DeskWord + ")", "${look} at me and ${look} at my "); // two things to look at, two cameras
         bool? onPc = PcPlace().IsMatch(t) ? true : ServerPlace().IsMatch(t) ? false : null;
         t = Spaces().Replace(ServerPlace().Replace(PcPlace().Replace(t, " "), " "), " ").Trim();
         var keep = false;

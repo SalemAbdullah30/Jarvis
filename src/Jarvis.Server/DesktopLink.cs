@@ -86,8 +86,8 @@ internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile
 
     public async Task<Jarvis.Core.Files.FileOutcome> FileAsync(Jarvis.Core.Files.FileOrder o, bool back, CancellationToken ct)
     {
-        var r = await SendAsync(HttpMethod.Post, "desktop/files", new JsonObject { ["verb"] = o.Verb.ToString(), ["name"] = o.Name, ["place"] = o.Place, ["to"] = o.To, ["back"] = back }, ct).ConfigureAwait(false);
-        return r is null ? new(false, NotRunning) : new(r["ok"]?.GetValue<bool>() == true, r["say"]?.ToString() ?? "That didn't work.", r["from"]?.ToString() ?? "", r["to"]?.ToString() ?? "");
+        var r = await SendAsync(HttpMethod.Post, "desktop/files", new JsonObject { ["verb"] = o.Verb.ToString(), ["name"] = o.Name, ["place"] = o.Place, ["to"] = o.To, ["pick"] = o.Pick, ["back"] = back }, ct).ConfigureAwait(false);
+        return r is null ? new(false, NotRunning) : new(r["ok"]?.GetValue<bool>() == true, r["say"]?.ToString() ?? "That didn't work.", r["from"]?.ToString() ?? "", r["to"]?.ToString() ?? "", Many: (r["many"] as JsonArray)?.Select(x => x!.ToString()).ToList());
     }
 
     /// <summary>Null when they're on the screen, in front; else why not ("closed": he closed the window).</summary>

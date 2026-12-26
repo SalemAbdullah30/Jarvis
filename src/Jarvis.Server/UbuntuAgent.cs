@@ -159,10 +159,12 @@ internal static class UiReader
 /// </summary>
 internal static class Launch
 {
-    public static async Task<bool> OpenAsync(string what, CancellationToken ct)
+    public static Task<bool> OpenAsync(string what, CancellationToken ct) => RunAsync(["gio", "open", what], ct);
+
+    /// <summary>A program of its own, that goes on when this one stops. Fixed programs only: nothing he or a model says is ever run.</summary>
+    public static async Task<bool> RunAsync(string[] open, CancellationToken ct)
     {
         const string quiet = "exec \"$@\" >/dev/null 2>&1 </dev/null";
-        string[] open = ["gio", "open", what];
         // systemd-run --scope stays as long as the app does, so it's left running and what counts is whether it began well.
         if (File.Exists(Path.Combine(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") ?? "", "systemd", "private")))
             open = ["systemd-run", "--user", "--scope", "--quiet", "--collect", .. open];

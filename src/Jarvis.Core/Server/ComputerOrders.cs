@@ -24,8 +24,47 @@ public static partial class ComputerOrders
     {
         var t = Plain(request);
         if (t.Length == 0) return null;
-        return Layouts(t) ?? Workspaces(t) ?? Several(t) ?? Tabs(t, request) ?? Clip(t, request) ?? Screen(t, request) ?? Spots(t);
+        return Layouts(t) ?? Computer(t) ?? Workspaces(t) ?? Several(t) ?? Tabs(t, request) ?? Clip(t, request) ?? Screen(t, request) ?? Spots(t);
     }
+
+    /// <summary>"Open Firefox on Ubuntu": this is Ubuntu, so the words add nothing once the rest is an order for a desktop.</summary>
+    public static string Here(string request) => OnUbuntu().Match(request) is { Success: true, Index: > 0 } m && request.Remove(m.Index, m.Length) is var rest
+        && (ContextOrders.ParseAll(rest).Count > 0 || Files.FileOrders.Parse(rest) is not null) ? rest : request;
+
+    // ------------------------------------------------------------ the computer itself
+
+    private static readonly (string Page, string Words)[] Pages =
+    [
+        ("wifi", "wifi wi-fi wireless"), ("bluetooth", "bluetooth"), ("sound", "sound audio"), ("display", "display displays screen monitor monitors"), ("network", "network internet vpn"),
+        ("background", "background wallpaper appearance"), ("notifications", "notification notifications"), ("power", "power battery"), ("keyboard", "keyboard shortcuts"), ("mouse", "mouse touchpad"),
+        ("printers", "printer printers"), ("privacy", "privacy"), ("applications", "app apps application applications"), ("universal-access", "accessibility"),
+    ];
+
+    private static ContextOrder? Computer(string t)
+    {
+        if (LockIt().IsMatch(t)) return Act(DesktopKind.Lock);
+        if (WhatsOpen().IsMatch(t)) return Act(DesktopKind.ListWindows);
+        if (Another().IsMatch(t)) return Act(DesktopKind.Browser, value: "new_window");
+        if (SoundList().IsMatch(t)) return Act(DesktopKind.ListSound);
+        if (SoundTo().Match(t) is { Success: true } s) return Act(DesktopKind.SetSound, value: s.Groups["to"].Value);
+        if (SettingsPage().Match(t) is { Success: true } p && Pages.FirstOrDefault(x => x.Words.Split(' ').Contains(p.Groups["page"].Value)).Page is { } page) return Act(DesktopKind.Settings, value: page);
+        return null;
+    }
+
+    [GeneratedRegex(@"\s+on\s+(?:the\s+|my\s+)?(?:ubuntu|linux)(?:\s+(?:desktop|machine|computer|server))?(?=[\s.!?]*$)", RegexOptions.IgnoreCase)]
+    private static partial Regex OnUbuntu();
+    [GeneratedRegex(@"^lock\s+(?:the\s+|my\s+|this\s+)?(?:screen|desktop|computer|session|ubuntu|tv)$")]
+    private static partial Regex LockIt();
+    [GeneratedRegex(@"^(?:which|what)\s+(?:windows|apps|applications|programs)\s+(?:are\s+(?:open|running)|do i have open)$|^what(?:'s| is)\s+open$|^(?:list|show me)\s+(?:the |my |all )*(?:open )?windows$")]
+    private static partial Regex WhatsOpen();
+    [GeneratedRegex(@"^open\s+(?:another|a new|one more|a second)(?:\s+(?:one|window|browser window))?(?:\s+of (?:it|them|those|that))?$")]
+    private static partial Regex Another();
+    [GeneratedRegex(@"^(?:what|which|list|show me)\s+(?:are\s+)?(?:the\s+|my\s+)?(?:audio|sound|speaker)\s+(?:outputs?|devices?)(?:\s+(?:do i have|are there|can i use|are available|are connected))?$|^(?:where|what)\s+(?:is|does)\s+(?:the\s+)?(?:sound|audio)\s+(?:coming|come|playing|going)\s+(?:out of|from|out|on|to)$")]
+    private static partial Regex SoundList();
+    [GeneratedRegex(@"^use\s+(?<to>.+?)\s+(?:for|as)\s+(?:the\s+|my\s+)?(?:sound|audio)(?:\s+output)?$|^(?:switch|change|move|send|put|set|play|route)\s+(?:the\s+|my\s+)?(?:sound|audio|music|audio output|sound output|output)\s+(?:over\s+)?(?:to|on|onto|through|from)\s+(?<to>.+)$")]
+    private static partial Regex SoundTo();
+    [GeneratedRegex(@"^(?:open|show|show me|go to|bring up|take me to)\s+(?:the\s+|my\s+)?(?<page>[a-z-]+)\s+settings$|^(?:open|show|go to)\s+(?:the\s+)?settings\s+(?:for|of)\s+(?:the\s+)?(?<page>[a-z-]+)$")]
+    private static partial Regex SettingsPage();
 
     // ------------------------------------------------------------ layouts and workspaces
 
@@ -137,8 +176,11 @@ public static partial class ComputerOrders
     private static ContextOrder? Tabs(string t, string request)
     {
         string? key = NewTab().IsMatch(t) ? "new_tab" : CloseTab().IsMatch(t) ? "close_tab" : ReopenTab().IsMatch(t) ? "reopen_tab" : NextTab().IsMatch(t) ? "next_tab" : PreviousTab().IsMatch(t) ? "previous_tab"
-            : GoBack().IsMatch(t) ? "back" : GoForward().IsMatch(t) ? "forward" : Reload().IsMatch(t) ? "reload" : null;
+            : GoBack().IsMatch(t) ? "back" : GoForward().IsMatch(t) ? "forward" : Reload().IsMatch(t) ? "reload" : ListTabs().IsMatch(t) ? "tabs" : ToTop().IsMatch(t) ? "top" : ToBottom().IsMatch(t) ? "bottom" : Private().IsMatch(t) ? "private"
+            : Bookmark().IsMatch(t) ? "bookmark" : MuteTab().IsMatch(t) ? "mute_tab" : VideoFull().IsMatch(t) ? "video_full" : Zoom().Match(t) is { Success: true } zoom ? (zoom.Groups["in"].Success ? "zoom_in" : zoom.Groups["out"].Success ? "zoom_out" : "zoom_reset") : null;
         if (key is not null) return Act(DesktopKind.Browser, value: key);
+        if (SkipAd().IsMatch(t)) return Act(DesktopKind.Click, new(RefKind.Named, "skip"));
+        if (CloseCalled().Match(t) is { Success: true } gone) return Act(DesktopKind.Browser, value: "close:" + gone.Groups["name"].Value);
         if (TabCalled().Match(t) is { Success: true } tab) return Act(DesktopKind.Browser, value: "tab:" + tab.Groups["name"].Value);
         if (Visit().Match(t) is { Success: true } v)
         {
@@ -189,6 +231,7 @@ public static partial class ComputerOrders
         if (Sideways().Match(t) is { Success: true } s) return Act(s.Groups["way"].Value == "left" ? DesktopKind.ScrollLeft : DesktopKind.ScrollRight);
         if (Drag().Match(t) is { Success: true } d && Placement.Spot(d.Groups["to"].Value) is null && !ScreenWord().IsMatch(d.Groups["to"].Value))
             return Act(DesktopKind.Drag, new(RefKind.Named, d.Groups["what"].Value), d.Groups["to"].Value);
+        if (Nth().Match(t) is { Success: true } nth) return Act(DesktopKind.Click, new(RefKind.Named, $"{nth.Groups["n"].Value} {nth.Groups["kind"].Value}"));
         var m = Click().Match(t);
         if (!m.Success) m = PressButton().Match(t);
         if (!m.Success) return null;
@@ -199,6 +242,39 @@ public static partial class ComputerOrders
 
     /// <summary>A question about what the window in front says: the model answers from its text, and gets no tools while it reads it.</summary>
     public static bool AsksAboutScreen(string request) => AboutScreen().IsMatch(Plain(request));
+
+    /// <summary>"Second video": which of the things on the page, counted as he reads it; -1 for the last. Null: a name, not a count.</summary>
+    public static (int Index, string Kind)? Counted(string name)
+    {
+        if (CountedName().Match(name) is not { Success: true } m) return null;
+        return (m.Groups["n"].Value switch { "first" or "1st" or "top" => 0, "second" or "2nd" => 1, "third" or "3rd" => 2, "fourth" or "4th" => 3, "fifth" or "5th" => 4, "sixth" => 5, _ => -1 }, m.Groups["kind"].Value);
+    }
+
+    private const string Count = @"(?<n>first|1st|top|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|last)";
+    [GeneratedRegex("^" + Count + @"\s+(?<kind>video|result|link|song|article|tab)$")]
+    private static partial Regex CountedName();
+    [GeneratedRegex(@"^(?:play|open|click|click on|select|choose|go to|watch|start|press)\s+(?:the\s+)?" + Count + @"\s+(?:search\s+|youtube\s+)?(?<kind>video|result|link|song|article)(?:\s+(?:on|in)\s+(?:the\s+)?(?:page|list|results|youtube))?$")]
+    private static partial Regex Nth();
+    [GeneratedRegex(@"^(?:close|shut)\s+(?:the |my )(?<name>.+?)\s+tab$")]
+    private static partial Regex CloseCalled();
+    [GeneratedRegex(@"^(?:what|which)\s+tabs\s+(?:are open|do i have(?: open)?|have i got(?: open)?)$|^(?:list|show me|read me|tell me)\s+(?:my |the |all my )?(?:open )?tabs$")]
+    private static partial Regex ListTabs();
+    [GeneratedRegex(@"^(?:go|scroll|jump|take me)\s+(?:back\s+|all the way\s+)?(?:up\s+)?to\s+the\s+top(?:\s+of\s+(?:the|this)\s+page)?$|^scroll\s+all\s+the\s+way\s+up$")]
+    private static partial Regex ToTop();
+    [GeneratedRegex(@"^(?:go|scroll|jump|take me)\s+(?:all the way\s+)?(?:down\s+)?to\s+the\s+(?:bottom|end)(?:\s+of\s+(?:the|this)\s+page)?$|^scroll\s+all\s+the\s+way\s+down$")]
+    private static partial Regex ToBottom();
+    [GeneratedRegex(@"^open\s+(?:a |an )?(?:new )?(?:private|incognito)\s+(?:window|tab|browser)$")]
+    private static partial Regex Private();
+    [GeneratedRegex(@"^bookmark\s+(?:this|the|it)(?:\s+(?:page|site|tab))?$|^save\s+this\s+page\s+(?:to|in)\s+(?:my\s+)?bookmarks$")]
+    private static partial Regex Bookmark();
+    [GeneratedRegex(@"^(?:un)?mute\s+(?:the|this)\s+(?:browser\s+)?tab$")]
+    private static partial Regex MuteTab();
+    [GeneratedRegex(@"^(?:make|put|play|show|get|watch)\s+(?:the|this)\s+video\s+(?:in\s+|on\s+|go\s+)?full\s?-?screen$|^full\s?-?screen\s+(?:the|this)\s+video$")]
+    private static partial Regex VideoFull();
+    [GeneratedRegex(@"^zoom\s+(?:(?<in>in)|(?<out>out)|(?:back\s+)?to\s+normal|reset)(?:\s+(?:a (?:bit|little)|more|on (?:the|this) page))*$|^(?<in>make\s+the\s+(?:text|page)\s+(?:bigger|larger))$|^(?<out>make\s+the\s+(?:text|page)\s+smaller)$|^reset\s+(?:the\s+)?zoom$")]
+    private static partial Regex Zoom();
+    [GeneratedRegex(@"^skip\s+(?:the |this |that )?(?:ad|ads|advert|advertisement|commercial)$")]
+    private static partial Regex SkipAd();
 
     /// <summary>Buttons that can't be taken back once pressed: he is asked first.</summary>
     public static bool Risky(string label) => RiskyLabel().IsMatch(label);

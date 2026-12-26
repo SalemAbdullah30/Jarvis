@@ -41,6 +41,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; } // he has moved on
     }
 
+    private (IReadOnlyList<string> Steps, DateTime At)? _unfinished; // what was still to do when he stopped it, or when it needed an answer first
     private bool _arabic; // the request being answered; one at a time
     private int _depth;
     private bool _phoneShows; // his app, when it last asked, could show pictures
@@ -241,6 +242,17 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (forgetAsked && No(request)) return new TurnResult(ServerAct.Memory, "Very well, I'll keep it.", null);
 
         // "What am I holding?", "look at my desk", "switch cameras": from a picture taken now.
+        // "Continue what you were doing": the steps that were left. "Cancel that", with nothing under way any more: what was done last is taken back.
+        if (System.Text.RegularExpressions.Regex.IsMatch(request, @"^(?:please )?(?:continue|carry on|go on|resume|keep going|finish)(?: with)?(?: (?:what you were doing|where you left off|the rest|that|it))?[.!]?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) && _depth == 0)
+        {
+            var left = _unfinished;
+            _unfinished = null;
+            if (left is { } u && DateTime.Now - u.At < TimeSpan.FromMinutes(15)) return await StepsAsync(u.Steps, from, his, ct).ConfigureAwait(false);
+            if (request.Contains("you", StringComparison.OrdinalIgnoreCase)) return new TurnResult(ServerAct.Desktop, "There's nothing left unfinished.", null);
+        }
+        if (System.Text.RegularExpressions.Regex.IsMatch(request, @"^(?:please )?cancel (?:that|it|the last (?:one|thing))[.!]?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            return actions.Last is { Ok: true, Undone: false } last && DateTime.Now - last.At < TimeSpan.FromMinutes(2) && await _dialog.HandleAsync("undo that", DateTime.Now, ct).ConfigureAwait(false) is { } undone ? Did(undone) : new TurnResult(ServerAct.Stop, "There's nothing under way to cancel.", null);
+
         // "Keep looking at me", "did you see what I just did?", "stop watching". Pictures on the TV are closed with the cameras.
         if (await live.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } watching)
         {
@@ -268,6 +280,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (await _dialog.AnswerAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } chosen) return Did(chosen);
         // Files in his home folder: found, moved, renamed, and to the trash after a yes.
         _dialog.UndoFile ??= _files.UndoAsync;
+        _files.Opened ??= _dialog.FolderShownAsync;
         if (ComputerOrders.Parse(request) is null && await _files.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } filed) return Did(filed);
         // "Save this layout", "prepare my programming workspace", "put Firefox on the left": before anything that listens for looser words.
         if (ComputerOrders.Parse(request) is { } wide && desktop.Enabled && await _dialog.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } arranged && wide.Kind != default) return Did(arranged);
@@ -401,7 +414,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         return new TurnResult(ServerAct.Look, say, seen.Problem, seen.Private);
     }
 
-    private static string English(string said) => ArabicRequests.ToEnglish(said) ?? ArabicOrders.ToEnglish(said) ?? said;
+    private static string English(string said) => ArabicRequests.ToEnglish(said) ?? ArabicOrders.ToEnglish(said) ?? ComputerOrders.Here(said);
 
     /// <summary>His agenda, routines, briefings, past conversations, maintenance, things in the house, and several requests in one sentence.</summary>
     private async Task<TurnResult?> AssistAsync(string request, From from, bool his, CancellationToken ct)
@@ -419,7 +432,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         // "Tell me what you see and tell me a joke": a look, and something else after it.
         if (_depth < 3 && his && RoutineBook.Steps(request, s => Step(s) || Jarvis.Core.Vision.VisionTalk.OtherThing(s)) is { Count: >= 2 } both && RoutineBook.Several(both) && both.Any(s => Jarvis.Core.Vision.VisionTalk.Parse(English(s)) is not null))
             return await StepsAsync(both, from, his, ct).ConfigureAwait(false);
-        if (_depth < 3 && RoutineBook.Steps(request, Step) is { Count: >= 2 } steps && RoutineBook.Several(steps) && !steps.All(OnDesktop) && !steps.All(s => devices.Talk.Parse(s, now) is not null) && (AgendaTalk.Sets(steps[0]) || TimeWords.Find(steps[0], now) is not { Exact: true })) return await StepsAsync(steps, from, his, ct).ConfigureAwait(false);
+        if (_depth < 3 && RoutineBook.Steps(request, Step) is { Count: >= 2 } steps && RoutineBook.Several(steps) && (!steps.All(OnDesktop) || steps.Any(s => Jarvis.Core.Files.FileOrders.Parse(s) is not null)) && !steps.All(s => devices.Talk.Parse(s, now) is not null) && (AgendaTalk.Sets(steps[0]) || TimeWords.Find(steps[0], now) is not { Exact: true })) return await StepsAsync(steps, from, his, ct).ConfigureAwait(false);
         if (AutomationTalk.AsksHealth(request)) { var (say, problem) = await assistant.HealthAsync(ct).ConfigureAwait(false); return new TurnResult(ServerAct.ServerStatus, say, from == From.Schedule ? problem : null); }
         if (his && Asking.Unfinished(request)) return new TurnResult(ServerAct.Tasks, assistant.Unfinished(), null, Private: true);
         if (his && Asking.Suggestions(request)) return new TurnResult(ServerAct.Tasks, await assistant.SuggestAsync(ct).ConfigureAwait(false), null);
@@ -471,7 +484,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     {
         var s = English(said);
         var now = DateTime.Now;
-        return AgendaTalk.Sets(s) || OnDesktop(s) || DayBrief.Asks(s, now) is not null || routines.Called(s) is not null || automations.Knows(s) || Upkeep.Asks(s) || Saying(s) is not null
+        return AgendaTalk.Sets(s) || OnDesktop(s) || Jarvis.Core.Files.FileOrders.Parse(s) is not null || DayBrief.Asks(s, now) is not null || routines.Called(s) is not null || automations.Knows(s) || Upkeep.Asks(s) || Saying(s) is not null
             || TaskTalk.Creates(s) || TaskTalk.Reports(s) || ResearchTalk.Topic(s) is not null || AccountsTalk.Asks(s) || AutomationTalk.AsksHealth(s) || Asking.Suggestions(s) || Asking.Unfinished(s)
             || devices.Talk.Parse(s, now) is not null || ServerRouter.Route(s) is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus;
     }
@@ -493,12 +506,14 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         var act = ServerAct.Agenda;
         for (var i = 0; i < steps.Count; i++)
         {
+            if (ct.IsCancellationRequested) _unfinished = ([.. steps.Skip(i)], DateTime.Now);
             ct.ThrowIfCancellationRequested();
             if (_depth > 3) return new TurnResult(ServerAct.Agenda, "That routine calls itself, so I stopped.", "routine");
             var r = await DecideAsync(English(steps[i]), from, his, ct).ConfigureAwait(false);
             if (r.Reply.Length > 0) said.Add(r.Reply);
             problem ??= r.Problem;
             hidden |= r.Private;
+            if (i < steps.Count - 1 && (r.Reply.TrimEnd().EndsWith('?') || r.Problem == "stopped")) _unfinished = ([.. steps.Skip(i + 1)], DateTime.Now);
             if (r.Reply.TrimEnd().EndsWith('?') && i < steps.Count - 1) { said.Insert(said.Count - 1, $"I haven't done \"{string.Join("\" and \"", steps.Skip(i + 1))}\" yet: first your answer."); break; }
             if (steps.Count == 1) act = r.Act;
         }
