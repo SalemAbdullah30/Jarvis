@@ -7,7 +7,7 @@ using Jarvis.Core.Server;
 namespace Jarvis.Server;
 
 /// <summary>What else he can talk about, beside the desktop, the machines and the agenda.</summary>
-internal sealed record Skills(TaskTalk Tasks, AutomationTalk Managed, PrefsTalk Prefs, ResearchTalk Research, AccountsTalk Accounts, Accounts Linked);
+internal sealed record Skills(TaskTalk Tasks, AutomationTalk Managed, PrefsTalk Prefs, ResearchTalk Research, AccountsTalk Accounts, Accounts Linked, Jarvis.Core.Mail.MailTalk Mail, CalendarTalk Calendar);
 
 /// <summary>Where a request came from: the room mic, the iPhone app, or the command line on the server.</summary>
 internal enum From { Room, Phone, Console, /** <summary>His own agenda: something he scheduled.</summary> */ Schedule, /** <summary>The checks after an update: answered like his own requests, but not remembered as something he said.</summary> */ Check }
@@ -24,8 +24,9 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, 
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
     PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations,
-    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight, Pictures pictures, LiveVision live, Jarvis.Core.Tv.TvTalk tv)
+    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight, Pictures pictures, LiveVision live, TvPlaces tvs)
 {
+    private Jarvis.Core.Tv.TvTalk tv => tvs.Now;
     private bool _elsewhere; // another computer is on the TV, and he didn't say "on Server 2": nothing is done on this one unseen
     // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
     private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => AskJsonAsync(config, model, system, user, schema, ct), layouts: new LayoutBook(Path.Combine(paths.Data, "layouts.json")));
@@ -240,6 +241,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         finally { tv.Announce = null; }
         if (_elsewhere)
         {
+            // The main PC is chosen: what's for a computer goes to the JARVIS there.
+            if (tv.Settings.Active == Jarvis.Core.Tv.TvTalk.Pc && Jarvis.Core.Tv.TvTalk.ForHome(request) is null && (OnDesktop(request) || Jarvis.Core.Files.FileOrders.Parse(request) is not null)) return await ToPcAsync(request, from, ct).ConfigureAwait(false);
             if (Jarvis.Core.Tv.TvTalk.ForHome(request) is { } here) (request, _elsewhere) = (here, false);
             else if ((OnDesktop(request) || Jarvis.Core.Files.FileOrders.Parse(request) is not null || ComputerOrders.AsksAboutScreen(request) || ServerRouter.CommandIn(request) is not null)
                 && !RoutineBook.Steps(request, Step).Any(Jarvis.Core.Tv.TvTalk.Knows)) return new TurnResult(ServerAct.Desktop, tv.Refusal, "another computer");
@@ -382,22 +385,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             case ServerAct.Memory when MemoryOrders.Parse(request) is { } order:
                 return Remembering(order, request);
             case ServerAct.ToPc:
-                if (!pc.Paired)
-                {
-                    // A question can still get an answer from here (the model knows the PC isn't linked); an order can't.
-                    if (TalkKind.IsQuestion(request)) return await ChatAsync(request, from, ct).ConfigureAwait(false);
-                    return new TurnResult(act, "I can't reach your PC yet: it isn't linked to me. With the PC on, run jarvis pair-pc on the server.", "not paired");
-                }
-                if (await pc.OnlineAsync(ct).ConfigureAwait(false))
-                {
-                    var (reply, problem) = await pc.AskAsync(request, ct).ConfigureAwait(false);
-                    actions.Add(new ActionRecord(DateTime.Now, ActionMemory.OnPc, request, problem is null, reply ?? "") { Device = "pc" });
-                    return new TurnResult(act, reply ?? Plain(problem), problem);
-                }
-                if (!pc.CanWake) return new TurnResult(act, $"Your {PcWord} is off, and I can't wake it until its network card address is set.", "pc off");
-                _pendingForPc = request;
-                _pendingUntil = DateTime.UtcNow.AddSeconds(45);
-                return new TurnResult(act, $"Your {PcWord} is off. Shall I turn it on?", "pc off");
+                return await ToPcAsync(request, from, ct).ConfigureAwait(false);
             case ServerAct.Desktop when await _dialog.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } reply:
                 return Did(reply);
             // "My wifi password is …": not for the model, the history or a log.
@@ -473,6 +461,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (routines.Handle(request, his) is { } made) return Planned(made);
         if (skills.Prefs.Handle(request, his, now) is { } preferred) return Planned(preferred);
         if (Numbered(request, his, now) is { } corrected) return corrected;
+        request = skills.Calendar.Reminding(skills.Mail.Reminding(request, now), now);
+        if (await skills.Mail.HandleAsync(request, his, now, ct).ConfigureAwait(false) is { } mailed) return new TurnResult(ServerAct.Automation, mailed.Say, mailed.Ok ? null : "account", Private: mailed.Ok);
+        if (await skills.Calendar.HandleAsync(request, his, now, ct).ConfigureAwait(false) is { } dated) return new TurnResult(ServerAct.Automation, dated.Say, dated.Ok ? null : "account", Private: dated.Ok);
         // Before the sentence is taken apart at an "and": it's all part of the task, the condition or the topic.
         if (TaskTalk.Creates(request) && skills.Tasks.Handle(request, his, now) is { } task) return Tasked(task);
         if (AutomationTalk.Creates(request) && skills.Managed.Handle(request, his, now) is { } alert) return Planned(alert);
@@ -597,6 +588,48 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private static TurnResult On(Jarvis.Core.Control.ControlReply r) => new(ServerAct.Control, r.Say, r.Ok ? null : "control", r.Private);
     private static TurnResult Auto(Jarvis.Core.Automations.AutomationReply r) => new(ServerAct.Automation, r.Say, r.Problem, r.Private);
+    private async Task<TurnResult> ToPcAsync(string request, From from, CancellationToken ct)
+    {
+        if (!pc.Paired)
+        {
+            // A question can still get an answer from here (the model knows the PC isn't linked); an order can't.
+            if (TalkKind.IsQuestion(request)) return await ChatAsync(request, from, ct).ConfigureAwait(false);
+            return new TurnResult(ServerAct.ToPc, "I can't reach your PC yet: it isn't linked to me. With the PC on, run jarvis pair-pc on the server.", "not paired");
+        }
+        if (await pc.OnlineAsync(ct).ConfigureAwait(false))
+        {
+            var (reply, problem) = await pc.AskAsync(request, ct).ConfigureAwait(false);
+            actions.Add(new ActionRecord(DateTime.Now, ActionMemory.OnPc, request, problem is null, reply ?? "") { Device = "pc" });
+            return new TurnResult(ServerAct.ToPc, reply ?? Plain(problem), problem);
+        }
+        if (!pc.CanWake) return new TurnResult(ServerAct.ToPc, $"Your {PcWord} is off, and I can't wake it until its network card address is set.", "pc off");
+        _pendingForPc = request;
+        _pendingUntil = DateTime.UtcNow.AddSeconds(45);
+        return new TurnResult(ServerAct.ToPc, $"Your {PcWord} is off. Shall I turn it on?", "pc off");
+    }
+
+    /// <summary>The model with something to read and no tools: an email, a document. What's in it can't make him do anything.</summary>
+    public async Task<string?> ReadingAsync(string system, string text, int most, CancellationToken ct)
+    {
+        var answer = await model.AskAsync([new ChatMessage("system", Jarvis.Core.Config.Owner.Fill(system)), new ChatMessage("user", text)], Keep, most, ct, think: false).ConfigureAwait(false);
+        return answer.Ok && answer.Text.Trim().Length > 0 ? answer.Text.Trim() : null;
+    }
+
+    /// <summary>A new conversation, or an older one gone on with: what was said in it is what he has in mind from now on. His memories aren't touched.</summary>
+    public async Task ConverseAsync(IReadOnlyList<PastTurn>? before, CancellationToken ct)
+    {
+        await _one.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            conversation.Forget();
+            foreach (var t in (before ?? []).TakeLast(config.Model.MemoryTurns)) conversation.Record(t.Said, t.Reply, DateTime.Now, chat: true);
+        }
+        finally { _one.Release(); }
+    }
+
+    /// <summary>A document's question and answer belong to the conversation; the document itself isn't kept.</summary>
+    public void Noted(string said, string reply) { Keep_(new PastTurn(DateTime.Now, said, reply, Talk: true)); conversation.Record(said, reply, DateTime.Now, chat: true); }
+
     private static TurnResult Did(DialogReply reply) => new(ServerAct.Desktop, reply.Say, reply.Ok ? null : "desktop", reply.Private);
 
     private async Task<IReadOnlyList<string>?> ToolsAsync(string request, CancellationToken ct)

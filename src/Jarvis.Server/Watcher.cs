@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Sockets;
 using Jarvis.Core.Devices;
+using Jarvis.Core.Phone;
 using Jarvis.Core.Watch;
 
 namespace Jarvis.Server;
@@ -9,7 +10,7 @@ namespace Jarvis.Server;
 /// Watches his machines: a light reading every minute, containers and the SSH report every other one. Finds the cause when something
 /// lasts, writes it down, and tells his phone when it matters. It only ever reads; nothing here can change a machine.
 /// </summary>
-internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, WatchSettings settings, Incidents incidents, Trend trend, PushSender push) : IDisposable
+internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, WatchSettings settings, Incidents incidents, Trend trend, PushSender push, ApnsSender apns, Readings readings) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private DateTime _savedAt;
@@ -88,11 +89,11 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
             if (c.Kind != ChangeKind.Over) Explain(i, a, now);
             Log.Write($"Watch: {c.Kind.ToString().ToLowerInvariant()}: {id}, {i.What} [{i.Level.ToString().ToLowerInvariant()}{(i.Maintenance ? ", maintenance" : "")}{(i.Known.Length > 0 ? ", known" : "")}]{(c.Kind == ChangeKind.Over ? $", after {Telling.Lasted(i, now)}" : $". {i.Why}")}");
         }
-        if (a.Reading is { } r) trend.Add(id, r, now);
+        if (a.Reading is { } r) { trend.Add(id, r, now); readings.Add(id, r, now); }
 
         // Ones held back earlier (night, cooldown, mute) join in once they may be told.
-        // Without a phone they're only written down; the ones still there when it signs up are told then.
-        var tell = push.Targets.Count == 0 ? [] : changes.Concat(incidents.Held(id).Where(h => changes.All(c => c.Incident.Id != h.Incident.Id))).Where(c => (c.Incident.Level >= Level.Critical || Hushed?.Invoke(c.Incident) != true) && incidents.Tell(c, settings, now)).ToList();
+        // Without a phone to tell they're still in the app's own list.
+        var tell = changes.Concat(incidents.Held(id).Where(h => changes.All(c => c.Incident.Id != h.Incident.Id))).Where(c => (c.Incident.Level >= Level.Critical || Hushed?.Invoke(c.Incident) != true) && incidents.Tell(c, settings, now)).ToList();
         if (tell.Count > 0)
         {
             incidents.Add(Telling.Message(tell, a.Device.Name, i => incidents.Before(i, now).Count, now));
@@ -110,11 +111,23 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
 
     // ------------------------------------------------------------ the notifications
 
+    /// <summary>What he only wants to find in the app, by its group: kept there, never sent.</summary>
+    public Func<string, bool>? InAppOnly { get; set; }
+    public int Unread => incidents.Notices.Count(n => n.Read is null && n.Topic != "test");
+
+    /// <summary>Apple's own notification when the app can get it; until then, or when that fails, the Jarvis Alerts page as before. Never both.</summary>
+    private async Task<string?> DeliverAsync(Notice n, CancellationToken ct)
+    {
+        if (InAppOnly?.Invoke(n.Group) == true && !n.Urgent) return null;
+        var apple = apns.Ready ? await apns.SendAsync(n, Unread, ct).ConfigureAwait(false) : "";
+        return apple is null ? null : push.Targets.Count > 0 ? await push.SendAsync(n, ct).ConfigureAwait(false) : apple.Length > 0 ? apple : "only in the app: no phone is signed up for notifications";
+    }
+
     private async Task SendWaitingAsync(DateTime now, CancellationToken ct)
     {
         foreach (var n in incidents.Notices.Where(n => n.Sent is null && now - n.Made < TimeSpan.FromHours(6)))
         {
-            var problem = await push.SendAsync(n, ct).ConfigureAwait(false);
+            var problem = await DeliverAsync(n, ct).ConfigureAwait(false);
             if (problem is null) Log.Write($"Notification sent: {n.Title}");
             else if (problem != n.Problem) Log.Write($"Notification not sent yet ({problem}): {n.Title}");
             incidents.Edit(() => { n.Problem = problem ?? ""; if (problem is null) n.Sent = DateTime.Now; });
@@ -132,7 +145,7 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
         // In the list before it goes: the phone can confirm it sooner than the push service has answered here.
         n.Sent = DateTime.Now;
         incidents.Add(n);
-        var problem = await push.SendAsync(n, ct).ConfigureAwait(false);
+        var problem = await DeliverAsync(n, ct).ConfigureAwait(false);
         // Made to look old when it failed, so a test never arrives hours later.
         if (problem is not null) incidents.Edit(() => (n.Problem, n.Sent, n.Made) = (problem, null, DateTime.Now.AddDays(-1)));
         incidents.Save();
@@ -141,12 +154,11 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
     }
 
     /// <summary>Something for his phone that isn't an incident: a reminder, a briefing. Not sent now, it's tried again with the next rounds.</summary>
-    public async Task NotifyAsync(string title, string body, string topic, bool urgent, CancellationToken ct)
+    public async Task NotifyAsync(string title, string body, string topic, bool urgent, CancellationToken ct, string category = "")
     {
-        if (push.Targets.Count == 0) return;
-        var n = new Notice { Id = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant(), Made = DateTime.Now, Topic = topic, Title = title, Body = body, Details = body.Length > 500 ? body : "", Urgent = urgent, Sent = DateTime.Now };
+        var n = new Notice { Id = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant(), Made = DateTime.Now, Topic = topic, Category = category, Title = title, Body = body, Details = body.Length > 500 ? body : "", Urgent = urgent, Sent = DateTime.Now };
         incidents.Add(n);
-        var problem = await push.SendAsync(n, ct).ConfigureAwait(false);
+        var problem = await DeliverAsync(n, ct).ConfigureAwait(false);
         if (problem is not null) incidents.Edit(() => (n.Problem, n.Sent) = (problem, null));
         incidents.Save();
         Log.Write(problem is null ? $"Sent to the phone: {topic}." : $"Not on the phone yet ({problem}): {topic}.");
@@ -162,11 +174,11 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
     }
 
     /// <summary>Whether there's a phone to tell.</summary>
-    public bool Reaches => push.Targets.Count > 0;
+    public bool Reaches => true;
 
     public string Delivery(DateTime now)
     {
-        if (push.Targets.Count == 0) return "No phone is signed up for notifications yet. Run jarvis alerts pair on the server.";
+        if (push.Targets.Count == 0 && !apns.Ready) return "Notices are kept in the app. No phone is signed up to be notified while it's closed.";
         var last = incidents.Notices.LastOrDefault();
         if (last is null) return "Your phone is signed up, but I haven't sent anything yet. Say: send a test notification.";
         var name = last.Title.Length > 0 ? $"\"{last.Title}\"" : "the last one";

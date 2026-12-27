@@ -50,13 +50,22 @@ public sealed record PhoneSession(DateTime Started, DateTime Ended, IReadOnlyLis
     public static readonly TimeSpan Pause = TimeSpan.FromMinutes(30);
 
     /// <summary>The newest first. With words to look for: only the conversations that hold all of them, whole.</summary>
-    public static IReadOnlyList<PhoneSession> From(IReadOnlyList<PastTurn> turns, string query, int most)
+    public static IReadOnlyList<PhoneSession> From(IReadOnlyList<PastTurn> turns, string query, int most, IReadOnlyList<SessionBook.Mark>? marks = null)
     {
         var all = new List<List<PastTurn>>();
+        PastTurn? before = null;
+        List<PastTurn>? open = null;
         foreach (var t in turns.OrderBy(t => t.At))
-            if (all.Count > 0 && t.At - all[^1][^1].At <= Pause) all[^1].Add(t); else all.Add([t]);
+        {
+            // Where he pressed "new", or went on with an older one, counts for more than the silence between.
+            var mark = marks?.LastOrDefault(m => m.At <= t.At && (before is null || m.At > before.At) && t.At - m.At <= Pause);
+            if (mark is not null) open = mark.GoesOn is { } g ? all.Find(s => s[0].At.ToString("s") == g.ToString("s")) : null;
+            else if (before is null || t.At - before.At > Pause) open = null;
+            if (open is null) all.Add(open = [t]); else open.Add(t);
+            before = t;
+        }
         var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return [.. all.Where(s => words.All(w => s.Any(t => t.Said.Contains(w, StringComparison.OrdinalIgnoreCase) || t.Reply.Contains(w, StringComparison.OrdinalIgnoreCase))))
-            .Reverse().Take(most).Select(s => new PhoneSession(s[0].At, s[^1].At, s))];
+            .OrderByDescending(s => s[^1].At).Take(most).Select(s => new PhoneSession(s[0].At, s[^1].At, s))];
     }
 }

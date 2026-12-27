@@ -93,6 +93,7 @@ public static class BrainRoutes
         path.StartsWith(ModelPrefix, StringComparison.Ordinal) ? 8 * 1024 * 1024
         : path.StartsWith(SpeechPrefix, StringComparison.Ordinal) ? 4 * 1024 * 1024
         : path.StartsWith(Jarvis.Core.Vision.CameraNetwork.FramePrefix, StringComparison.Ordinal) ? Jarvis.Core.Vision.CameraNetwork.MaxFrame
+        : path == "/phone/document" ? 3 * 1024 * 1024
         : path == "/phone/look" ? 6 * 1024 * 1024 // a photo from the iPhone, as text
         : path == PicturesPath ? 8 * 1024 * 1024 // on the desktop helper, which only this machine reaches
         : 16 * 1024;

@@ -36,11 +36,11 @@ public sealed partial class AccountsTalk(IAccounts accounts)
             }
             return new(canvas ? accounts.Canvas ? "Canvas is connected already, read only." : CanvasHow : accounts.Google ? "Google is connected already, read only." : GoogleHow);
         }
-        if (Writing().IsMatch(t)) return new("I can only read your email and calendar. I don't send, reply, delete or change anything there.", false);
+        if (Writing().IsMatch(t)) return new("By voice I only read your email: I don't send, delete or change anything. In the app you can save a draft or send a reply, after you've read it.", false);
         if (Mail().IsMatch(t))
         {
             if (!his) return new("Your email is only for you.", false);
-            return new(accounts.Google ? await MailAsync(t.Contains("important") || t.Contains("urgent"), ct).ConfigureAwait(false) ?? "I couldn't reach Gmail just now." : GoogleHow);
+            return new(accounts.Google ? await MailAsync(t.Contains("important") || t.Contains("urgent"), ct).ConfigureAwait(false) ?? "I couldn't reach your email just now." : GoogleHow);
         }
         if (Course().IsMatch(t) && (accounts.Canvas || Regex.IsMatch(t, @"\b(?:canvas|assignments?|homework|coursework)\b")))
         {
@@ -54,7 +54,7 @@ public sealed partial class AccountsTalk(IAccounts accounts)
             if (!accounts.Google) return new(GoogleHow);
             var week = t.Contains("week");
             var from = t.Contains("tomorrow") ? now.Date.AddDays(1) : TimeWords.Find(Regex.Replace(t, @"\b(?=(?:sun|mon|tues|wednes|thurs|fri|satur)day\b)", "on "), now) is { } w && !week && !t.Contains("today") ? w.At.Date : now.Date;
-            return new(await EventsAsync(from, week ? 7 : 1, now, true, ct).ConfigureAwait(false) ?? "I couldn't reach your Google Calendar just now.");
+            return new(await EventsAsync(from, week ? 7 : 1, now, true, ct).ConfigureAwait(false) ?? "I couldn't reach your calendar just now.");
         }
         return null;
     }
@@ -62,8 +62,8 @@ public sealed partial class AccountsTalk(IAccounts accounts)
     /// <summary>A question about them: something that may be scheduled.</summary>
     public static bool Asks(string request) => Words.Plain(request) is var t && !Writing().IsMatch(t) && (Mail().IsMatch(t) || Course().IsMatch(t) && Regex.IsMatch(t, @"\b(?:canvas|assignments?|homework|coursework)\b") || Calendar().IsMatch(t) && Mine().IsMatch(t));
 
-    private const string GoogleHow = "Google isn't connected yet. It takes one setup on the server: follow docs/GOOGLE_SETUP.md, then run \"jarvis connect google\". I'll only be able to read.";
-    private const string CanvasHow = "Canvas isn't connected yet. In Canvas, open Calendar and copy the \"Calendar Feed\" link, then run \"jarvis connect canvas\" on the server and paste it there, not here. It only lets me read deadlines.";
+    private const string GoogleHow = "An email or calendar account isn't connected yet. In the app: Settings, Accounts.";
+    private const string CanvasHow = "Canvas isn't connected yet. In Canvas, open Calendar and copy the \"Calendar Feed\" link, then paste it in the app under Settings, Accounts. It only lets me read deadlines.";
 
     /// <param name="full">He asked for it; in a briefing, nothing to say is left out.</param>
     public async Task<string?> EventsAsync(DateTime from, int days, DateTime now, bool full, CancellationToken ct)
@@ -88,7 +88,7 @@ public sealed partial class AccountsTalk(IAccounts accounts)
         if (!accounts.Canvas) return null;
         if (await accounts.CourseworkAsync(ct).ConfigureAwait(false) is not { } all) return full ? null : "I couldn't read Canvas.";
         var some = Coming(all, now, days);
-        if (some.Count == 0) return full ? $"Nothing due on Canvas in the next {days - 1} days." : null;
+        if (some.Count == 0) return !full ? null : CanvasReport.Read(all, now) is { State: not CanvasState.Upcoming } empty ? $"{empty.Say} {empty.Detail}".Trim() : $"Nothing due on Canvas in the next {days - 1} days.";
         return $"Due on Canvas: {string.Join("; ", some.Take(8).Select(i => $"{i.Title}{(i.Course.Length > 0 ? $" for {i.Course.Replace('_', ' ')}" : "")}, {(i.AllDay ? Day(i.At, now) : TimeWords.Say(i.At, now))}"))}{(some.Count > 8 ? $"; and {some.Count - 8} more" : "")}.{(full ? " Its calendar doesn't tell me what you've already handed in." : "")}";
     }
 

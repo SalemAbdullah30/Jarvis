@@ -24,20 +24,21 @@ internal sealed record PhoneParts(ServerConfig Config, string Version, Agenda Ag
 /// The iPhone app's screens (version 2 of the app): cameras, machines, his day, automations, memory. Every request is already checked as signed by a
 /// paired phone. What's private travels through Tailscale only, like the cameras; talking (/phone/ask) stays as it was.
 /// </summary>
-internal sealed class PhoneApi(PhoneParts p)
+internal sealed partial class PhoneApi(PhoneParts p, PhoneExtras x)
 {
-    public const int Level = 2;
+    public const int Level = 3;
     public const string LookPath = "/phone/look";
 
     private static readonly HttpClient Local = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(3) };
     private readonly Dictionary<string, (DateTime At, JsonObject Body)> _kept = [];
 
-    public async Task<Reply?> HandleAsync(string method, string path, JsonObject? json, IPAddress remote, CancellationToken ct)
+    public async Task<Reply?> HandleAsync(string method, string path, JsonObject? json, IPAddress remote, CancellationToken ct, string phone = "")
     {
         if ((method, path) is ("GET", "/phone/about")) return Reply.Json(200, await AboutAsync(CameraNetwork.Private(remote), ct).ConfigureAwait(false));
-        if ((method, path) is not (("GET", "/phone/cameras" or "/phone/devices" or "/phone/alerts" or "/phone/manage" or "/phone/workflows" or "/phone/audio" or "/phone/tools" or "/phone/tv") or
+        if (!IsMore(method, path) && (method, path) is not (("GET", "/phone/cameras" or "/phone/devices" or "/phone/alerts" or "/phone/manage" or "/phone/workflows" or "/phone/audio" or "/phone/tools" or "/phone/tv") or
             ("POST", "/phone/tv" or "/phone/audio" or "/phone/camera" or LookPath or "/phone/device" or "/phone/alerts" or "/phone/day" or "/phone/manage" or "/phone/workflows" or "/phone/history" or "/phone/speech" or "/phone/picture" or "/phone/live"))) return null;
         if (!CameraNetwork.Private(remote)) return Reply.Error(403, "This works through Tailscale only. Turn Tailscale on, and pair with the server's Tailscale name.");
+        if (await MoreAsync(method, path, json, phone, ct).ConfigureAwait(false) is { } more) return more;
         return (method, path) switch
         {
             ("GET", "/phone/tv") => Reply.Json(200, await p.Tv("", "", ct).ConfigureAwait(false)),
@@ -90,7 +91,8 @@ internal sealed class PhoneApi(PhoneParts p)
             [
                 Output("server", "Server 2", "server", p.Voice.MissingFiles()),
                 Output("pc", "Main PC", "pc", !p.Pc.Paired ? "Your PC isn't linked to the server yet." : !pc ? "Your PC is off, or JARVIS isn't running there." : "JARVIS on the PC can't be told to speak from here yet."),
-                .. p.Home.Where(h => h.Kind is "tv" or "speaker").Select(h => Output("home-" + h.Id, h.Name, h.Kind, "Nothing on the server can talk to it yet.")),
+                Output("tv", x.Tvs.Now.Settings.Name is "the TV" ? "TV" : x.Tvs.Now.Settings.Name, "tv", !x.Tvs.Now.Paired ? "The TV isn't paired yet." : x.Tvs.Now.ShowsMe != true ? "The TV isn't showing Server 2 now, so he can't be heard on it." : p.Voice.MissingFiles()),
+                .. p.Home.Where(h => h.Kind is "speaker").Select(h => Output("home-" + h.Id, h.Name, h.Kind, "Nothing on the server can talk to it yet.")),
             ]),
         };
     }
@@ -105,8 +107,9 @@ internal sealed class PhoneApi(PhoneParts p)
 
     private JsonObject Sessions(string query) => new()
     {
-        ["sessions"] = Rows(PhoneSession.From(p.History.All(), query.Length > 100 ? query[..100] : query, 60).Select(s => new JsonObject
+        ["sessions"] = Rows(PhoneSession.From(p.History.All(), query.Length > 100 ? query[..100] : query, 200, x.Sessions.Marks).Select(s => new JsonObject
         {
+            ["name"] = x.Sessions.Name(s.Started),
             ["started"] = At(s.Started), ["ended"] = At(s.Ended), ["turns"] = Rows(s.Turns.Select(t => new JsonObject { ["at"] = At(t.At), ["said"] = t.Said, ["reply"] = t.Reply })),
         })),
     };
@@ -189,7 +192,7 @@ internal sealed class PhoneApi(PhoneParts p)
         return Reply.Json(200, new JsonObject
         {
             ["id"] = d.Id, ["measured"] = At(DateTime.Now), ["online"] = r is not null, ["problem"] = a.Problem is { } why ? VisionTalk.Capital(why) + "." : null,
-            ["maintenance_until"] = At(p.Incidents.MaintenanceUntil(d.Id, DateTime.Now)),
+            ["upkeep"] = d.IsSelf ? Upkeep() : null, ["maintenance_until"] = At(p.Incidents.MaintenanceUntil(d.Id, DateTime.Now)),
             ["services"] = a.Services is { } s ? Rows(s.Select(x => new JsonObject { ["name"] = x.Name, ["ok"] = x.Ok, ["detail"] = x.Detail })) : null,
             ["reading"] = r is null ? null : new JsonObject
             {
@@ -308,8 +311,8 @@ internal sealed class PhoneApi(PhoneParts p)
                     ["items"] = Rows((news["items"] as JsonArray ?? []).OfType<JsonObject>().Take(8).Select(i => new JsonObject { ["title"] = S(i, "title"), ["text"] = S(i, "text"), ["source"] = S(i, "source"), ["link"] = S(i, "link").StartsWith("https://", StringComparison.Ordinal) ? S(i, "link") : "", ["date"] = S(i, "date") })),
                 });
             case "calendar":
-                if (!p.Accounts.Google) return Reply.Json(200, Off("google"));
-                if (await p.Accounts.EventsAsync(now.Date, 7, ct).ConfigureAwait(false) is not { } events) return Reply.Json(200, Failed("Google Calendar couldn't be read just now."));
+                if (p.Accounts.Known.Count == 0 && !p.Accounts.Google) return Reply.Json(200, Off("google"));
+                if (await p.Accounts.EventsAsync(now.Date, 7, ct).ConfigureAwait(false) is not { } events) return Reply.Json(200, Failed("Your calendars couldn't be read just now."));
                 return Reply.Json(200, new JsonObject
                 {
                     ["state"] = "ok",
@@ -317,14 +320,14 @@ internal sealed class PhoneApi(PhoneParts p)
                 });
             case "email":
                 if (!p.Accounts.Google) return Reply.Json(200, Off("google"));
-                if (await p.Accounts.MailAsync(kind == "important", ct).ConfigureAwait(false) is not { } mail) return Reply.Json(200, Failed("Gmail couldn't be read just now."));
+                if (await p.Accounts.MailAsync(kind == "important", ct).ConfigureAwait(false) is not { } mail) return Reply.Json(200, Failed("Your email couldn't be read just now."));
                 return Reply.Json(200, new JsonObject { ["state"] = "ok", ["count"] = mail.Count, ["items"] = Rows(mail.Items.Select(m => new JsonObject { ["title"] = m.Subject, ["source"] = m.From, ["text"] = m.Snippet })) });
             case "assignments":
                 if (!p.Accounts.Canvas) return Reply.Json(200, Off("canvas"));
-                if (await p.Accounts.CourseworkAsync(ct).ConfigureAwait(false) is not { } course) return Reply.Json(200, Failed("Canvas couldn't be read just now."));
+                if (await p.Accounts.CourseworkAsync(ct).ConfigureAwait(false) is not { } course || !p.Accounts.CanvasNow.Connected) return Reply.Json(200, Failed($"{p.Accounts.CanvasNow.Say} {p.Accounts.CanvasNow.Detail}".Trim()));
                 return Reply.Json(200, new JsonObject
                 {
-                    ["state"] = "ok",
+                    ["state"] = "ok", ["say"] = p.Accounts.CanvasNow.Say, ["more"] = p.Accounts.CanvasNow.Detail,
                     ["items"] = Rows(AccountsTalk.Coming(course, now, 22).Take(40).Select(c => new JsonObject { ["title"] = c.Title, ["source"] = c.Course.Replace('_', ' '), ["at"] = At(c.At), ["all_day"] = c.AllDay })),
                 });
             case "briefing":
@@ -358,7 +361,7 @@ internal sealed class PhoneApi(PhoneParts p)
             ["problem"] = problem.Length > 0 ? problem : null, ["now"] = At(now), ["zone"] = TimeZoneInfo.Local.Id, ["city"] = p.Agenda.City,
             ["items"] = Rows(p.Agenda.Items.OrderBy(i => i.Paused).ThenBy(i => i.Due).Select(i => Item(i, now))),
             ["history"] = Rows(p.Runs.All.Where(r => r.Kind != "notice").Reverse().Take(60).Select(r => new JsonObject { ["name"] = VisionTalk.Capital(r.Name), ["kind"] = r.Kind, ["at"] = At(r.At), ["ok"] = r.Ok, ["said"] = r.Said })),
-            ["memory"] = Rows(p.Memory.All().Reverse().Select(f => new JsonObject { ["id"] = f.Id, ["text"] = f.Text, ["created"] = At(f.Created) })),
+            ["memory"] = Rows(p.Memory.All().Reverse().Select(f => new JsonObject { ["id"] = f.Id, ["text"] = f.Text, ["category"] = f.Category ?? MemoryKinds.Of(f.Text), ["created"] = At(f.Created) })),
             ["tells"] = Rows(Prefs.Kinds.Select(k => new JsonObject { ["id"] = k.Key, ["name"] = VisionTalk.Capital(k.Key), ["what"] = VisionTalk.Capital(k.Value.What) + ".", ["on"] = prefs.Wants(k.Key) })),
             ["quiet_from"] = prefs.QuietFrom, ["quiet_to"] = prefs.QuietTo, ["most_per_day"] = prefs.MostPerDay, ["hushed"] = prefs.Hushed.Count, ["aloud"] = p.Agenda.Aloud,
             ["metrics"] = Rows(WatchRule.Metrics.Select(m => new JsonObject { ["id"] = m.Key, ["name"] = VisionTalk.Capital(m.Value.Name), ["unit"] = m.Value.Unit })),
@@ -387,6 +390,7 @@ internal sealed class PhoneApi(PhoneParts p)
                 if (value.Length is < 2 or > 40 || !value.All(c => char.IsLetter(c) || c is ' ' or '\'' or '-')) problem = "That isn't the name of a city.";
                 else { p.Agenda.City = value; problem = null; }
                 break;
+            case "sort_memory": problem = MemoryKinds.All.Contains(value) && p.Memory.Sort(id, value) ? null : "That one is gone."; break;
             case "aloud": p.Agenda.Aloud = value == "on"; problem = null; break;
             case "most":
                 problem = int.TryParse(value, CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 50 ? null : "Choose 1 to 50.";

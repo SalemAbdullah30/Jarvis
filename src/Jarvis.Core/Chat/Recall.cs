@@ -178,6 +178,18 @@ public sealed partial class ConversationHistory
         }
     }
 
+    /// <summary>One conversation, by the moments of its turns. What he asked to be remembered isn't in here and stays.</summary>
+    public int Remove(IReadOnlySet<DateTime> at)
+    {
+        lock (_lock)
+        {
+            var turns = Load();
+            var n = turns.RemoveAll(t => at.Contains(t.At));
+            if (n > 0) SaveAll(turns);
+            return n;
+        }
+    }
+
     /// <summary>"yesterday", "this morning", "last week", "today" → a time window (else the last 90 days).</summary>
     public static (DateTime From, DateTime To) When(string query, DateTime now)
     {

@@ -35,6 +35,8 @@ public sealed partial class VisualMemory
 
     public IReadOnlyList<Sighting> All { get { lock (_lock) return [.. _all]; } }
 
+    public void Clear() { lock (_lock) { _all.Clear(); Save(null); } }
+
     public void Add(Sighting s)
     {
         lock (_lock)

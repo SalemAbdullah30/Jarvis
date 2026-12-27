@@ -23,13 +23,19 @@ public sealed class Prefs
     /// <summary>Incidents he doesn't want to hear about again unless they get critical (device/kind/subject).</summary>
     public List<string> Hushed { get; set; } = [];
 
-    public const string Deadlines = "deadlines", HeadsUp = "heads-ups", Unusual = "unusual usage", Failures = "repeated failures", Nudges = "task nudges";
+    /// <summary>Groups of notices that are only kept in the app, not sent: servers, email, …</summary>
+    public List<string> InAppOnly { get; set; } = [];
+
+    public const string Deadlines = "deadlines", HeadsUp = "heads-ups", Unusual = "unusual usage", Failures = "repeated failures", Nudges = "task nudges", Mail = "important email", Moved = "changed deadlines", Meetings = "calendar reminders";
     public static readonly IReadOnlyDictionary<string, (bool Standard, string What)> Kinds = new Dictionary<string, (bool, string)>
     {
         [Deadlines] = (true, "a task or assignment is almost due, or has just become overdue"),
         [HeadsUp] = (true, "an important reminder is an hour away"),
         [Unusual] = (true, "a server uses far more than it normally does"),
         [Failures] = (true, "the same thing keeps failing"),
+        [Mail] = (true, "an important new email came in"),
+        [Moved] = (true, "Canvas moved a deadline"),
+        [Meetings] = (true, "something on a calendar starts in 15 minutes"),
         [Nudges] = (false, "every evening, the overdue and high priority tasks that are still open"),
     };
     public bool Wants(string kind) => On.TryGetValue(kind, out var on) ? on : Kinds[kind].Standard;

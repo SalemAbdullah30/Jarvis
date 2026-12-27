@@ -48,6 +48,11 @@ public sealed class Notice
     public DateTime? Sent { get; set; }
     public DateTime? Arrived { get; set; }
     public string Problem { get; set; } = "";
+    /// <summary>He has seen it in the app.</summary>
+    public DateTime? Read { get; set; }
+    /// <summary>servers, reminders, deadlines, email, calendar, automations, briefings or other; empty in older ones.</summary>
+    public string Category { get; set; } = "";
+    public string Group => Category.Length > 0 ? Category : Topic.StartsWith("agenda-", StringComparison.Ordinal) ? "reminders" : Topic == "test" ? "other" : "servers";
 }
 
 /// <summary>
@@ -216,9 +221,11 @@ public sealed class Incidents(string? file)
         lock (_gate)
         {
             _all.Notices.Add(n);
-            if (_all.Notices.Count > 60) _all.Notices.RemoveRange(0, _all.Notices.Count - 60);
+            if (_all.Notices.Count > 300) _all.Notices.RemoveRange(0, _all.Notices.Count - 300);
         }
     }
+
+    public void RemoveNotices(Predicate<Notice> which) { lock (_gate) _all.Notices.RemoveAll(which); }
 
     public bool Arrived(string id, DateTime now)
     {

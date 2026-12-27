@@ -104,6 +104,12 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
                 return Reply.Json(200, new JsonObject { ["ok"] = true, ["closed"] = await PictureWindow.CloseAsync(ct) });
             case ("POST", "/desktop/capture"):
                 return Reply.Json(200, await PictureWindow.CaptureAsync(ct));
+            case ("POST", "/desktop/input"):
+                // From his app, on the picture of the screen he's looking at. Checked here piece by piece; nothing else of it goes to the extension.
+                if (await DesktopSession.LockedAsync(ct)) return Reply.Json(200, new JsonObject { ["ok"] = false, ["say"] = "The desktop is locked." });
+                return Reply.Json(200, await RemoteInput.DoAsync(json, ct));
+            case ("POST", "/desktop/folder"):
+                return Reply.Json(200, await HomeFolder.LookAsync(S("path"), json["open"]?.GetValue<bool>() == true, ct));
             case ("POST", "/desktop/run"):
                 var command = S("command");
                 if (command.Trim().Length == 0) return Reply.Error(400, "no command");

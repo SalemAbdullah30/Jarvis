@@ -7,7 +7,7 @@ namespace Jarvis.Core.Tv;
 /// <summary>What the TV itself reports. It never says which HDMI input is on the screen, only that its input viewer is in front.</summary>
 /// <param name="On">Null: unknown, there's no connection.</param>
 /// <param name="App">The package in front: "com.netflix.ninja".</param>
-public sealed record TvState(bool Connected, bool? On = null, string App = "", int? Volume = null, int VolumeMax = 100, bool Muted = false, string Address = "", string? Problem = null);
+public sealed record TvState(bool Connected, bool? On = null, string App = "", int? Volume = null, int VolumeMax = 100, bool Muted = false, string Address = "", string? Problem = null, int? Input = null);
 
 /// <summary>The remote control: sends, and reports what the TV says. Sent isn't done.</summary>
 public interface ITv
@@ -20,6 +20,8 @@ public interface ITv
     Task<bool> UntilAsync(Func<TvState, bool> there, TimeSpan patience, CancellationToken ct);
     /// <summary>For a TV that has gone off the network: a wake-up packet, and another try to connect.</summary>
     Task WakeAsync(CancellationToken ct);
+    /// <summary>It says which HDMI input is showing (VIZIO does, Android TV doesn't): then nothing has to be asked.</summary>
+    bool ReportsInput => false;
 }
 
 /// <summary>An HDMI input, by the number the TV itself shows for it, and the computer plugged into it: two different things.</summary>
@@ -50,6 +52,8 @@ public sealed class TvSettings
     public string Active { get; set; } = Home;
     /// <summary>Where his voice goes while the TV shows something else ("L80"); empty: it stays where it is, and he can't be heard there.</summary>
     public string AwaySound { get; set; } = "";
+    /// <summary>VIZIO's sign-in, given when it was paired. Never logged or shown.</summary>
+    public string Token { get; set; } = "";
 
     public const string Home = "server2", Other = "server1";
 
@@ -107,7 +111,8 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     private readonly SemaphoreSlim _one = new(1, 1);
     private DateTime _steering; // the last arrow or OK for the TV: "down" alone goes on from there
     private (int Port, string Before, DateTime Until)? _asked; // "do you see Server 1?"
-    private int _shown; // the input opened last; 0 when that isn't known
+    private int _last;
+    private int _shown { get => tv.ReportsInput ? tv.State.Input ?? 0 : _last; set => _last = value; } // the input opened last, or what the TV reports; 0 when that isn't known
     private string _opened = ""; // the link opened last, and when: "that's HDMI 3" is about that
     private DateTime _openedAt;
     private List<string>? _learning; // the links still to try; the first is on the TV now
@@ -117,7 +122,8 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     public bool Paired => settings.Address.Length > 0;
     /// <summary>His orders are for this computer.</summary>
     public bool Here => settings.Active == TvSettings.Home;
-    public string ActiveName => settings.Inputs.FirstOrDefault(i => i.Computer == settings.Active)?.Name ?? "Server 2";
+    public const string Pc = "pc";
+    public string ActiveName => settings.Active == Pc ? "your main PC" : settings.Inputs.FirstOrDefault(i => i.Computer == settings.Active)?.Name ?? (settings.Active == TvSettings.Other ? "Server 1" : "Server 2");
     /// <summary>He has said that he sees it.</summary>
     public bool Confirmed { get; private set; }
     /// <summary>Whether this computer's picture and sound can be on the TV: false when it surely shows something else, null when that isn't known.</summary>
@@ -267,6 +273,14 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
         _learning = null;
         if (Announce is { } say && input.Computer != TvSettings.Home && settings.AwaySound.Length == 0) await say($"Switching to HDMI {input.Port}. You won't hear me there. Tell me whether the TV shows that number.").ConfigureAwait(false);
         if (await OpenAsync(input.Link, now, ct).ConfigureAwait(false) is { } problem) return new($"The TV didn't open HDMI {input.Port}: {problem}.", false);
+        if (tv.ReportsInput)
+        {
+            if (!await tv.UntilAsync(s => s.Input == input.Port, TimeSpan.FromSeconds(8), ct).ConfigureAwait(false)) return new($"I told the TV to go to HDMI {input.Port}, but it reports {(tv.State.Input is { } other ? $"HDMI {other}" : "something else")}.", false);
+            if (input.Computer.Length > 0) settings.Active = input.Computer;
+            input.Seen = Confirmed = true;
+            save();
+            return new($"The TV is on {Named(input)}.{(input.Computer == TvSettings.Other ? " I can't open or click anything on it: its agent isn't installed." : "")}");
+        }
         var before = settings.Active;
         // An input with nothing of his on it doesn't change who his orders are for.
         (_shown, settings.Active, Confirmed) = (input.Port, input.Computer.Length > 0 ? input.Computer : settings.Active, false);
@@ -288,7 +302,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
         }
         // The TV only reports its input viewer, not which input is in it. From one input to another it would report nothing, so its settings open for a moment in between:
         // its viewer coming back then shows that it did what it was told.
-        if (tv.State.App == settings.Viewer)
+        if (tv.State.App == settings.Viewer && !tv.ReportsInput)
         {
             if (await tv.KeyAsync("SETTINGS", ct).ConfigureAwait(false) is { } lost) return lost;
             if (!await tv.UntilAsync(s => s.App != settings.Viewer, TimeSpan.FromSeconds(4), ct).ConfigureAwait(false)) return "it isn't reacting";
@@ -302,6 +316,15 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
         }
         (_shown, _opened) = (0, "");
         return $"it's still showing {Front}";
+    }
+
+    /// <summary>Another computer for his orders, without touching the TV: it's off, somewhere else, or there's none.</summary>
+    public TvReply Choose(string computer)
+    {
+        if (computer is not (TvSettings.Home or TvSettings.Other or Pc)) return new("I don't know that computer.", false);
+        if (settings.Active != computer) (settings.Active, Confirmed) = (computer, false);
+        save();
+        return new($"Your orders are for {ActiveName} now.");
     }
 
     /// <summary>His answer on the app's buttons: whether the TV shows the number that was asked for.</summary>
@@ -476,5 +499,5 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     /// <summary>"Open Firefox on Server 2": he says which one, so it's done there although another one is on the TV. Null: he didn't say.</summary>
     public static string? ForHome(string request) => Regex.Match(request, @"^(?<x>.{3,}?),? on (?:server (?:two|2)|jarvis(?:'s)?(?: (?:server|computer|desktop))?|your (?:own )?(?:server|computer|desktop|screen))[.!]?$", RegexOptions.IgnoreCase) is { Success: true } m ? m.Groups["x"].Value : null;
 
-    public string Refusal => $"{ActiveName} is the computer you're on, and I can't control it: its agent isn't installed. Say \"switch back to Jarvis\", or add \"on Server 2\" to do it here.";
+    public string Refusal => settings.Active == Pc ? "Your orders are for the main PC now, and that can't be done there. Say \"switch back to Jarvis\", or add \"on Server 2\" to do it here." : $"{ActiveName} is the computer you're on, and I can't control it: its agent isn't installed. Say \"switch back to Jarvis\", or add \"on Server 2\" to do it here.";
 }

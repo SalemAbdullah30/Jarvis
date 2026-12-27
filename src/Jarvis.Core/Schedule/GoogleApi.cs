@@ -12,6 +12,8 @@ namespace Jarvis.Core.Schedule;
 public static class GoogleApi
 {
     public const string Scopes = "https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/gmail.readonly";
+    /// <summary>Asked for when he allows drafts, sending and new events for an account.</summary>
+    public const string WriteScopes = Scopes + " https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.compose";
     public const string TokenUrl = "https://oauth2.googleapis.com/token";
 
     public sealed record Client(string Id, string Secret);
@@ -46,10 +48,10 @@ public static class GoogleApi
 
     public static string State() => Base64Url(RandomNumberGenerator.GetBytes(18));
 
-    public static string AuthUrl(string clientId, string redirect, string challenge, string state) =>
+    public static string AuthUrl(string clientId, string redirect, string challenge, string state, bool write = false) =>
         "https://accounts.google.com/o/oauth2/v2/auth?response_type=code" +
         $"&client_id={Uri.EscapeDataString(clientId)}&redirect_uri={Uri.EscapeDataString(redirect)}" +
-        $"&scope={Uri.EscapeDataString(Scopes)}&code_challenge={challenge}&code_challenge_method=S256" +
+        $"&scope={Uri.EscapeDataString(write ? WriteScopes : Scopes)}&code_challenge={challenge}&code_challenge_method=S256" +
         $"&state={state}&access_type=offline&prompt=consent";
 
     /// <summary>From the browser's request line ("GET /?state=..&code=.. HTTP/1.1"): the code, or the error Google sent.</summary>
@@ -128,6 +130,31 @@ public static class GoogleApi
         return list;
     }
 
+    public static string EventsUrl(string calendar, DateTime from, DateTime to) =>
+        $"https://www.googleapis.com/calendar/v3/calendars/{Uri.EscapeDataString(calendar)}/events?singleEvents=true&orderBy=startTime&maxResults=250&timeMin={GraphApi.Utc(from)}&timeMax={GraphApi.Utc(to)}";
+
+    /// <summary>Events with their calendar, place and end, on this clock.</summary>
+    public static IReadOnlyList<CalItem> Items(string json, string calendar, string name)
+    {
+        var list = new List<CalItem>();
+        static (DateTime At, bool AllDay)? When(JsonElement e, string which) => !e.TryGetProperty(which, out var t) ? null
+            : GraphApi.Text(t, "dateTime") is { Length: > 0 } at && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.None, out var exact) ? (DateTime.SpecifyKind(TimeZoneInfo.ConvertTime(exact, TimeZoneInfo.Local).DateTime, DateTimeKind.Unspecified), false)
+            : DateTime.TryParseExact(GraphApi.Text(t, "date"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? (day, true) : null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("items", out var items)) return list;
+            foreach (var e in items.EnumerateArray())
+            {
+                if (GraphApi.Text(e, "status") == "cancelled" || When(e, "start") is not { } start) continue;
+                var title = GraphApi.Text(e, "summary");
+                list.Add(new(GraphApi.Text(e, "id"), calendar, name, title.Length > 0 ? title : "An event with no title", start.At, When(e, "end")?.At ?? start.At, start.AllDay, GraphApi.Text(e, "location")));
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
+        return list;
+    }
+
     public const string UnreadQuery = "is:unread in:inbox category:primary newer_than:2d";
 
     /// <summary>What Gmail itself marked as important.</summary>
@@ -137,7 +164,7 @@ public static class GoogleApi
         $"https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults={max}&q={Uri.EscapeDataString(query)}";
 
     public static string MessageUrl(string id) =>
-        $"https://gmail.googleapis.com/gmail/v1/users/me/messages/{Uri.EscapeDataString(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject";
+        $"https://gmail.googleapis.com/gmail/v1/users/me/messages/{Uri.EscapeDataString(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=To";
 
     public static (IReadOnlyList<string> Ids, int Estimate) ParseMessageList(string json)
     {

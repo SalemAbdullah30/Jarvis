@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Jarvis.Core.Chat;
 
-public sealed record MemoryFact(string Id, string Text, DateTime Created);
+public sealed record MemoryFact(string Id, string Text, DateTime Created, string? Category = null);
 
 /// <summary>
 /// Things the owner asks JARVIS to remember ("my Steam games are on D:", "my main game is Call of Duty").
@@ -77,6 +77,17 @@ public sealed partial class LongTermMemory
 
     /// <summary>The one he means by its place in the list he was read ("number 3"), or null.</summary>
     public MemoryFact? Numbered(int n) { lock (_lock) return n >= 1 && n <= _facts.Count ? _facts[n - 1] : null; }
+
+    public bool Sort(string id, string? category)
+    {
+        lock (_lock)
+        {
+            if (_facts.FindIndex(f => f.Id == id) is not (>= 0 and var i)) return false;
+            _facts[i] = _facts[i] with { Category = category };
+            Save();
+            return true;
+        }
+    }
 
     /// <summary>Other words for the same fact, at its place in the list.</summary>
     public (bool Ok, string Message) Correct(string id, string text)

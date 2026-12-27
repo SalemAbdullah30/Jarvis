@@ -24,7 +24,7 @@ public static class Telling
         var order = changes.OrderBy(c => c.Kind == ChangeKind.Over).ThenByDescending(c => c.Incident.Kind == Kinds.Unreachable).ThenByDescending(c => c.Incident.Level).ToList();
         var (kind, first) = (order[0].Kind, order[0].Incident);
         var rest = order.Skip(1).Select(c => c.Incident.What).Distinct().ToList();
-        var n = new Notice { Id = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant(), Made = now, Topic = first.Id };
+        var n = new Notice { Id = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant(), Made = now, Topic = first.Id, Category = "servers" };
         if (kind == ChangeKind.Over)
         {
             n.Title = rest.Count == 0 ? $"Resolved: {Over(first, device)}" : $"Resolved on {device}: {order.Count} problems";

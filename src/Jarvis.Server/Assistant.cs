@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Jarvis.Core.Assistant;
+using Jarvis.Core.Schedule;
 using Jarvis.Core.Automations;
 using Jarvis.Core.Devices;
 using Jarvis.Core.Watch;
@@ -80,7 +81,7 @@ internal sealed class Assistant(Agenda agenda, AgendaTalk talk, AutomationDialog
         managed.Sent(n.Kind, now);
         // The push service wants a short name of plain letters, the same for the same thing.
         var topic = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(n.Key)))[..20].ToLowerInvariant();
-        await watcher.NotifyAsync(n.Title, n.Say, topic, n.Urgent, _stop.Token).ConfigureAwait(false);
+        await watcher.NotifyAsync(n.Title, n.Say, topic, n.Urgent, _stop.Token, n.Kind switch { Prefs.Deadlines or Prefs.Moved => "deadlines", Prefs.Mail => "email", Prefs.Meetings => "calendar", Prefs.HeadsUp or Prefs.Nudges => "reminders", _ => "servers" }).ConfigureAwait(false);
     }
 
     private async Task LookAheadAsync(DateTime now)
@@ -88,7 +89,36 @@ internal sealed class Assistant(Agenda agenda, AgendaTalk talk, AutomationDialog
         var course = accounts.Canvas ? await accounts.CourseworkAsync(_stop.Token).ConfigureAwait(false) ?? [] : [];
         // An assignment with only a date is due at the end of that day.
         var due = course.Where(c => c.Assignment).Select(c => (c.Id, Title: c.Course.Length > 0 ? $"{c.Title} for {c.Course.Replace('_', ' ')}" : c.Title, Due: c.AllDay ? c.At.Date.AddDays(1).AddMinutes(-1) : c.At)).ToList();
+        foreach (var n in await ComingAsync(now).ConfigureAwait(false)) await TellAsync(n, now).ConfigureAwait(false);
         foreach (var n in Heads.Due(tasks, agenda, due, now).Concat(Heads.Failing(incidents.All, runs, Name, prefs.Now.Hushed, now)).ToList()) await TellAsync(n, now).ConfigureAwait(false);
+    }
+
+    private DateTime _mailAt, _calendarAt;
+    private IReadOnlyList<CalItem> _soon = [];
+
+    /// <summary>Important new email, looked for every five minutes, and what's about to start. Only of accounts he wants to hear about; each once.</summary>
+    private async Task<IReadOnlyList<Nudge>> ComingAsync(DateTime now)
+    {
+        var some = new List<Nudge>();
+        var loud = accounts.All.Where(a => a.Notify).ToList();
+        if (prefs.Now.Wants(Prefs.Mail) && loud.Exists(a => a.Provider != "feed") && now - _mailAt >= TimeSpan.FromMinutes(5))
+        {
+            _mailAt = now;
+            foreach (var a in loud.Where(a => a.Provider != "feed"))
+                foreach (var m in (await accounts.ListAsync(new(a.Id, Unread: true, Important: true, Most: 5), _stop.Token).ConfigureAwait(false)).Items.Where(m => now - m.At < TimeSpan.FromHours(1)))
+                    some.Add(new($"mail-{a.Id}-{m.Id}", Prefs.Mail, $"{m.From}{(loud.Count > 1 ? $" ({a.Name})" : "")}", m.Subject.Length > 0 ? m.Subject : m.Snippet, TimeSpan.FromDays(59)));
+        }
+        if (!prefs.Now.Wants(Prefs.Meetings) || !accounts.Google && !accounts.Canvas) return some;
+        if (now - _calendarAt >= TimeSpan.FromMinutes(10)) { _calendarAt = now; _soon = (await accounts.ItemsAsync(now, now.AddHours(2), _stop.Token).ConfigureAwait(false)) ?? _soon; }
+        some.AddRange(_soon.Where(i => !i.AllDay && !i.Assignment && i.Start > now && i.Start - now <= TimeSpan.FromMinutes(15) && accounts.All.All(a => a.Notify || !i.Calendar.StartsWith(a.Id + "/", StringComparison.Ordinal)))
+            .Select(i => new Nudge($"cal-{i.Id}-{i.Start:MMddHHmm}", Prefs.Meetings, i.Title, $"Starts at {TimeWords.Clock(i.Start)}{(i.Place.Length > 0 ? $", {i.Place}" : "")}.", TimeSpan.FromDays(59), Urgent: true)));
+        return some;
+    }
+
+    public void DeadlineMoved(CourseItem i, DateTime was)
+    {
+        var now = DateTime.Now;
+        _ = Task.Run(() => SafelyAsync(() => TellAsync(new($"moved-{i.Id}-{i.At:yyyyMMddHHmm}", Prefs.Moved, $"Deadline moved: {i.Title}", $"It's due {TimeWords.Say(i.At, now)} now; before, {TimeWords.Say(was, now)}.{(i.Course.Length > 0 ? $" {i.Course.Replace('_', ' ')}." : "")}", TimeSpan.FromDays(59)), now)));
     }
 
     private string Name(string id) => registry.Find(id)?.Name ?? id;
@@ -148,7 +178,7 @@ internal sealed class Assistant(Agenda agenda, AgendaTalk talk, AutomationDialog
             managed.Sent(item.Id, DateTime.Now);
             // A desktop order that worked shows by itself; anything with something to say, or that failed, goes to the phone too.
             if (asked || done.Problem is not null || done.Act != Core.Server.ServerAct.Desktop)
-                await watcher.NotifyAsync(title, done.Reply, "agenda-" + item.Id, false, ct).ConfigureAwait(false);
+                await watcher.NotifyAsync(title, done.Reply, "agenda-" + item.Id, false, ct, DayBrief.Asks(item.Text, now) is not null ? "briefings" : "automations").ConfigureAwait(false);
             return;
         }
         talk.Fired(item, now);

@@ -49,9 +49,11 @@ internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile
     public async Task<bool> ReadyAsync(CancellationToken ct) =>
         (await SendAsync(HttpMethod.Get, "desktop/status", null, ct).ConfigureAwait(false))?["extension"]?.GetValue<bool>() == true;
 
-    public async Task<DesktopOutcome> DoAsync(DesktopCommand c, CancellationToken ct)
+    public Task<DesktopOutcome> DoAsync(DesktopCommand c, CancellationToken ct) => Blocked?.Invoke() is { } blocked ? Task.FromResult(new DesktopOutcome(false, blocked)) : DoHereAsync(c, ct);
+
+    /// <summary>For a button in his app that names this computer.</summary>
+    public async Task<DesktopOutcome> DoHereAsync(DesktopCommand c, CancellationToken ct)
     {
-        if (Blocked?.Invoke() is { } blocked) return new(false, blocked);
         var r = await SendAsync(HttpMethod.Post, "desktop/do", new JsonObject
         {
             ["kind"] = c.Kind.ToString(), ["target"] = c.Target, ["value"] = c.Value, ["window"] = c.WindowId, ["app"] = c.AppId,
@@ -114,6 +116,11 @@ internal sealed class DesktopLink(ServerDesktopSettings settings, string keyFile
         var r = await SendAsync(HttpMethod.Post, "desktop/capture", [], ct).ConfigureAwait(false);
         return r?["ok"]?.GetValue<bool>() == true && r["jpeg"]?.ToString() is { Length: > 0 } jpeg ? (Convert.FromBase64String(jpeg), null) : (null, r?["error"]?.ToString() ?? "the desktop helper isn't answering");
     }
+
+    /// <summary>A touch on the picture of the screen, or keys, from his app: he sees this computer there, whatever the TV shows.</summary>
+    public async Task<(bool Ok, string Say)> InputAsync(JsonObject input, CancellationToken ct) => await SendAsync(HttpMethod.Post, "desktop/input", input, ct).ConfigureAwait(false) is { } r ? (r["ok"]?.GetValue<bool>() == true, r["say"]?.ToString() ?? r["error"]?.ToString() ?? "") : (false, NotRunning);
+
+    public async Task<JsonObject> FolderAsync(string path, bool open, CancellationToken ct) => await SendAsync(HttpMethod.Post, "desktop/folder", new JsonObject { ["path"] = path, ["open"] = open }, ct).ConfigureAwait(false) as JsonObject ?? new() { ["ok"] = false, ["say"] = NotRunning };
 
     /// <summary>The emergency stop on the agent's side: ends what's under way there.</summary>
     public Task HaltAsync() => SendAsync(HttpMethod.Post, "desktop/halt", [], CancellationToken.None);

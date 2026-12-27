@@ -62,8 +62,9 @@ internal sealed class ServerApp : IDisposable
     private readonly Pictures _pictures;
     private readonly LiveVision _live;
     private readonly PhoneApi _phone;
-    private readonly TvLink _tvLink;
-    private readonly Jarvis.Core.Tv.TvTalk _tv;
+    private readonly TvPlaces _tvs;
+    private Jarvis.Core.Tv.TvTalk _tv => _tvs.Now;
+    private readonly ApnsSender _apns;
 
     public ServerApp(ServerConfig config, AppPaths paths)
     {
@@ -101,7 +102,12 @@ internal sealed class ServerApp : IDisposable
         _incidents = new Incidents(Path.Combine(paths.Data, "incidents.json"));
         _push = new PushSender(Path.Combine(paths.Data, "push"));
         var trend = new Trend();
-        _watcher = new Watcher(_registry, _monitor, watch, _incidents, trend, _push);
+        _apns = new ApnsSender(Path.Combine(paths.Data, "push"));
+        // Limits he set in the app; config/watch.json stays as he wrote it.
+        var limitsFile = Path.Combine(paths.Data, "limits.json");
+        foreach (var (device, mine) in Stored.Read<Dictionary<string, Dictionary<string, Jarvis.Core.Watch.Limit>>>(limitsFile) ?? []) foreach (var (kind, limit) in mine) (watch.DeviceLimits.TryGetValue(device, out var had) ? had : watch.DeviceLimits[device] = [])[kind] = limit;
+        var readings = new Jarvis.Core.Phone.Readings(Path.Combine(paths.Data, "readings.json"));
+        _watcher = new Watcher(_registry, _monitor, watch, _incidents, trend, _push, _apns, readings) { InAppOnly = group => prefs.Now.InAppOnly.Contains(group) };
         var devices = new DeviceDialog(_registry, _monitor);
         var actions = new ActionMemory(Path.Combine(paths.Data, "actions.json"));
         var incidentTalk = new WatchTalk(_registry, _incidents, trend, watch, devices.Talk)
@@ -150,6 +156,8 @@ internal sealed class ServerApp : IDisposable
         var research = new ResearchTalk(Path.Combine(paths.Data, "research.json"), (topic, arabic, ct) => automations.BodyAsync("research", new() { ["topic"] = topic }, arabic, ct));
         _accounts = new Accounts(paths.Data);
         var accountsTalk = new AccountsTalk(_accounts);
+        var mailTalk = new Jarvis.Core.Mail.MailTalk(_accounts) { Ask = (system, text, most, ct) => _brain!.ReadingAsync(system, text, most, ct) };
+        _accounts.Moved += (item, was) => _assistant!.DeadlineMoved(item, was);
         var prefsTalk = new PrefsTalk(prefs, zone =>
         {
             var before = DateTime.Now;
@@ -169,13 +177,14 @@ internal sealed class ServerApp : IDisposable
         _pictures = new Pictures(config.Vision, _sight, _desktop);
         _live = new LiveVision(config.Vision, _sight, _eyes, () => _brain!.Busy || _voice.Speaking);
         history.Forgotten += _ => _pictures.Shelf.Clear();
-        _tvLink = new TvLink(Path.Combine(paths.Data, "tv"), paths.Resolve("tools/androidtv"));
-        _tv = new Jarvis.Core.Tv.TvTalk(_tvLink.Settings, _tvLink, _tvLink.Save);
-        _tvLink.Changed += () => _ = Task.Run(SoundFollowsTvAsync);
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts), _sight, _pictures, _live, _tv);
+        _tvs = new TvPlaces(paths.Data, paths.Resolve("tools/androidtv"));
+        _tvs.Changed += () => _ = Task.Run(SoundFollowsTvAsync);
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts, mailTalk, new CalendarTalk(_accounts)), _sight, _pictures, _live, _tvs);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _phone = new PhoneApi(new(config, Version, agenda, tasks, runs, prefs, _memory, history, routines, _accounts, management, _assistant, _automations, automations, _registry, _monitor,
-            _incidents, _watcher, _push, _sight, _pictures, _live, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff, RoomAsync, ChangeRoomAsync, TvAsync));
+            _incidents, _watcher, _push, _sight, _pictures, _live, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff, RoomAsync, ChangeRoomAsync, TvAsync),
+            new(new Jarvis.Core.Phone.SessionBook(Path.Combine(paths.Data, "conversations.json")), readings, watch, limitsFile, _apns, _desktop, _tvs, mailTalk, actions));
+        history.Forgotten += day => { if (day is null) _phone.Names.Forget(null); };
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
     }
@@ -229,7 +238,7 @@ internal sealed class ServerApp : IDisposable
         Log.Write($"Automations: {_automations.Workflows.Count(w => w.Enabled)} approved workflow(s) in n8n.");
         _alerts.Start();
         _watcher.Start();
-        _tvLink.Start();
+        _tvs.Start();
         _assistant.Start();
         _ = Task.Run(async () => Log.Write(!_config.Desktop.Enabled ? "Desktop control: off (desktop.enabled)."
             : await _desktop.ReadyAsync(CancellationToken.None) ? "Desktop control: ready (the Ubuntu desktop on the TV)."
@@ -281,6 +290,7 @@ internal sealed class ServerApp : IDisposable
         room["conversation_seconds"] = _config.Listen.ConversationSeconds;
         room["interrupt"] = _config.Listen.Interrupt;
         room["voice_only"] = _voiceOnly.Active;
+        room["voice_samples"] = _voiceOnly.Print.Samples;
         return room;
     }
 
@@ -296,6 +306,21 @@ internal sealed class ServerApp : IDisposable
     private async Task<JsonObject> ChangeRoomAsync(string what, string value, CancellationToken ct)
     {
         string? problem = null;
+        if (what == "enroll")
+        {
+            // His voice, as the room's microphone hears it: said while the app counts down.
+            if (_voiceOnly.MissingFiles() is { } missing) problem = missing;
+            else if (_brain.ListenMode == "off") problem = "The room's microphone is off.";
+            else
+            {
+                StartMic();
+                var audio = await _loop!.CaptureAsync(TimeSpan.FromSeconds(6)).WaitAsync(TimeSpan.FromSeconds(16), ct).ConfigureAwait(false);
+                (_, problem) = await _voiceOnly.EnrollAsync(audio, MicStream.SampleRate).ConfigureAwait(false);
+            }
+            var after = await RoomAsync(ct).ConfigureAwait(false);
+            after["problem_change"] = problem;
+            return after;
+        }
         if (what is "output" or "volume")
         {
             var set = await _sound.TellAsync(new JsonObject { ["do"] = what, ["to"] = value }, ct).ConfigureAwait(false);
@@ -353,13 +378,15 @@ internal sealed class ServerApp : IDisposable
                 "learn" => !_tv.Learning ? new("Nothing is being learned now.", false) : await _tv.LearnedAsync(value is "1" or "2" or "3" or "4" ? value[0] - '0' : 0, acting.Token).ConfigureAwait(false),
                 "plugged" => value.Split(' ') is [var computer, var on] ? await Words($"{computer.Replace("server", "server ")} is on hdmi {on}").ConfigureAwait(false) : new("Give the computer and the number: server1 2.", false),
                 "sound" => await AwaySoundAsync(value, acting.Token).ConfigureAwait(false),
-                "pair" => Done(await _tvLink.PairAsync(value, acting.Token).ConfigureAwait(false), "The TV is showing a code."),
-                "code" => Done(await _tvLink.CodeAsync(value, acting.Token).ConfigureAwait(false), "Paired with the TV."),
+                "pair" => Done(await _tvs.Android.PairAsync(value, acting.Token).ConfigureAwait(false), "The TV is showing a code."),
+                "code" => Done(await _tvs.Android.CodeAsync(value, acting.Token).ConfigureAwait(false), "Paired with the TV."),
+                "pair_vizio" => Done(await _tvs.Vizio.PairAsync(value, acting.Token).ConfigureAwait(false), "The TV is showing a code."),
+                "code_vizio" => Done(await _tvs.Vizio.CodeAsync(value, acting.Token).ConfigureAwait(false), "Paired with the TV."),
                 _ => new("That isn't something the TV can do.", false),
             };
         }
         catch (OperationCanceledException) { r = new("The TV took too long.", false); }
-        if (r is not null) { Log.Write($"TV: {what} {(what == "code" ? "" : value)}: {(r.Ok ? "ok" : "not done")}, \"{r.Say}\""); _ = Task.Run(SoundFollowsTvAsync, CancellationToken.None); }
+        if (r is not null) { Log.Write($"TV: {what} {(what.StartsWith("code", StringComparison.Ordinal) ? "" : value)}: {(r.Ok ? "ok" : "not done")}, \"{r.Say}\""); _ = Task.Run(SoundFollowsTvAsync, CancellationToken.None); }
         var s = _tv.State;
         return new()
         {
@@ -367,17 +394,20 @@ internal sealed class ServerApp : IDisposable
             ["volume"] = s.Volume, ["volume_max"] = s.VolumeMax, ["muted"] = s.Muted, ["active"] = _tv.Settings.Active, ["active_name"] = _tv.ActiveName, ["confirmed"] = _tv.Confirmed, ["controls_active"] = _tv.Here,
             ["heard"] = _tv.Settings.AwaySound.Length > 0 ? true : _tv.ShowsMe, ["away_sound"] = _tv.Settings.AwaySound, ["learning"] = _tv.Learning,
             ["inputs"] = new JsonArray([.. _tv.Settings.Inputs.Select(i => (JsonNode)new JsonObject { ["port"] = i.Port, ["computer"] = i.Computer, ["name"] = i.Name, ["seen"] = i.Seen, ["known"] = i.Link.Length > 0 })]),
-            ["apps"] = new JsonArray("YouTube", "Netflix", "Prime Video"),
+            ["apps"] = _tvs.IsVizio ? new JsonArray("YouTube", "Netflix") : new JsonArray("YouTube", "Netflix", "Prime Video"),
+            ["kind"] = _tvs.IsVizio ? "vizio" : "android", ["reports_input"] = _tvs.IsVizio, ["input"] = _tvs.IsVizio ? s.Input : null,
+            ["sets"] = new JsonArray(new JsonObject { ["id"] = "android", ["name"] = "Android TV", ["paired"] = _tvs.Android.Settings.Address.Length > 0, ["connected"] = _tvs.Android.State.Connected },
+                new JsonObject { ["id"] = "vizio", ["name"] = "VIZIO TV", ["paired"] = _tvs.Vizio.Settings.Address.Length > 0, ["connected"] = _tvs.Vizio.State.Connected }),
         };
     }
 
     private async Task<Jarvis.Core.Tv.TvReply> AwaySoundAsync(string name, CancellationToken ct)
     {
-        if (name is "" or "none" or "off") { _tv.Settings.AwaySound = ""; _tvLink.Save(); return new("His voice stays on the TV's input now, so it isn't heard while the TV shows something else."); }
+        if (name is "" or "none" or "off") { _tv.Settings.AwaySound = ""; _tvs.Save(); return new("His voice stays on the TV's input now, so it isn't heard while the TV shows something else."); }
         var outputs = (await _sound.TellAsync(new JsonObject { ["do"] = "devices" }, ct).ConfigureAwait(false))?["outputs"] as JsonArray ?? [];
         if (outputs.Select(o => o!["name"]!.ToString()).FirstOrDefault(o => o != "the TV" && o.Contains(name, StringComparison.OrdinalIgnoreCase)) is not { } found) return new($"There's no such speaker. There is: {string.Join(", ", outputs.Select(o => o!["name"]!.ToString()))}.", false);
         _tv.Settings.AwaySound = found;
-        _tvLink.Save();
+        _tvs.Save();
         return new($"While the TV shows something else, his voice comes out of {found}.");
     }
 
@@ -546,7 +576,7 @@ internal sealed class ServerApp : IDisposable
                 _voice.Stop();
                 return Reply.Json(200, new JsonObject { ["ok"] = true });
             default:
-                return await _phone.HandleAsync(request.Method, request.Path, json, remote, ct).ConfigureAwait(false) ?? Reply.Error(404, "not found");
+                return await _phone.HandleAsync(request.Method, request.Path, json, remote, ct, who!.Id).ConfigureAwait(false) ?? Reply.Error(404, "not found");
         }
     }
 
@@ -637,7 +667,7 @@ internal sealed class ServerApp : IDisposable
         ["turn"] = _brain.Turns,
         ["owner"] = _config.OwnerName,
         ["pc"] = "Home server",
-        ["mode"] = Muted ? "Muted" : "Home server",
+        ["notices"] = _watcher.Unread, ["mode"] = Muted ? "Muted" : "Home server",
         ["gaming"] = false,
         ["looking"] = _sight.Looking || _live.On || _pictures.LiveRoles.Count > 0, ["live"] = new JsonArray([.. _live.Roles.Union(_pictures.LiveRoles).Select(r => (JsonNode)r)]), ["live_until"] = _live.Until?.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture), ["speaking"] = _voice.Speaking, ["voice_problem"] = _brain.LastVoiceProblem,
         ["last"] = new JsonObject
@@ -827,7 +857,8 @@ internal sealed class ServerApp : IDisposable
     public void Dispose()
     {
         _link?.Dispose();
-        _tvLink.Dispose();
+        _tvs.Dispose();
+        _apns.Dispose();
         _alerts.Dispose();
         _assistant.Dispose();
         _watcher.Dispose();
