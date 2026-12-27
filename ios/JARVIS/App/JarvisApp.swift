@@ -51,7 +51,6 @@ struct RootView: View {
                     SettingsTab().tabItem { Label("Settings", systemImage: "gearshape") }.tag(AppTab.settings)
                 }
             }
-            if model.live.isOpen, model.live.full { LiveFull().transition(.opacity) }
             // Also over the app switcher's picture of the app.
             if lock.enabled, lock.locked || phase != .active { LockView() }
         }

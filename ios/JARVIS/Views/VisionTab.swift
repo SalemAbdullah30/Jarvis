@@ -19,6 +19,7 @@ struct VisionTab: View {
     @Environment(AppModel.self) private var model
     @State private var cameras = Loader<CamerasReply>()
     @State private var source: Source = .camera("here:user")
+    @State private var live = false
     @State private var shown: UIImage?
     @State private var shownAt: String?
     @State private var problem: String?
@@ -52,8 +53,9 @@ struct VisionTab: View {
             .navigationTitle("Vision")
             .refreshable { await load() }
             .task(id: model.connections) { await load() }
-            .onDisappear { work?.cancel() }
-            .onChange(of: source) { (shown, shownAt, problem) = (nil, nil, nil) }
+            .task(id: live ? source : nil) { if live { await stream() } }
+            .onDisappear { live = false; work?.cancel() }
+            .onChange(of: source) { (shown, shownAt, problem, live) = (nil, nil, nil, false) }
             .onChange(of: picked) { Task { await usePhoto() } }
             .fullScreenCover(isPresented: $taking) { PhoneCamera { image in if let image { use(image, "iPhone camera") } }.ignoresSafeArea() }
         }
@@ -101,11 +103,12 @@ struct VisionTab: View {
             .aspectRatio(16 / 9, contentMode: .fit)
             .clipShape(.rect(cornerRadius: 14))
             HStack {
-                if shown != nil { Text(chosen == nil ? "Ready to look at" : "Still picture").foregroundStyle(.secondary) }
+                if live { Label("Live", systemImage: "record.circle").foregroundStyle(Theme.bad) }
+                else if shown != nil { Text(chosen == nil ? "Ready to look at" : "Still picture").foregroundStyle(.secondary) }
                 if let shownAt { Text("Taken \(shownAt)").foregroundStyle(.secondary).monospacedDigit() }
                 Spacer()
                 if let chosen, chosen.connected {
-                    Button("Watch live") { model.live.open(chosen); Haptic.light() }.buttonStyle(.bordered).buttonBorderShape(.capsule).disabled(model.about?.video != true)
+                    Button(live ? "Stop" : "Show live") { live.toggle(); Haptic.light() }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                 } else if source == .iphone { Button("Take a picture") { taking = true }.buttonStyle(.bordered).buttonBorderShape(.capsule).disabled(!UIImagePickerController.isSourceTypeAvailable(.camera)) }
             }
             .font(.footnote)
@@ -161,6 +164,7 @@ struct VisionTab: View {
 
     /// The server takes a new picture for each question; one from the phone goes along with it.
     private func look(_ kind: String, _ words: String) {
+        live = false
         problem = nil
         looking = true
         Haptic.tap()
@@ -227,6 +231,23 @@ struct VisionTab: View {
         await cameras.load { try await model.get("/phone/cameras") }
         // The first look at the tab: a camera that's there rather than one that isn't.
         if let all = cameras.value?.cameras, case .camera = source, chosen?.connected != true, let up = all.first(where: \.connected) ?? (chosen == nil ? all.first : nil) { source = .camera(up.id) }
+    }
+
+    /// One picture after the other while he looks, for a minute at most; then the camera goes off by itself.
+    private func stream() async {
+        guard let id = chosen?.id else { live = false; return }
+        problem = nil
+        let until = Date().addingTimeInterval(60)
+        while !Task.isCancelled, Date() < until {
+            do {
+                let began = Date()
+                let picture: PictureReply = try await model.post("/phone/camera", ["camera": id], timeout: 20)
+                try Task.checkCancellation()
+                if let data = Data(base64Encoded: picture.jpeg), let image = UIImage(data: data) { (shown, shownAt) = (image, Wall.exactTime(picture.taken)) }
+                try await Task.sleep(for: .seconds(max(0.05, 0.4 - Date().timeIntervalSince(began))))
+            } catch is CancellationError { return } catch { problem = error.localizedDescription; break }
+        }
+        if !Task.isCancelled { live = false }
     }
 
     private func usePhoto() async {
