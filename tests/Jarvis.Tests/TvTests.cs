@@ -11,13 +11,18 @@ internal static class TvTests
         public TvState State { get; set; } = new(true, true, "com.mediatek.wwtv.tvcenter", 27);
         public List<string> Sent { get; } = [];
         public bool Deaf, Asleep;
+        /// <summary>The number the TV shows for each of its inputs: not the maker's number.</summary>
+        public Dictionary<string, int> Sockets = new() { ["HW4"] = 1, ["HW5"] = 2, ["HW6"] = 3 };
+        public int Shows;
+        /// <summary>The Home key was just pressed: this many links are swallowed.</summary>
+        public int Held;
         public Task<string?> KeyAsync(string key, CancellationToken ct)
         {
             Sent.Add(key);
             if (Deaf) return Task.FromResult<string?>(null);
             State = key switch
             {
-                "POWER" => State with { On = !(State.On ?? false) }, "SETTINGS" => State with { App = "com.android.tv.settings" }, "HOME" => State with { App = "com.google.android.tvlauncher" },
+                "POWER" => State with { On = !(State.On ?? false) }, "SETTINGS" => State with { App = "com.android.tv.settings" }, "HOME" => State with { App = "com.google.android.tvlauncher" }, "BACK" when State.App.EndsWith("backdrop") => State with { App = "com.google.android.tvlauncher" },
                 "VOLUME_UP" => State with { Volume = State.Volume + 1 }, "VOLUME_DOWN" => State with { Volume = State.Volume - 1 }, "VOLUME_MUTE" => State with { Muted = !State.Muted, Volume = 0 }, _ => State,
             };
             return Task.FromResult<string?>(null);
@@ -26,6 +31,8 @@ internal static class TvTests
         {
             Sent.Add(url.Contains("HW") ? url[^3..] : url);
             if (url.Contains("twitch")) return Task.FromResult<string?>("it refuses that");
+            if (Held > 0) { Held--; return Task.FromResult<string?>(null); }
+            if (!Deaf && url.Contains("HW")) Shows = Sockets.GetValueOrDefault(url[^3..]);
             if (!Deaf) State = State with { App = url.Contains("HW") ? "com.mediatek.wwtv.tvcenter" : url.Contains("youtube") ? "com.google.android.youtube.tv" : url.Contains("netflix") ? "com.netflix.ninja" : "com.esaba.downloader" };
             return Task.FromResult<string?>(null);
         }
@@ -64,23 +71,62 @@ internal static class TvTests
             foreach (var s in ToolBook.All.Where(x => x.Area == "tv")) t.True(TvTalk.Knows(s.Words.Replace("{what}", s.Name == "tv_key" ? "back" : "netflix").Replace("{where}", s.Name switch { "tv_input" => "server 1", "tv_power" => "off", _ => "up" })), s.Name);
         });
 
+        t.Test("tv: HDMI numbers are the TV's own, learned from what he reads on it, in any order its maker chose", () =>
+        {
+            foreach (var order in new[] { new[] { 1, 2, 3 }, [3, 1, 2], [2, 3, 1] })
+            {
+                var tv = new Fake { Sockets = new() { ["HW4"] = order[0], ["HW5"] = order[1], ["HW6"] = order[2] } }; var set = new TvSettings { Address = "192.168.1.9" };
+                var talk = new TvTalk(set, tv, () => { }); var now = new DateTime(2026, 12, 27, 3, 0, 0);
+                TvReply? Say(string s) { now = now.AddSeconds(5); return talk.HandleAsync(s, true, now, default).Result; }
+                tv.Shows = 9; t.True(Say("switch to HDMI 1") is { Ok: false } first && first.Say.Contains("learn the TV inputs") && tv.Shows == 9, "nothing is guessed");
+                Say("learn the TV inputs"); t.True(talk.Learning);
+                Say($"HDMI {tv.Shows}"); Say($"it says HDMI {order[0]}"); t.True(talk.Learning && tv.Shows == order[1], "an answer heard twice isn't the next input's");
+                Say($"{tv.Shows}"); t.True(Say($"HDMI {tv.Shows}")!.Ok && !talk.Learning);
+                foreach (var from in new[] { 1, 2, 3 }) foreach (var to in new[] { 1, 2, 3 })
+                {
+                    Say($"switch to HDMI {from}"); t.True(Say($"switch to HDMI {to}")!.Ok); t.Equal(to, tv.Shows);
+                    Say($"switch to HDMI {to}"); t.Equal(to, tv.Shows); // twice doesn't go on to another
+                    tv.State = tv.State with { App = "com.google.android.tvlauncher" }; tv.Held = 1; t.True(Say($"switch to HDMI {to}")!.Ok); t.Equal(to, tv.Shows);
+                    tv.State = tv.State with { App = "com.google.android.backdrop" }; tv.Shows = 0; t.True(Say($"switch to HDMI {to}")!.Ok); t.Equal(to, tv.Shows);
+                }
+                Say("switch to server 1"); t.Equal(2, tv.Shows); Say("switch to HDMI 3"); t.True(!talk.Here, "nothing of his is on HDMI 3"); Say("switch back to Jarvis"); t.Equal(1, tv.Shows);
+                Say("server 1 is on HDMI 3"); Say("switch to server 1"); t.Equal(3, tv.Shows);
+            }
+        });
+
+        t.Test("tv: he says what it shows instead, and the wrong number is forgotten; guesses from an older file aren't used", () =>
+        {
+            var tv = new Fake(); var set = new TvSettings { Address = "192.168.1.9", Learned = true }; set.Inputs[0].Link = TvSettings.Candidates[1]; set.Inputs[1].Link = TvSettings.Candidates[2];
+            var talk = new TvTalk(set, tv, () => { }); var now = new DateTime(2026, 12, 27, 3, 0, 0);
+            TvReply? Say(string s) { now = now.AddSeconds(5); return talk.HandleAsync(s, true, now, default).Result; }
+            Say("switch to HDMI 2"); t.True(Say("That's HDMI 3, not 2.")!.Ok); Say("That's HDMI 3, not 2.");
+            t.True(set.Inputs[2].Link.EndsWith("HW6") && set.Inputs[1].Link.Length == 0); t.True(!Say("switch to HDMI 2")!.Ok); Say("switch to HDMI 3"); t.Equal(3, tv.Shows);
+            var file = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(file, """{"address":"192.168.1.9","inputs":[{"port":1,"computer":"server2","name":"Server 2","link":"content://x/HW5","seen":true},{"port":2,"computer":"server1","name":"Server 1","link":"content://x/HW6"}]}""");
+                var old = TvSettings.Load(file); t.True(old.Inputs.Count == 3 && old.Inputs.All(i => i.Link.Length == 0 && !i.Seen) && old.Inputs[1].Computer == "server1" && old.Address == "192.168.1.9");
+            }
+            finally { File.Delete(file); }
+        });
+
         t.Test("tv: an input is only reported after he has seen it, and his orders follow the computer on it", () =>
         {
-            var tv = new Fake(); var set = new TvSettings { Address = "192.168.1.9" }; var saved = 0;
+            var tv = new Fake(); var set = new TvSettings { Address = "192.168.1.9", Learned = true }; var saved = 0; for (var i = 0; i < 3; i++) set.Inputs[i].Link = TvSettings.Candidates[i];
             var talk = new TvTalk(set, tv, () => saved++);
             var now = new DateTime(2026, 12, 27, 3, 0, 0);
             TvReply? Say(string s, bool his = true) { now = now.AddSeconds(5); return talk.HandleAsync(s, his, now, default).Result; }
 
             var asked = Say("Switch to Server 1")!;
-            t.True(asked.Ok && asked.Say.EndsWith("Do you see Server 1?")); t.True(tv.Sent.SequenceEqual(["SETTINGS", "HW6"]));
+            t.True(asked.Ok && asked.Say.EndsWith("Does the TV say HDMI 2?")); t.True(tv.Sent.SequenceEqual(["SETTINGS", "HW5"]));
             t.True(!talk.Here && !talk.Confirmed && talk.ShowsMe == false && saved == 1); t.True(talk.Refusal.Contains("Server 1"));
             t.True(Say("yes, I see it")!.Ok && talk.Confirmed && set.Inputs[1].Seen); t.Null(Say("yes")); // that was answered
             t.True(Say("volume up")!.Say.Contains("32")); // the TV's: he's not on this computer
-            t.True(Say("switch back to Jarvis")!.Say.EndsWith("Do you see Server 2?") && talk.Here && talk.ShowsMe == true); Say("yep");
+            t.True(Say("switch back to Jarvis")!.Say.EndsWith("Does the TV say HDMI 1?") && talk.Here && talk.ShowsMe == true); Say("yep");
             t.Null(Say("volume up"));
 
             Say("switch to HDMI 2"); var black = Say("no, it's black")!;
-            t.True(!black.Ok && talk.Here && black.Say.Contains("cable"), "no picture: his orders stay with this computer");
+            t.True(!black.Ok && talk.Here && black.Say.Contains("Which number"), "no picture: his orders stay with this computer");
             Say("switch to server 1"); t.Null(Say("what time is it")); t.True(!talk.Here && !talk.Confirmed); t.Null(Say("yes"));
             t.True(talk.Answer(true).Ok && talk.Confirmed, "the app's button");
             Say("switch back"); tv.Deaf = true; tv.Sent.Clear();

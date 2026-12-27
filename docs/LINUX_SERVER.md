@@ -93,8 +93,11 @@ Stricter: `"mode": "name"` (only sentences with "Jarvis"). Muted: `jarvis mute` 
 
 - **Say:** "Switch to Server 1", "switch back to Jarvis", "HDMI 2", "turn the TV off", "TV volume 30", "mute the TV", "open Netflix on the TV", "press home on the TV" and then just "down", "OK", "what's on the TV?".
   Without "TV", volume and YouTube are the computer's, as before.
-- **Done means the TV reported it:** on or off, volume, muted, the app in front. It does **not** report which HDMI input is showing, only that its inputs are open, so after a switch he asks "Do you see Server 1?".
-  Say no, and your orders stay with the computer you were on. Arrows and OK aren't reported either; he says "sent".
+- **Done means the TV reported it:** on or off, volume, muted, the app in front. It does **not** report which HDMI input is showing, only that its inputs are open, so after a switch he asks "Does the TV say HDMI 2?".
+  Say no, and your orders stay with the computer you were on; say "that's HDMI 3" and he remembers it. Arrows and OK aren't reported either; he says "sent".
+- **Which input is which** is learned, never assumed: "learn the TV inputs", or `jarvis tv learn`. He opens the TV's inputs one by one and you say the number it shows. The maker's own numbers aren't the sockets' numbers, and the TV doesn't tell.
+  Each input is opened by its own link, not by stepping through a menu, so asking twice or coming from Home can't end on the next one. Until an input is learned he says so and switches nothing.
+  Which computer is in which socket is separate: "Server 1 is on HDMI 3", or `jarvis tv plugged server1 3`.
 - **The computer you're on** is who your orders are for. With Server 1 on the TV nothing is opened, closed or typed on Server 2 unseen (`DesktopLink.Blocked`); "open Firefox on Server 2" does it there anyway. Conversation, memory,
   the microphone and the cameras don't change with it. He can't control Server 1 itself: `scripts/linux/agent` is ready for that and isn't installed.
 - **His voice** goes over HDMI 1, so it isn't heard while the TV shows something else. With a speaker on Server 2: `jarvis tv sound NAME`; the desktop's output then moves there and back by itself. The iPhone app always answers on the phone.
@@ -102,17 +105,17 @@ Stricter: `"mode": "name"` (only sentences with "Jarvis"). Muted: `jarvis mute` 
   `jarvis enroll` keeps other voices from giving orders.
 - **Another address:** he finds the TV again by the Bluetooth address it announces, and only talks to the certificate it was paired with. A lost connection comes back by itself (1 to 30 seconds).
 - `jarvis tv` shows how it is; the other forms are in `jarvis help`. Pairing, inputs and the chosen computer: `/opt/jarvis/data/tv`, only for the service. `scripts/linux/tv-library.sh` fetches the library, checked by SHA-256.
-- Found on this TV (Changhong/MediaTek, Android 11): it ignores the keys `TV_INPUT_HDMI_1`, `_2` and `TV_INPUT`. A link to MediaTek's own input does it (`HW5` is HDMI 1, `HW6` HDMI 2). After the Home key Android holds back anything
+- Found on this TV (Changhong/MediaTek, Android 11): it ignores the keys `TV_INPUT_HDMI_1`, `_2` and `TV_INPUT`. A link to MediaTek's own input does it (`HW4`, `HW5` and so on; he read HDMI 2 on the TV for `HW5` and HDMI 3 for `HW6`). After the Home key Android holds back anything
   opened for 5 seconds, so he steps through the TV's settings instead. `market://launch` links are refused and end the connection, so apps open by their web address: YouTube, Netflix and Prime Video.
 
 For the app, signed like the rest and through Tailscale: `GET /phone/tv` gives how it is; `POST /phone/tv` with `{"what": …, "value": "…"}` does one thing and gives the same back, with `say` (for him) and `ok`. `what` and its values, always as text:
-`input` 1, 2, server1, server2; `seen` yes, no (after `input`: does he see it); `power` on, off; `volume` up, down, 0 to 100; `mute` on, off; `app` one of `apps`; `key` home, back, up, down, left, right, ok, settings;
+`input` 1, 2, 3, server1, server2; `seen` yes, no (after `input`: does the TV show that number); `learn` empty to start, then 1 to 4 or none for each input while `learning` is true; `plugged` "server1 3"; `power` on, off; `volume` up, down, 0 to 100; `mute` on, off; `app` one of `apps`; `key` home, back, up, down, left, right, ok, settings;
 `sound` a speaker's name or none; `pair` an address or empty, then `code`. A switch takes 2 to 9 seconds.
 
 ```json
 {"say": null, "ok": null, "paired": true, "name": "Family Room TV", "connected": true, "problem": null, "on": true, "front": "HDMI 1, Server 2", "volume": 27, "volume_max": 100, "muted": false,
  "active": "server2", "active_name": "Server 2", "confirmed": true, "controls_active": true, "heard": true, "away_sound": "",
- "inputs": [{"port": 1, "computer": "server2", "name": "Server 2", "seen": true}], "apps": ["YouTube", "Netflix", "Prime Video"]}
+ "inputs": [{"port": 1, "computer": "server2", "name": "Server 2", "seen": true, "known": true}], "learning": false, "apps": ["YouTube", "Netflix", "Prime Video"]}
 ```
 
 `front` is null when it's off or doesn't say; `heard` is whether his voice can be heard in the room, null when that isn't known; `confirmed` is false until he has said that he sees the computer.

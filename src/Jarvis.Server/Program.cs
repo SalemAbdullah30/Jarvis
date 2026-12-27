@@ -67,6 +67,7 @@ namespace Jarvis.Server
               jarvis mic mode wake | addressed | name | off;  sensitivity low | normal | high;  conversation SECONDS;  interrupt on | off
               jarvis tv                  the TV: connected, on, what it shows, which computer you're on
               jarvis tv input 1 | 2;  power on | off;  volume up | down | 0-100;  mute on | off;  app youtube;  key home;  seen yes | no
+              jarvis tv learn            opens the TV's inputs one by one and asks which number it shows;  jarvis tv plugged server1 2
               jarvis tv pair [ADDRESS]   pairs with the TV (it shows a code);  jarvis tv sound NAME | none  his speaker while the TV shows something else
               jarvis mute | unmute       close or reopen the room mic (until the next restart)
               jarvis servers             measures his machines now (config/devices.json)
@@ -274,13 +275,19 @@ namespace Jarvis.Server
                 Console.Write("The TV is showing a code. Type it here: ");
                 s = await Tell("code", Console.ReadLine() ?? "");
             }
+            while (args is ["learn"] && s["learning"]?.GetValue<bool>() == true)
+            {
+                Console.Write($"{S(s, "say")} ");
+                if (Console.ReadLine() is not { } typed) return 1;
+                s = await Tell("learn", typed.Trim() is "1" or "2" or "3" or "4" ? typed.Trim() : "none");
+            }
             if (S(s, "say") is { Length: > 0 } say) Console.WriteLine(say);
             if (args.Length > 0) return s["ok"]?.GetValue<bool>() == true ? 0 : 1;
             bool Yes(string name) => s[name]?.GetValue<bool>() == true;
             Console.WriteLine($"""
                 TV:            {(Yes("paired") ? S(s, "name") : "not paired (jarvis tv pair)")}: {(!Yes("connected") ? S(s, "problem") : Yes("on") ? $"on, showing {S(s, "front")}, volume {S(s, "volume")}{(Yes("muted") ? ", muted" : "")}" : "off")}
                 You're on:     {S(s, "active_name")}{(Yes("confirmed") ? "" : " (you haven't confirmed seeing it since the last switch)")}
-                Inputs:        {string.Join(", ", (s["inputs"] as JsonArray ?? []).Select(i => $"HDMI {S(i, "port")} {S(i, "name")}{(i?["seen"]?.GetValue<bool>() == true ? "" : " (never seen working)")}"))}
+                Inputs:        {string.Join(", ", (s["inputs"] as JsonArray ?? []).Select(i => $"HDMI {S(i, "port")} {S(i, "name")}{(i?["seen"]?.GetValue<bool>() == true ? "" : i?["known"]?.GetValue<bool>() == true ? " (not confirmed)" : " (not learned: jarvis tv learn)")}"))}
                 His voice:     {(S(s, "away_sound") is { Length: > 0 } away ? $"{away} while the TV shows something else" : "only heard while the TV shows Server 2 (jarvis tv sound NAME)")}
                 """);
             return 0;

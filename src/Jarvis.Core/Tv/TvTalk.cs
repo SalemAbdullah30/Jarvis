@@ -22,15 +22,15 @@ public interface ITv
     Task WakeAsync(CancellationToken ct);
 }
 
-/// <summary>An HDMI input and the computer on it.</summary>
-/// <param name="Link">What opens it directly, on a TV that ignores the HDMI keys.</param>
+/// <summary>An HDMI input, by the number the TV itself shows for it, and the computer plugged into it: two different things.</summary>
 public sealed class TvInput
 {
     public int Port { get; set; }
     public string Computer { get; set; } = "";
     public string Name { get; set; } = "";
+    /// <summary>What opens it. Only ever learned from what he read on the TV: its maker's numbering is not the socket's (HW5 is HDMI 2 on his). Empty: not known yet.</summary>
     public string Link { get; set; } = "";
-    /// <summary>He has seen that computer's picture come up on it at least once.</summary>
+    /// <summary>He has said that the TV shows this number for it.</summary>
     public bool Seen { get; set; }
 }
 
@@ -53,18 +53,28 @@ public sealed class TvSettings
 
     public const string Home = "server2", Other = "server1";
 
-    /// <summary>MediaTek's name for its HDMI inputs; found on his TV on 27 December.</summary>
-    public static IEnumerable<TvInput> Default() =>
-        new[] { (1, Home, "Server 2"), (2, Other, "Server 1") }.Select(i => new TvInput { Port = i.Item1, Computer = i.Item2, Name = i.Item3, Link = $"content://android.media.tv/passthrough/com.mediatek.tvinput%2F.hdmi.HDMIInputService%2FHW{i.Item1 + 4}" });
+    /// <summary>The links were learned. Files from before 27 December 03:00 hold guesses, which aren't used.</summary>
+    public bool Learned { get; set; }
+
+    public static IEnumerable<TvInput> Default() => [new() { Port = 1, Computer = Home, Name = "Server 2" }, new() { Port = 2, Computer = Other, Name = "Server 1" }, new() { Port = 3, Name = "" }];
+
+    /// <summary>MediaTek's inputs, the likely ones first. Which is which socket differs from TV to TV, and it doesn't say.</summary>
+    public static IReadOnlyList<string> Candidates { get; } = [.. new[] { 4, 5, 6, 7, 3, 8, 2, 1 }.Select(n => $"content://android.media.tv/passthrough/com.mediatek.tvinput%2F.hdmi.HDMIInputService%2FHW{n}")];
 
     public static TvSettings Load(string file)
     {
-        try { return File.Exists(file) ? JsonSerializer.Deserialize<TvSettings>(File.ReadAllText(file), Config.JarvisConfig.JsonOptions) ?? new() : new(); }
+        try
+        {
+            var all = File.Exists(file) ? JsonSerializer.Deserialize<TvSettings>(File.ReadAllText(file), Config.JarvisConfig.JsonOptions) ?? new() : new();
+            foreach (var d in Default()) if (all.Inputs.All(i => i.Port != d.Port)) all.Inputs.Add(d);
+            if (!all.Learned) foreach (var i in all.Inputs) (i.Link, i.Seen) = ("", false);
+            return all;
+        }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { return new(); }
     }
 }
 
-public enum TvVerb { Input, On, Off, Louder, Quieter, Volume, Mute, Unmute, Key, App, Status }
+public enum TvVerb { Input, On, Off, Louder, Quieter, Volume, Mute, Unmute, Key, App, Status, Learn, Plugged }
 
 /// <param name="Port">For Input: 0 when the computer is meant.</param>
 public sealed record TvOrder(TvVerb Verb, string What = "", int Port = 0, int Level = 0);
@@ -98,6 +108,9 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     private DateTime _steering; // the last arrow or OK for the TV: "down" alone goes on from there
     private (int Port, string Before, DateTime Until)? _asked; // "do you see Server 1?"
     private int _shown; // the input opened last; 0 when that isn't known
+    private string _opened = ""; // the link opened last, and when: "that's HDMI 3" is about that
+    private DateTime _openedAt;
+    private List<string>? _learning; // the links still to try; the first is on the TV now
 
     public TvSettings Settings => settings;
     public TvState State => tv.State;
@@ -110,11 +123,14 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     /// <summary>Whether this computer's picture and sound can be on the TV: false when it surely shows something else, null when that isn't known.</summary>
     public bool? ShowsMe => !Paired || tv.State is not { Connected: true, On: { } on } s ? null : !on ? false : s.App.Length > 0 && s.App != settings.Viewer ? false : _shown == 0 ? null : InputOf(_shown)?.Computer == TvSettings.Home;
     /// <summary>What's on it, as far as the TV says.</summary>
-    public string Front => tv.State.App == settings.Viewer ? InputOf(_shown) is { } i ? $"HDMI {i.Port}, {i.Name}" : "an HDMI input" : Apps.FirstOrDefault(a => a.Package == tv.State.App).Name ?? (tv.State.App.EndsWith("launcher", StringComparison.Ordinal) ? "its home screen" : tv.State.App.EndsWith(".settings", StringComparison.Ordinal) ? "its settings" : tv.State.App);
+    public string Front => tv.State.App == settings.Viewer ? InputOf(_shown) is { } i ? Named(i) : "an HDMI input" : Apps.FirstOrDefault(a => a.Package == tv.State.App).Name ?? (tv.State.App.EndsWith("launcher", StringComparison.Ordinal) ? "its home screen" : tv.State.App.EndsWith(".settings", StringComparison.Ordinal) ? "its settings" : tv.State.App);
 
     /// <summary>Said in the room before something that takes the sound away from him.</summary>
     public Func<string, Task>? Announce { get; set; }
 
+    private static string Named(TvInput i) => i.Name.Length > 0 ? $"HDMI {i.Port}, {i.Name}" : $"HDMI {i.Port}";
+    /// <summary>He's being asked what the TV shows, one input after the other.</summary>
+    public bool Learning => _learning is not null;
     private TvInput? InputOf(int port) => settings.Inputs.FirstOrDefault(i => i.Port == port);
 
     // ------------------------------------------------------------ what he means
@@ -135,6 +151,8 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
         if (Regex.IsMatch(s, $@"^(?:(?:turn|switch|power) on {Tv}|(?:turn|switch|power) {Tv} on|wake(?: up)? {Tv}|wake {Tv} up|{Tv} on)$")) return new(TvVerb.On);
         if (Regex.IsMatch(s, $@"^(?:(?:turn|switch|power|shut) off {Tv}|(?:turn|switch|power|shut) {Tv} off|{Tv} off)$")) return new(TvVerb.Off);
         if (Asks().IsMatch(s)) return new(TvVerb.Status);
+        if (Regex.IsMatch(s, @"^(?:learn|find|check|relearn|set up|test) (?:the |my )?(?:tv's |tv |hdmi )*inputs$")) return new(TvVerb.Learn);
+        if (Regex.Match(s, @"^(?:(?<one>server (?:one|1))|(?<two>server (?:two|2)|jarvis)) (?:is|is plugged|is connected)(?: in| into| on| to)* hdmi ?(?<n>one|two|three|four|[1-4])$") is { Success: true } plug) return new(TvVerb.Plugged, plug.Groups["one"].Success ? TvSettings.Other : TvSettings.Home, Number(plug.Groups["n"].Value));
 
         // Sound: "TV volume up", "turn the TV down", "mute the TV"; without "TV" only while another computer is on it.
         var on = Regex.Match(s, $@"(?:\b(?:on|of|for) )?(?<!live )\b(?:{Tv})(?:'s)?\b ?");
@@ -171,6 +189,9 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     private static partial Regex Asks();
     [GeneratedRegex(@"^(?:press |push |hit |go |move |scroll )?(?:to )?(?:the )?(?<k>home screen|home|back|up|down|left|right|ok|okay|enter|select|settings|play|pause|inputs|input list|input menu|input)(?: button| key)?$")]
     private static partial Regex Steer();
+    /// <summary>"That's HDMI 3, not 2", "it says HDMI 3", "he goes to HDMI 3": what he reads on the TV.</summary>
+    [GeneratedRegex(@"^(?:(?:no|yes|yeah|actually|but|unfortunately|sorry|wrong|now) )*(?:that's|that is|this is|it's|it is|it says|it shows|it said|it went|it goes|it switched|you went|he goes|he went|i see|i got|the tv (?:says|shows|is|went|goes))(?: now)?(?: on| to| at)? ?(?:hdmi|h d m i) ?(?<n>one|two|three|four|[1-4])(?: not .*| instead.*)?$")]
+    private static partial Regex Reads();
     [GeneratedRegex(@"^(?:yes|yeah|yep|yup|correct|right|i do|i see it|i can see it|it is|it's (?:there|on|showing|up|working)|it worked|that's it|perfect|good)\b(?! (?:but|not))")]
     private static partial Regex Yes();
     [GeneratedRegex(@"^(?:no|nope|not yet|nothing|i don't|i can't see|it's (?:black|blank|not|still)|it is(?:n't| not)|it(?: did|)(?:n't| didn't)|black|blank|there's (?:no|nothing)|still)\b")]
@@ -181,6 +202,14 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     /// <param name="his">Only he may switch things in the house.</param>
     public async Task<TvReply?> HandleAsync(string request, bool his, DateTime now, CancellationToken ct)
     {
+        if (_learning is not null && now - _openedAt < TimeSpan.FromMinutes(5) && his)
+        {
+            var said = Clean(request);
+            if (Regex.IsMatch(said, "^(?:stop|cancel|never ?mind|enough|that's enough)(?: it| that| learning)?$")) return LearnEnd("Stopped.");
+            if (Regex.Match(said, @"^(?:(?:it's|it is|it says|it shows|that's|that is|this is|now|the tv says|the tv shows|shows|says|i see|number|input|on) )*(?:hdmi ?)?(?<n>one|two|three|four|[1-4])$") is { Success: true } shows) return await LearnedAsync(Number(shows.Groups["n"].Value), now, ct).ConfigureAwait(false);
+            if (No().IsMatch(said) || Regex.IsMatch(said, "^(?:none|something else|other|another|not hdmi|an? |the |next|av|usb|component)")) return await LearnedAsync(0, now, ct).ConfigureAwait(false);
+        }
+        if (his && now - _openedAt < TimeSpan.FromMinutes(5) && _opened.Length > 0 && Reads().Match(Clean(request)) is { Success: true } reads) return Corrected(Number(reads.Groups["n"].Value));
         if (_asked is { } asked)
         {
             _asked = null;
@@ -201,6 +230,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
         try
         {
             if (order.Verb == TvVerb.Status) return Status();
+            if (order.Verb == TvVerb.Plugged) return Plugged(order.What, order.Port);
             if (!tv.State.Connected)
             {
                 await tv.WakeAsync(ct).ConfigureAwait(false);
@@ -208,6 +238,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
             }
             return order.Verb switch
             {
+                TvVerb.Learn => await LearnAsync(now, ct).ConfigureAwait(false),
                 TvVerb.Input => await InputAsync(order, now, ct).ConfigureAwait(false),
                 TvVerb.On or TvVerb.Off => await PowerAsync(order.Verb == TvVerb.On, ct).ConfigureAwait(false),
                 _ when tv.State.On == false => new("The TV is off. Say \"turn on the TV\" first.", false),
@@ -231,30 +262,49 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
 
     private async Task<TvReply> InputAsync(TvOrder order, DateTime now, CancellationToken ct)
     {
-        if ((order.Port > 0 ? InputOf(order.Port) : settings.Inputs.FirstOrDefault(i => i.Computer == order.What)) is not { } input) return new($"I don't know what's on HDMI {order.Port}. I know {string.Join(" and ", settings.Inputs.Select(i => $"HDMI {i.Port}, {i.Name}"))}.", false);
-        if (Announce is { } say && input.Computer != TvSettings.Home && settings.AwaySound.Length == 0) await say($"Switching to {input.Name}. You won't hear me there. Tell me whether you see it.").ConfigureAwait(false);
-        if (tv.State.On == false && await PowerAsync(true, ct).ConfigureAwait(false) is { Ok: false } dark) return dark;
-        // The TV only reports its input viewer, not which input is in it. From one input to another it would report nothing, so its settings open for a moment in between:
-        // its viewer coming back then shows that it did what it was told. (Not its home screen: Android holds back whatever is opened in the five seconds after that.)
-        if (tv.State.App == settings.Viewer)
-        {
-            if (await tv.KeyAsync("SETTINGS", ct).ConfigureAwait(false) is { } lost) return new($"The TV didn't take that: {lost}.", false);
-            if (!await tv.UntilAsync(s => s.App != settings.Viewer, TimeSpan.FromSeconds(4), ct).ConfigureAwait(false)) return new($"The TV isn't reacting, so I haven't switched it to HDMI {input.Port}.", false);
-        }
-        if (await tv.LinkAsync(input.Link, ct).ConfigureAwait(false) is { } refused) return new($"The TV didn't open HDMI {input.Port}: {refused}.", false);
-        if (!await tv.UntilAsync(s => s.App == settings.Viewer, TimeSpan.FromSeconds(9), ct).ConfigureAwait(false))
-        {
-            _shown = 0;
-            return new($"The TV didn't open HDMI {input.Port}. It's showing {Front}.", false);
-        }
+        if ((order.Port > 0 ? InputOf(order.Port) : settings.Inputs.FirstOrDefault(i => i.Computer == order.What)) is not { } input) return new(order.Port > 0 ? $"I don't know an HDMI {order.Port} on this TV." : "I don't know which input that computer is on. Say, for example, \"Server 1 is on HDMI 2\".", false);
+        if (input.Link.Length == 0) return new($"I haven't learned which one HDMI {input.Port} is on this TV. Say \"learn the TV inputs\": I open them one by one and you tell me the number the TV shows.", false);
+        _learning = null;
+        if (Announce is { } say && input.Computer != TvSettings.Home && settings.AwaySound.Length == 0) await say($"Switching to HDMI {input.Port}. You won't hear me there. Tell me whether the TV shows that number.").ConfigureAwait(false);
+        if (await OpenAsync(input.Link, now, ct).ConfigureAwait(false) is { } problem) return new($"The TV didn't open HDMI {input.Port}: {problem}.", false);
         var before = settings.Active;
-        (_shown, settings.Active, Confirmed) = (input.Port, input.Computer, false);
+        // An input with nothing of his on it doesn't change who his orders are for.
+        (_shown, settings.Active, Confirmed) = (input.Port, input.Computer.Length > 0 ? input.Computer : settings.Active, false);
         save();
         _asked = (input.Port, before, now.AddMinutes(2));
-        return new($"I told the TV to go to HDMI {input.Port} and it opened its inputs, but it can't tell me which one is showing. Do you see {input.Name}?");
+        return new($"I told the TV to go to {Named(input)}, and it opened its inputs. It can't tell me which one is showing. Does the TV say HDMI {input.Port}?");
     }
 
-    /// <summary>His answer on the app's buttons: whether he sees the computer that was switched to.</summary>
+    /// <summary>Opens exactly this input, whatever is on the TV now. Null when the TV reported its inputs after it was told; else why not.</summary>
+    private async Task<string?> OpenAsync(string link, DateTime now, CancellationToken ct)
+    {
+        if (tv.State.On == false && await PowerAsync(true, ct).ConfigureAwait(false) is { Ok: false } dark) return dark.Say.TrimEnd('.');
+        // Its screensaver keeps whatever is opened behind it.
+        if (tv.State.App.EndsWith(".backdrop", StringComparison.Ordinal) || tv.State.App.Contains("dream", StringComparison.Ordinal))
+        {
+            var asleep = tv.State.App;
+            await tv.KeyAsync("BACK", ct).ConfigureAwait(false);
+            await tv.UntilAsync(s => s.App != asleep, TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+        }
+        // The TV only reports its input viewer, not which input is in it. From one input to another it would report nothing, so its settings open for a moment in between:
+        // its viewer coming back then shows that it did what it was told.
+        if (tv.State.App == settings.Viewer)
+        {
+            if (await tv.KeyAsync("SETTINGS", ct).ConfigureAwait(false) is { } lost) return lost;
+            if (!await tv.UntilAsync(s => s.App != settings.Viewer, TimeSpan.FromSeconds(4), ct).ConfigureAwait(false)) return "it isn't reacting";
+        }
+        // Android holds back whatever is opened in the five seconds after the Home key, his own remote's as well. The link names one input, so sending it again can't go past it.
+        (_opened, _openedAt) = (link, now);
+        for (var i = 0; i < 2; i++)
+        {
+            if (await tv.LinkAsync(link, ct).ConfigureAwait(false) is { } refused) { _opened = ""; return refused; }
+            if (await tv.UntilAsync(s => s.App == settings.Viewer, TimeSpan.FromSeconds(6), ct).ConfigureAwait(false)) return null;
+        }
+        (_shown, _opened) = (0, "");
+        return $"it's still showing {Front}";
+    }
+
+    /// <summary>His answer on the app's buttons: whether the TV shows the number that was asked for.</summary>
     public TvReply Answer(bool seen)
     {
         var asked = _asked;
@@ -268,17 +318,98 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
         var input = InputOf(port)!;
         input.Seen = Confirmed = true;
         save();
-        return new(input.Computer == TvSettings.Home ? "Good. I'm back on Server 2, and your orders are for this computer."
-            : $"Good. {input.Name} is on the TV and selected. I can't open or click anything on it: its agent isn't installed.");
+        return new(input.Computer switch
+        {
+            TvSettings.Home => $"Good. HDMI {port}, Server 2, and your orders are for this computer.",
+            "" => $"Good. HDMI {port}. Your orders are still for {ActiveName}.",
+            _ => $"Good. HDMI {port}, {input.Name}, is selected. I can't open or click anything on it: its agent isn't installed.",
+        });
     }
 
     private TvReply NotSeen(int port, string before)
     {
-        var input = InputOf(port)!;
-        (settings.Active, Confirmed) = (before == input.Computer ? TvSettings.Home : before, false);
+        (settings.Active, Confirmed) = (before, false);
         save();
-        return new(input.Computer == TvSettings.Home ? "Then the TV didn't do it. Choose HDMI 1 with its own remote, or ask me again."
-            : $"Then {ActiveName} stays selected. The TV may be on HDMI {port} without a picture: check that {input.Name} is awake and its cable. Say \"switch back to Jarvis\" to leave it.", false);
+        return new($"Then your orders stay with {ActiveName}. Which number does the TV show? Tell me, \"that's HDMI 3\" for example, and I'll remember it.", false);
+    }
+
+    // ------------------------------------------------------------ which input is which: what he reads on the TV, never a guess
+
+    /// <summary>This link opens that number. It can't open another one as well.</summary>
+    private void Remember(string link, int port)
+    {
+        foreach (var i in settings.Inputs) if (i.Link == link) (i.Link, i.Seen) = ("", false);
+        if (InputOf(port) is not { } input) settings.Inputs.Add(input = new() { Port = port });
+        (input.Link, input.Seen, settings.Learned) = (link, true, true);
+    }
+
+    private TvReply Corrected(int port)
+    {
+        var (before, asked) = (_asked?.Before ?? settings.Active, _shown);
+        _asked = null;
+        if (asked == port) return Saw(port);
+        Remember(_opened, port);
+        var input = InputOf(port)!;
+        (_shown, settings.Active, Confirmed) = (port, input.Computer.Length > 0 ? input.Computer : before, true);
+        save();
+        return new($"Thank you: that one is HDMI {port}, and I'll remember it.{(asked > 0 && InputOf(asked) is { Link.Length: 0 } ? $" I don't know which one HDMI {asked} is yet. Say \"learn the TV inputs\" to find it." : "")}");
+    }
+
+    private TvReply Plugged(string computer, int port)
+    {
+        if (InputOf(port) is not { } input) settings.Inputs.Add(input = new() { Port = port });
+        var name = computer == TvSettings.Home ? "Server 2" : "Server 1";
+        foreach (var i in settings.Inputs) if (i.Computer == computer) (i.Computer, i.Name) = ("", "");
+        (input.Computer, input.Name) = (computer, name);
+        save();
+        return new($"{name} is on HDMI {port}; I'll remember that.");
+    }
+
+    private async Task<TvReply> LearnAsync(DateTime now, CancellationToken ct)
+    {
+        _asked = null;
+        _learning = [.. TvSettings.Candidates];
+        foreach (var i in settings.Inputs) (i.Link, i.Seen) = ("", false);
+        settings.Learned = true;
+        save();
+        return await NextAsync("", now, ct).ConfigureAwait(false);
+    }
+
+    private async Task<TvReply> LearnedAsync(int port, DateTime now, CancellationToken ct)
+    {
+        await _one.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_learning is not { Count: > 0 } left) return LearnEnd("");
+            // The room's microphone and his phone can both hear one answer: a number that's taken can't be the next input's.
+            if (port > 0 && InputOf(port)?.Link.Length > 0) return new($"HDMI {port} is already known. Which number does the TV show now: HDMI 1, 2, 3, or none?");
+            if (port > 0) { Remember(left[0], port); _shown = port; save(); }
+            left.RemoveAt(0);
+            return new[] { 1, 2, 3 }.All(p => InputOf(p)?.Link.Length > 0) ? LearnEnd("") : await NextAsync(port > 0 ? $"HDMI {port}, noted. " : "", now, ct).ConfigureAwait(false);
+        }
+        finally { _one.Release(); }
+    }
+
+    /// <summary>The answer from the app or "jarvis tv learn": the number on the TV, 0 for none of them.</summary>
+    public Task<TvReply> LearnedAsync(int port, CancellationToken ct) => LearnedAsync(port, DateTime.Now, ct);
+
+    private async Task<TvReply> NextAsync(string first, DateTime now, CancellationToken ct)
+    {
+        while (_learning is { Count: > 0 } left)
+        {
+            if (await OpenAsync(left[0], now, ct).ConfigureAwait(false) is null) return new($"{first}Which number does the TV show now: HDMI 1, 2, 3, or none?");
+            left.RemoveAt(0);
+            if (!await tv.UntilAsync(s => s.Connected, TimeSpan.FromSeconds(8), ct).ConfigureAwait(false)) break; // it hangs up on a link it refuses
+        }
+        return LearnEnd(first);
+    }
+
+    private TvReply LearnEnd(string first)
+    {
+        _learning = null;
+        var known = settings.Inputs.Where(i => i.Link.Length > 0).OrderBy(i => i.Port).ToList();
+        var missing = new[] { 1, 2, 3 }.Where(p => InputOf(p)?.Link.Length is null or 0).ToList();
+        return new($"{first}{(first.Length > 0 ? " " : "")}{(known.Count == 0 ? "I haven't learned any input." : $"I know {string.Join("; ", known.Select(Named))}.")}{(missing.Count > 0 ? $" Not known: HDMI {string.Join(" and ", missing)}." : "")}", missing.Count == 0);
     }
 
     private async Task<TvReply> PowerAsync(bool on, CancellationToken ct)
@@ -293,7 +424,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     {
         var app = Apps.First(a => a.Name == name);
         if (tv.State.App == app.Package) return new($"{name} is already open on the TV.");
-        var inputs = tv.State.App == settings.Viewer ? InputOf(_shown) : null;
+        var inputs = tv.State.App == settings.Viewer && InputOf(_shown) is { Link.Length: > 0 } shown ? shown : null;
         if (await tv.LinkAsync(app.Link, ct).ConfigureAwait(false) is { } refused) return new($"The TV didn't open {name}: {refused}.", false);
         var from = tv.State.App;
         await tv.UntilAsync(s => s.App == app.Package || s.App != from, TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);

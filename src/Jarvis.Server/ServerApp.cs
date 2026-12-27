@@ -349,6 +349,9 @@ internal sealed class ServerApp : IDisposable
                 "app" => await Words($"open {value} on the tv").ConfigureAwait(false),
                 "key" => await Words($"press {value} on the tv").ConfigureAwait(false),
                 "seen" => _tv.Answer(value == "yes"),
+                "learn" when value.Length == 0 => await Words("learn the tv inputs").ConfigureAwait(false),
+                "learn" => !_tv.Learning ? new("Nothing is being learned now.", false) : await _tv.LearnedAsync(value is "1" or "2" or "3" or "4" ? value[0] - '0' : 0, acting.Token).ConfigureAwait(false),
+                "plugged" => value.Split(' ') is [var computer, var on] ? await Words($"{computer.Replace("server", "server ")} is on hdmi {on}").ConfigureAwait(false) : new("Give the computer and the number: server1 2.", false),
                 "sound" => await AwaySoundAsync(value, acting.Token).ConfigureAwait(false),
                 "pair" => Done(await _tvLink.PairAsync(value, acting.Token).ConfigureAwait(false), "The TV is showing a code."),
                 "code" => Done(await _tvLink.CodeAsync(value, acting.Token).ConfigureAwait(false), "Paired with the TV."),
@@ -362,8 +365,8 @@ internal sealed class ServerApp : IDisposable
         {
             ["say"] = r?.Say, ["ok"] = r?.Ok, ["paired"] = _tv.Paired, ["name"] = _tv.Settings.Name, ["connected"] = s.Connected, ["problem"] = s.Problem, ["on"] = s.On, ["front"] = s is { Connected: true, On: true } && s.App.Length > 0 ? _tv.Front : null,
             ["volume"] = s.Volume, ["volume_max"] = s.VolumeMax, ["muted"] = s.Muted, ["active"] = _tv.Settings.Active, ["active_name"] = _tv.ActiveName, ["confirmed"] = _tv.Confirmed, ["controls_active"] = _tv.Here,
-            ["heard"] = _tv.Settings.AwaySound.Length > 0 ? true : _tv.ShowsMe, ["away_sound"] = _tv.Settings.AwaySound,
-            ["inputs"] = new JsonArray([.. _tv.Settings.Inputs.Select(i => (JsonNode)new JsonObject { ["port"] = i.Port, ["computer"] = i.Computer, ["name"] = i.Name, ["seen"] = i.Seen })]),
+            ["heard"] = _tv.Settings.AwaySound.Length > 0 ? true : _tv.ShowsMe, ["away_sound"] = _tv.Settings.AwaySound, ["learning"] = _tv.Learning,
+            ["inputs"] = new JsonArray([.. _tv.Settings.Inputs.Select(i => (JsonNode)new JsonObject { ["port"] = i.Port, ["computer"] = i.Computer, ["name"] = i.Name, ["seen"] = i.Seen, ["known"] = i.Link.Length > 0 })]),
             ["apps"] = new JsonArray("YouTube", "Netflix", "Prime Video"),
         };
     }
