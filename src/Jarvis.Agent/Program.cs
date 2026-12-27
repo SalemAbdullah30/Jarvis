@@ -8,17 +8,19 @@ using Jarvis.Core.Devices;
 // JarvisAgent                                    the desktop part: started when he signs in, works on what he sees
 // JarvisAgent service                            the part before that: started by Windows as a service, with an account that may do next to nothing
 // JarvisAgent pair SERVER CODE NAME [--service]  pairs both parts with one code;  [--production] on a PC with something important running
+// JarvisAgent screen                             a second service: gives Windows a screen while no monitor is connected (only with the virtual display driver)
 // JarvisAgent check                              what works on this PC, without JARVIS
 var mine = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JARVIS", "Agent");
 var everyones = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "JARVIS Agent");
-var service = args is ["service"];
-var (key, logFile) = service ? (Path.Combine(everyones, "system.json"), Path.Combine(everyones, "service.log")) : (Path.Combine(mine, "agent.json"), Path.Combine(mine, "agent.log"));
+var service = args is ["service"] or ["screen"];
+var (key, logFile) = service ? (Path.Combine(everyones, "system.json"), Path.Combine(everyones, args is ["screen"] ? "screen.log" : "service.log")) : (Path.Combine(mine, "agent.json"), Path.Combine(mine, "agent.log"));
 var json = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 if (args.Length > 0 && !service) Native.AttachConsole(-1);
 
 switch (args)
 {
     case ["service"]: return Service.Run("JarvisAgent", ct => WorkAsync(true, ct), Log);
+    case ["screen"]: return Service.Run("JarvisScreen", ct => VirtualScreen.RunAsync(Log, ct), Log);
     case []:
         using (var only = new Mutex(true, @"Local\JarvisAgent", out var first)) return first ? await WorkAsync(false, CancellationToken.None) : 0;
     case ["pair", var server, var code, var name, .. var more]:

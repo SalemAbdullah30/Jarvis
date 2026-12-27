@@ -242,6 +242,7 @@ if [ -n "$DESKTOP_USER" ] && id "$DESKTOP_USER" >/dev/null 2>&1 && command -v gn
   cp -r "$SRC/scripts/linux/gnome-extension/$UUID" /usr/share/gnome-shell/extensions/
   chmod -R a+rX "/usr/share/gnome-shell/extensions/$UUID"
   install -m 0644 "$SRC/scripts/linux/jarvis-desktop.service" /etc/systemd/user/jarvis-desktop.service
+  install -m 0644 "$SRC/scripts/linux/jarvis-screen.service" /etc/systemd/user/jarvis-screen.service
   uid=$(id -u "$DESKTOP_USER")
   as_user() { sudo -u "$DESKTOP_USER" env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$@"; }
   # Turn the extension on for that user (it loads at their next login: GNOME on Wayland can't load new extensions live).
@@ -253,8 +254,8 @@ if [ -n "$DESKTOP_USER" ] && id "$DESKTOP_USER" >/dev/null 2>&1 && command -v gn
   # GNOME's accessibility switch: with it, Firefox and others say what buttons and text they show, so JARVIS can read and click them.
   as_user gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null || warn "couldn't turn accessibility on; JARVIS may not see buttons in Firefox"
   as_user systemctl --user daemon-reload 2>/dev/null || true
-  as_user systemctl --user enable jarvis-desktop.service >/dev/null 2>&1 || warn "couldn't set the desktop helper to start at login"
-  as_user systemctl --user restart jarvis-desktop.service >/dev/null 2>&1 || true
+  as_user systemctl --user enable jarvis-desktop.service jarvis-screen.service >/dev/null 2>&1 || warn "couldn't set the desktop helper to start at login"
+  as_user systemctl --user restart jarvis-desktop.service jarvis-screen.service >/dev/null 2>&1 || true
   ok "desktop control for $DESKTOP_USER: GNOME extension and helper installed"
   command -v tesseract >/dev/null || { ask "Install Tesseract (about 5 MB), so JARVIS can read windows that don't describe themselves?" && { apt-get install -y -qq tesseract-ocr >/dev/null || warn "Tesseract didn't install"; }; } || true
   if ! as_user busctl --user call org.gnome.Shell /org/jarvis/Desktop org.jarvis.Desktop Version 2>/dev/null \

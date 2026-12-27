@@ -1,0 +1,17 @@
+[Unit]
+Description=JARVIS virtual screen (this desktop goes on without a monitor)
+Documentation=https://github.com/SalemAbdullah30/Jarvis
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/gjs -m /opt/jarvis/app/virtual-screen.js
+ExecStopPost=-/bin/rm -f %t/jarvis-screen
+Restart=always
+RestartSec=3
+MemoryMax=150M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=graphical-session.target

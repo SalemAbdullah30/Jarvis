@@ -9,7 +9,8 @@ namespace Jarvis.Server;
 
 /// <summary>
 /// This desktop's own picture, live: GNOME gives it as a PipeWire stream (screen-cast.js) and GStreamer makes JPEGs of it. GNOME sends a picture only when something changes;
-/// a still screen costs next to nothing and is sent twice a second. Only while somebody is watching, and nothing is kept.
+/// a still screen costs next to nothing and is sent twice a second. Only while somebody is watching, and nothing is kept. When a monitor is pulled out or put in, GNOME ends
+/// the picture; it goes on with the screen that's there then (virtual-screen.js gives one when there's none).
 /// </summary>
 internal static class ScreenStream
 {
@@ -31,23 +32,36 @@ internal static class ScreenStream
     /// <returns>Why it ended, if it wasn't the other side's wish.</returns>
     public static async Task<string?> RunAsync(string source, int width, int fps, ServerDesktopSettings settings, Stream to, CancellationToken ct)
     {
-        if (!File.Exists(Gst)) return "live pictures need GStreamer (gstreamer1.0-tools and gstreamer1.0-plugins-good) on that computer";
+        for (var since = Stopwatch.StartNew(); ;)
+        {
+            var (sent, again, why) = await OnceAsync(source, width, fps, settings, to, ct);
+            if (sent) since.Restart();
+            if (!again || since.Elapsed > TimeSpan.FromSeconds(12)) return why;
+            try { await Task.Delay(400, ct); } catch (OperationCanceledException) { return null; }
+        }
+    }
+
+    private static async Task<(bool Sent, bool Again, string? Why)> OnceAsync(string source, int width, int fps, ServerDesktopSettings settings, Stream to, CancellationToken ct)
+    {
+        (bool, bool, string?) No(string why) => (false, false, why);
+        var (camera, sent) = (source.StartsWith("camera:", StringComparison.Ordinal), false);
+        if (!File.Exists(Gst)) return No("live pictures need GStreamer (gstreamer1.0-tools and gstreamer1.0-plugins-good) on that computer");
         (width, fps) = (Math.Clamp(width, 320, 1920) / 2 * 2, Math.Clamp(fps, 2, 30));
         var size = $"video/x-raw,width={width.ToString(CultureInfo.InvariantCulture)},pixel-aspect-ratio=1/1";
         Process? cast = null;
         try
         {
             string from;
-            if (source.StartsWith("camera:", StringComparison.Ordinal))
+            if (camera)
             {
-                if (!settings.Cameras) return "the cameras on that computer aren't allowed. Set \"cameras\" to true in its agent's config to allow them";
-                if (!int.TryParse(source.AsSpan(7), out var n) || Cameras() is not { Count: > 0 } all || n < 0 || n >= all.Count) return "there's no such camera on that computer";
+                if (!settings.Cameras) return No("the cameras on that computer aren't allowed. Set \"cameras\" to true in its agent's config to allow them");
+                if (!int.TryParse(source.AsSpan(7), out var n) || Cameras() is not { Count: > 0 } all || n < 0 || n >= all.Count) return No("there's no such camera on that computer");
                 from = $"v4l2src device={all[n].File} ! image/jpeg ! jpegdec ! videorate drop-only=true max-rate={fps}";
             }
             else
             {
-                if (!Ready) return "a live screen needs GNOME with PipeWire (gstreamer1.0-pipewire) on that computer";
-                if (await DesktopSession.LockedAsync(ct)) return "the desktop is locked";
+                if (!Ready) return No("a live screen needs GNOME with PipeWire (gstreamer1.0-pipewire) on that computer");
+                if (await DesktopSession.LockedAsync(ct)) return No("the desktop is locked");
                 cast = Start("gjs", ["-m", Path.Combine(AppContext.BaseDirectory, "screen-cast.js"), .. source.StartsWith("screen:", StringComparison.Ordinal) ? new[] { source[7..] } : []]);
                 using var soon = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 soon.CancelAfter(TimeSpan.FromSeconds(8));
@@ -55,13 +69,17 @@ internal static class ScreenStream
                 try { line = await cast.StandardOutput.ReadLineAsync(soon.Token); }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { line = null; }
                 var said = line is null ? null : JsonNode.Parse(line);
-                if (said?["node"]?.GetValue<int>() is not { } node) return said?["error"]?.ToString() ?? "GNOME didn't give its picture";
+                if (said?["node"]?.GetValue<int>() is not { } node) return (false, true, said?["error"]?.ToString() ?? "GNOME didn't give its picture");
+                // Both sizes: a virtual screen's pixels come with a nonsense shape, and the height worked out from that is one line.
+                if (said["width"]?.GetValue<int>() is > 0 and var w && said["height"]?.GetValue<int>() is > 0 and var h) size += $",height={(int)Math.Round(width * (double)h / w / 2) * 2}";
                 from = $"pipewiresrc path={node} keepalive-time=500 do-timestamp=true ! videorate drop-only=true max-rate={fps}";
             }
-            using var made = Start(Gst, $"-q {from} ! videoconvert ! videoscale ! {size} ! jpegenc quality=75 ! multipartmux boundary=v ! fdsink fd=1 sync=false".Split(' '));
+            using var made = Start(Gst, $"-q {from} ! videoconvert ! videoscale add-borders=false ! {size} ! jpegenc quality=75 ! multipartmux boundary=v ! fdsink fd=1 sync=false".Split(' '));
             try
             {
                 using var kill = ct.Register(() => End(made));
+                // The screen is gone when GNOME's side ends; GStreamer would show its last picture for ever.
+                if (cast is not null) _ = cast.WaitForExitAsync(CancellationToken.None).ContinueWith(_ => End(made), TaskScheduler.Default);
                 var pictures = System.Threading.Channels.Channel.CreateBounded<(byte[] Jpeg, DateTime At)>(new System.Threading.Channels.BoundedChannelOptions(1) { FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest });
                 // Reading goes on whatever the network does: a picture that can't go in time is dropped, not queued.
                 _ = Task.Factory.StartNew(() => { Read(made.StandardOutput.BaseStream, j => pictures.Writer.TryWrite((j, DateTime.UtcNow))); pictures.Writer.TryComplete(); }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -70,13 +88,14 @@ internal static class ScreenStream
                     using var patience = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     patience.CancelAfter(TimeSpan.FromSeconds(12));
                     await to.WriteAsync(AgentWire.Picture(jpeg, at), patience.Token);
+                    sent = true;
                 }
-                return source.StartsWith("camera:", StringComparison.Ordinal) ? "the camera stopped, or something else is using it" : "the screen's picture stopped";
+                return camera ? No("the camera stopped, or something else is using it") : (sent, !ct.IsCancellationRequested, "the screen's picture stopped");
             }
             finally { End(made); }
         }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { return null; }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or System.Text.Json.JsonException) { return "the screen's picture didn't start"; }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { return (sent, false, null); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or System.Text.Json.JsonException) { return No("the screen's picture didn't start"); }
         finally { if (cast is not null) { End(cast); cast.Dispose(); } }
     }
 

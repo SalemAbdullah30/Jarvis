@@ -136,7 +136,7 @@ internal static class UiReader
         var file = Path.Combine(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") ?? Path.GetTempPath(), $"jarvis-{Guid.NewGuid():N}.png"); // in memory, his alone
         try
         {
-            if ((await GnomeShell.CallAsync("Screenshot", ct, "s", file))?["ok"]?.GetValue<bool>() != true) return null;
+            if ((await GnomeShell.PictureAsync(file, ct))?["ok"]?.GetValue<bool>() != true) return null;
             var r = await Tool.RunAsync("tesseract", [file, "stdout", "--psm", "11", "tsv"], TimeSpan.FromSeconds(20), ct, 1024 * 1024, errors: false);
             var surface = w["surface"] ?? w["frame"];
             var frame = w["frame"];

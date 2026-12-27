@@ -109,7 +109,7 @@ internal static class PictureWindow
         var stem = Path.Combine(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") ?? Path.GetTempPath(), $"jarvis-{Guid.NewGuid():N}");
         try
         {
-            var r = await GnomeShell.CallAsync("Screenshot", ct, "s", stem + ".png");
+            var r = await GnomeShell.PictureAsync(stem + ".png", ct);
             if (r?["ok"]?.GetValue<bool>() != true) return new() { ["ok"] = false, ["error"] = r?["error"]?.ToString() ?? Desktop.NoExtension };
             var small = await Tool.RunAsync("gjs", ["-m", Script("picture-shrink.js"), stem + ".png", stem + ".jpg", "1920"], TimeSpan.FromSeconds(10), ct);
             if (small.Exit != 0 || !File.Exists(stem + ".jpg")) return new() { ["ok"] = false, ["error"] = "the screenshot couldn't be made smaller" };

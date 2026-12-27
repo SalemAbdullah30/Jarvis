@@ -206,6 +206,8 @@ Tesseract if it's installed (`sudo apt install tesseract-ocr`, English); the pic
 **Trying this checkout without GitHub:** `sudo bash scripts/linux/deploy.sh` backs up, installs, and puts the old version back if
 the new one doesn't start; `sudo bash scripts/linux/deploy.sh --undo` goes back later. Other computers: `docs/DEVICE_AGENTS.md`.
 
+**Without a monitor** the desktop goes on, on a virtual 1920x1080 screen: docs/DEVICE_AGENTS.md, "Without a monitor".
+
 How it works: GNOME on Wayland lets only its own extensions control windows, so the installer adds a small GNOME
 extension (JARVIS desktop control) and a helper that runs as you when you log in (`jarvis-desktop`, a user service).
 **After installing or updating, log out of Ubuntu and back in once**; `jarvis status` then shows `Desktop: ready`.

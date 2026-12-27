@@ -24,7 +24,8 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
   desktop helper (`jarvis-server desktop`, runs as the signed-in user) drives the GNOME Shell extension in
   `scripts/linux/gnome-extension`, which is **JavaScript** because GNOME extensions can only be JavaScript (the third
   exception to C#, owner's choice). Keep it a thin D-Bus layer; all logic stays in C#. `src/Jarvis.Server/ui-reader.js` belongs to the same
-  exception: a thin reader of GNOME's accessibility tree (gjs), no logic. The owner runs GNOME 50 on Wayland.
+  exception: a thin reader of GNOME's accessibility tree (gjs), no logic. So do `screen-cast.js` and `virtual-screen.js` (a screen while no monitor is connected).
+  Never ask GNOME for a screenshot except through `GnomeShell.PictureAsync`: without a screen it crashes. The owner runs GNOME 50 on Wayland.
   JARVIS is built to control several computers through device agents: `docs/DEVICE_AGENTS.md`. Tests: `scripts/linux/test.sh`.
 - `src/Jarvis.Agent`: JARVIS's hands on a Windows PC (owner's request, 27 Dec; one self-contained exe, built on Linux by `scripts/windows-agent/build.sh`): a desktop part
   as the person signed in, and a service for before that. Server 2's brain drives it; it thinks nothing and opens no port. The same agent for Ubuntu is

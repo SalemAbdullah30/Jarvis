@@ -120,7 +120,7 @@ internal sealed partial class PhoneApi
             ["computer"] = id, ["name"] = VisionTalk.Capital(x.Hub.NameOf(id)), ["say"] = say, ["reachable"] = info is not null, ["locked"] = info?.Locked == true, ["problem"] = info is null ? VisionTalk.Capital(seat.Desktop.Away) : null, ["busy"] = p.Brain.Busy,
             ["abilities"] = new JsonArray([.. (info?.Abilities ?? new HashSet<string>()).Select(a => (JsonNode)a)]), ["live"] = info?.Can(AgentAbility.Live) == true ? $"screen:{id}" : null,
             ["windows"] = Rows((state?.Windows ?? []).Select(w => new JsonObject { ["id"] = w.Id, ["app"] = w.App, ["title"] = w.Title, ["focused"] = w.Focused, ["minimized"] = w.Minimized, ["maximized"] = w.Maximized, ["fullscreen"] = w.Fullscreen, ["screen"] = w.Monitor, ["workspace"] = w.Workspace, ["x"] = w.Frame?.X, ["y"] = w.Frame?.Y, ["width"] = w.Frame?.Width, ["height"] = w.Frame?.Height })),
-            ["screens"] = Rows((state?.Screens ?? []).Select(s => new JsonObject { ["index"] = s.Index, ["primary"] = s.Primary, ["width"] = s.Full.Width, ["height"] = s.Full.Height })),
+            ["screens"] = Rows((state?.Screens ?? []).Select(s => new JsonObject { ["index"] = s.Index, ["primary"] = s.Primary, ["width"] = s.Full.Width, ["height"] = s.Full.Height, ["virtual"] = s.Virtual })),
             ["workspaces"] = state?.Workspaces ?? 1, ["workspace"] = state?.Workspace ?? 0,
             ["apps"] = Rows((state?.Apps ?? []).Select(a => new JsonObject { ["id"] = a.Id, ["name"] = a.Name })),
             ["history"] = Rows(seat.Actions.All().Reverse().Take(25).Select(a => new JsonObject { ["at"] = At(a.At), ["what"] = a.Request, ["ok"] = a.Ok, ["result"] = a.Result, ["device"] = id })),

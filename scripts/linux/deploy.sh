@@ -20,6 +20,7 @@ back() { # the copy in $1 back in place
   [ ! -f "$1/jarvis.sh" ] || cp -a "$1/jarvis.sh" /usr/local/bin/jarvis
   [ ! -f "$1/jarvis.service" ] || { cp -a "$1/jarvis.service" /etc/systemd/system/jarvis.service; systemctl daemon-reload; }
   [ ! -d "$1/extension" ] || extension "$1/extension"
+  [ -f $R/app/virtual-screen.js ] || as_user systemctl --user disable -q --now jarvis-screen 2>/dev/null || true   # a version from before it
   systemctl start jarvis; as_user systemctl --user restart jarvis-desktop || true; up; }
 
 if [ "${1:-}" = --undo ]; then
@@ -75,6 +76,8 @@ fi
 install -d -m 755 $R/agents; for f in "$NEW"/agents/jarvis-agent-*; do [ ! -s "$f" ] || install -m 644 "$f" $R/agents/; done
 chown -R jarvis:jarvis "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.new
 trap 'trap - ERR; echo "That went wrong halfway; putting the old version back." >&2; back "$B"' ERR
+unit=$HERE/scripts/linux/jarvis-screen.service; screen=start
+cmp -s "$unit" /etc/systemd/user/jarvis-screen.service && cmp -s "$NEW/app/virtual-screen.js" $R/app/virtual-screen.js || screen=restart
 systemctl stop jarvis; rm -rf $R/app; mv $R/app.new $R/app; extension "$HERE/scripts/linux/gnome-extension/$UUID"
 install -m 0755 "$HERE/scripts/linux/jarvis" /usr/local/bin/jarvis
 install -m 0644 "$HERE/scripts/linux/jarvis.service" /etc/systemd/system/jarvis.service; systemctl daemon-reload
@@ -85,6 +88,10 @@ if ! up; then
   back "$B" && die "the new version didn't start. The old one is back and running."
   die "neither version starts. The copy is in $B."
 fi
+# The screen for when no monitor is connected. Left alone when it's the same: the windows may be on it.
+install -m 0644 "$unit" /etc/systemd/user/jarvis-screen.service; as_user systemctl --user daemon-reload || true
+as_user systemctl --user enable -q jarvis-screen || echo "The virtual screen isn't set to start with your desktop."
+[ "$(as_user systemctl --user is-active graphical-session.target)" != active ] || as_user systemctl --user $screen jarvis-screen || echo "The virtual screen didn't start: journalctl --user -u jarvis-screen -n 20"
 as_user systemctl --user restart jarvis-desktop || echo "The desktop helper didn't restart; it starts at your next login."
 as_user gsettings set org.gnome.desktop.interface toolkit-accessibility true || echo "Couldn't turn accessibility on: JARVIS may not see buttons in Firefox."
 ls -1d $R/backup/*/ | head -n -3 | xargs -r rm -rf

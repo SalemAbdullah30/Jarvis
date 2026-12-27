@@ -30,6 +30,15 @@ internal static class ComputerTests
             // Not added yet: still that one, never quietly this one.
             t.Equal("server1", ComputerTalk.Named("open Firefox on server 1", [])?.Id); t.Equal("pc", ComputerTalk.Named("open Steam on my pc", [])?.Id);
         });
+        t.Test("Computers: a Windows PC without a monitor", () =>
+        {
+            const string card = @"PCI\VEN_10DE&DEV_2684\4&1", tv = @"DISPLAY\SAM7346\5&1a2b&0&UID4352";
+            t.True(MonitorCheck.Real(tv, card));
+            t.False(MonitorCheck.Real(@"DISPLAY\Default_Monitor\5&1a2b&0&UID0", card)); // what Windows shows when nothing is there
+            foreach (var made in new[] { @"SWD\JarvisScreen\Screen", @"swd\x\y", @"ROOT\DISPLAY\0000" }) t.False(MonitorCheck.Real(@"DISPLAY\MTT1337\1&2", made));
+            t.False(MonitorCheck.Virtual(now: false, real: false, same: 1)); t.True(MonitorCheck.Virtual(false, false, 2));
+            t.True(MonitorCheck.Virtual(true, true, 1)); t.False(MonitorCheck.Virtual(true, true, 2)); t.True(MonitorCheck.Virtual(true, false, 9));
+        });
         t.Test("Computers: power, screen and health", () =>
         {
             t.Equal(("server1", PowerVerb.Restart), ComputerTalk.Power("restart Server 1", All)); t.Equal(("pc", PowerVerb.Wake), ComputerTalk.Power("Turn on my main PC.", All)); t.Equal(("pc", PowerVerb.ShutDown), ComputerTalk.Power("shut my pc down", All));

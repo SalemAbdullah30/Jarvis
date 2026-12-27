@@ -103,7 +103,7 @@ internal sealed class DesktopLink : IDesktop, IFiles
                 w?["monitor"]?.GetValue<int>() ?? 0, BoxOf(w?["frame"]), w?["workspace"]?.GetValue<int>() ?? 0, w?["resizable"]?.GetValue<bool>() ?? true)).ToList(),
             (r["apps"] as JsonArray ?? []).Select(a => new DesktopApp(S(a, "id"), S(a, "name"))).ToList(),
             r["screen"]?["monitors"]?.GetValue<int>() ?? 1,
-            Screens: (r["screen"]?["list"] as JsonArray)?.Select(s => new ScreenInfo(s?["index"]?.GetValue<int>() ?? 0, B(s, "primary"), BoxOf(s) ?? new(0, 0, 0, 0), BoxOf(s?["work"]) ?? new(0, 0, 0, 0), s?["scale"]?.GetValue<double>() ?? 1)).ToList(),
+            Screens: (r["screen"]?["list"] as JsonArray)?.Select(s => new ScreenInfo(s?["index"]?.GetValue<int>() ?? 0, B(s, "primary"), BoxOf(s) ?? new(0, 0, 0, 0), BoxOf(s?["work"]) ?? new(0, 0, 0, 0), s?["scale"]?.GetValue<double>() ?? 1, B(s, "virtual"))).ToList(),
             Workspaces: r["workspaces"]?["count"]?.GetValue<int>() ?? 1, Workspace: r["workspaces"]?["active"]?.GetValue<int>() ?? 0);
     }
 

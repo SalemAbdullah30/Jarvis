@@ -5,7 +5,7 @@
     below), run through sherpa-onnx's Linux library.
   -->
   <PropertyGroup>
-    <Version>3.5.1</Version>
+    <Version>3.6.0</Version>
     <OutputType>Exe</OutputType>
     <AssemblyName>jarvis-server</AssemblyName>
     <RootNamespace>Jarvis.Server</RootNamespace>
@@ -17,7 +17,7 @@
     <ProjectReference Include="..\Jarvis.Core\Jarvis.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="ui-reader.js;screen-cast.js;picture-window.js;picture-shrink.js;tv-remote.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="ui-reader.js;screen-cast.js;virtual-screen.js;picture-window.js;picture-shrink.js;tv-remote.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="..\..\hud\server.html" LogicalName="dashboard.html" />
     <EmbeddedResource Include="..\..\hud\alerts.html" LogicalName="alerts.html" />
     <EmbeddedResource Include="..\..\hud\alerts-sw.js" LogicalName="alerts-sw.js" />

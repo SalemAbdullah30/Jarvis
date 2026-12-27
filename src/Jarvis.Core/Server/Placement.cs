@@ -26,7 +26,7 @@ public sealed record Box(int X, int Y, int Width, int Height)
 }
 
 /// <summary>One screen, and the part of it windows may use (without the top bar and the dock).</summary>
-public sealed record ScreenInfo(int Index, bool Primary, Box Full, Box Work, double Scale = 1);
+public sealed record ScreenInfo(int Index, bool Primary, Box Full, Box Work, double Scale = 1, bool Virtual = false);
 
 /// <summary>A share of a screen, from 0 to 1, so a layout fits another resolution too.</summary>
 public sealed record Part(double X, double Y, double W, double H)

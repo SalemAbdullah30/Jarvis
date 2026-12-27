@@ -336,6 +336,11 @@ export default class JarvisDesktop extends Extension {
                 reply(fail('the screenshot path must be a plain absolute path'));
                 return;
             }
+            // GNOME 50 crashes when asked for a picture while there's no screen.
+            if (global.display.get_n_monitors() < 1) {
+                reply(fail('there is no screen right now'));
+                return;
+            }
             const file = Gio.File.new_for_path(path);
             const stream = file.replace(null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
             const shot = new Shell.Screenshot();

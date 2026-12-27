@@ -38,7 +38,7 @@ At its own screen, signed in, in a terminal, without sudo:
 cd "$(mktemp -d)" && curl -fsS http://SERVER2:47830/agent/get/ubuntu | tar xz && bash jarvis-agent/install.sh
 ```
 
-`jarvis pair-agent` on Server 2 prints that line with the address in it and the code. It checks desktop, display and session first, and touches only this account's own folders: `~/.local/share/jarvis-agent`, the GNOME extension, one user service (at most 600 MB).
+`jarvis pair-agent` on Server 2 prints that line with the address in it and the code. It checks desktop, display and session first, and touches only this account's own folders: `~/.local/share/jarvis-agent`, the GNOME extension, two user services (the agent, at most 600 MB, and the screen for when no monitor is connected, about 35 MB).
 Log out and in once afterwards: GNOME learns of an extension only then. Run the same line again to update; the pairing stays. `bash ~/.local/share/jarvis-agent/install.sh --remove` takes it away.
 It works while that person is signed in to the desktop. For it to come back by itself after a restart, that account needs automatic login; otherwise the machine is watched as before until somebody signs in.
 
@@ -47,11 +47,23 @@ It works while that person is signed in to the desktop. For it to come back by i
 1. Tailscale on, signed in. In a browser on that PC: `http://SERVER2:47830/agent/get/windows`; unpack the zip.
 2. Double-click **Install JARVIS Agent.cmd**. Windows says the publisher is unknown (it isn't signed): More info, Run anyway. It wants an administrator, for the service.
 3. Type the name (Main PC) and the code from the app or `jarvis pair-agent`.
-4. For waking it from off: a network cable, "Wake on LAN" on and "ErP" off in the BIOS, and Server 2 on the same home network. The installer sets Windows' side.
+4. Say yes to the virtual screen, for using the PC with no monitor connected ("Without a monitor" below).
+5. For waking it from off: a network cable, "Wake on LAN" on and "ErP" off in the BIOS, and Server 2 on the same home network. The installer sets Windows' side.
 
 The desktop part starts at sign-in and does windows, mouse, keyboard, screen, sound and files. The service runs before that, as LocalService, and knows only health, restart and shut down.
 Windows itself doesn't let it work on the lock screen, the administrator prompt or windows of administrator programs, and JARVIS doesn't try. Logs: `%LOCALAPPDATA%\JARVIS\Agent\agent.log`, `%ProgramData%\JARVIS Agent\service.log`.
 Not on Windows: virtual desktops, choosing the sound output, taking things back out of the Recycle Bin. Its cameras are JARVIS Camera's (docs/LINUX_SERVER.md). Its microphone isn't used.
+
+## Without a monitor
+
+**Ubuntu (this server and every Ubuntu agent):** the user service `jarvis-screen` (`virtual-screen.js`) asks GNOME for a virtual 1920x1080 screen when no monitor is connected and drops it 1.5 s after one is. It's GNOME's own feature for remote desktops:
+no driver, Wayland stays, nothing opens. Windows and apps stay open; a live picture ends for a moment and goes on by itself. `journalctl --user -u jarvis-screen` says which screen it is.
+It needs somebody signed in, with the screen unlocked. After a restart that means automatic login on that account, or a sign-in at a monitor. JARVIS changes neither.
+No picture may be asked of GNOME 50 while it has no screen: it crashes, and every open app with it. `GnomeShell.PictureAsync` and the extension both check first.
+
+**Windows:** Windows shows no desktop without a monitor or a driver that says there's one. The installer asks, then adds the open source Virtual Display Driver 26.12.3 (MIT, Microsoft's Indirect Display Driver model, signed by SignPath Foundation; not by Microsoft, so
+Windows may ask whether to trust it), checked against a fixed SHA-256, beside the graphics driver. The service `JarvisScreen` (LocalSystem, because only that may make a device; no network, no orders) makes its screen while no monitor is connected.
+Any program on that PC can talk to the driver over its own local pipe (more or fewer virtual screens); nothing outside the PC can. Uninstalling the agent takes both away. Logs: `%ProgramData%\JARVIS Agent\screen.log`.
 
 ## For the app
 
@@ -63,7 +75,7 @@ Signed like every `/phone/…` request, through Tailscale only. `ok` false has t
 
 | Request | What |
 | --- | --- |
-| `GET /phone/computers` | `computers`: `id`, `name`, `aliases`, `was` (earlier ids), `paired`, `platform`, `online`, `control`, `active`, `detail` (why not), `abilities`, `production`, `can_wake`, `screens`, `cameras`, `seen`, `agent` |
+| `GET /phone/computers` | `computers`: `id`, `name`, `aliases`, `was` (earlier ids), `paired`, `platform`, `online`, `control`, `active`, `detail` (why not), `abilities`, `production`, `can_wake`, `screens` (each with `virtual` true when no monitor is connected), `cameras`, `seen`, `agent` |
 | `POST /phone/computers` | `what`: `select` `id`; `pair` (gives `code`, `seconds`); `rename` `id` `name`; `remove`, `wake`, `restart`, `shutdown`, `sleep`, `health` with `id` |
 | `GET`, `POST /phone/desktop` | windows (with `x`, `y`, `width`, `height`), screens, apps. `what`: `state`, `focus`, `minimize`, `maximize`, `restore`, `fullscreen`, `close`, `place`, `to_screen`, `to_workspace` (with `window`), `open`, `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `volume`, `mute`, `unmute`, `workspace`, `lock`, `folder`, `open_file`, `run` |
 | `POST /phone/screen` | one picture of the screen |

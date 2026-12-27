@@ -1,5 +1,13 @@
 # Next steps
 
+## 2026-12-27 (14:00): computers without a monitor (3.6.0)
+
+Server 2's desktop died at 12:57 when its cable was out: a state request from the app took a screenshot while GNOME had no screen, and GNOME 50.1 crashes on that. Reproduced, and now checked first in both the helper and the extension.
+New: a virtual 1920x1080 screen on Ubuntu while no monitor is connected, a live picture that goes on by itself when the screen changes, the same for Windows with a driver (docs/DEVICE_AGENTS.md, "Without a monitor").
+Also fixed: the live picture of a virtual screen was one line high (GStreamer got a nonsense pixel shape from it).
+Verified in a separate GNOME 50.1 on Server 2 without any monitor and without its graphics card: the virtual screen, windows placed on it, live picture, capture, and the screen taken away for 2 s during a live picture (gap 2.3 s, the window where it was).
+NOT RUN: the real desktops of Server 1 and Server 2 without a monitor, pulling the cable out and putting it back, two apps side by side there, a restart without a monitor. NOT RUN on Windows: all of it; it builds, and the installer's syntax and settings file were checked.
+
 ## 2026-12-27 (13:00): Server 1 connected as "Main Server", and what that showed (3.5.1)
 
 The app said "agent isn't installed" while it was connected. Four faults, all ours:

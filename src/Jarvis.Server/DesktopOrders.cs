@@ -156,6 +156,7 @@ internal sealed class Desktop
         if (await windows is not JsonObject state || state["windows"] is not JsonArray) return null;
         if (apps is not null && (await apps)?["apps"] is JsonArray list) (_apps, _appsAt) = (list, DateTime.UtcNow);
         state["apps"] = _apps?.DeepClone();
+        if (GnomeShell.Virtual) foreach (var s in state["screen"]?["list"] as JsonArray ?? []) s!["virtual"] = true;
         return state;
     }
 
@@ -310,7 +311,7 @@ internal sealed class Desktop
                 var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Pictures", "Screenshots");
                 Directory.CreateDirectory(folder);
                 var file = Path.Combine(folder, $"JARVIS {DateTime.Now:yyyy-MM-dd HH-mm-ss}.png");
-                return Said(await GnomeShell.CallAsync("Screenshot", ct, "s", file), "Screenshot saved in Pictures, Screenshots.");
+                return Said(await GnomeShell.PictureAsync(file, ct), "Screenshot saved in Pictures, Screenshots.");
             }
             default:
                 return (false, "I can't do that on the desktop yet.");
@@ -355,6 +356,22 @@ internal static class GnomeShell
     /// <summary>GNOME shows its overview after every login, and no window gets the keyboard while it's up.</summary>
     public static Task CloseOverviewAsync(CancellationToken ct) =>
         Tool.RunAsync("busctl", ["--user", "set-property", "org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive", "b", "false"], TimeSpan.FromSeconds(5), ct);
+
+    /// <summary>Whether the screen is the one virtual-screen.js made, because no monitor is connected.</summary>
+    public static bool Virtual => File.Exists(Path.Combine(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") ?? "/nowhere", "jarvis-screen"));
+
+    /// <summary>A screenshot into that file, by the extension. Only once there is a screen: GNOME 50 crashes, and the whole desktop with it, when asked while there's none
+    /// (it happened on 27 Dec, as the cable was pulled out).</summary>
+    public static async Task<JsonNode?> PictureAsync(string file, CancellationToken ct)
+    {
+        for (var i = 0; ; i++)
+        {
+            if (await CallAsync("Windows", ct) is not { } now) return null;
+            if (now["screen"]?["monitors"]?.GetValue<int>() is > 0) return await CallAsync("Screenshot", ct, "s", file);
+            if (i == 8) return new JsonObject { ["ok"] = false, ["error"] = "that desktop has no screen right now, not even a virtual one" };
+            await Task.Delay(400, ct);
+        }
+    }
 
     /// <summary>The extension's JSON answer, or null when it isn't there (not installed, or not loaded until the next login).</summary>
     public static async Task<JsonNode?> CallAsync(string method, CancellationToken ct, string? signature = null, params string[] args)

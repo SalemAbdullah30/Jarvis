@@ -15,7 +15,7 @@ internal static class Windows
     private const int Style = -16, ExStyle = -20;
     private const long Caption = 0x00C00000, Sizing = 0x00040000, ToolWindow = 0x80, AppWindow = 0x40000;
 
-    public static List<ScreenInfo> Screens() => [.. All().Select((m, i) => new ScreenInfo(i, (m.Flags & 1) != 0, BoxOf(m.Full), BoxOf(m.Work)))];
+    public static List<ScreenInfo> Screens() => [.. All().Select((m, i) => new ScreenInfo(i, (m.Flags & 1) != 0, BoxOf(m.Full), BoxOf(m.Work), Virtual: VirtualScreen.Is(m.Device)))];
 
     private static List<MonitorInfo> All()
     {
@@ -75,7 +75,7 @@ internal static class Windows
                 ["id"] = ((long)w.Handle).ToString(), ["app"] = w.App, ["app_id"] = w.AppId, ["title"] = w.Title, ["focused"] = w.Focused, ["minimized"] = w.Minimized, ["maximized"] = w.Maximized && !w.Minimized,
                 ["fullscreen"] = w.Fullscreen, ["monitor"] = w.Monitor, ["frame"] = w.Minimized ? null : Of(w.Frame), ["workspace"] = 0, ["resizable"] = w.Resizable,
             })]),
-            ["screen"] = new JsonObject { ["monitors"] = screens.Count, ["list"] = new JsonArray([.. screens.Select(s => { var j = Of(s.Full); (j["index"], j["primary"], j["work"], j["scale"]) = (s.Index, s.Primary, Of(s.Work), 1.0); return (JsonNode)j; })]) },
+            ["screen"] = new JsonObject { ["monitors"] = screens.Count, ["list"] = new JsonArray([.. screens.Select(s => { var j = Of(s.Full); j["virtual"] = s.Virtual; (j["index"], j["primary"], j["work"], j["scale"]) = (s.Index, s.Primary, Of(s.Work), 1.0); return (JsonNode)j; })]) },
             ["workspaces"] = new JsonObject { ["count"] = 1, ["active"] = 0 },
         };
         if (apps) o["apps"] = new JsonArray([.. Programs.All().Select(a => (JsonNode)new JsonObject { ["id"] = a.Id, ["name"] = a.Name })]);

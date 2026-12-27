@@ -2,18 +2,18 @@
 # JARVIS's agent for this Ubuntu desktop: JARVIS on Server 2 can then work on it like on his own. Run it without sudo, in a terminal on this desktop:
 #   bash install.sh             installs or updates, and pairs with the code JARVIS gives
 #   bash install.sh --pair      only pairs again            bash install.sh --remove    takes all of it away
-# Everything goes into this account's own folders: ~/.local/share/jarvis-agent, JARVIS's GNOME extension and one user service. No root, no open port, no firewall rule,
+# Everything goes into this account's own folders: ~/.local/share/jarvis-agent, JARVIS's GNOME extension and two user services (the agent, and the screen for when no monitor is connected). No root, no open port, no firewall rule,
 # no new account. Docker, containers, websites, databases and other projects aren't touched. The agent calls JARVIS through Tailscale; nothing can call it.
 set -euo pipefail
 R=$HOME/.local/share/jarvis-agent; UUID=jarvis-desktop@salemabdullah30.github.io; EXT=$HOME/.local/share/gnome-shell/extensions/$UUID
-UNIT=$HOME/.config/systemd/user/jarvis-agent.service; HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+UNIT=$HOME/.config/systemd/user/jarvis-agent.service; SCREEN=$HOME/.config/systemd/user/jarvis-screen.service; HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 die() { echo "Stopped: $*" >&2; exit 1; }
 [ "$(id -u)" != 0 ] || die "run it without sudo, as the person who uses this desktop."
 enabled() { gsettings get org.gnome.shell enabled-extensions; }
 if [ "${1:-}" = --remove ]; then
-  systemctl --user disable --now jarvis-agent 2>/dev/null || true
+  systemctl --user disable --now jarvis-agent jarvis-screen 2>/dev/null || true
   gnome-extensions disable $UUID 2>/dev/null || true
-  rm -rf "$R" "$EXT" "$UNIT"; systemctl --user daemon-reload
+  rm -rf "$R" "$EXT" "$UNIT" "$SCREEN"; systemctl --user daemon-reload
   echo "Removed. In the JARVIS app or with \"jarvis devices\" on Server 2, remove this computer there too."; exit 0
 fi
 [ ! -d /opt/jarvis/app ] || die "this is JARVIS's own server; the agent is for the other computers."
@@ -33,7 +33,8 @@ command -v playerctl >/dev/null || need+=(playerctl); command -v wpctl >/dev/nul
 if [ "${1:-}" != --pair ]; then
   mkdir -p "$R" "$(dirname "$EXT")" "$(dirname "$UNIT")"
   systemctl --user stop jarvis-agent 2>/dev/null || true
-  rm -rf "$R/app" "$EXT"; cp -r "$HERE/app" "$R/app"; cp -r "$HERE/$UUID" "$EXT"; cp "$HERE/jarvis-agent.service" "$UNIT"; cp "$HERE/install.sh" "$HERE/server.txt" "$HERE/jarvis-agent.service" "$R/"; cp -r "$HERE/$UUID" "$R/"
+  [ -f "$SCREEN" ] && cmp -s "$HERE/app/virtual-screen.js" "$R/app/virtual-screen.js" && cmp -s "$HERE/jarvis-screen.service" "$SCREEN" || newscreen=1
+  rm -rf "$R/app" "$EXT"; cp -r "$HERE/app" "$R/app"; cp -r "$HERE/$UUID" "$EXT"; cp "$HERE/jarvis-agent.service" "$UNIT"; cp "$HERE/jarvis-screen.service" "$SCREEN"; cp "$HERE/install.sh" "$HERE/server.txt" "$HERE/jarvis-screen.service" "$HERE/jarvis-agent.service" "$R/"; cp -r "$HERE/$UUID" "$R/"
   # GNOME only learns of a new extension at the next login; that it's wanted can be said now.
   now=$(enabled); [[ $now == *"$UUID"* ]] || { [[ $now == *"["*"'"* ]] && gsettings set org.gnome.shell enabled-extensions "${now%]}, '$UUID']" || gsettings set org.gnome.shell enabled-extensions "['$UUID']"; }
   # An extension that was ever turned off stays on a second list, and that one wins.
@@ -51,7 +52,9 @@ if [ "${1:-}" = --pair ] || [ ! -s "$R/pairing.json" ]; then
   read -r -p "Code: " code < /dev/tty
   JARVIS_HOME=$R "$R/app/jarvis-server" agent pair "$SERVER" "$code" "$name" "${more[@]}" || die "not paired. Get a new code and run: bash $R/install.sh --pair"
 fi
-systemctl --user daemon-reload; systemctl --user enable -q jarvis-agent; systemctl --user restart jarvis-agent
+systemctl --user daemon-reload; systemctl --user enable -q jarvis-agent jarvis-screen; systemctl --user restart jarvis-agent
+# Left alone when it's the same: without a monitor, the windows are on it.
+if [ -n "${newscreen:-}" ]; then systemctl --user restart jarvis-screen; else systemctl --user start jarvis-screen; fi
 sleep 4; systemctl --user is-active -q jarvis-agent || die "the agent doesn't stay up: journalctl --user -u jarvis-agent -n 20"
 echo; echo "Installed; it is connected to JARVIS and starts by itself with this desktop."
 [ ${#need[@]} = 0 ] || echo "For everything to work (live screen, sound, media, reading text), also run:  sudo apt install ${need[*]}"
