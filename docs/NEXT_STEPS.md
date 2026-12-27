@@ -1,5 +1,11 @@
 # Next steps
 
+## 2026-12-27 (15:00): Add Device in the app, version 2.2.0
+
+The Devices tab shows what Server 2 has registered, by kind, with a page for each device: controls, what it can do, power, rename, remove, checks. "Add Device" pairs Ubuntu and Windows computers (code, agent, instructions, and it notices when the computer connects) and TVs, and lists cameras and speakers that are plugged in.
+Screen, windows and files work for any computer with an agent. Lights, plugs, hubs, discovery, icons, rooms and single permissions wait for Server 2: docs/APP_DEVICES_API.md. The app uses those by itself once they're there.
+Nothing on the server was changed. **NOT RUN, at his wish:** no tests; it was only compiled. The parts for the requests that don't exist yet have never had an answer from a server.
+
 ## 2026-12-27 (14:00): computers without a monitor (3.6.0)
 
 Server 2's desktop died at 12:57 when its cable was out: a state request from the app took a screenshot while GNOME had no screen, and GNOME 50.1 crashes on that. Reproduced, and now checked first in both the helper and the extension.

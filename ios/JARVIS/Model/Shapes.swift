@@ -63,7 +63,7 @@ struct Tv: Decodable {
     let heard: Bool?
     let inputs: [Input]
     let apps: [String]
-    struct Kind: Decodable, Identifiable { let id: String; let name: String; let paired: Bool; let connected: Bool }
+    struct Kind: Decodable, Identifiable, Hashable { let id: String; let name: String; let paired: Bool; let connected: Bool }
     /// The TV tells which input is on: then it's a fact, not something to ask.
     let reportsInput: Bool?
     let sets: [Kind]?

@@ -3,6 +3,8 @@ import SwiftUI
 /// The TV, and which computer is on it. Everything shown is what the TV reported; which HDMI input is showing it can't report, so that's asked here.
 struct TvView: View {
     @Environment(AppModel.self) private var model
+    /// From "Add Device": only the pairing.
+    var pairingOnly = false
     @State private var tv: Tv?
     @State private var problem: String?
     @State private var said: String?
@@ -18,14 +20,14 @@ struct TvView: View {
         List {
             if let problem { ProblemRow(text: problem) { Task { await load() } }.row() }
             if let tv {
-                state(tv)
-                if tv.connected { if tv.on == true { remote; sound(tv); apps(tv) }; screen(tv) }
+                if pairingOnly { if let said { Section { Text(said).font(.subheadline).row() } } } else { state(tv) }
+                if tv.connected, !pairingOnly { if tv.on == true { remote; sound(tv); apps(tv) }; screen(tv) }
                 pairing(tv)
             }
         }
         .jarvisList()
         .overlay { if tv == nil, problem == nil { ProgressView() } }
-        .navigationTitle("TV").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(pairingOnly ? "Add a TV" : "TV").navigationBarTitleDisplayMode(.inline)
         .toolbar { if busy { ProgressView() } }
         .refreshable { await load() }
         .task(id: model.connections) { while !Task.isCancelled { if !busy { await load() }; try? await Task.sleep(for: .seconds(4)) } }

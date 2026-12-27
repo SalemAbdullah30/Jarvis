@@ -3,7 +3,7 @@
 A secure client for Jarvis on Server 2: talk or type to him, look through his cameras, see your machines, your day, your automations and what he
 remembers. Nothing thinks on the phone; Server 2 does, on your own hardware. (JARVIS that controls the iPhone itself is [JARVIS Mobile](../ios-mobile/README.md).)
 
-**Get it:** [Jarvis.ipa](https://github.com/SalemAbdullah30/Jarvis/releases/download/iphone-2.1/Jarvis.ipa) (2.1.0, iOS 17 and later). It's unsigned: sign and
+**Get it:** [Jarvis.ipa](https://github.com/SalemAbdullah30/Jarvis/releases/download/iphone-2.1/Jarvis.ipa) (2.2.0, iOS 17 and later). It's unsigned: sign and
 install it with your own certificate in ESign, Sideloadly, AltStore or Xcode. Version 2.0.0 stays on
 [iphone-2](https://github.com/SalemAbdullah30/Jarvis/releases/tag/iphone-2), to go back to, and 0.1.0 on the
 [iphone](https://github.com/SalemAbdullah30/Jarvis/releases/tag/iphone) release.

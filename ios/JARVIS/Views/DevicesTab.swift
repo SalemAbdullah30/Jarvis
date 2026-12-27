@@ -20,8 +20,9 @@ struct DevicesTab: View {
     @State private var list = Loader<DevicesReply>()
     @State private var alerts = Loader<AlertsReply>()
     @State private var machines = Machines()
-    @State private var order: Order?
     @State private var visible = false
+    @State private var gadgets = Gadgets()
+    @State private var adding = false
 
     private var open: [AlertsReply.Incident] { alerts.value?.incidents.filter { $0.open && !$0.known } ?? [] }
 
@@ -29,7 +30,7 @@ struct DevicesTab: View {
         NavigationStack {
             List {
                 if let problem = list.problem { ProblemRow(text: problem) { Task { await load() } }.row() }
-                Section {
+                Section("Health") {
                     ForEach(list.value?.devices ?? []) { machine in
                         NavigationLink { MachineView(machine: machine, machines: machines) } label: { MachineRow(machine: machine, state: machines.states[machine.id], problem: machines.problems[machine.id]) }.row()
                     }
@@ -42,52 +43,44 @@ struct DevicesTab: View {
                     }
                     .row()
                 }
-                Section("Control") {
-                    NavigationLink { ComputersView() } label: { Label { VStack(alignment: .leading, spacing: 2) { Text("Computers"); Text("Your orders are for \(model.computer ?? "Server 2")").font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: "rectangle.on.rectangle") } }.row()
-                    NavigationLink { TvView() } label: { Label("TV remote", systemImage: "av.remote") }.row()
-                    NavigationLink { DesktopView() } label: { Label("Server 2's screen, windows and files", systemImage: "cursorarrow.rays") }.row()
+                Section { NavigationLink { ComputersView() } label: { Label { VStack(alignment: .leading, spacing: 2) { Text("Your orders go to"); Text(model.computer ?? "Server 2").font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: "rectangle.on.rectangle") } }.row() }
+                ForEach(groups, id: \.name) { group in
+                    Section(group.name) { ForEach(group.gadgets) { g in NavigationLink { DeviceView(gadgets: gadgets, id: g.id) } label: { GadgetRow(gadget: g) }.row() } }
                 }
-                if let pc = list.value?.pc {
-                    Section("Main PC") {
-                        HStack {
-                            Label { VStack(alignment: .leading, spacing: 2) { Text(pc.linked ? pc.name : "Windows PC"); Text(pcText(pc)).font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: "desktopcomputer") }
-                            Spacer()
-                            if pc.canWake, !pc.online { Button("Wake") { order = Order(title: "Wake the PC", words: "turn on my PC") }.buttonStyle(.bordered) }
-                        }
-                        .row()
-                    }
-                }
-                Section {
-                    ForEach(list.value?.home ?? []) { thing in
-                        Label { VStack(alignment: .leading, spacing: 2) { Text(thing.name); Text("Listed, but nothing can talk to it yet").font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: Self.symbol(thing.kind)) }.row()
-                    }
-                    if list.value?.home.isEmpty == true { Label("No lights or other smart devices connected", systemImage: "lightbulb.slash").foregroundStyle(.secondary).row() }
-                } header: { Text("Home") } footer: { Text("Devices appear here once Server 2 has a driver for them (docs/DEVICE_AGENTS.md).") }
+                Section { Button("Add Device", systemImage: "plus") { adding = true }.row() }
             }
             .jarvisList()
             .overlay { if !model.ready { Unavailable().background(Theme.background) } else if list.value == nil, list.problem == nil { ProgressView() } }
             .navigationTitle("Devices")
+            .toolbar { Button("Add Device", systemImage: "plus") { adding = true }.disabled(!model.ready) }
+            .sheet(isPresented: $adding, onDismiss: { Task { await gadgets.load(model) } }) { AddDeviceView(gadgets: gadgets) }
             .refreshable { await load() }
             .onAppear { visible = true }.onDisappear { visible = false }
             .task(id: "\(model.connections)|\(visible)|\(model.tab)") {
                 guard visible, model.tab == .devices else { return }
                 while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(10)) }
             }
-            .sheet(item: $order) { OrderSheet(order: $0) }
         }
     }
 
-    static func symbol(_ kind: String) -> String { switch kind { case "light": return "lightbulb"; case "tv": return "tv"; case "speaker": return "hifispeaker"; case "climate": return "thermometer.medium"; default: return "powerplug" } }
-    private func pcText(_ pc: DevicesReply.PC) -> String { !pc.linked ? "Not linked to Server 2 yet" : pc.online ? "On, Jarvis is running there" : "Off, or Jarvis isn't running there" }
+    /// Computers, TVs, cameras and so on, in the order Server 2 gives them.
+    private var groups: [(name: String, gadgets: [Gadget])] {
+        var names: [String] = []
+        var all: [String: [Gadget]] = [:]
+        for g in gadgets.all { let n = g.kind.plural; if all[n] == nil { names.append(n) }; all[n, default: []].append(g) }
+        return names.map { ($0, all[$0]!) }
+    }
 
     private func load() async {
         guard model.ready else { return }
         await list.load { try await model.get("/phone/devices") }
+        async let mine: Void = gadgets.load(model)
         async let news: Void = alerts.load { try await model.get("/phone/alerts") }
         await withTaskGroup(of: Void.self) { group in
             for machine in list.value?.devices ?? [] { group.addTask { await machines.read(machine.id, model) } }
         }
         await news
+        await mine
     }
 }
 

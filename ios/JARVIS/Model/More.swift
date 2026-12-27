@@ -111,7 +111,13 @@ struct NoticesReply: Decodable {
 }
 
 struct ComputersReply: Decodable {
-    struct Computer: Decodable, Identifiable, Hashable { let id: String; let name: String; let kind: String; let online: Bool; let control: Bool; let active: Bool; let detail: String }
+    /// Paired: false for a machine that's only watched. Agent: its version, when there is one.
+    struct Computer: Decodable, Identifiable, Hashable {
+        struct Screen: Decodable, Hashable { let virtual: Bool? }
+        let id: String; let name: String; let kind: String; let online: Bool; let control: Bool; let active: Bool; let detail: String
+        let platform: String?; let paired: Bool?; let production: Bool?; let canWake: Bool?; let seen: String?; let agent: String?
+        let abilities: [String]?; let screens: [Screen]?
+    }
     struct Screen: Decodable { let paired: Bool; let connected: Bool; let on: Bool?; let name: String }
     let ok: Bool?
     let say: String?
@@ -131,6 +137,9 @@ struct DesktopReply: Decodable {
     let locked: Bool
     let problem: String?
     let busy: Bool
+    let name: String?
+    /// The camera id of its live screen, when it can show one.
+    let live: String?
     let windows: [Window]
     let apps: [Program]
     let history: [Did]

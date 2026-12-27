@@ -15,7 +15,7 @@ struct ComputersView: View {
                     ForEach(now.computers) { one in
                         Button { Task { await choose(one.id) } } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: one.kind == "pc" ? "desktopcomputer" : "server.rack").frame(width: 26).foregroundStyle(one.active ? Theme.accent : .secondary)
+                                Image(systemName: one.platform == "windows" || one.kind == "pc" ? "desktopcomputer" : "server.rack").frame(width: 26).foregroundStyle(one.active ? Theme.accent : .secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) { Text(one.name).foregroundStyle(.primary); StatusDot(color: one.online ? Theme.good : Theme.bad) }
                                     Text(one.detail).font(.caption).foregroundStyle(.secondary)
@@ -28,13 +28,13 @@ struct ComputersView: View {
                         .disabled(busy).accessibilityValue(one.active ? "Chosen" : one.online ? "Online" : "Offline").row()
                     }
                     if let said { Text(said).font(.subheadline).row() }
-                } header: { Text("Your orders are for \(now.activeName)") } footer: { Text("Your conversation, his memory, the microphone and the cameras stay the same whichever you choose. Say it too: \"switch to Server 1\", \"switch to my PC\", \"switch back to Jarvis\".") }
+                } header: { Text("Your orders are for \(now.activeName)") } footer: { Text("Your conversation, his memory, the microphone and the cameras stay the same whichever you choose. Say it too: \"switch to\" and the computer's name.") }
                 Section("Screen") {
                     NavigationLink { TvView() } label: {
                         Label { VStack(alignment: .leading, spacing: 2) { Text(now.tv.paired ? now.tv.name : "TV"); Text(!now.tv.paired ? "Not paired" : !now.tv.connected ? "Can't be reached" : now.tv.on == true ? "On" : "Off").font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: "tv") }
                     }
                     .row()
-                    NavigationLink { DesktopView() } label: { Label("Server 2's screen and control", systemImage: "cursorarrow.rays") }.row()
+                    if let on = now.computers.first(where: \.active), on.control { NavigationLink { DesktopView(computer: on.id, name: on.name) } label: { Label("\(on.name): screen and control", systemImage: "cursorarrow.rays") }.row() }
                 }
             }
         }
@@ -52,7 +52,7 @@ struct ComputersView: View {
         busy = true
         defer { busy = false }
         do {
-            let now: ComputersReply = try await model.post("/phone/computers", ["id": id], timeout: 30)
+            let now: ComputersReply = try await model.post("/phone/computers", ["what": "select", "id": id], timeout: 30)
             (all.value, said) = (now, now.say)
             model.computer = now.activeName
             Haptic.done(now.ok != false)
