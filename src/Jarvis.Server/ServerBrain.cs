@@ -22,16 +22,14 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, 
 /// conversation go to the model here. One request at a time. Every request that reaches him is written to the
 /// audit log (data/audit-YYYY-MM.log) with what he did and whether it worked.
 /// </summary>
-internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
-    PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations,
+internal sealed partial class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
+    PcLink pc, RoomVoice voice, ComputerHub hub, Jarvis.Core.Chat.LongTermMemory memory, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations,
     Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight, Pictures pictures, LiveVision live, LiveVideo video, TvPlaces tvs)
 {
     private Jarvis.Core.Tv.TvTalk tv => tvs.Now;
-    private bool _elsewhere; // another computer is on the TV, and he didn't say "on Server 2": nothing is done on this one unseen
-    // One context for the room mic, the phone and typed requests: "open Firefox" on the phone, "close it" in the room.
-    private readonly DesktopDialog _dialog = new(desktop, actions, (system, user, schema, ct) => AskJsonAsync(config, model, system, user, schema, ct), layouts: new LayoutBook(Path.Combine(paths.Data, "layouts.json")));
+    private bool _elsewhere; // the computer this is for isn't there: nothing is done, least of all on another one
     /// <summary>The model, able to answer only in the given shape.</summary>
-    private static async Task<string?> AskJsonAsync(ServerConfig config, OllamaChat model, string system, string user, JsonObject schema, CancellationToken ct)
+    public static async Task<string?> AskJsonAsync(ServerConfig config, OllamaChat model, string system, string user, JsonObject schema, CancellationToken ct)
     {
         using var needed = CancellationTokenSource.CreateLinkedTokenSource(ct, _late.Token);
         try
@@ -51,7 +49,6 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     private string? _phone; // the one that asked this
     private bool _phoneShows; // his app, when it last asked, could show pictures
     private bool _looked; // in this request, if only as one of its steps
-    private readonly FileTalk _files = new(desktop, actions);
     private CancellationTokenSource _acting = new();
 
     /// <summary>His stop, at once and not behind what's being done: steps not begun yet don't begin, and the agent drops what it's at. True if there was something to stop.</summary>
@@ -61,10 +58,10 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         Interlocked.Exchange(ref _acting, new CancellationTokenSource()).Cancel();
         if (live.On) { busy = true; live.Stop(live.Roles, "he said so"); }
         if (pictures.LiveRoles.Count > 0) { busy = true; _ = Task.Run(() => pictures.CloseAsync(CancellationToken.None)); }
-        if (busy) _ = Task.Run(desktop.HaltAsync);
+        if (busy) _ = Task.Run(hub.HaltAsync);
         return busy;
     }
-    private readonly MemoryTalk _memoryTalk = new(memory, actions);
+    private readonly MemoryTalk _memoryTalk = new(memory, hub.SeatOf(Jarvis.Core.Devices.ComputerBook.Home).Actions);
     private bool _lastWasTalk;
     private bool _lastWasDevices;
     private static readonly Superseding _late = new(); // whether the request being answered still matters; one at a time
@@ -73,8 +70,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     private int _priming;
     private string _lastRequest = "";
 
-    /// <summary>A request as it may be written to a log: never one with a password or code in it.</summary>
-    public static string Loggable(string text) => LongTermMemory.HasSecret(text) ? "(private, not logged)" : text;
+    /// <summary>A request as it may be written to a log: never one with a password or code in it, and never what he has typed for him.</summary>
+    public static string Loggable(string text) => LongTermMemory.HasSecret(text) ? "(private, not logged)"
+        : System.Text.RegularExpressions.Regex.Match(text, @"^(?:.{0,40}?\b(?:and|then|,) )?(?:please |can you |jarvis,? )*type\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } typed ? typed.Value + " (not logged)" : text;
 
     private readonly SemaphoreSlim _one = new(1, 1);
     private static ListenGate NewGate(ServerListenSettings listen, string mode) => new(mode, TimeSpan.FromSeconds(mode == "wake" ? listen.ConversationSeconds : listen.FollowUpSeconds));
@@ -272,12 +270,9 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         return new TurnResult(ServerAct.Look, say, problem);
     }
 
-    private async Task<TurnResult> DecideAsync(string request, From from, bool his, CancellationToken ct)
+    private async Task<TurnResult> DecideThereAsync(string request, From from, bool his, CancellationToken ct)
     {
-        if (his && await ComputerAsync(request, ct).ConfigureAwait(false) is { } chosen_) return chosen_;
         // The TV and the computer on it. First: "yes" after "do you see Server 1?" is about that.
-        _elsewhere = !tv.Here;
-        desktop.Blocked = () => _elsewhere ? tv.Refusal : null;
         tv.Announce = from == From.Room ? async words => { await voice.SayAsync(words, ct).ConfigureAwait(false); } : null;
         try
         {
@@ -286,15 +281,6 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         finally { tv.Announce = null; }
         // A camera live in his app. Before the desktop, which takes "open the live video of my desk" for a program.
         if (await VideoAsync(request, from, his, ct).ConfigureAwait(false) is { } filmed) return filmed;
-        if (_elsewhere)
-        {
-            // The main PC is chosen: what's for a computer goes to the JARVIS there.
-            if (tv.Settings.Active == Jarvis.Core.Tv.TvTalk.Pc && Jarvis.Core.Tv.TvTalk.ForHome(request) is null && (OnDesktop(request) || Jarvis.Core.Files.FileOrders.Parse(request) is not null)) return await ToPcAsync(request, from, ct).ConfigureAwait(false);
-            if (Jarvis.Core.Tv.TvTalk.ForHome(request) is { } here) (request, _elsewhere) = (here, false);
-            else if ((OnDesktop(request) || Jarvis.Core.Files.FileOrders.Parse(request) is not null || ComputerOrders.AsksAboutScreen(request) || ServerRouter.CommandIn(request) is not null)
-                && !RoutineBook.Steps(request, Step).Any(Jarvis.Core.Tv.TvTalk.Knows)) return new TurnResult(ServerAct.Desktop, tv.Refusal, "another computer");
-        }
-
         // "Shall I run the shopping list with item milk?" … "Yes." → that workflow, with that, once.
         if (await automations.AnswerAsync(request, from.ToString(), his, DateTime.Now, ct).ConfigureAwait(false) is { } agreed) return Auto(agreed);
 
@@ -305,7 +291,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (_pendingCommand is { } command && DateTime.UtcNow < _pendingCommandUntil)
         {
             _pendingCommand = null;
-            if (Offers.Accept("Shall I run it?", request) is not null) return await RunConfirmedAsync(command, ct).ConfigureAwait(false);
+            if (Offers.Accept("Shall I run it?", request) is not null) { _seat = hub.SeatOf(_pendingCommandOn); return await RunConfirmedAsync(command, ct).ConfigureAwait(false); }
             if (No(request)) return new TurnResult(ServerAct.Chat, "Very well, I won't run it.", null);
         }
         _pendingCommand = null;
@@ -569,7 +555,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         var now = DateTime.Now;
         return AgendaTalk.Sets(s) || Jarvis.Core.Tv.TvTalk.Knows(s) || OnDesktop(s) || Jarvis.Core.Files.FileOrders.Parse(s) is not null || DayBrief.Asks(s, now) is not null || routines.Called(s) is not null || automations.Knows(s) || Upkeep.Asks(s) || Saying(s) is not null
             || TaskTalk.Creates(s) || TaskTalk.Reports(s) || ResearchTalk.Topic(s) is not null || AccountsTalk.Asks(s) || AutomationTalk.AsksHealth(s) || Asking.Suggestions(s) || Asking.Unfinished(s)
-            || devices.Talk.Parse(s, now) is not null || ServerRouter.Route(s) is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus;
+            || HomeDevices.Parse(s) is not null || devices.Talk.Parse(s, now) is not null || ServerRouter.Route(s) is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus;
     }
 
     /// <summary>One step of what he asks for now. A look counts here, and not in <see cref="Runnable"/>: the cameras are for when he asks, not for a schedule.</summary>
@@ -631,22 +617,6 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private static TurnResult On(Jarvis.Core.Control.ControlReply r) => new(ServerAct.Control, r.Say, r.Ok ? null : "control", r.Private);
     private static TurnResult Auto(Jarvis.Core.Automations.AutomationReply r) => new(ServerAct.Automation, r.Say, r.Problem, r.Private);
-    /// <summary>"Switch to my PC", "which computer are you controlling?"; and "switch to Server 1" where no TV can go along.</summary>
-    private async Task<TurnResult?> ComputerAsync(string request, CancellationToken ct)
-    {
-        var t = Words.Plain(request);
-        if (System.Text.RegularExpressions.Regex.IsMatch(t, "^(?:which|what) computer (?:are you|am i|is) (?:controlling|on|using|active|selected)(?: now)?$")) return new TurnResult(ServerAct.Control, $"Your orders are for {tv.ActiveName}.", null);
-        if (System.Text.RegularExpressions.Regex.Match(t, "^(?:switch|change|go)(?: me)?(?: back)?(?: over)? to (?:(?<pc>(?:my |the )?(?:main |windows |gaming )*(?:pc|computer))|(?<two>server (?:two|2)|jarvis)|(?<one>server (?:one|1)))$") is not { Success: true } to) return null;
-        if (to.Groups["pc"].Success)
-        {
-            if (!pc.Paired) return new TurnResult(ServerAct.Control, "I can't: your PC isn't linked to me yet. With the PC on, run jarvis pair-pc on the server.", "not paired");
-            if (!await pc.OnlineAsync(ct).ConfigureAwait(false)) return new TurnResult(ServerAct.Control, "Your PC is off, or I'm not running there.", "pc off");
-            return new TurnResult(ServerAct.Control, tv.Choose(Jarvis.Core.Tv.TvTalk.Pc).Say, null);
-        }
-        // With a TV that answers, the TV goes there as well.
-        return tv.Paired && tv.State is { Connected: true, On: true } ? null : new TurnResult(ServerAct.Control, tv.Choose(to.Groups["two"].Success ? Jarvis.Core.Tv.TvSettings.Home : Jarvis.Core.Tv.TvSettings.Other).Say, null);
-    }
-
     private async Task<TurnResult> ToPcAsync(string request, From from, CancellationToken ct)
     {
         if (!pc.Paired)
@@ -839,7 +809,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         var heardFrom = from switch { From.Room => "out loud, in the room, through the server's speaker", From.Phone => "on his iPhone", _ => "typed on the server" };
         var desktopReady = desktop.Enabled && await desktop.ReadyAsync(ct).ConfigureAwait(false);
         var situation = ServerPersona.Situation(online, pc.Paired, heardFrom) + (desktopReady
-            ? " The Ubuntu desktop (the TV) is ready for your tools."
+            ? _seat.Id == Jarvis.Core.Devices.ComputerBook.Home ? " The Ubuntu desktop (the TV) is ready for your tools." : $" The desktop of {hub.NameOf(_seat.Id)} is ready for your tools; that is the computer he means now."
             : " The Ubuntu desktop isn't reachable right now (he needs to log out of Ubuntu and back in once); say so if he asks you to do something on it.");
         return (situation + devices.Note(), desktopReady);
     }
@@ -869,24 +839,24 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     /// <summary>Never runs anything: remembers this exact command for 90 seconds, for his yes.</summary>
     private string AskToRun(string command)
     {
-        _pendingCommand = command;
+        (_pendingCommand, _pendingCommandOn) = (command, _seat.Id);
         _pendingCommandUntil = DateTime.UtcNow.AddSeconds(90);
         _ = desktop.NotifyAsync("JARVIS wants to run a command", command, CancellationToken.None);
-        return $"Shall I run: {command}?";
+        return _seat.Id == Jarvis.Core.Devices.ComputerBook.Home ? $"Shall I run: {command}?" : $"Shall I run this on {hub.NameOf(_seat.Id)}: {command}?";
     }
 
     /// <summary>Runs the command Salem said yes to, as him, and tells him how it went in a sentence or two.</summary>
     private async Task<TurnResult> RunConfirmedAsync(string command, CancellationToken ct)
     {
         var run = await desktop.RunAsync(command, ct).ConfigureAwait(false);
-        if (run is not { } r) return new TurnResult(ServerAct.Chat, DesktopLink.NotRunning, "desktop");
+        if (run is not { } r) return new TurnResult(ServerAct.Chat, desktop.Away, "desktop");
         actions.Add(new ActionRecord(DateTime.Now, ActionMemory.Command, "(a command you confirmed)", r.Exit == 0 && !r.TimedOut, $"exit code {r.Exit}") { Value = command });
         var output = r.Output.Length > 3000 ? r.Output[..3000] + "\n…" : r.Output;
         if (r.TimedOut) return new TurnResult(ServerAct.Chat, $"It was still running after {config.Desktop.CommandSeconds} seconds, so I stopped it.", "timed out");
         if (output.Trim().Length == 0) return new TurnResult(ServerAct.Chat, r.Exit == 0 ? "Done." : $"It failed (exit code {r.Exit}) without saying why.", r.Exit == 0 ? null : "failed");
         var summary = await model.AskAsync(
         [
-            new ChatMessage("system", Jarvis.Core.Config.Owner.Fill("You are JARVIS. You just ran a command on Salem's Ubuntu server, with his permission. " +
+            new ChatMessage("system", Jarvis.Core.Config.Owner.Fill("You are JARVIS. You just ran a command on Salem's computer, with his permission. " +
                 "Tell him the result in one or two short spoken sentences: the answer he wanted, or what went wrong. No markdown, no code blocks, no reading out long lists.")),
             new ChatMessage("user", $"Command: {command}\nExit code: {r.Exit}\nOutput:\n{output}"),
         ], Keep, 200, ct, think: false).ConfigureAwait(false);
@@ -941,7 +911,10 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     private static string Plain(string? problem) =>
         problem is null ? "Something went wrong." : char.ToUpperInvariant(problem[0]) + problem[1..].TrimEnd('.') + ".";
 
-    private void Audit(From from, string request, TurnResult result)
+    /// <summary>Something he did with a button in the app, in the same log as his words.</summary>
+    public void Logged(string what, string computer, TurnResult result) => Audit(From.Phone, what, result, computer);
+
+    private void Audit(From from, string request, TurnResult result, string? computer = null)
     {
         try
         {
@@ -950,6 +923,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
                 ["at"] = DateTime.Now.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
                 ["from"] = from.ToString().ToLowerInvariant(),
                 ["request"] = Loggable(request),
+                ["computer"] = computer ?? _seat.Id,
                 ["act"] = result.Act.ToString(),
                 ["ok"] = result.Problem is null,
                 ["reply"] = Kept(result),

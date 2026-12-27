@@ -23,7 +23,7 @@ internal static class DesktopSession
     }
 
     /// <summary>What this agent can do right now: the extension he's logged in with may be older than this program.</summary>
-    public static async Task<JsonObject> InfoAsync(CancellationToken ct)
+    public static async Task<JsonObject> InfoAsync(CancellationToken ct, ServerDesktopSettings? settings = null)
     {
         var shell = await GnomeShell.CallAsync("Version", ct);
         var version = shell?["ok"]?.GetValue<bool>() == true ? shell["version"]?.GetValue<int>() ?? 1 : 0;
@@ -34,11 +34,13 @@ internal static class DesktopSession
         if (Tool.Exists("tesseract")) can.Add(AgentAbility.Ocr);
         if (Tool.Exists("wpctl")) can.Add(AgentAbility.Sound);
         if (Tool.Exists("playerctl")) can.Add(AgentAbility.Media);
+        if (settings is { Limited: false }) { can.AddRange([AgentAbility.Power, AgentAbility.Health]); if (ScreenStream.Ready) can.Add(AgentAbility.Live); if (settings.Cameras) can.Add(AgentAbility.Cameras); }
         return new JsonObject
         {
             ["protocol"] = 1, ["platform"] = "ubuntu", ["desktop"] = Desktop, ["session"] = Kind, ["locked"] = await LockedAsync(ct), ["user"] = Environment.UserName,
             ["extension"] = version > 0, ["extension_version"] = version, ["shell"] = shell?["shell"]?.DeepClone(), ["playerctl"] = Tool.Exists("playerctl"), ["wpctl"] = Tool.Exists("wpctl"),
             ["abilities"] = new JsonArray(can.Select(c => (JsonNode)c).ToArray()),
+            ["cameras"] = settings?.Cameras == true ? new JsonArray([.. ScreenStream.Cameras().Select(c => (JsonNode)c.Name)]) : null,
         };
     }
 }
@@ -175,10 +177,12 @@ internal static class Launch
 /// <summary>His files, as him: HomeFiles does the work and keeps the limits; GNOME's own trash, so he can get things back by hand too.</summary>
 internal static class AgentFiles
 {
-    private static readonly HomeFiles Files = new(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), TrashAsync, UntrashAsync);
+    private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private static readonly HomeFiles Free = new(Home, TrashAsync, UntrashAsync), Careful = new(Home, TrashAsync, UntrashAsync, path => Jarvis.Core.Devices.AgentGuard.Project(Home, path));
 
-    public static async Task<FileOutcome> DoAsync(FileOrder order, bool back, CancellationToken ct)
+    public static async Task<FileOutcome> DoAsync(bool production, FileOrder order, bool back, CancellationToken ct)
     {
+        var Files = production ? Careful : Free;
         if (back) return Files.MoveBack(order.Name, order.To);
         var done = await Files.DoAsync(order, ct);
         if (!done.Ok || done.Open.Length == 0) return done;

@@ -301,14 +301,13 @@ On top of 2.0, signed and through Tailscale only like the rest (`src/Jarvis.Serv
 | `/phone/calendar`, `/phone/event` | everything between two days; a new event in the calendar he chose |
 | `/phone/notices`, `/phone/push` | the notice centre; the app's address at Apple |
 | `/phone/session` | new, continue, rename, delete a conversation |
-| `/phone/computers` | which computer his orders are for |
-| `/phone/desktop`, `/phone/screen`, `/phone/touch` | Server 2's windows, apps, folders; its picture; touch and keys on it |
+| `/phone/computers`, `/phone/desktop`, `/phone/screen`, `/phone/touch`, `/phone/home` | his computers and lights: [DEVICE_AGENTS.md](DEVICE_AGENTS.md), "For the app" |
 | `/phone/chart`, `/phone/limits` | measurements of a week; when he's warned (`data/limits.json`, `config/watch.json` stays as it is) |
 | `/phone/seen`, `/phone/document` | what he noted of what he saw; a question about a document |
 
 - **Email and documents are read by the local model without any tools**, so nothing written in them can make him do something.
 - **Canvas:** the feed is read every half hour. A valid one without assignments says "Canvas connected successfully. No upcoming assignments."; a link that never worked, one that stopped working, no connection and a fault of Canvas are told apart, and only the first isn't kept.
-- **Touch control** works on Server 2's own Ubuntu only, never while it's locked; a limited agent (Server 1) refuses it. Folders: his home without hidden files, programs aren't started.
+- **Touch control** works on every computer with an agent, never while it's locked. Folders: his home without hidden files, programs aren't started.
 - **Two TVs:** `data/tv` (Android TV) and `data/tv-vizio` (VIZIO OS). The one that answers is used. The VIZIO TV reports its input, so it's shown as checked; the Android TV doesn't, so he's asked.
 
 ## The iPhone app (2.0)

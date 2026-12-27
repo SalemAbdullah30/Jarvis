@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    JARVIS's agent for a Windows 10 or 11 PC (x64): the hands of the JARVIS on the home server, through Tailscale. It thinks nothing, hears nothing and listens on no port.
+    One exe with everything in it, built on the server by scripts/windows-agent/build.sh. The owner allowed this program, and only this one, to use mouse and keyboard on
+    Windows (27 Dec 2026); Jarvis.App still never does. No packages: Win32 through P/Invoke, pictures and reading through Windows' own WinRT.
+  -->
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>JarvisAgent</AssemblyName>
+    <RootNamespace>Jarvis.Agent</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Jarvis.Camera\Dpapi.cs" Link="Dpapi.cs" />
+    <ProjectReference Include="..\Jarvis.Core\Jarvis.Core.csproj" />
+  </ItemGroup>
+</Project>

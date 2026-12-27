@@ -1,17 +1,23 @@
 [Unit]
-Description=JARVIS agent, limited: windows, media, volume and web pages on this desktop, nothing else
+Description=JARVIS agent (lets JARVIS on Server 2 control this desktop)
+Documentation=https://github.com/SalemAbdullah30/Jarvis
 PartOf=graphical-session.target
 After=graphical-session.target
+StartLimitIntervalSec=0
 
 [Service]
-Environment=JARVIS_HOME=/opt/jarvis-agent
-ExecStart=/opt/jarvis-agent/app/jarvis-server desktop
-Restart=on-failure
-RestartSec=20
-# Production on this machine goes first.
-MemoryMax=400M
-CPUQuota=40%
-Nice=10
+Environment=JARVIS_HOME=%h/.local/share/jarvis-agent
+Environment=DOTNET_gcServer=0
+Environment=DOTNET_GCHeapHardLimit=0x10000000
+ExecStart=%h/.local/share/jarvis-agent/app/jarvis-server agent
+Restart=always
+RestartSec=10
+# What runs on this machine goes first. Apps he opens are not in here: they get a scope of their own.
+MemoryHigh=600M
+MemoryMax=900M
+CPUQuota=150%
+CPUWeight=20
+IOWeight=20
 NoNewPrivileges=true
 
 [Install]

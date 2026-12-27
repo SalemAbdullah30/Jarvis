@@ -19,6 +19,9 @@ internal sealed class Pictures(ServerVisionSettings settings, Sight sight, Deskt
     private Timer? _clock;
 
     public PictureShelf Shelf => _shelf;
+    /// <summary>The computer his words are for: a screenshot is of that one. Shown is always on this server's screen, the one on the TV.</summary>
+    public DesktopLink Screen { get => _screen ?? desktop; set => _screen = value; }
+    private DesktopLink? _screen;
     /// <summary>The cameras in the moving picture on the TV now.</summary>
     public IReadOnlyList<string> LiveRoles { get; private set; } = [];
 
@@ -50,7 +53,7 @@ internal sealed class Pictures(ServerVisionSettings settings, Sight sight, Deskt
         if (order.Verb == PictureVerb.Take)
         {
             // "Take a screenshot" has always meant a file in his Pictures; "show me that screenshot" now works as well.
-            var saved = await desktop.DoAsync(new(DesktopKind.Screenshot), ct).ConfigureAwait(false);
+            var saved = await Screen.DoAsync(new(DesktopKind.Screenshot), ct).ConfigureAwait(false);
             return new(saved.Ok ? saved.Say : $"I have the screenshot, but it wasn't saved: {saved.Say}", saved.Ok ? null : "not saved", [], hidden);
         }
         if (toPhone) return new($"Here's {what}.{but}{say}", null, taken, hidden);
@@ -72,7 +75,7 @@ internal sealed class Pictures(ServerVisionSettings settings, Sight sight, Deskt
         {
             // Not of his own pictures lying over what he wants to see.
             await CloseAsync(ct).ConfigureAwait(false);
-            var (jpeg, problem) = await desktop.CaptureAsync(ct).ConfigureAwait(false);
+            var (jpeg, problem) = await Screen.CaptureAsync(ct).ConfigureAwait(false);
             if (jpeg is null) return ([], [problem ?? "the screenshot failed"], "", false);
             var said = order.Tell ? (await sight.ShowAsync(new(LookKind.Look, null, null, request), null, jpeg, now, ct).ConfigureAwait(false)).Seen : null;
             return (_shelf.Add([("screen", $"Screen, {at}", jpeg)], now), problems, said?.Say ?? "", true);

@@ -39,7 +39,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
         // A new order is a new order, unless it's only a name ("Firefox", "the second one").
         var parsed = ContextOrders.Parse(request);
         if (parsed is { Verb: OrderVerb.Act }) return null;
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         var chosen = Choose(request, p.Subjects);
         if (chosen is null && p.Subjects.Count == 0)
         {
@@ -105,7 +105,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
             && (await desktop.StateAsync(ct).ConfigureAwait(false))?.Front is { } used && ComputerOrders.IsBrowser(used.AppId)) order = new(OrderVerb.Act, DesktopKind.Browser, new(RefKind.None), "back");
         if (await WiderAsync(order, request, now, ct).ConfigureAwait(false) is { } wider) return wider;
         if (!ContextOrders.TakesWindow(order.Kind)) return await PlainAsync(order, request, now, ct).ConfigureAwait(false);
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         var found = ContextResolver.Resolve(order, desk, memory, now);
         if (found.Ask is { } ask)
         {
@@ -146,7 +146,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
     /// <summary>One order on one window: does it, watches the desktop until it shows, and remembers what really happened.</summary>
     private async Task<DialogReply> WindowAsync(DesktopKind kind, string value, Subject s, string request, DateTime now, CancellationToken ct, string undoOf = "", string group = "")
     {
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         if (undoOf.Length == 0) _layouts.Changing(desk, now);
         var before = s.Window is { } w0 ? desk.Window(w0.Id) : desk.OfApp(s.AppId);
         // "Bring it back" and "restore it": whatever it takes for it to be there again.
@@ -200,6 +200,13 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
         // An app closed a moment ago may still be on its way out, and swallow the request to open: then it's asked once more.
         var justClosed = kind == DesktopKind.Open && memory.All().Any(a => a.Kind == nameof(DesktopKind.Close) && a.AppId == s.AppId && now - a.At < TimeSpan.FromSeconds(20));
         var outcome = await desktop.DoAsync(command, ct).ConfigureAwait(false);
+        if (kind == DesktopKind.Close && !outcome.Ok && outcome.Say.EndsWith(Devices.AgentGuard.Asks, StringComparison.Ordinal))
+        {
+            // Something may be running in it (AgentGuard): his yes closes it, and any other one asked about in the same breath.
+            var also = _pending is { Confirm: true, Order.Value: Devices.AgentGuard.Confirmed } had ? had.Subjects : [];
+            _pending = (new(OrderVerb.Act, DesktopKind.Close, new(RefKind.None), Devices.AgentGuard.Confirmed), request, [.. also, s], true, now + AnswerWithin);
+            return new(outcome.Say, true);
+        }
         WindowInfo? after = before;
         var holds = false;
         var (stood, still) = ((Box?)null, 0);
@@ -325,7 +332,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
             return back is { } b ? await PlainAsync(new(OrderVerb.Act, b, new(RefKind.None)), request, now, ct, a.Id).ConfigureAwait(false)
                 : new("I can't take that one back.", false);
         }
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         var s = ContextResolver.Live(a, desk);
         Task<DialogReply> Do(DesktopKind k, string value = "") => WindowAsync(k, value, s, request, now, ct, a.Id);
         if (kind == DesktopKind.Close)
@@ -358,7 +365,7 @@ public sealed partial class DesktopDialog(IDesktop desktop, ActionMemory memory,
             return last.Value.Length == 0 && kind is DesktopKind.Type or DesktopKind.Press or DesktopKind.VolumeSet && last.Value.Length == 0
                 ? new("I don't keep what I typed, so tell me again.", false)
                 : await PlainAsync(new(OrderVerb.Act, kind, new(RefKind.None), last.Value), request, now, ct).ConfigureAwait(false);
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         var value = kind == DesktopKind.MoveTo && int.TryParse(last.Value, out var n) ? (n + 1).ToString(CultureInfo.InvariantCulture) : last.Value;
         return await WindowAsync(kind, value, ContextResolver.Live(last, desk), request, now, ct).ConfigureAwait(false);
     }

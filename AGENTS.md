@@ -26,6 +26,9 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
   exception to C#, owner's choice). Keep it a thin D-Bus layer; all logic stays in C#. `src/Jarvis.Server/ui-reader.js` belongs to the same
   exception: a thin reader of GNOME's accessibility tree (gjs), no logic. The owner runs GNOME 50 on Wayland.
   JARVIS is built to control several computers through device agents: `docs/DEVICE_AGENTS.md`. Tests: `scripts/linux/test.sh`.
+- `src/Jarvis.Agent`: JARVIS's hands on a Windows PC (owner's request, 27 Dec; one self-contained exe, built on Linux by `scripts/windows-agent/build.sh`): a desktop part
+  as the person signed in, and a service for before that. Server 2's brain drives it; it thinks nothing and opens no port. The same agent for Ubuntu is
+  `jarvis-server agent` (`scripts/linux/agent`). `docs/DEVICE_AGENTS.md`. The line to an agent is `Jarvis.Core/Devices`; every order names its computer and is never done on another one.
 - `src/Jarvis.Camera`: the main PC's webcams for the server's JARVIS (WinRT, one self-contained exe, built on Linux by `scripts/windows-camera/build.sh`).
   Cameras are `ICameraSource` (`Jarvis.Core/Vision`): the brain never knows which computer a picture comes from. Pictures are never written to disk or logged.
 - `tests/Jarvis.Tests`: a dependency-free test runner.
@@ -33,12 +36,13 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
 ## Hard limits (never changed by a voice command or a config file)
 
 1. **No synthetic input.** Never move or click the mouse, never type, never steal focus. No SendInput, keybd_event, mouse_event, SetCursorPos, Alt+Tab, or keyboard/mouse hooks that change input. Push-to-talk reads input with Raw Input only. This is the Windows PC's rule. On his Ubuntu home servers the owner allowed JARVIS to click, type and bring windows to the front (22 Dec: "he controls everything"), through the GNOME extension only.
+   On 27 Dec he allowed the same on his Windows PC to `src/Jarvis.Agent`, and only to that program: for an order of his, never at the lock or administrator screen, never while a game has the screen. `Jarvis.App` still never does.
 2. **Local first.** No cloud model or API call unless the owner opts in for that feature. `model.ollama_url` must be a local address (enforced in `JarvisConfig.Validate`). The one other place the model may run is the owner's own home server, paired with `scripts\pair-server.ps1`, on the home network or Tailscale only (enforced in `BrainLink.AllowedServer` and on every connection).
 3. **No new models without the owner's yes.** No downloading or installing models, and no changing the production model (`qwen3:8b`).
 4. **No claim without a check.** Every action returns a real outcome. "Started" is not "done".
 5. **Quiet while gaming.** While a game runs, JARVIS uses as little RAM, CPU and VRAM as it can, says nothing unprompted, and unloads the model.
 6. **Safety layers from the Python spec carry over** when file and process tools are added: protected paths, protected processes, named admin actions, an audit log, Recycle Bin rather than delete.
-   On his other machines he may only do what `/etc/jarvis-control/allowed` there lists, after a yes to that exact action (`scripts/linux/control`, 25 Dec). Never give the model a tool for that, a shell, sudo or the Docker socket.
+   On his other machines he may only do what `/etc/jarvis-control/allowed` there lists, after a yes to that exact action (`scripts/linux/control`, 25 Dec), or through the agent he installed there, as his own account, one command after a yes to that exact command (27 Dec). A computer marked production also asks before closing what runs there and refuses typing into its terminals (`AgentGuard`). Never give the model a tool for that, a shell, sudo or the Docker socket.
 7. **Tests are not claimed as passed unless run.** Live Windows checks are NOT RUN until the owner runs them on his PC.
 8. **No secrets read.** `.env`, keys, credentials, `.ssh`, browser password stores are never opened or sent to a model.
 

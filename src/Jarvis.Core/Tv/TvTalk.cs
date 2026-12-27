@@ -105,7 +105,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     private static readonly Dictionary<string, string> Keys = new()
     {
         ["home"] = "HOME", ["back"] = "BACK", ["up"] = "DPAD_UP", ["down"] = "DPAD_DOWN", ["left"] = "DPAD_LEFT", ["right"] = "DPAD_RIGHT", ["ok"] = "DPAD_CENTER", ["okay"] = "DPAD_CENTER", ["enter"] = "DPAD_CENTER", ["select"] = "DPAD_CENTER",
-        ["settings"] = "SETTINGS", ["play"] = "MEDIA_PLAY", ["pause"] = "MEDIA_PAUSE", ["inputs"] = "TV_INPUT",
+        ["settings"] = "SETTINGS", ["play"] = "MEDIA_PLAY", ["pause"] = "MEDIA_PAUSE", ["play pause"] = "MEDIA_PLAY_PAUSE", ["fast forward"] = "MEDIA_FAST_FORWARD", ["rewind"] = "MEDIA_REWIND", ["next"] = "MEDIA_NEXT", ["previous"] = "MEDIA_PREVIOUS", ["stop"] = "MEDIA_STOP", ["inputs"] = "TV_INPUT",
     };
 
     private readonly SemaphoreSlim _one = new(1, 1);
@@ -123,7 +123,9 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     /// <summary>His orders are for this computer.</summary>
     public bool Here => settings.Active == TvSettings.Home;
     public const string Pc = "pc";
-    public string ActiveName => settings.Active == Pc ? "your main PC" : settings.Inputs.FirstOrDefault(i => i.Computer == settings.Active)?.Name ?? (settings.Active == TvSettings.Other ? "Server 1" : "Server 2");
+    /// <summary>What a computer he has added is called (ComputerHub); null: there is no such one.</summary>
+    public static Func<string, string?>? Computers { get; set; }
+    public string ActiveName => Computers?.Invoke(settings.Active) is { } added ? added : settings.Active == Pc ? "your main PC" : settings.Inputs.FirstOrDefault(i => i.Computer == settings.Active)?.Name ?? (settings.Active == TvSettings.Other ? "Server 1" : "Server 2");
     /// <summary>He has said that he sees it.</summary>
     public bool Confirmed { get; private set; }
     /// <summary>Whether this computer's picture and sound can be on the TV: false when it surely shows something else, null when that isn't known.</summary>
@@ -173,7 +175,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
         }
         // His phone's buttons are plain words: "tv app netflix".
         if (on.Success && Regex.Match(rest, @"^(?:open|launch|start|run|put|show(?: me)?|go to|switch to|app)(?: the)? (?<a>[a-z ]+?)(?: app)?(?: on| up)?$") is { Success: true } open && Apps.FirstOrDefault(a => Regex.IsMatch(open.Groups["a"].Value, $"^(?:{a.Said})$")) is { Name: { } name }) return new(TvVerb.App, name);
-        if ((on.Success || steering) && Steer().Match(rest) is { Success: true } key && (on.Success || key.Groups["k"].Value is not ("play" or "pause" or "settings" or "home" or "inputs" or "input"))) return new(TvVerb.Key, key.Groups["k"].Value switch { "home screen" => "home", "input" or "input list" or "input menu" => "inputs", var k => k });
+        if ((on.Success || steering) && Steer().Match(rest) is { Success: true } key && (on.Success || key.Groups["k"].Value is not ("play" or "pause" or "resume" or "stop" or "next" or "previous" or "skip" or "play pause" or "settings" or "home" or "inputs" or "input"))) return new(TvVerb.Key, key.Groups["k"].Value switch { "home screen" => "home", "resume" => "play", "forward" => "fast forward", "skip" => "next", "input" or "input list" or "input menu" => "inputs", var k => k });
         return null;
     }
 
@@ -193,7 +195,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     private static partial Regex Switch();
     [GeneratedRegex(@"^(?:is (?:the |my )?(?:tv|television) (?:on|off|connected|there)|what(?:'s| is) (?:on )?(?:the |my )?(?:tv|television)(?: (?:on|showing|doing|input|status))*|(?:the |my )?(?:tv|television) status|which (?:hdmi |tv )?input (?:is (?:it|the tv) on|are we on)|(?:which|what) (?:computer|server) (?:is (?:active|selected|on the (?:tv|television))|am i (?:on|controlling|using)|are (?:we|you) (?:on|controlling)))$")]
     private static partial Regex Asks();
-    [GeneratedRegex(@"^(?:press |push |hit |go |move |scroll )?(?:to )?(?:the )?(?<k>home screen|home|back|up|down|left|right|ok|okay|enter|select|settings|play|pause|inputs|input list|input menu|input)(?: button| key)?$")]
+    [GeneratedRegex(@"^(?:press |push |hit |go |move |scroll )?(?:to )?(?:the )?(?<k>home screen|home|back|up|down|left|right|ok|okay|enter|select|settings|play pause|play|pause|resume|fast forward|forward|rewind|next|previous|skip|stop|inputs|input list|input menu|input)(?: button| key)?$")]
     private static partial Regex Steer();
     /// <summary>"That's HDMI 3, not 2", "it says HDMI 3", "he goes to HDMI 3": what he reads on the TV.</summary>
     [GeneratedRegex(@"^(?:(?:no|yes|yeah|actually|but|unfortunately|sorry|wrong|now) )*(?:that's|that is|this is|it's|it is|it says|it shows|it said|it went|it goes|it switched|you went|he goes|he went|i see|i got|the tv (?:says|shows|is|went|goes))(?: now)?(?: on| to| at)? ?(?:hdmi|h d m i) ?(?<n>one|two|three|four|[1-4])(?: not .*| instead.*)?$")]
@@ -279,7 +281,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
             if (input.Computer.Length > 0) settings.Active = input.Computer;
             input.Seen = Confirmed = true;
             save();
-            return new($"The TV is on {Named(input)}.{(input.Computer == TvSettings.Other ? " I can't open or click anything on it: its agent isn't installed." : "")}");
+            return new($"The TV is on {Named(input)}.{(input.Computer.Length > 0 ? " Your orders are for it now." : "")}");
         }
         var before = settings.Active;
         // An input with nothing of his on it doesn't change who his orders are for.
@@ -321,7 +323,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
     /// <summary>Another computer for his orders, without touching the TV: it's off, somewhere else, or there's none.</summary>
     public TvReply Choose(string computer)
     {
-        if (computer is not (TvSettings.Home or TvSettings.Other or Pc)) return new("I don't know that computer.", false);
+        if (computer is not (TvSettings.Home or TvSettings.Other or Pc) && Computers?.Invoke(computer) is null) return new("I don't know that computer.", false);
         if (settings.Active != computer) (settings.Active, Confirmed) = (computer, false);
         save();
         return new($"Your orders are for {ActiveName} now.");
@@ -345,7 +347,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
         {
             TvSettings.Home => $"Good. HDMI {port}, Server 2, and your orders are for this computer.",
             "" => $"Good. HDMI {port}. Your orders are still for {ActiveName}.",
-            _ => $"Good. HDMI {port}, {input.Name}, is selected. I can't open or click anything on it: its agent isn't installed.",
+            _ => $"Good. HDMI {port}, {input.Name}, is selected.",
         });
     }
 

@@ -12,12 +12,16 @@ namespace Jarvis.Server;
 /// connection as they're made. What the network can't take in time is left out, up to the next whole picture, and the quality steps down: late is worse than coarse.
 /// Nothing is written or kept. The camera is shared with his eyes, so he can be asked about what's to be seen meanwhile, and let go when the last one stops watching.
 /// </summary>
-internal sealed class LiveVideo(ServerVisionSettings settings, Sight sight) : IDisposable
+internal sealed class LiveVideo(ServerVisionSettings settings, Sight sight, ComputerHub hub) : IDisposable
 {
     /// <summary>Said to the app in the answers it polls: open this camera. <c>N</c> grows, so each is opened once.</summary>
     public sealed record Offer(long N, CameraInfo Camera, DateTime At);
     private sealed record Quality(int Width, int Height, int Kbit);
     private static readonly Quality[] Steps = [new(1280, 720, 2500), new(960, 540, 1000), new(640, 360, 450)];
+    // A screen has small letters on it, and mostly stands still.
+    private static readonly Quality[] Screens = [new(1600, 900, 3500), new(1280, 720, 1500), new(960, 540, 600)];
+    private static Quality[] For(CameraInfo c) => c.Role == ComputerHub.ScreenRole ? Screens : Steps;
+    private Task<string?> WatchAsync(CameraInfo c, Action<CameraShot> frame, CancellationToken ct) => c.Role == ComputerHub.ScreenRole ? hub.WatchAsync(c, frame, ct) : sight.Book.WatchAsync(c, frame, ct);
     private const string X264 = "/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstx264.so";
     private const int MostViewers = 3;
 
@@ -78,6 +82,19 @@ internal sealed class LiveVideo(ServerVisionSettings settings, Sight sight) : ID
         return ($"Here's {(camera.Role == CameraRole.Desk ? "your desk" : "you")}, live.{also}", null);
     }
 
+    /// <summary>A computer's screen (or a camera on it), live in his app, where he can touch it: "show me Server 1's screen".</summary>
+    public async Task<(string Say, string? Problem)> ShowScreenAsync(string id, string? phone, CancellationToken ct)
+    {
+        if (!Ready) return ("Live video needs its encoder on the server. Run the deploy again to install it.", "no encoder");
+        if (hub.Live(id) is not { } screen) return ("I don't know that computer.", "unknown computer");
+        if (screen.Problem is { } off) return (off + ".", "not reachable");
+        if (phone is null && !Watching) return ("I show live screens in my app: open it on your phone and say that again.", "no app");
+        if (await FirstAsync(screen, ct).ConfigureAwait(false) is { } problem) return ($"I can't show {screen.Name}'s screen: {problem}.", "no picture");
+        if (Watching) Each(v => { v.Camera = screen; v.Turn.Cancel(); });
+        else lock (_lock) _offers[phone!] = new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), screen, DateTime.Now);
+        return ($"Here's {screen.Name}'s screen, live.", null);
+    }
+
     public bool Stop(string why)
     {
         bool any;
@@ -102,8 +119,8 @@ internal sealed class LiveVideo(ServerVisionSettings settings, Sight sight) : ID
         LetGo(hold);
         _ = Task.Run(async () =>
         {
-            var ended = await sight.Book.WatchAsync(camera, _ => first.TrySetResult(null), hold.Token).ConfigureAwait(false);
-            first.TrySetResult(ended ?? $"{camera.Said} gave no picture");
+            var ended = await WatchAsync(camera, _ => first.TrySetResult(null), hold.Token).ConfigureAwait(false);
+            first.TrySetResult(ended ?? $"{(camera.Role == ComputerHub.ScreenRole ? camera.Name : camera.Said)} gave no picture");
         }, CancellationToken.None);
         return await first.Task.WaitAsync(ct).ConfigureAwait(false);
     }
@@ -113,8 +130,9 @@ internal sealed class LiveVideo(ServerVisionSettings settings, Sight sight) : ID
     /// <summary>Why it can't start, or null.</summary>
     public (CameraInfo? Camera, string? Problem) Choose(string id)
     {
-        if (!settings.Enabled) return (null, "Cameras are turned off on the server.");
         if (!Ready) return (null, "Live video needs its encoder on the server. Run the deploy again to install it.");
+        if (hub.Live(id) is { } screen) { lock (_lock) if (_viewers.Count >= MostViewers) return (null, "Too many are watching already."); return screen.Problem is { } off ? (null, off + ".") : (screen, null); }
+        if (!settings.Enabled) return (null, "Cameras are turned off on the server.");
         lock (_lock) if (_viewers.Count >= MostViewers) return (null, "Too many are watching already.");
         return sight.Book.All().FirstOrDefault(c => c.Id == id) is not { } camera ? (null, "No such camera.")
             : camera.Place.Length > 0 ? (null, "That camera is on another computer, and can't send live video yet.") : (camera, null);
@@ -141,9 +159,9 @@ internal sealed class LiveVideo(ServerVisionSettings settings, Sight sight) : ID
                 lock (_lock) { if (me.Turn.IsCancellationRequested) me.Turn = new(); turn = me.Turn; }
                 camera = me.Camera;
                 using var round = CancellationTokenSource.CreateLinkedTokenSource(ct, turn.Token);
-                await SayAsync(to, new() { ["camera"] = camera.Id, ["role"] = camera.Role, ["name"] = camera.Name, ["full"] = me.Full, ["height"] = Steps[step].Height }, ct).ConfigureAwait(false);
+                await SayAsync(to, new() { ["camera"] = camera.Id, ["role"] = camera.Role, ["name"] = camera.Name, ["full"] = me.Full, ["height"] = For(camera)[step].Height }, ct).ConfigureAwait(false);
                 me.Full = null;
-                var r = await RoundAsync(camera, Steps[step], step > 0 ? wait : 0, me, to, round.Token, ct).ConfigureAwait(false);
+                var r = await RoundAsync(camera, For(camera)[step], step > 0 ? wait : 0, me, to, round.Token, ct).ConfigureAwait(false);
                 if (r.Sent > 0) missing = 0;
                 switch (r.End)
                 {
@@ -151,7 +169,7 @@ internal sealed class LiveVideo(ServerVisionSettings settings, Sight sight) : ID
                         // A better picture that failed soon is tried again later and later.
                         if (calm.Elapsed < TimeSpan.FromSeconds(15)) wait = Math.Min(wait * 2, 300);
                         step++; calm.Restart();
-                        Log.Write($"Live video: the connection is slow; now {Steps[step].Height}p.");
+                        Log.Write($"Live video: the connection is slow; now {For(camera)[step].Height}p.");
                         break;
                     case End.Calm: step--; calm.Restart(); break;
                     case End.Broken:
@@ -180,7 +198,7 @@ internal sealed class LiveVideo(ServerVisionSettings settings, Sight sight) : ID
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(round);
         using var encoder = new Encoder(q);
         var last = 0L;
-        var watching = sight.Book.WatchAsync(camera, shot =>
+        var watching = WatchAsync(camera, shot =>
         {
             // A camera may send 60 a second; half of that is plenty.
             var at = Stopwatch.GetTimestamp();

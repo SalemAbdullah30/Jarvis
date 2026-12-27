@@ -1,43 +1,55 @@
 #!/usr/bin/env bash
-# JARVIS's limited agent on another Ubuntu GNOME desktop, one with production on it. Only with the owner's yes; run it there, from the package's folder:
-#   sudo bash install.sh "ssh-ed25519 AAAA… " 100.x.y.z     JARVIS's public key for this, and the only address it may come from
-#   sudo bash install.sh --remove                            takes all of it away
-# Adds: /opt/jarvis-agent, a user service with a memory and processor limit, JARVIS's GNOME extension, and the account jarvis-agent without password, shell, sudo
-# or docker, whose key can only reach the agent's two ports on 127.0.0.1. Doesn't touch: Docker, containers, websites, databases, the firewall, sshd's settings,
-# and it opens no port to the network. What the agent may do is in AgentLimits.cs: windows, media, volume and web pages; no commands, files, clicks, typing, screenshots, microphone or terminals.
+# JARVIS's agent for this Ubuntu desktop: JARVIS on Server 2 can then work on it like on his own. Run it without sudo, in a terminal on this desktop:
+#   bash install.sh             installs or updates, and pairs with the code JARVIS gives
+#   bash install.sh --pair      only pairs again            bash install.sh --remove    takes all of it away
+# Everything goes into this account's own folders: ~/.local/share/jarvis-agent, JARVIS's GNOME extension and one user service. No root, no open port, no firewall rule,
+# no new account. Docker, containers, websites, databases and other projects aren't touched. The agent calls JARVIS through Tailscale; nothing can call it.
 set -euo pipefail
-NAME=jarvis-agent; ROOT=/opt/$NAME; UUID=jarvis-desktop@salemabdullah30.github.io; EXT=/usr/share/gnome-shell/extensions/$UUID; WHO=${SUDO_USER:-}
+R=$HOME/.local/share/jarvis-agent; UUID=jarvis-desktop@salemabdullah30.github.io; EXT=$HOME/.local/share/gnome-shell/extensions/$UUID
+UNIT=$HOME/.config/systemd/user/jarvis-agent.service; HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 die() { echo "Stopped: $*" >&2; exit 1; }
-[ "$(id -u)" = 0 ] && [ -n "$WHO" ] && [ "$WHO" != root ] || die "run it with sudo, from the account that's signed in to the desktop."
-uid=$(id -u "$WHO"); as_user() { sudo -u "$WHO" env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$@"; }
-[ ! -d /opt/jarvis/app ] || die "this is JARVIS's own server; the agent is for another one."
+[ "$(id -u)" != 0 ] || die "run it without sudo, as the person who uses this desktop."
+enabled() { gsettings get org.gnome.shell enabled-extensions; }
 if [ "${1:-}" = --remove ]; then
-  as_user systemctl --user disable --now $NAME 2>/dev/null || true
-  as_user gnome-extensions disable $UUID 2>/dev/null || true
-  rm -rf "$ROOT" "$EXT" /etc/systemd/user/$NAME.service; as_user systemctl --user daemon-reload || true
-  if id $NAME >/dev/null 2>&1; then userdel $NAME; fi; rm -rf /var/lib/$NAME
-  echo "Removed."; exit 0
+  systemctl --user disable --now jarvis-agent 2>/dev/null || true
+  gnome-extensions disable $UUID 2>/dev/null || true
+  rm -rf "$R" "$EXT" "$UNIT"; systemctl --user daemon-reload
+  echo "Removed. In the JARVIS app or with \"jarvis devices\" on Server 2, remove this computer there too."; exit 0
 fi
-KEY=${1:-}; FROM=${2:-}; HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-[[ $KEY =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ [A-Za-z0-9@._-]+)?$ ]] || die "give JARVIS's public key (ssh-ed25519 …) first."
-[[ $FROM =~ ^100\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "give JARVIS's Tailscale address (100.x.y.z) second."
-[ -x "$HERE/app/jarvis-server" ] && [ -s "$HERE/desktop.key" ] || die "run it from the package's folder."
-command -v gnome-shell >/dev/null || die "there's no GNOME desktop here."
-[ ! -e "$ROOT" ] || die "it's installed already; --remove it first."
-free=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo); [ "$free" -ge 1500 ] || die "only $free MB of memory is free here; production needs it more."
-echo "This adds the limited agent for $WHO's desktop on $(hostname). It may use 400 MB of memory and 40 % of one processor core at most."
-read -r -p "Type  install  to go on: " yes < /dev/tty; [ "$yes" = install ] || die "nothing was changed."
-trap 'echo "That went wrong; take it away with: sudo bash install.sh --remove" >&2' ERR
-install -d -m 755 $ROOT $ROOT/config; cp -r "$HERE/app" $ROOT/app; chown -R root:root $ROOT; chmod -R u=rwX,go=rX $ROOT
-install -m 600 -o "$WHO" "$HERE/desktop.key" $ROOT/desktop.key
-echo '{ "desktop": { "port": 47842, "sound_port": 47844, "limited": true } }' > $ROOT/config/server.json; chmod 644 $ROOT/config/server.json
-rm -rf "$EXT"; cp -r "$HERE/$UUID" "$EXT"; chown -R root:root "$EXT"; chmod -R a+rX "$EXT"
-useradd --system --home-dir /var/lib/$NAME --create-home --shell /usr/sbin/nologin $NAME
-install -d -m 700 -o $NAME -g $NAME /var/lib/$NAME/.ssh
-echo "restrict,port-forwarding,permitopen=\"127.0.0.1:47842\",permitopen=\"127.0.0.1:47844\",from=\"$FROM\",command=\"/bin/false\" $KEY" > /var/lib/$NAME/.ssh/authorized_keys
-chown $NAME:$NAME /var/lib/$NAME/.ssh/authorized_keys; chmod 600 /var/lib/$NAME/.ssh/authorized_keys
-install -m 644 "$HERE/jarvis-agent.service" /etc/systemd/user/$NAME.service
-as_user systemctl --user daemon-reload; as_user systemctl --user enable --now $NAME
-as_user gnome-extensions enable $UUID 2>/dev/null || true
-sshd -T 2>/dev/null | grep -qi '^allowtcpforwarding \(yes\|local\)' || echo "Note: this machine's SSH doesn't allow forwarding, so JARVIS can't reach the agent. I haven't changed that."
-echo "Installed. Log out of Ubuntu and back in once, so the window control starts. Then delete this package: it holds the key."
+[ ! -d /opt/jarvis/app ] || die "this is JARVIS's own server; the agent is for the other computers."
+session=$(loginctl show-user "$USER" -p Display --value 2>/dev/null || true)
+type=$(loginctl show-session "$session" -p Type --value 2>/dev/null || true)
+echo "Here: $(. /etc/os-release; echo "$PRETTY_NAME"), desktop ${XDG_CURRENT_DESKTOP:-unknown}, display ${type:-unknown}, session ${session:-none} of $USER."
+command -v gnome-shell >/dev/null || die "this isn't a GNOME desktop, and the agent works through GNOME. Tell JARVIS's developer what the line above says."
+[[ $type = wayland || $type = x11 ]] || die "nobody is signed in to the desktop here as $USER. Sign in on its screen first, then run this there."
+shell=$(gnome-shell --version | grep -oE '[0-9]+' | head -1)
+grep -q "\"$shell\"" "$HERE/$UUID/metadata.json" || die "GNOME $shell isn't one JARVIS's extension knows (46 to 50)."
+[ -s "$HERE/server.txt" ] || die "server.txt is missing: unpack the whole package."
+SERVER=$(cat "$HERE/server.txt")
+timeout 6 bash -c "</dev/tcp/$SERVER/47830" 2>/dev/null || die "JARVIS doesn't answer at $SERVER. Is Tailscale on here?"
+need=(); command -v gjs >/dev/null || need+=(gjs); command -v gst-launch-1.0 >/dev/null || need+=(gstreamer1.0-tools)
+[ -f /usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstpipewire.so ] || need+=(gstreamer1.0-pipewire); [ -f /usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstjpeg.so ] || need+=(gstreamer1.0-plugins-good)
+command -v playerctl >/dev/null || need+=(playerctl); command -v wpctl >/dev/null || need+=(wireplumber); command -v tesseract >/dev/null || need+=(tesseract-ocr)
+if [ "${1:-}" != --pair ]; then
+  mkdir -p "$R" "$(dirname "$EXT")" "$(dirname "$UNIT")"
+  systemctl --user stop jarvis-agent 2>/dev/null || true
+  rm -rf "$R/app" "$EXT"; cp -r "$HERE/app" "$R/app"; cp -r "$HERE/$UUID" "$EXT"; cp "$HERE/jarvis-agent.service" "$UNIT"; cp "$HERE/install.sh" "$HERE/server.txt" "$HERE/jarvis-agent.service" "$R/"; cp -r "$HERE/$UUID" "$R/"
+  # GNOME only learns of a new extension at the next login; that it's wanted can be said now.
+  now=$(enabled); [[ $now == *"$UUID"* ]] || { [[ $now == *"["*"'"* ]] && gsettings set org.gnome.shell enabled-extensions "${now%]}, '$UUID']" || gsettings set org.gnome.shell enabled-extensions "['$UUID']"; }
+  gsettings set org.gnome.shell disable-user-extensions false
+  gsettings set org.gnome.desktop.interface toolkit-accessibility true   # how JARVIS reads buttons and text
+fi
+if [ "${1:-}" = --pair ] || [ ! -s "$R/pairing.json" ]; then
+  echo; echo "What should JARVIS call this computer?"; read -r -p "Name [Server 1]: " name < /dev/tty; name=${name:-Server 1}
+  read -r -p "Do websites or other production services run on it? JARVIS then asks before anything that could stop them. [Y/n] " p < /dev/tty
+  read -r -p "May JARVIS look through this computer's own cameras when you ask? [y/N] " c < /dev/tty
+  more=(); [[ $p =~ ^[nN] ]] || more+=(--production); [[ ! $c =~ ^[yY] ]] || more+=(--cameras)
+  echo; echo "Now the code: in the JARVIS app, or on Server 2 with:  jarvis pair-agent"
+  read -r -p "Code: " code < /dev/tty
+  JARVIS_HOME=$R "$R/app/jarvis-server" agent pair "$SERVER" "$code" "$name" "${more[@]}" || die "not paired. Get a new code and run: bash $R/install.sh --pair"
+fi
+systemctl --user daemon-reload; systemctl --user enable -q jarvis-agent; systemctl --user restart jarvis-agent
+sleep 4; systemctl --user is-active -q jarvis-agent || die "the agent doesn't stay up: journalctl --user -u jarvis-agent -n 20"
+echo; echo "Installed; it is connected to JARVIS and starts by itself with this desktop."
+[ ${#need[@]} = 0 ] || echo "For everything to work (live screen, sound, media, reading text), also run:  sudo apt install ${need[*]}"
+gnome-extensions info $UUID >/dev/null 2>&1 || echo "One last thing: log out of this desktop and back in once, so the window control starts. Nothing else on this machine is restarted by that."

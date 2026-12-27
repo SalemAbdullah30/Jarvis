@@ -29,6 +29,8 @@ if (command == "desktop")
     return await new DesktopHelper(config, key).RunAsync();
 }
 
+if (command == "agent") return await UbuntuWorker.RunAsync(rest, paths); // on another Ubuntu desktop, started by its own systemd
+
 if (command is "run" or "check")
 {
     var config = ServerConfig.LoadOrDefault(ServerPaths.ConfigFile(paths), out var problem);
@@ -59,6 +61,8 @@ namespace Jarvis.Server
               jarvis status              how JARVIS and the server are doing
               jarvis pair                a 6-digit code to pair the iPhone app or the Windows JARVIS
               jarvis pair-pc IP CODE     link to JARVIS on your PC (code from the PC's HUD: Voice & mic > Phone > Pair a phone)
+              jarvis pair-agent          a code to add a computer JARVIS may control, and how to install his agent there
+              jarvis computers           the computers he controls;  jarvis forget ID  to remove one
               jarvis enroll              record your voice (3 times) so only you can give orders
               jarvis ask "open Steam"    type a request (add --speak to hear the reply)
               jarvis say "hello"         test the speaker and the voice
@@ -115,6 +119,8 @@ namespace Jarvis.Server
                 {
                     "status" => Status(await Get(http, "local/status")),
                     "pair" or "pair-phone" => Pair(await Post(http, "local/pair", new JsonObject()), config.Link.Port),
+                    "pair-agent" => PairAgent(await Post(http, "local/pair-agent", new JsonObject())),
+                    "computers" => Computers(await Get(http, "local/status")),
                     "pair-pc" => await PairPcAsync(http, args),
                     "enroll" => await EnrollAsync(http),
                     "ask" => Ask(await Post(http, "local/ask", new JsonObject { ["text"] = string.Join(' ', args.Where(a => a is not ("--speak" or "--check"))), ["speak"] = args.Contains("--speak"), ["check"] = args.Contains("--check") })),
@@ -144,6 +150,28 @@ namespace Jarvis.Server
                 Console.WriteLine("JARVIS isn't running. Start it: sudo systemctl start jarvis   (why it stopped: journalctl -u jarvis -n 50)");
                 return 1;
             }
+        }
+
+        private static int PairAgent(JsonNode r)
+        {
+            var at = (r["addresses"] as JsonArray ?? []).Select(a => a!.ToString()).FirstOrDefault(a => a.StartsWith("100.", StringComparison.Ordinal));
+            if (at is null) { Console.WriteLine("Tailscale isn't on here, and agents only work through it."); return 1; }
+            Console.WriteLine($"""
+                Code: {S(r, "code")}     (good for 3 minutes, for one computer)
+
+                If the agent isn't on that computer yet:
+                  Ubuntu:   in a terminal on its desktop, without sudo:
+                            cd "$(mktemp -d)" && curl -fsS http://{at}:{S(r, "port")}/agent/get/ubuntu | tar xz && bash jarvis-agent/install.sh
+                  Windows:  open http://{at}:{S(r, "port")}/agent/get/windows in its browser, unpack the zip, and double-click "Install JARVIS Agent"
+                It asks for the code. If it has run out by then: jarvis pair-agent
+                """);
+            return 0;
+        }
+
+        private static int Computers(JsonNode s)
+        {
+            foreach (var c in s["computers"] as JsonArray ?? []) Console.WriteLine($"  {S(c, "name"),-22} {S(c, "state")}{(S(c, "device") is { Length: > 0 } id ? $"   ({id})" : "")}");
+            return 0;
         }
 
         private static async Task<JsonNode> Get(HttpClient http, string path) =>

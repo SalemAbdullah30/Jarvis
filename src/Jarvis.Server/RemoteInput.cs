@@ -13,6 +13,7 @@ internal static class RemoteInput
         static JsonObject No(string why) => new() { ["ok"] = false, ["say"] = why };
         double? D(string name) => o[name] is JsonValue v && v.TryGetValue<double>(out var d) && double.IsFinite(d) ? d : null;
         string S(string name) => o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+        static int N(JsonNode? n, string k) => n?[k]?.GetValue<int>() ?? 0;
         JsonObject? go = null;
         switch (S("type"))
         {
@@ -33,7 +34,9 @@ internal static class RemoteInput
                 if (D("x") is not (>= 0 and <= 1 and var x) || D("y") is not (>= 0 and <= 1 and var y)) return No("That's outside the screen.");
                 var list = (await Desktop.StateAsync(ct))?["screen"]?["list"] as JsonArray;
                 if (list is not { Count: > 0 }) return No(Desktop.NoExtension);
-                int N(JsonNode? n, string k) => n?[k]?.GetValue<int>() ?? 0;
+                // On the live picture of one screen, a place is a part of that screen, not of all of them together.
+                if (D("screen") is { } only) list = new JsonArray([.. list.Where(s => only < 0 ? s?["primary"]?.GetValue<bool>() == true : N(s, "index") == (int)only).Select(s => s!.DeepClone())]);
+                if (list.Count == 0) return No("There's no such screen.");
                 var (left, top) = (list.Min(s => N(s, "x")), list.Min(s => N(s, "y")));
                 var (right, bottom) = (list.Max(s => N(s, "x") + N(s, "width")), list.Max(s => N(s, "y") + N(s, "height")));
                 go = new() { ["type"] = S("type"), ["x"] = left + (int)Math.Min(right - left - 1, x * (right - left)), ["y"] = top + (int)Math.Min(bottom - top - 1, y * (bottom - top)) };

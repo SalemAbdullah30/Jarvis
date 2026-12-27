@@ -137,7 +137,7 @@ internal sealed class VizioLink : ITv, IDisposable
     private static readonly Dictionary<string, (int Set, int Code)> Keys = new()
     {
         ["HOME"] = (4, 15), ["BACK"] = (4, 0), ["SETTINGS"] = (4, 8), ["DPAD_UP"] = (3, 8), ["DPAD_DOWN"] = (3, 0), ["DPAD_LEFT"] = (3, 1), ["DPAD_RIGHT"] = (3, 7), ["DPAD_CENTER"] = (3, 2),
-        ["VOLUME_UP"] = (5, 1), ["VOLUME_DOWN"] = (5, 0), ["MEDIA_PLAY"] = (2, 3), ["MEDIA_PAUSE"] = (2, 2), ["TV_INPUT"] = (7, 1),
+        ["VOLUME_UP"] = (5, 1), ["VOLUME_DOWN"] = (5, 0), ["MEDIA_PLAY"] = (2, 3), ["MEDIA_PAUSE"] = (2, 2), ["MEDIA_FAST_FORWARD"] = (2, 0), ["MEDIA_REWIND"] = (2, 1), ["TV_INPUT"] = (7, 1),
     };
 
     public async Task<string?> KeyAsync(string key, CancellationToken ct)

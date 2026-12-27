@@ -1,0 +1,276 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using Jarvis.Core.Devices;
+using Jarvis.Core.Server;
+using Jarvis.Core.Vision;
+
+namespace Jarvis.Server;
+
+/// <summary>One agent on the line.</summary>
+internal sealed class AgentLine(string device, bool system, JsonObject hello, AgentWire wire, CancellationTokenSource over)
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, TaskCompletionSource<JsonObject>> _asked = new();
+    private long _count;
+    public string Device => device;
+    /// <summary>The one that runs without anybody signed in (Windows): power and health, never the desktop.</summary>
+    public bool System => system;
+    public JsonObject Hello => hello;
+    public DateTime Since { get; } = DateTime.Now;
+    public CancellationToken Over => over.Token;
+
+    /// <summary>Null: no answer came (the line was lost, or it took too long).</summary>
+    public async Task<JsonObject?> AskAsync(string method, string path, JsonObject? body, TimeSpan limit, CancellationToken ct)
+    {
+        var id = Interlocked.Increment(ref _count);
+        var answer = _asked[id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var within = CancellationTokenSource.CreateLinkedTokenSource(ct, over.Token);
+        within.CancelAfter(limit);
+        try
+        {
+            await wire.SendAsync(new() { ["id"] = id, ["method"] = method, ["path"] = path, ["body"] = body?.DeepClone() ?? new JsonObject() }, within.Token).ConfigureAwait(false);
+            return await answer.Task.WaitAsync(within.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { return null; }
+        catch (OperationCanceledException)
+        {
+            if (!over.IsCancellationRequested) _ = Task.Run(async () => { try { await wire.SendAsync(new() { ["cancel"] = id }, CancellationToken.None).ConfigureAwait(false); } catch (Exception ex) when (ex is IOException or ObjectDisposedException) { } }, CancellationToken.None);
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+        finally { _asked.TryRemove(id, out _); }
+    }
+
+    /// <summary>Until the line is lost.</summary>
+    public async Task ServeAsync(CancellationToken ct)
+    {
+        _ = Task.Run(async () =>
+        {
+            try { while (true) { await Task.Delay(AgentWire.Beat, over.Token).ConfigureAwait(false); await wire.SendAsync(new() { ["ping"] = true }, over.Token).ConfigureAwait(false); } }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
+        }, CancellationToken.None);
+        while (await wire.ReceiveAsync(ct).ConfigureAwait(false) is { } m)
+            if (m["answer"]?.GetValue<long>() is { } id && _asked.TryGetValue(id, out var waiting)) waiting.TrySetResult(m["body"] as JsonObject ?? []);
+    }
+
+    public void End() { try { over.Cancel(); } catch (ObjectDisposedException) { } }
+}
+
+/// <summary>A computer as the brain works with it: its desktop, and what was done there. "It" and "undo that" never cross from one computer to another.</summary>
+internal sealed record Seat(string Id, DesktopLink Desktop, ActionMemory Actions, DesktopDialog Dialog, FileTalk Files);
+
+/// <summary>
+/// Every computer JARVIS works on: which there are (<see cref="ComputerBook"/>), which are on the line, and a <see cref="Seat"/> for each. All the thinking is here on this
+/// server; an agent only does one checked order at a time. An order for a computer that isn't there is answered with why, and never done somewhere else.
+/// </summary>
+internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<string, DesktopLink, Seat> seat)
+{
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, AgentLine> _lines = []; // by pairing
+    private readonly Dictionary<string, Seat> _seats = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (TaskCompletionSource<Stream> Line, TaskCompletionSource Done, string Computer)> _streams = new();
+
+    public ComputerBook Book => book;
+    public ComputerFocus Focus { get; } = new();
+
+    public string NameOf(string id) => id == ComputerBook.Home ? "Server 2" : book.Find(id)?.Name ?? (id == "server1" ? "Server 1" : id == ComputerBook.Pc ? "your main PC" : id);
+    public AgentLine? Desk(string id) { lock (_lock) return book.Find(id) is { } c ? _lines.GetValueOrDefault(c.Desk) : null; }
+    public AgentLine? System(string id) { lock (_lock) return book.Find(id) is { System.Length: > 0 } c ? _lines.GetValueOrDefault(c.System) : null; }
+
+    /// <summary>Why nothing can be done on its desktop now, in words for him; null when it's there.</summary>
+    public string? Away(string id)
+    {
+        if (id == ComputerBook.Home) return null;
+        var name = Jarvis.Core.Vision.VisionTalk.Capital(NameOf(id));
+        if (book.Find(id) is not { } c) return $"{name} isn't connected to me: my agent isn't installed there yet. In the app, or with \"jarvis pair-agent\" on Server 2, you get the code for it.";
+        if (Desk(id) is not null) return null;
+        return System(id) is not null ? $"{name} is on, but nobody is signed in to its desktop, so I can't open anything there."
+            : $"{name} is offline: its agent isn't connected{(c.Seen is { } seen ? $"; I last had it at {seen:HH:mm}{(seen.Date == DateTime.Today ? "" : $" on {seen:d MMMM}")}" : "")}. It's off, asleep, or without Tailscale.";
+    }
+
+    /// <summary>This server's own desktop, which isn't on the line but here.</summary>
+    public void Here(DesktopLink desktop) { lock (_lock) _seats[ComputerBook.Home] = seat(ComputerBook.Home, desktop); }
+
+    /// <summary>His stop, everywhere at once.</summary>
+    public Task HaltAsync() { lock (_lock) return Task.WhenAll(_seats.Values.Where(s => Away(s.Id) is null).Select(s => s.Desktop.HaltAsync())); }
+
+    public Seat SeatOf(string id)
+    {
+        lock (_lock)
+        {
+            if (_seats.TryGetValue(id, out var s)) return s;
+            var link = new DesktopLink((method, path, body, ct) => AskAsync(id, method, path, body, ct), () => Away(id) ?? $"{NameOf(id)} didn't answer.");
+            return _seats[id] = seat(id, link);
+        }
+    }
+
+    private async Task<JsonNode?> AskAsync(string id, string method, string path, JsonObject? body, CancellationToken ct)
+    {
+        var line = path is "/desktop/power" or "/desktop/health" ? Desk(id) ?? System(id) : Desk(id);
+        return line is null ? null : await line.AskAsync(method, path, body, path == "/desktop/run" ? TimeSpan.FromSeconds(140) : TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+    }
+
+    public Task<JsonNode?> AskAsync(string id, string path, JsonObject? body, CancellationToken ct) => AskAsync(id, body is null ? "GET" : "POST", path, body, ct);
+
+    // ------------------------------------------------------------ pairing, and the line
+
+    /// <summary>The code was right. The same name again takes the place of the old pairing.</summary>
+    public (JsonObject? Answer, string? Problem) Pair(string name, string platform, bool production, bool system)
+    {
+        name = Text(name);
+        var id = ComputerBook.IdFor(name);
+        if (book.Refuse(id, name) is { } no) return (null, no);
+        var old = book.Find(id);
+        foreach (var gone in new[] { old?.Desk, old?.System }) if (gone is { Length: > 0 }) Drop(gone);
+        var desk = devices.Add(name, AgentWire.Kind);
+        var under = system ? devices.Add(name + " (before signing in)", AgentWire.Kind) : null;
+        book.Put((old ?? new Computer(id, name) { Added = DateTime.Now }) with { Name = name, Platform = platform == "windows" ? "windows" : "ubuntu", Production = production, Desk = desk.Id, System = under?.Id ?? "" });
+        Log.Write($"Computers: {name} ({id}) is paired.");
+        var o = new JsonObject { ["id"] = desk.Id, ["token"] = desk.Token, ["computer"] = id };
+        if (under is not null) (o["system_id"], o["system_token"]) = (under.Id, under.Token);
+        return (o, null);
+    }
+
+    private static string Text(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private void Drop(string device)
+    {
+        devices.Forget(device);
+        lock (_lock) if (_lines.TryGetValue(device, out var line)) line.End();
+    }
+
+    /// <summary>Its key is worthless from now on and its line is cut. What's installed there is taken away there.</summary>
+    public bool Remove(string id)
+    {
+        if (book.Find(id) is not { } c) return false;
+        Drop(c.Desk);
+        if (c.System.Length > 0) Drop(c.System);
+        lock (_lock) _seats.Remove(id);
+        Log.Write($"Computers: {c.Name} was removed.");
+        return book.Remove(id);
+    }
+
+    /// <summary>Removed with "jarvis forget" as well: nothing of it stays connected.</summary>
+    public void Forgotten(string device) { if (book.Of(device) is { } c) Remove(c.Id); }
+
+    public Reply Connect(Device who, string nonce, string path)
+    {
+        if (book.Of(who.Id) is not { } c) return Reply.Error(401, "that computer was removed");
+        if (path.StartsWith(AgentWire.StreamPrefix, StringComparison.Ordinal))
+        {
+            // Only a line that was asked for, only once, and only from the computer it was asked of.
+            if (!_streams.TryGetValue(path[AgentWire.StreamPrefix.Length..], out var wanted) || wanted.Computer != c.Id) return Reply.Error(404, "nobody asked for that");
+            return new Reply(200, "application/octet-stream", []) { Goes = async (stream, ct) => { if (wanted.Line.TrySetResult(stream)) await wanted.Done.Task.WaitAsync(ct).ConfigureAwait(false); } };
+        }
+        return path != AgentWire.LinkPath ? Reply.Error(404, "not found") : new Reply(200, "application/octet-stream", []) { Goes = (stream, ct) => ServeAsync(c, who, nonce, stream, ct) };
+    }
+
+    private async Task ServeAsync(Computer c, Device who, string nonce, Stream stream, CancellationToken ct)
+    {
+        using var over = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var wire = new AgentWire(stream, who.Token, nonce, server: true);
+        var why = "it hung up";
+        AgentLine? line = null;
+        try
+        {
+            if ((await wire.ReceiveAsync(over.Token).ConfigureAwait(false))?["hello"] is not JsonObject hello) return;
+            line = new(who.Id, who.Id == c.System, (JsonObject)hello.DeepClone(), wire, over);
+            lock (_lock) { if (_lines.TryGetValue(who.Id, out var before)) before.End(); _lines[who.Id] = line; } // it called again: the old line is dead
+            var card = hello["card"];
+            c = book.Find(c.Id) ?? c;
+            book.Put(c with { Seen = DateTime.Now, Mac = card?["mac"]?.ToString() is { Length: 12 } mac ? mac : c.Mac, Broadcast = card?["broadcast"]?.ToString() is { } b && IPAddress.TryParse(b, out _) ? b : c.Broadcast });
+            Log.Write($"Computers: {c.Name} is connected{(line.System ? " (before signing in)" : "")}: {hello["platform"]}, {hello["desktop"]} on {hello["session"]}, agent {hello["agent"]}.");
+            Changed?.Invoke(c.Id);
+            await line.ServeAsync(over.Token).ConfigureAwait(false);
+        }
+        catch (InvalidDataException ex) { why = $"refused, {ex.Message}"; }
+        catch (IOException ex) { why = ex.Message; }
+        catch (OperationCanceledException) { why = "closed here"; }
+        finally
+        {
+            await over.CancelAsync().ConfigureAwait(false);
+            var mine = false;
+            lock (_lock) if (line is not null && _lines.GetValueOrDefault(who.Id) == line) mine = _lines.Remove(who.Id);
+            if (mine)
+            {
+                if (book.Find(c.Id) is { } now) book.Put(now with { Seen = DateTime.Now });
+                Log.Write($"Computers: {c.Name} is gone ({why}).");
+                Changed?.Invoke(c.Id);
+            }
+        }
+    }
+
+    public event Action<string>? Changed;
+
+    /// <summary>Waits for it to come or go: how JARVIS knows that waking or shutting down really happened.</summary>
+    public async Task<bool> UntilAsync(string id, bool there, TimeSpan patience, CancellationToken ct)
+    {
+        for (var clock = global::System.Diagnostics.Stopwatch.StartNew(); clock.Elapsed < patience; await Task.Delay(500, ct).ConfigureAwait(false))
+            if ((Desk(id) ?? System(id)) is not null == there) return true;
+        return false;
+    }
+
+    /// <summary>The wake-up packet for a computer that's off. Null when it was sent; it only gets there on the same home network.</summary>
+    public async Task<string?> WakeAsync(string id)
+    {
+        if (book.Find(id) is not { } c || !WakeOnLan.TryParseMac(c.Mac, out var mac) || !IPAddress.TryParse(c.Broadcast, out var all)) return $"I don't know {NameOf(id)}'s network card yet; I learn it the first time its agent connects";
+        var here = global::System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().SelectMany(n => n.GetIPProperties().UnicastAddresses).Where(a => a.Address.AddressFamily == global::System.Net.Sockets.AddressFamily.InterNetwork)
+            .Any(a => a.Address.GetAddressBytes().Select((x, i) => (byte)(x | ~a.IPv4Mask.GetAddressBytes()[i])).SequenceEqual(all.GetAddressBytes()));
+        if (!here) return $"{NameOf(id)} is on another network than Server 2, and a wake-up packet doesn't travel through Tailscale";
+        using var udp = new global::System.Net.Sockets.UdpClient { EnableBroadcast = true };
+        foreach (var port in new[] { WakeOnLan.Port, 7, WakeOnLan.Port, 7 }) { await udp.SendAsync(WakeOnLan.MagicPacket(mac), new IPEndPoint(all, port)).ConfigureAwait(false); await Task.Delay(60).ConfigureAwait(false); }
+        return null;
+    }
+
+    // ------------------------------------------------------------ live pictures
+
+    public const string ScreenRole = "screen";
+    /// <summary>"screen:server1", "screen:server1:1" (its second screen), "cam:server1:0": for the app's live view.</summary>
+    public CameraInfo? Live(string id)
+    {
+        if (id.Split(':') is not [("screen" or "cam") and var kind, var computer, ..] parts || parts.Length > 3 || parts.Length == 3 && !(parts[2].Length == 1 && char.IsDigit(parts[2][0])) || kind == "cam" && parts.Length != 3) return null;
+        if (computer != ComputerBook.Home && book.Find(computer) is null) return null;
+        var info = computer == ComputerBook.Home ? null : Desk(computer)?.Hello;
+        var problem = Away(computer) is { } away ? away.TrimEnd('.') : info is not null && (info["abilities"] as JsonArray)?.Any(a => a?.ToString() == (kind == "cam" ? AgentAbility.Cameras : AgentAbility.Live)) != true ? $"{NameOf(computer)} can't do that: {(kind == "cam" ? "its cameras aren't allowed in its agent's settings" : "it can't give a live picture of its screen")}" : null;
+        return new(id, ScreenRole, kind == "screen" ? NameOf(computer) : $"{NameOf(computer)}, camera {parts[2]}", "", problem);
+    }
+
+    /// <summary>Every picture as it comes, until it's cancelled (null) or it ends there (why).</summary>
+    public async Task<string?> WatchAsync(CameraInfo what, Action<CameraShot> frame, CancellationToken ct)
+    {
+        var parts = what.Id.Split(':');
+        var order = new JsonObject { ["source"] = parts[0] == "cam" ? $"camera:{parts[2]}" : parts.Length == 3 ? $"screen:{parts[2]}" : "screen", ["width"] = 1280, ["fps"] = 20 };
+        if (parts[1] == ComputerBook.Home) return await SeatOf(ComputerBook.Home).Desktop.StreamAsync(order, frame, ct).ConfigureAwait(false);
+        if (Desk(parts[1]) is not { } line) return Away(parts[1])?.TrimEnd('.') ?? "it isn't connected";
+        var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        var mine = (Line: new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously), Done: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), Computer: parts[1]);
+        _streams[key] = mine;
+        using var within = CancellationTokenSource.CreateLinkedTokenSource(ct, line.Over);
+        try
+        {
+            order["key"] = key;
+            if (await line.AskAsync("POST", "/desktop/watch", order, TimeSpan.FromSeconds(15), within.Token).ConfigureAwait(false) is not { } said) return $"{NameOf(parts[1])} didn't answer";
+            if (said["ok"]?.GetValue<bool>() != true) return said["error"]?.ToString() ?? "it can't do that";
+            var from = await mine.Line.Task.WaitAsync(TimeSpan.FromSeconds(10), within.Token).ConfigureAwait(false);
+            return await PicturesAsync(from, frame, within.Token).ConfigureAwait(false);
+        }
+        catch (TimeoutException) { return "its picture didn't come"; }
+        catch (OperationCanceledException) { return ct.IsCancellationRequested ? null : $"{NameOf(parts[1])} went offline"; }
+        finally { _streams.TryRemove(key, out _); mine.Done.TrySetResult(); }
+    }
+
+    public static async Task<string?> PicturesAsync(Stream from, Action<CameraShot> frame, CancellationToken ct)
+    {
+        try
+        {
+            while (await AgentWire.NextPictureAsync(from, ct).ConfigureAwait(false) is var (data, _, words))
+            {
+                if (words) return global::System.Text.Encoding.UTF8.GetString(data);
+                frame(new(data, null) { Taken = DateTime.UtcNow }); // by this clock: the other computer's may be off
+            }
+            return "the live picture stopped";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException) { return ct.IsCancellationRequested ? null : "the live picture was cut off"; }
+        catch (OperationCanceledException) { return null; }
+    }
+}

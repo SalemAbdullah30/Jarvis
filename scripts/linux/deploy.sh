@@ -29,7 +29,7 @@ if [ "${1:-}" = --undo ]; then
 fi
 
 CHECK=""; [ "${1:-}" != --check ] || { CHECK=1; shift; }
-NEW=""; flows=""; noeyes=""
+NEW=""; flows=""; noeyes=""; noagents=""
 if [ -z "$CHECK" ]; then
 # Several people or sessions may work on JARVIS at once: a checkout without what's on GitHub would take that off this server again.
 if branch=$(as_user git -C "$HERE" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null); then
@@ -40,6 +40,13 @@ fi
 NEW=$(sudo -u "$WHO" mktemp -d); trap 'rm -rf "$NEW"' EXIT
 echo "Building…"
 sudo -u "$WHO" env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet publish "$HERE/src/Jarvis.Server/Jarvis.Server.csproj" -c Release -o "$NEW/app" -v quiet --disable-build-servers > "$NEW/log" 2>&1 || { tail -20 "$NEW/log"; die "the build failed; nothing was changed."; }
+# The agents for his other computers, which they download from here. Without them everything else still works.
+echo "Building the agents for the other computers…"
+mkdir "$NEW/agents"; chown "$WHO" "$NEW/agents"
+sudo -u "$WHO" bash "$HERE/scripts/linux/agent/package.sh" "$NEW/agents" > "$NEW/ulog" 2>&1 & ubuntu=$!
+sudo -u "$WHO" bash "$HERE/scripts/windows-agent/build.sh" "$NEW/agents" > "$NEW/wlog" 2>&1 & windows=$!
+wait $ubuntu || { tail -5 "$NEW/ulog"; noagents="The Ubuntu agent's package was NOT made (see above)."; }
+wait $windows || { tail -5 "$NEW/wlog"; noagents="$noagents The Windows agent's package was NOT made (see above)."; }
 [ -s "$NEW/app/jarvis-server.dll" ] && [ -s "$NEW/app/ui-reader.js" ] && [ -s "$NEW/app/picture-window.js" ] || die "the build isn't complete; nothing was changed."
 
 B=$R/backup/$(date +%Y%m%d-%H%M%S); install -d -m 700 $R/backup "$B"; chown root:root $R/backup
@@ -65,6 +72,7 @@ fi
 
 [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
 
+install -d -m 755 $R/agents; for f in "$NEW"/agents/jarvis-agent-*; do [ ! -s "$f" ] || install -m 644 "$f" $R/agents/; done
 chown -R jarvis:jarvis "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.new
 trap 'trap - ERR; echo "That went wrong halfway; putting the old version back." >&2; back "$B"' ERR
 systemctl stop jarvis; rm -rf $R/app; mv $R/app.new $R/app; extension "$HERE/scripts/linux/gnome-extension/$UUID"
@@ -86,6 +94,7 @@ fi
 [ "$(as_user gnome-extensions info $UUID 2>/dev/null | grep -oP 'Version: \K\d+')" = "$(grep -oP '"version": \K\d+' "$EXT/metadata.json")" ] || echo "Log out of Ubuntu and back in once (on the TV), so the new window control starts."
 [ -z "$flows" ] || echo "$flows"
 [ -z "$noeyes" ] || echo "$noeyes"
+[ -z "$noagents" ] || echo "$noagents"
 
 # One real request for each part. They aren't kept as his, and the reminder takes itself away again.
 echo "Checking the live system…"; fails=0

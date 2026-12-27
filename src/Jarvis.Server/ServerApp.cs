@@ -40,6 +40,8 @@ internal sealed class ServerApp : IDisposable
     private readonly SpeakerCheck _voiceOnly;
     private readonly PcLink _pc;
     private readonly DesktopLink _desktop;
+    private readonly ComputerHub _hub;
+    private readonly PhonePairing _agentPairing = new(); // a code for a computer lets nothing else in
     private readonly LongTermMemory _memory;
     private readonly ServerBrain _brain;
     private readonly string _controlKey;
@@ -110,7 +112,16 @@ internal sealed class ServerApp : IDisposable
         var readings = new Jarvis.Core.Phone.Readings(Path.Combine(paths.Data, "readings.json"));
         _watcher = new Watcher(_registry, _monitor, watch, _incidents, trend, _push, _apns, readings) { InAppOnly = group => prefs.Now.InAppOnly.Contains(group) };
         var devices = new DeviceDialog(_registry, _monitor);
-        var actions = new ActionMemory(Path.Combine(paths.Data, "actions.json"));
+        // One context for each computer: "it" and "undo that" on one never mean something on another. Shared by the room mic, the phone and typed requests.
+        _hub = new ComputerHub(new Jarvis.Core.Devices.ComputerBook(Path.Combine(paths.Data, "computers.json")), _devices, (id, link) =>
+        {
+            var its = id == Jarvis.Core.Devices.ComputerBook.Home ? "" : "-" + id;
+            var done = new ActionMemory(Path.Combine(paths.Data, $"actions{its}.json"));
+            return new(id, link, done, new DesktopDialog(link, done, (system, user, schema, ct) => ServerBrain.AskJsonAsync(config, model, system, user, schema, ct), layouts: new LayoutBook(Path.Combine(paths.Data, $"layouts{its}.json"))), new FileTalk(link, done));
+        });
+        _hub.Here(_desktop);
+        Jarvis.Core.Tv.TvTalk.Computers = id => _hub.Book.Find(id)?.Name;
+        var actions = _hub.SeatOf(Jarvis.Core.Devices.ComputerBook.Home).Actions;
         var incidentTalk = new WatchTalk(_registry, _incidents, trend, watch, devices.Talk)
         {
             Delivery = _watcher.Delivery,
@@ -144,7 +155,7 @@ internal sealed class ServerApp : IDisposable
         // A restart doesn't end a conversation: what was just said is still there for "and why is that?".
         foreach (var t in history.Search("", null, DateTime.Now, config.Model.MemoryTurns).Where(t => t.Talk && DateTime.Now - t.At < TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes))) conversation.Record(t.Said, t.Reply, t.At, chat: true);
         var recall = new RecallTalk(history);
-        var things = HomeDevices.Load(Path.Combine(paths.Root, "config", "home.json"), out var badHome);
+        var things = new HomeDevices(HomeDevices.Load(Path.Combine(paths.Root, "config", "home.json"), out var badHome), []); // one IHomeDriver per brand comes in this list
         if (badHome is not null) Log.Write($"config/home.json isn't used: {badHome}.");
         var tasks = new TaskBook(Path.Combine(paths.Data, "tasks.json"));
         var taskTalk = new TaskTalk(tasks, agendaTalk.On);
@@ -177,15 +188,15 @@ internal sealed class ServerApp : IDisposable
         history.Forgotten += _sight.Forget;
         _pictures = new Pictures(config.Vision, _sight, _desktop);
         _live = new LiveVision(config.Vision, _sight, _eyes, () => _brain!.Busy || _voice.Speaking);
-        _video = new LiveVideo(config.Vision, _sight);
+        _video = new LiveVideo(config.Vision, _sight, _hub);
         history.Forgotten += _ => _pictures.Shelf.Clear();
         _tvs = new TvPlaces(paths.Data, paths.Resolve("tools/androidtv"));
         _tvs.Changed += () => _ = Task.Run(SoundFollowsTvAsync);
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts, mailTalk, new CalendarTalk(_accounts)), _sight, _pictures, _live, _video, _tvs);
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _hub, _memory, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, things, new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts, mailTalk, new CalendarTalk(_accounts)), _sight, _pictures, _live, _video, _tvs);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _phone = new PhoneApi(new(config, Version, agenda, tasks, runs, prefs, _memory, history, routines, _accounts, management, _assistant, _automations, automations, _registry, _monitor,
             _incidents, _watcher, _push, _sight, _pictures, _live, _video, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff, RoomAsync, ChangeRoomAsync, TvAsync),
-            new(new Jarvis.Core.Phone.SessionBook(Path.Combine(paths.Data, "conversations.json")), readings, watch, limitsFile, _apns, _desktop, _tvs, mailTalk, actions));
+            new(new Jarvis.Core.Phone.SessionBook(Path.Combine(paths.Data, "conversations.json")), readings, watch, limitsFile, _apns, _hub, _agentPairing, _tvs, mailTalk));
         history.Forgotten += day => { if (day is null) _phone.Names.Forget(null); };
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
@@ -490,6 +501,7 @@ internal sealed class ServerApp : IDisposable
     private async Task<Reply> HandleAsync(HttpRequestHead request, byte[] body, IPAddress remote, CancellationToken ct)
     {
         if (request is { Method: "GET", Path: "/status" }) return Reply.Json(200, await PublicStatusAsync(ct).ConfigureAwait(false));
+        if (request.Method == "GET" && request.Path.StartsWith("/agent/get/", StringComparison.Ordinal)) return Package(request.Path["/agent/get/".Length..], remote);
         if (request is { Method: "GET", Path: "/" or "/dashboard" }) return new Reply(200, "text/html; charset=utf-8", DashboardPage.Value);
         JsonObject? json = null;
         var isJson = !request.Path.StartsWith(BrainRoutes.ModelPrefix, StringComparison.Ordinal) && !request.Path.StartsWith(BrainRoutes.SpeechPrefix, StringComparison.Ordinal) && !request.Path.StartsWith(Jarvis.Core.Vision.CameraNetwork.FramePrefix, StringComparison.Ordinal);
@@ -511,17 +523,23 @@ internal sealed class ServerApp : IDisposable
         if (request is { Method: "POST", Path: "/phone/pair" })
         {
             // What carries pictures is paired where they'll travel: through Tailscale, or on this machine.
-            if (S("kind") is "camera" or "dashboard" && !Jarvis.Core.Vision.CameraNetwork.Private(remote)) return Reply.Error(403, "Cameras and previews work through Tailscale only.");
-            var outcome = _pairing.Try(S("code"), DateTime.UtcNow);
+            if (S("kind") is "camera" or "dashboard" or AgentWire.Kind && !Jarvis.Core.Vision.CameraNetwork.Private(remote)) return Reply.Error(403, "That is paired through Tailscale only.");
+            var agent = S("kind") == AgentWire.Kind;
+            var outcome = (agent ? _agentPairing : _pairing).Try(S("code"), DateTime.UtcNow);
             if (outcome != PairOutcome.Paired)
             {
                 Log.Write($"Pairing refused from {remote}: {outcome}.");
                 return Reply.Error(403, outcome switch
                 {
-                    PairOutcome.NoCode => "No pairing code is open. On the server, run: jarvis pair",
-                    PairOutcome.TooManyTries => "Too many wrong codes. Make a new one on the server: jarvis pair",
+                    PairOutcome.NoCode => $"No pairing code is open. On the server, run: jarvis pair{(agent ? "-agent" : "")}",
+                    PairOutcome.TooManyTries => "Too many wrong codes. Make a new one on the server.",
                     _ => "That code isn't right. Check the code on the server.",
                 });
+            }
+            if (agent)
+            {
+                var (paired, no) = _hub.Pair(S("name") ?? "", S("platform") ?? "", json?["production"]?.GetValue<bool>() == true, json?["system"]?.GetValue<bool>() == true);
+                return paired is null ? Reply.Error(400, no!) : Reply.Json(200, paired);
             }
             var kind = S("kind") is "pc" or "camera" or "dashboard" ? S("kind")! : "phone";
             var device = _devices.Add(S("name") ?? (kind switch { "phone" => "iPhone", "dashboard" => "Dashboard", _ => "PC" }), kind);
@@ -542,7 +560,10 @@ internal sealed class ServerApp : IDisposable
         }
 
         if (request.Path.StartsWith("/camera/", StringComparison.Ordinal)) return who!.Kind == "camera" ? await FarCameraAsync(request, remote, body, json, who, S, ct).ConfigureAwait(false) : Reply.Error(403, "not a paired camera computer");
-        if (who!.Kind is "camera" or "dashboard") return Reply.Error(403, "that pairing is for cameras only");
+        // A computer's agent has its own door and no other: it can't ask, listen or see anything here.
+        if (who!.Kind == AgentWire.Kind) return !Jarvis.Core.Vision.CameraNetwork.Private(remote) ? Reply.Error(403, "agents work through Tailscale only")
+            : request.Method == "POST" ? _hub.Connect(who, request.Headers.GetValueOrDefault(PhoneAuth.NonceHeader, ""), request.Path) : Reply.Error(404, "not found");
+        if (who.Kind is "camera" or "dashboard") return Reply.Error(403, "that pairing is for cameras only");
 
         if (request.Path.StartsWith("/brain/", StringComparison.Ordinal))
         {
@@ -582,6 +603,19 @@ internal sealed class ServerApp : IDisposable
             default:
                 return await _phone.HandleAsync(request.Method, request.Path, json, remote, ct, who!.Id).ConfigureAwait(false) ?? Reply.Error(404, "not found");
         }
+    }
+
+    /// <summary>The agent's installers. There's nothing secret in them (the key comes with pairing), but they go through Tailscale only, like everything about agents.</summary>
+    private Reply Package(string which, IPAddress remote)
+    {
+        if (!Jarvis.Core.Vision.CameraNetwork.Private(remote)) return Reply.Error(403, "through Tailscale only");
+        var name = which switch { "ubuntu" => "jarvis-agent-ubuntu.tar.gz", "windows" => "jarvis-agent-windows.zip", _ => null };
+        var file = name is null ? "" : Path.Combine(_paths.Root, "agents", name);
+        if (!File.Exists(file)) return Reply.Error(404, "that package isn't here; sudo ~/jarvis/deploy makes it");
+        return new Reply(200, $"application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Length: {new FileInfo(file).Length}", [])
+        {
+            Goes = async (to, ct) => { await using var from = File.OpenRead(file); await from.CopyToAsync(to, ct).ConfigureAwait(false); },
+        };
     }
 
     /// <summary>A computer with cameras: reports in and waits, or brings the picture that was asked for.</summary>
@@ -756,6 +790,7 @@ internal sealed class ServerApp : IDisposable
                 status["addresses"] = new JsonArray(Addresses().Select(a => (JsonNode)a).ToArray());
                 status["port"] = _config.Link.Port;
                 status["devices"] = new JsonArray(_devices.All.Select(d => (JsonNode)new JsonObject { ["id"] = d.Id, ["name"] = d.Name, ["kind"] = d.Kind }).ToArray());
+                status["computers"] = new JsonArray([new JsonObject { ["name"] = "Server 2", ["state"] = "JARVIS runs here", ["device"] = "" }, .. _hub.Book.All.Select(c => (JsonNode)new JsonObject { ["name"] = c.Name, ["state"] = _hub.Away(c.Id) is { } why ? why : "connected", ["device"] = c.Desk })]);
                 status["voice_only"] = _voiceOnly.Active ? $"on ({_voiceOnly.Print.Samples} recordings)" : "not recorded";
                 status["last"] = PhoneState()["last"]!.DeepClone();
                 return Reply.Json(200, status);
@@ -806,8 +841,8 @@ internal sealed class ServerApp : IDisposable
                 if (s("kind") is not ("google" or "canvas")) return Reply.Error(400, "google or canvas?");
                 await _accounts.DisconnectAsync(s("kind")!).ConfigureAwait(false);
                 return Reply.Json(200, new JsonObject());
-            case ("POST", "/local/pair"):
-                var code = _pairing.NewCode(DateTime.UtcNow);
+            case ("POST", "/local/pair" or "/local/pair-agent"):
+                var code = (request.Path == "/local/pair" ? _pairing : _agentPairing).NewCode(DateTime.UtcNow);
                 Log.Write("Pairing code made (good for 3 minutes, one device).");
                 return Reply.Json(200, new JsonObject
                 {
@@ -854,7 +889,10 @@ internal sealed class ServerApp : IDisposable
             case ("POST", "/local/forget"):
                 var id = s("id") ?? "";
                 _far.Forget(id);
-                return Reply.Json(200, new JsonObject { ["forgotten"] = _devices.Forget(id) });
+                var known = _devices.Find(id) is not null;
+                _hub.Forgotten(id);
+                _devices.Forget(id);
+                return Reply.Json(200, new JsonObject { ["forgotten"] = known });
             default:
                 return Reply.Error(404, "not found");
         }

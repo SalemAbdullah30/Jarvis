@@ -17,7 +17,7 @@ namespace Jarvis.Server;
 /// <summary>What the app shows and changes, all of it already kept or measured by the rest of the server.</summary>
 internal sealed record PhoneParts(ServerConfig Config, string Version, Agenda Agenda, TaskBook Tasks, RunLog Runs, PrefsBook Prefs, LongTermMemory Memory, ConversationHistory History,
     RoutineBook Routines, Accounts Accounts, Management Management, Assistant Assistant, AutomationRegistry Workflows, AutomationDialog Automations, DeviceRegistry Machines, DeviceMonitor Monitor,
-    Incidents Incidents, Watcher Watcher, PushSender Push, Sight Sight, Pictures Pictures, LiveVision Live, LiveVideo Video, VisionProcess Eyes, ServerBrain Brain, RoomVoice Voice, PcLink Pc, IReadOnlyList<HomeDevice> Home, Func<string, bool> Runnable, string WorkflowsOff,
+    Incidents Incidents, Watcher Watcher, PushSender Push, Sight Sight, Pictures Pictures, LiveVision Live, LiveVideo Video, VisionProcess Eyes, ServerBrain Brain, RoomVoice Voice, PcLink Pc, HomeDevices Home, Func<string, bool> Runnable, string WorkflowsOff,
     Func<CancellationToken, Task<JsonObject>> Room, Func<string, string, CancellationToken, Task<JsonObject>> ChangeRoom, Func<string, string, CancellationToken, Task<JsonObject>> Tv);
 
 /// <summary>
@@ -94,7 +94,7 @@ internal sealed partial class PhoneApi(PhoneParts p, PhoneExtras x)
                 Output("server", "Server 2", "server", p.Voice.MissingFiles()),
                 Output("pc", "Main PC", "pc", !p.Pc.Paired ? "Your PC isn't linked to the server yet." : !pc ? "Your PC is off, or JARVIS isn't running there." : "JARVIS on the PC can't be told to speak from here yet."),
                 Output("tv", x.Tvs.Now.Settings.Name is "the TV" ? "TV" : x.Tvs.Now.Settings.Name, "tv", !x.Tvs.Now.Paired ? "The TV isn't paired yet." : x.Tvs.Now.ShowsMe != true ? "The TV isn't showing Server 2 now, so he can't be heard on it." : p.Voice.MissingFiles()),
-                .. p.Home.Where(h => h.Kind is "speaker").Select(h => Output("home-" + h.Id, h.Name, h.Kind, "Nothing on the server can talk to it yet.")),
+                .. p.Home.All.Where(h => h.Kind is "speaker").Select(h => Output("home-" + h.Id, h.Name, h.Kind, "Nothing on the server can talk to it yet.")),
             ]),
         };
     }
@@ -181,7 +181,7 @@ internal sealed partial class PhoneApi(PhoneParts p, PhoneExtras x)
     {
         ["devices"] = Rows(p.Machines.All.Select(d => new JsonObject { ["id"] = d.Id, ["name"] = d.Name, ["kind"] = d.Kind, ["role"] = d.Role, ["self"] = d.IsSelf, ["control"] = d.Control is not null })),
         ["pc"] = new JsonObject { ["linked"] = p.Pc.Paired, ["name"] = p.Pc.PcName, ["online"] = p.Pc.Paired && await p.Pc.OnlineAsync(ct).ConfigureAwait(false), ["can_wake"] = p.Pc.CanWake },
-        ["home"] = Rows(p.Home.Select(h => new JsonObject { ["id"] = h.Id, ["name"] = h.Name, ["kind"] = h.Kind, ["room"] = h.Room })),
+        ["home"] = Rows(p.Home.All.Select(h => new JsonObject { ["id"] = h.Id, ["name"] = h.Name, ["kind"] = h.Kind, ["room"] = h.Room })),
     };
 
     private async Task<Reply> MachineAsync(string id, CancellationToken ct)

@@ -44,5 +44,7 @@ public interface IDesktop
     Task<DesktopOutcome> DoAsync(DesktopCommand command, CancellationToken ct);
     /// <summary>What's in a window ("" for the one in front). Null when it can't be read.</summary>
     Task<ScreenReading?> ReadAsync(string windowId, CancellationToken ct) => Task.FromResult<ScreenReading?>(null);
+    /// <summary>What he's told when it can't be reached.</summary>
+    string Away => DesktopDialog.Unreachable;
     Task<AgentInfo?> InfoAsync(CancellationToken ct) => Task.FromResult<AgentInfo?>(null);
 }

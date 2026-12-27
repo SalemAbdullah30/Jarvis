@@ -122,32 +122,3 @@ void Log(string line)
 [DllImport("kernel32.dll")] static extern bool AttachConsole(int process);
 
 internal sealed record Settings(string Server, int Port, string Id, string Token, List<CameraJob> Cameras);
-
-/// <summary>Windows' own sealing (DPAPI) for this account.</summary>
-internal static class Dpapi
-{
-    [StructLayout(LayoutKind.Sequential)] private struct Blob { public int Size; public nint Data; }
-    [DllImport("crypt32.dll", SetLastError = true)] private static extern bool CryptProtectData(ref Blob input, nint name, nint extra, nint reserved, nint prompt, int flags, out Blob output);
-    [DllImport("crypt32.dll", SetLastError = true)] private static extern bool CryptUnprotectData(ref Blob input, nint name, nint extra, nint reserved, nint prompt, int flags, out Blob output);
-    [DllImport("kernel32.dll")] private static extern nint LocalFree(nint memory);
-
-    public static byte[] Seal(byte[] data) => Run(data, true);
-    public static byte[] Unseal(byte[] data) => Run(data, false);
-
-    private static byte[] Run(byte[] data, bool seal)
-    {
-        var at = Marshal.AllocHGlobal(data.Length);
-        try
-        {
-            Marshal.Copy(data, 0, at, data.Length);
-            var input = new Blob { Size = data.Length, Data = at };
-            if (!(seal ? CryptProtectData(ref input, 0, 0, 0, 0, 1, out var output) : CryptUnprotectData(ref input, 0, 0, 0, 0, 1, out output)))
-                throw new CryptographicException($"Windows couldn't {(seal ? "seal" : "open")} the pairing (error {Marshal.GetLastWin32Error()}).");
-            var result = new byte[output.Size];
-            Marshal.Copy(output.Data, result, 0, output.Size);
-            LocalFree(output.Data);
-            return result;
-        }
-        finally { Marshal.FreeHGlobal(at); }
-    }
-}

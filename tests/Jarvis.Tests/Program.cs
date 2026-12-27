@@ -6478,6 +6478,7 @@ PictureTests.Add(t);
 LiveTests.Add(t);
 EverydayTests.Add(t);
 TvTests.Add(t);
+ComputerTests.Add(t);
 AccountTests.Add(t);
 VideoTests.Add(t);
 PhoneAppTests.Add(t);

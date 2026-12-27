@@ -16,5 +16,5 @@ public sealed record AgentInfo(string Platform, string Desktop, string Session, 
 public static class AgentAbility
 {
     public const string Windows = "windows", Place = "place", Workspaces = "workspaces", Input = "input", ReadScreen = "read_screen", Ocr = "ocr",
-        Clipboard = "clipboard", Sound = "sound", Media = "media", Files = "files", Web = "web", Commands = "commands", Halt = "halt";
+        Clipboard = "clipboard", Sound = "sound", Media = "media", Files = "files", Web = "web", Commands = "commands", Halt = "halt", Live = "live", Power = "power", Health = "health", Cameras = "cameras";
 }

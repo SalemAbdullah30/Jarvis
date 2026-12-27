@@ -225,6 +225,10 @@ public sealed class ServerDesktopSettings
     public int CommandSeconds { get; set; } = 120;
     /// <summary>For an agent on a machine with production on it: only what AgentLimits lists.</summary>
     public bool Limited { get; set; }
+    /// <summary>For an agent on a machine with production on it that may do everything: AgentGuard asks first, and keeps keys out of terminals and hands off project folders.</summary>
+    public bool Production { get; set; }
+    /// <summary>Whether that computer's cameras may be watched live. This server's own are under vision.</summary>
+    public bool Cameras { get; set; }
 }
 
 /// <summary>Looking through cameras: only when he asks, on this server only, and no picture is kept.</summary>

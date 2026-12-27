@@ -60,7 +60,7 @@ internal static class DesktopTools
                 return done.Say.EndsWith('?') ? $"Not done yet. Ask him: {done.Say}" : done.Ok ? $"Done: {done.Say}" : $"Failed: {done.Say}";
             case "containers":
                 var run = await desktop.RunAsync("docker ps -a --format '{{.Names}}: {{.Status}}'", ct).ConfigureAwait(false);
-                return run is not { } r ? DesktopLink.NotRunning : r.Exit == 0 ? (r.Output.Length > 0 ? r.Output : "No containers.") : $"docker failed: {r.Output}";
+                return run is not { } r ? desktop.Away : r.Exit == 0 ? (r.Output.Length > 0 ? r.Output : "No containers.") : $"docker failed: {r.Output}";
             default:
                 return $"There's no tool called {name}.";
         }

@@ -1,54 +1,77 @@
-# Device agents: one JARVIS, several computers
+# One JARVIS, several computers
 
-JARVIS on home server 2 is the brain. On each computer he controls runs a small **agent** that looks at that desktop and acts on it.
-Today there is one, on home server 2 itself (Ubuntu). The Windows PC and home server 1 come later; **neither is built or connected yet**.
+JARVIS on Server 2 is the only brain: models, voice, memory, decisions and logs are there and nowhere else. On each other computer runs a small **agent** that looks at that desktop and acts on it.
+Computers are added, renamed and removed while he runs (`data/computers.json`); nothing is rebuilt for a new one.
 
-| Part | Where | What it does |
-| --- | --- | --- |
-| The brain | `Jarvis.Core/Server` (`DesktopDialog`, `ComputerOrders`, `ContextResolver`, `LayoutBook`, `ActionMemory`) | what he means, what "it" is, layouts, undo, asking first, checking the result. No Ubuntu or Windows code |
-| The link | `IDesktop` and `IFiles` (Core), `DesktopLink` (Server) | carries one order to an agent and its answer back |
-| The Ubuntu agent | `jarvis-server desktop`: `DesktopHelper`, `UbuntuAgent`, `ui-reader.js`, the GNOME extension | does it on this desktop |
-
-An agent reports its abilities (`AgentAbility`), and asked for something it can't do, it answers so in words he can say. The brain doesn't
-choose by abilities yet: with one agent there's nothing to choose.
-
-## What an agent answers
-
-HTTP with JSON. The Ubuntu agent listens on 127.0.0.1 only and wants the shared key in every request.
-
-| Request | Answer |
+| Part | Where |
 | --- | --- |
-| `GET /desktop/status` | platform, desktop, session, locked, abilities (`AgentInfo`) |
-| `GET /desktop/state` | windows (id, app, title, frame, screen, workspace, focused, minimized…), screens with their work areas, workspaces, volume |
-| `POST /desktop/do` | one action: `kind` (`DesktopKind`), `target`, `value`, `window`, `app`. Answers `ok` and `say` |
-| `POST /desktop/read` | what a window shows: things with role, name, place, whether they can be pressed |
-| `POST /desktop/files` | one file action in the home folder; never a permanent delete |
-| `POST /desktop/run` | a command, only after his yes to that exact command |
-| `POST /desktop/halt` | the emergency stop: ends everything under way, lets go of the mouse button |
+| Which computer is meant, power, asking first | `Jarvis.Core/Devices/Computers.cs`, `AgentGuard.cs`; `ServerBrain.Computers.cs` |
+| The computers, each with its own windows, undo and layouts | `ComputerHub.cs` (a `Seat` each) |
+| The line | `AgentWire.cs`, `AgentRunner.cs` |
+| Ubuntu | `jarvis-server agent`: `UbuntuWorker.cs`, `DesktopOrders.cs` (the same code as Server 2's own desktop), the GNOME extension |
+| Windows | `src/Jarvis.Agent` |
 
-`ok` means the agent did it. Whether it really happened is checked by the brain, with a new `state`.
+**Which computer:** the one he names; else the one he named in the last 10 minutes ("open YouTube on Server 1" … "move it to the left"); else the one chosen in the app or by "switch to Server 1".
+If that one is off, he says so. An order is never done on another computer instead, and he says which one it was when it isn't the chosen one.
 
-## Adding the Windows PC
+## The line
 
-1. An agent in C# in the Windows app, with the same requests: windows and places with `SetWindowPos`, reading and pressing with UI
-   Automation, `platform` "windows", `session` "win32".
-2. The owner's rule for that PC is **no synthetic input** (AGENTS.md, rule 1), so it doesn't report `input`. Moving windows, and pressing through UI
-   Automation, need his yes first: they change what has the focus.
-3. The network: Tailscale or the home network only, every request signed as the phone's are, a pairing of its own, off until he turns it on. The
-   key file of the Ubuntu agent is for one machine and isn't enough for this.
-4. In the brain: one `DesktopLink` per computer, chosen by the name he says ("on my PC"), with an action memory for each.
+The agent calls `/agent/link` on Server 2 through Tailscale and keeps the connection; it opens no port. Both sides sign every message (HMAC, a key per pairing, a fresh number per connection, counted), so
+nothing can be changed, repeated or sent back. The live screen is a second connection. A lost line is tried again after 2 seconds, later up to 30. The agent refuses a server address that isn't Tailscale's.
+Orders: `/desktop/status`, `state`, `windows`, `do`, `input`, `read`, `capture`, `files`, `folder`, `run`, `power`, `health`, `halt`, and `stream`. An agent reports what it can (`AgentAbility`); anything else is answered "I can't".
 
-## Home server 1: prepared, not installed
+## Rules
 
-Production runs there, so it gets the Ubuntu agent in its **limited** form (`desktop.limited`, rules in `AgentLimits.cs`, checked on that machine): windows, media, volume and https pages, and it can play his voice. No commands, files, clicks,
-typing, clipboard, screenshots or microphone, and nothing with a terminal, Docker tool, editor or password manager. At most 400 MB and 40 % of one core.
-It listens on 127.0.0.1 there. JARVIS comes in over Tailscale by SSH, with a key that can only reach those two ports; no port is opened, and Docker, the websites and sshd's settings aren't touched.
-`scripts/linux/agent/package.sh` makes the package on server 2; `install.sh` in it is run on server 1 by the owner, tells what it does, wants "install" typed, and `--remove` undoes it.
-Still to build once he agrees: the tunnel and a second `DesktopLink` on server 2, chosen by `TvTalk.Settings.Active`, with an action memory of its own so "undo" never crosses machines. NOT RUN: any of it on server 1.
+- Restart, shut down, sleep, every command and removing a computer want his yes first. Commands run as his own account, without sudo.
+- **Production** (asked at installing): closing a terminal, editor or Docker tool there is asked first; typing into them is refused; project folders (`.git`, `docker-compose.yml`, `package.json` …) aren't moved, renamed or deleted.
+- What he types from the app and what a command says stay out of every log on the other computer. The audit on Server 2 has the order and its computer, not typed text.
+- "Stop" ends what's under way on every computer.
 
-The TV has its own driver (`Jarvis.Core/Tv`, `TvLink.cs`; docs/LINUX_SERVER.md, "The TV, and which computer is on it").
+## Adding an Ubuntu computer (Server 1)
 
-## Lights, speakers
+At its own screen, signed in, in a terminal, without sudo:
 
-Prepared, nothing connected: `HomeDevices.cs` reads `config/home.json` (a list of `id`, `name`, `kind`: light, tv, speaker, climate or plug, `driver`, `address`, `room`, `enabled`) and hands "turn off the living room lights" or "dim the lights to 30"
-to an `IHomeDriver`, one class per brand or protocol. There is no driver yet, so he says that nothing is connected. A driver answers with what the device reported.
+```bash
+cd "$(mktemp -d)" && curl -fsS http://SERVER2:47830/agent/get/ubuntu | tar xz && bash jarvis-agent/install.sh
+```
+
+`jarvis pair-agent` on Server 2 prints that line with the address in it and the code. It checks desktop, display and session first, and touches only this account's own folders: `~/.local/share/jarvis-agent`, the GNOME extension, one user service (at most 600 MB).
+Log out and in once afterwards: GNOME learns of an extension only then. `bash ~/.local/share/jarvis-agent/install.sh --remove` takes it away.
+It works while that person is signed in to the desktop. For it to come back by itself after a restart, that account needs automatic login; otherwise the machine is watched as before until somebody signs in.
+
+## Adding a Windows PC
+
+1. Tailscale on, signed in. In a browser on that PC: `http://SERVER2:47830/agent/get/windows`; unpack the zip.
+2. Double-click **Install JARVIS Agent.cmd**. Windows says the publisher is unknown (it isn't signed): More info, Run anyway. It wants an administrator, for the service.
+3. Type the name (Main PC) and the code from the app or `jarvis pair-agent`.
+4. For waking it from off: a network cable, "Wake on LAN" on and "ErP" off in the BIOS, and Server 2 on the same home network. The installer sets Windows' side.
+
+The desktop part starts at sign-in and does windows, mouse, keyboard, screen, sound and files. The service runs before that, as LocalService, and knows only health, restart and shut down.
+Windows itself doesn't let it work on the lock screen, the administrator prompt or windows of administrator programs, and JARVIS doesn't try. Logs: `%LOCALAPPDATA%\JARVIS\Agent\agent.log`, `%ProgramData%\JARVIS Agent\service.log`.
+Not on Windows: virtual desktops, choosing the sound output, taking things back out of the Recycle Bin. Its cameras are JARVIS Camera's (docs/LINUX_SERVER.md). Its microphone isn't used.
+
+## For the app
+
+Signed like every `/phone/…` request, through Tailscale only. `ok` false has the reason in `say`. `confirm` true: nothing was done; show `say`, and after his yes send the same again with `"confirmed": true`.
+`computer` is optional everywhere; without it the selected one is meant.
+
+| Request | What |
+| --- | --- |
+| `GET /phone/computers` | `computers`: `id`, `name`, `platform`, `online`, `control`, `active`, `detail` (why not), `abilities`, `production`, `can_wake`, `screens`, `cameras`, `seen`, `agent` |
+| `POST /phone/computers` | `what`: `select` `id`; `pair` (gives `code`, `seconds`); `rename` `id` `name`; `remove`, `wake`, `restart`, `shutdown`, `sleep`, `health` with `id` |
+| `GET`, `POST /phone/desktop` | windows, screens, apps. `what`: `state`, `focus`, `minimize`, `maximize`, `restore`, `fullscreen`, `close`, `place`, `to_screen`, `to_workspace` (with `window`), `open`, `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `volume`, `mute`, `unmute`, `workspace`, `lock`, `folder`, `open_file`, `run` |
+| `POST /phone/screen` | one picture of the screen |
+| `POST /phone/touch` | `type`: `move`, `click` (`button`: left, right, double), `scroll`, `text`, `keys`; `x`, `y` 0 to 1; `screen`: its number, -1 the main one, left out: all together |
+| Live screen | the live video of the cameras (docs/LINUX_SERVER.md, "A camera live in the app") with `screen:ID` as the camera; `cam:ID:N` is a computer's own camera |
+| `POST /phone/ask` | anything in words; goes to the selected computer unless he names another |
+| `GET /phone/home` | `rooms`, `devices`: `id`, `name`, `kind`, `room`, `on`, `level`, `color`, `kelvin`, `problem` |
+| `POST /phone/home` | `id`, or `room`, or neither for all lights; `what`: `on`, `off`, `level` (`level` 0-100), `brighter`, `dimmer`, `color` (`value` rrggbb), `warmth` (`level` in kelvin), `warmer`, `cooler` |
+
+## The TV
+
+Its own driver (`Jarvis.Core/Tv`; docs/LINUX_SERVER.md, "The TV, and which computer is on it"). "Show the dashboard on the TV" opens it on Server 2 and switches the TV there.
+
+## Lights
+
+The words, rooms, app requests and routines are ready, and **no light is connected**: that needs the brand, because each talks differently. `config/home.json` lists them (`id`, `name`, `kind`, `driver`, `address`, `room`, `enabled`);
+a driver is one class (`IHomeDriver`: do, state, find), local only, added to the list in `ServerApp`. Scenes are routines: "when I say movie time, dim the lights to 20 percent and …".

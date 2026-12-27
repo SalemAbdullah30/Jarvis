@@ -48,7 +48,7 @@ public sealed partial class DesktopDialog
     /// <summary>"Open another one": one more window of the app he's in, by the key nearly every app has for it.</summary>
     private async Task<DialogReply> AnotherAsync(string request, DateTime now, CancellationToken ct)
     {
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         if (desk.Front is not { } front) return new("Another what? Nothing is open in front.", false);
         var pressed = await desktop.DoAsync(new(DesktopKind.Press, Value: "ctrl+n"), ct).ConfigureAwait(false);
         return !pressed.Ok ? new(pressed.Say, false) : await ShownAsync(w => w.AppId == front.AppId && desk.Window(w.Id) is null, request, now, ct).ConfigureAwait(false)
@@ -78,7 +78,7 @@ public sealed partial class DesktopDialog
 
     private async Task<DialogReply> ArrangeAsync(ContextOrder order, string request, DateTime now, CancellationToken ct)
     {
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         if (desk.Screens is null) return new(NeedsUpdate, false);
         var who = new List<Subject>();
         if (order.Target.Kind == RefKind.Several)
@@ -170,7 +170,7 @@ public sealed partial class DesktopDialog
             case DesktopKind.ForgetLayout:
                 return _layouts.Forget(order.Value) ? new($"I've forgotten the {order.Value} layout.", true) : new($"I don't have a layout called {order.Value}. {known}", false);
             case DesktopKind.SaveLayout:
-                if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+                if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
                 if (desk.Screens is null) return new(NeedsUpdate, false);
                 if (desk.Windows.Count == 0) return new("There are no windows open to save.", false);
                 var name = order.Value.Length == 0 ? "usual" : order.Value;
@@ -188,7 +188,7 @@ public sealed partial class DesktopDialog
     /// <summary>"Put everything back the way it was": how the desktop stood before the changes of the last while began.</summary>
     private async Task<DialogReply> AllBackAsync(string request, DateTime now, CancellationToken ct)
     {
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         if (_layouts.Before is not { } before) return new("I haven't moved anything, so there's nothing to put back.", false);
         var (missing, problems) = await RestoreAsync(before, false, request, now, ct).ConfigureAwait(false);
         var ids = before.Windows.Select(w => w.WindowId).ToHashSet();
@@ -209,7 +209,7 @@ public sealed partial class DesktopDialog
         // The window that was in front is first in the list, so it's done last and ends up in front.
         foreach (var p in layout.Windows.Reverse())
         {
-            if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) { problems.Add(Unreachable); break; }
+            if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) { problems.Add(desktop.Away); break; }
             var w = desk.Window(p.WindowId) is { } same && same.AppId == p.AppId && taken.Add(same.Id) ? same : desk.Windows.FirstOrDefault(x => x.AppId == p.AppId && taken.Add(x.Id));
             Task<DialogReply> Do(DesktopKind kind, Subject s, string value = "") => WindowAsync(kind, value, s, request, now.AddMilliseconds(step++), ct, group: group);
             if (w is null)
@@ -248,7 +248,7 @@ public sealed partial class DesktopDialog
 
     private async Task<DialogReply> WorkspaceAsync(string which, string request, DateTime now, CancellationToken ct, string undoOf = "")
     {
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         if (Space(which, desk.Workspace, desk.Workspaces) is not { } to) return new(desk.Workspaces == 1 ? "There's only one workspace." : $"There are only {desk.Workspaces} workspaces, and you're on number {desk.Workspace + 1}.", false);
         var done = await desktop.DoAsync(new(DesktopKind.Workspace, Value: to.ToString(CultureInfo.InvariantCulture)), ct).ConfigureAwait(false);
         var there = false;
@@ -265,7 +265,7 @@ public sealed partial class DesktopDialog
 
     private async Task<DialogReply> BrowserAsync(string what, string request, DateTime now, CancellationToken ct, string which = "")
     {
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         var browser = which is not ("" or "browser") ? desk.Windows.FirstOrDefault(w => ComputerOrders.IsBrowser(w.AppId) && w.App.Contains(which, StringComparison.OrdinalIgnoreCase)) : desk.Front is { } f && ComputerOrders.IsBrowser(f.AppId) ? f : desk.Windows.FirstOrDefault(w => ComputerOrders.IsBrowser(w.AppId));
         DialogReply Remember(bool ok, string say, WindowInfo? w)
         {
@@ -369,13 +369,13 @@ public sealed partial class DesktopDialog
     // ------------------------------------------------------------ what's in a window
 
     private async Task<string> WhyNoReadingAsync(CancellationToken ct) =>
-        await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk ? Unreachable
+        await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk ? desktop.Away
         : desk.Front is not { } front ? "There's no window in front."
         : $"{front.App} is in front, but it doesn't let me read what's in it.";
 
     private async Task<DialogReply> ClickAsync(ContextOrder order, string request, DateTime now, CancellationToken ct, bool confirmed = false)
     {
-        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(Unreachable, false);
+        if (await desktop.StateAsync(ct).ConfigureAwait(false) is not { } desk) return new(desktop.Away, false);
         if (order.Target.Kind == RefKind.None) return await PlainAsync(order, request, now, ct).ConfigureAwait(false); // where the pointer is
         // "Click 7 in the calculator": that window comes to the front first, so he sees what happens there.
         if (InWindow().Match(order.Target.Name) is { Success: true } m && desk.Named(m.Groups["app"].Value) is { } other)

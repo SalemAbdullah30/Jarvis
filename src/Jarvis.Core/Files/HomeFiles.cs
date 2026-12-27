@@ -103,7 +103,8 @@ public static partial class FileOrders
 /// Carries file orders out, as the person signed in, inside their home folder only: never a hidden file or folder, never keys or
 /// passwords, never over something that's already there, and "delete" is the trash. Runs in the device agent; what it needs of the system comes in.
 /// </summary>
-public sealed class HomeFiles(string home, Func<string, Task<bool>> trash, Func<string, Task<bool>> untrash)
+/// <param name="keep">What isn't moved, renamed or thrown away on this computer, although it's his: its projects.</param>
+public sealed class HomeFiles(string home, Func<string, Task<bool>> trash, Func<string, Task<bool>> untrash, Func<string, bool>? keep = null)
 {
     private const int MostSeen = 30_000;
     private static readonly string[] Folders = ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"];
@@ -152,6 +153,7 @@ public sealed class HomeFiles(string home, Func<string, Task<bool>> trash, Func<
             var safe = o.Verb is FileVerb.OpenFolder or FileVerb.Properties && Folders.Contains(Rel(it));
             if (!safe && Refused(it) is { } refused) return new(false, refused);
             var name = Path.GetFileName(it);
+            if (o.Verb is FileVerb.Trash or FileVerb.Rename or FileVerb.Move && keep?.Invoke(it) == true) return new(false, $"{name} belongs to a project, and this computer has production on it, so I leave it where it is.");
             switch (o.Verb)
             {
                 case FileVerb.OpenFolder or FileVerb.OpenFile:
@@ -243,7 +245,7 @@ public sealed class HomeFiles(string home, Func<string, Task<bool>> trash, Func<
     private string Said(string folder) => folder == _home ? "your home folder" : Rel(folder).Replace('/', ' ').Trim() is var r && r.Contains(' ') ? Rel(folder) : r;
 
     private static string? BadName(string name) =>
-        name.Length is 0 or > 120 || name.Contains('/') || name.Contains('\0') || name.StartsWith('.') ? "That isn't a name I can use for a file or folder." : null;
+        name.Length is 0 or > 120 || name.IndexOfAny(['/', '\\', '\0']) >= 0 || OperatingSystem.IsWindows() && name.IndexOfAny([':', '*', '?', '"', '<', '>', '|']) >= 0 || name.StartsWith('.') ? "That isn't a name I can use for a file or folder." : null;
 
     /// <summary>Why this path is left alone, or null. Links are followed first, so one can't lead outside.</summary>
     private string? Refused(string path)
@@ -253,8 +255,8 @@ public sealed class HomeFiles(string home, Func<string, Task<bool>> trash, Func<
             if (new FileInfo(at).LinkTarget is not null) return $"{Path.GetFileName(at)} is a link, so I left it alone.";
         if (!real.StartsWith(_home + Path.DirectorySeparatorChar, StringComparison.Ordinal)) return "I only touch files in your home folder.";
         var rel = Rel(real);
-        if (rel.Split('/').Any(p => p.StartsWith('.'))) return "I leave hidden files and folders alone.";
-        if (rel.Split('/')[0] == "snap" || Folders.Contains(rel)) return $"{rel} is one of the system's own folders, so I left it alone.";
+        if (rel.Split('/', '\\') is var parts && parts.Any(p => p.StartsWith('.'))) return "I leave hidden files and folders alone.";
+        if (parts[0] is "snap" or "AppData" || Folders.Contains(rel)) return $"{rel} is one of the system's own folders, so I left it alone.";
         return ProtectedPaths.SecretReason("\\" + rel.Replace('/', '\\')) is { } secret ? $"I left it alone: {secret}" : null;
     }
 

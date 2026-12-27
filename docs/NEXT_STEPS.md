@@ -1,5 +1,15 @@
 # Next steps
 
+## 2026-12-27 (12:30): one JARVIS, several computers (server 3.5.0, agents for Ubuntu and Windows)
+
+How it works, how to install, and the app's requests: docs/DEVICE_AGENTS.md. New: `Jarvis.Core/Devices`, `ComputerHub`, `PhoneComputers`, `PhoneHome`, `ServerBrain.Computers`, `UbuntuWorker`, `ScreenStream`, `src/Jarvis.Agent`, `scripts/windows-agent`, `scripts/linux/agent`.
+Verified: 513 tests, among them the signed line (a wrong key, another connection, a repeated and a turned-back message are refused), which computer is meant, production rules, and lights with a stand-in driver. Server, `Jarvis.App` and the Windows agent build without warnings, and both install packages were built.
+On Server 2's real desktop: the live capture of the screen (8 seconds, 9 % of one core, nothing kept) and the agent's own check, which found every ability.
+**NOT RUN:** the agent on Server 1; every part of the Windows agent (built on Linux, never started on Windows: installer, service, windows, input, live screen, waking); a live screen on the iPhone; the dashboard on the TV by voice.
+**Not there:** any light (the brand isn't known; `IHomeDriver` is ready); control of Server 1 while nobody is signed in to its desktop.
+The limited agent for Server 1 (below) is replaced: he asked for full control there, with production protected by `AgentGuard`.
+Live camera video, below, has since been verified through the installed service on 3.4.0: 0.6 s to the first answer, about 30 pictures a second, 77 to 91 ms behind. Still NOT RUN on his iPhone.
+
 ## 2026-12-27 (11:00): the iPhone app 2.1.0, server 3.4.0
 
 How it works: ios/README.md and docs/LINUX_SERVER.md, "The iPhone app (2.1)". What he has to provide himself for email, instant alerts and the second TV: docs/ACCOUNTS_AND_ALERTS.md.

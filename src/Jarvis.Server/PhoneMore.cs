@@ -13,7 +13,7 @@ using static Jarvis.Core.Phone.PhoneForms;
 
 namespace Jarvis.Server;
 
-internal sealed record PhoneExtras(SessionBook Sessions, Readings Readings, WatchSettings Watch, string LimitsFile, ApnsSender Apns, DesktopLink Desktop, TvPlaces Tvs, MailTalk Mail, ActionMemory Actions);
+internal sealed record PhoneExtras(SessionBook Sessions, Readings Readings, WatchSettings Watch, string LimitsFile, ApnsSender Apns, ComputerHub Hub, PhonePairing AgentCodes, TvPlaces Tvs, MailTalk Mail);
 
 /// <summary>What came with version 2.1 of the app: accounts, email, calendars, the notice centre, conversations, computers, this server's screen, charts and limits.</summary>
 internal sealed partial class PhoneApi
@@ -39,11 +39,13 @@ internal sealed partial class PhoneApi
         ("POST", "/phone/push") => Told(x.Apns.Register(phone, S(json, "token"), S(json, "topic"), B(json, "sandbox")), new() { ["key"] = x.Apns.HasKey }),
         ("POST", "/phone/session") => await SessionAsync(json, ct).ConfigureAwait(false),
         ("GET", "/phone/computers") => Reply.Json(200, await ComputersAsync(null, ct).ConfigureAwait(false)),
-        ("POST", "/phone/computers") => await SwitchAsync(S(json, "id"), ct).ConfigureAwait(false),
-        ("GET", "/phone/desktop") => Reply.Json(200, await DesktopAsync(null, ct).ConfigureAwait(false)),
+        ("POST", "/phone/computers") => await ChangeComputersAsync(json, ct).ConfigureAwait(false),
+        ("GET", "/phone/desktop") => Reply.Json(200, await DesktopAsync(x.Tvs.Now.Settings.Active, null, ct).ConfigureAwait(false)),
         ("POST", "/phone/desktop") => await DoDesktopAsync(json, ct).ConfigureAwait(false),
-        ("POST", "/phone/screen") => await x.Desktop.CaptureAsync(ct).ConfigureAwait(false) is var (jpeg, why) && jpeg is not null ? Reply.Json(200, new JsonObject { ["taken"] = At(DateTime.Now), ["jpeg"] = Convert.ToBase64String(jpeg) }) : Reply.Error(503, VisionTalk.Capital(why ?? "no picture") + "."),
-        ("POST", "/phone/touch") => await x.Desktop.InputAsync((JsonObject)(json ?? []).DeepClone(), ct).ConfigureAwait(false) is var (ok, say) ? Reply.Json(200, new JsonObject { ["ok"] = ok, ["say"] = say }) : null,
+        ("POST", "/phone/screen") => await PictureOfAsync(json, ct).ConfigureAwait(false),
+        ("POST", "/phone/touch") => await TouchAsync(json, ct).ConfigureAwait(false),
+        ("GET", "/phone/home") => Reply.Json(200, await HouseAsync(null, ct).ConfigureAwait(false)),
+        ("POST", "/phone/home") => await ChangeHouseAsync(json, ct).ConfigureAwait(false),
         ("POST", "/phone/chart") => Chart(json),
         ("POST", "/phone/limits") => Limits(json),
         ("GET", "/phone/seen") => Reply.Json(200, Seen()),
@@ -53,9 +55,9 @@ internal sealed partial class PhoneApi
     };
 
     private static bool IsMore(string method, string path) => (method, path) is
-        ("GET", "/phone/accounts" or "/phone/notices" or "/phone/computers" or "/phone/desktop" or "/phone/seen") or
+        ("GET", "/phone/accounts" or "/phone/notices" or "/phone/computers" or "/phone/desktop" or "/phone/seen" or "/phone/home") or
         ("POST", "/phone/accounts" or "/phone/mail" or "/phone/calendar" or "/phone/event" or "/phone/notices" or "/phone/push" or "/phone/session" or "/phone/computers" or "/phone/desktop" or "/phone/screen" or "/phone/touch" or "/phone/chart"
-            or "/phone/limits" or "/phone/seen" or "/phone/document");
+            or "/phone/home" or "/phone/limits" or "/phone/seen" or "/phone/document");
 
     // ------------------------------------------------------------ accounts and Canvas
 
@@ -253,73 +255,6 @@ internal sealed partial class PhoneApi
         if (!whole) say += "\n\n(It's a long document: I read the parts closest to your question, not all of it.)";
         p.Brain.Noted($"[{name}] {question}", say);
         return Told(null, new() { ["say"] = say });
-    }
-
-    // ------------------------------------------------------------ which computer, and this one's screen
-
-    private async Task<JsonObject> ComputersAsync(string? say, CancellationToken ct)
-    {
-        var tv = x.Tvs.Now;
-        var pc = p.Pc.Paired && await p.Pc.OnlineAsync(ct).ConfigureAwait(false);
-        var here = await x.Desktop.InfoAsync(ct).ConfigureAwait(false);
-        var other = p.Machines.All.FirstOrDefault(d => !d.IsSelf && d.Kind != "pc");
-        JsonObject One(string id, string name, string kind, bool online, bool control, string detail) => new() { ["id"] = id, ["name"] = name, ["kind"] = kind, ["online"] = online, ["control"] = control, ["active"] = tv.Settings.Active == id, ["detail"] = detail };
-        return new()
-        {
-            ["say"] = say, ["active"] = tv.Settings.Active, ["active_name"] = tv.ActiveName,
-            ["computers"] = Rows(
-            [
-                One("server2", "Server 2 (Jarvis)", "server", true, here is { Locked: false }, here is null ? "Jarvis is running; nobody is signed in to its desktop" : here.Locked ? "Its desktop is locked" : "Fully controlled"),
-                One("server1", $"{other?.Name ?? "Server 1"} (production)", "server", other is not null && p.Watcher.LastRound is not null && !p.Incidents.IsOpen(other.Id, Kinds.Unreachable, ""), false, "Only watched. Its desktop agent is prepared and not installed"),
-                One("pc", p.Pc.Paired ? p.Pc.PcName : "Main PC", "pc", pc, pc, !p.Pc.Paired ? "Not linked yet. With the PC on, run jarvis pair-pc on Server 2" : pc ? "Jarvis is running there" : "Off, or Jarvis isn't running there"),
-            ]),
-            ["tv"] = new JsonObject { ["paired"] = tv.Paired, ["connected"] = tv.State.Connected, ["on"] = tv.State.On, ["name"] = tv.Settings.Name },
-        };
-    }
-
-    private async Task<Reply> SwitchAsync(string id, CancellationToken ct)
-    {
-        var tv = x.Tvs.Now;
-        if (id == Jarvis.Core.Tv.TvTalk.Pc)
-        {
-            if (!p.Pc.Paired) return Told("The PC isn't linked to Server 2 yet, so it can't be controlled. With the PC on, run jarvis pair-pc on Server 2.", await ComputersAsync(null, ct).ConfigureAwait(false));
-            if (!await p.Pc.OnlineAsync(ct).ConfigureAwait(false)) return Told("The PC is off, or Jarvis isn't running there.", await ComputersAsync(null, ct).ConfigureAwait(false));
-        }
-        // With the TV there it goes along; without it, only who his orders are for changes.
-        var shown = id != Jarvis.Core.Tv.TvTalk.Pc && tv.State is { Connected: true, On: true } && tv.Settings.Inputs.Exists(i => i.Computer == id && i.Link.Length > 0);
-        var said = shown ? await tv.DoAsync(new(Jarvis.Core.Tv.TvVerb.Input, id), DateTime.Now, ct).ConfigureAwait(false) : tv.Choose(id);
-        Log.Write($"Phone: the computer is now {tv.Settings.Active}.");
-        return Told(said.Ok ? null : said.Say, await ComputersAsync(said.Say, ct).ConfigureAwait(false));
-    }
-
-    private async Task<JsonObject> DesktopAsync(string? say, CancellationToken ct)
-    {
-        var info = await x.Desktop.InfoAsync(ct).ConfigureAwait(false);
-        var state = info is null or { Locked: true } ? null : await x.Desktop.StateAsync(ct).ConfigureAwait(false);
-        return new()
-        {
-            ["say"] = say, ["reachable"] = info is not null, ["locked"] = info?.Locked == true, ["problem"] = info is null ? VisionTalk.Capital(DesktopLink.NotRunning) : null, ["busy"] = p.Brain.Busy,
-            ["windows"] = Rows((state?.Windows ?? []).Select(w => new JsonObject { ["id"] = w.Id, ["app"] = w.App, ["title"] = w.Title, ["focused"] = w.Focused, ["minimized"] = w.Minimized, ["fullscreen"] = w.Fullscreen })),
-            ["apps"] = Rows((state?.Apps ?? []).Select(a => new JsonObject { ["id"] = a.Id, ["name"] = a.Name })),
-            ["history"] = Rows(x.Actions.All().Reverse().Take(25).Select(a => new JsonObject { ["at"] = At(a.At), ["what"] = a.Request, ["ok"] = a.Ok, ["result"] = a.Result, ["device"] = a.Device })),
-        };
-    }
-
-    private async Task<Reply> DoDesktopAsync(JsonObject? json, CancellationToken ct)
-    {
-        var (what, id, name) = (S(json, "what"), S(json, "id"), S(json, "name"));
-        if (what is "folder" or "open_file") return Reply.Json(200, await x.Desktop.FolderAsync(S(json, "path"), what == "open_file", ct).ConfigureAwait(false));
-        DesktopCommand? c = what switch
-        {
-            "focus" => new(DesktopKind.SwitchTo, name, WindowId: id), "minimize" => new(DesktopKind.Minimize, name, WindowId: id), "maximize" => new(DesktopKind.Maximize, name, WindowId: id), "fullscreen" => new(DesktopKind.Fullscreen, name, WindowId: id),
-            "close" => new(DesktopKind.Close, name, WindowId: id), "open" => new(DesktopKind.Open, name, AppId: id),
-            "play_pause" => new(DesktopKind.PlayPause), "next" => new(DesktopKind.Next), "previous" => new(DesktopKind.Previous), "volume_up" => new(DesktopKind.VolumeUp), "volume_down" => new(DesktopKind.VolumeDown), "mute" => new(DesktopKind.Mute), "unmute" => new(DesktopKind.Unmute),
-            _ => null,
-        };
-        if (c is null || c.Kind is DesktopKind.SwitchTo or DesktopKind.Minimize or DesktopKind.Maximize or DesktopKind.Fullscreen or DesktopKind.Close && id.Length == 0) return Reply.Error(400, "no such thing to do");
-        var done = await x.Desktop.DoHereAsync(c, ct).ConfigureAwait(false);
-        x.Actions.Add(new(DateTime.Now, c.Kind.ToString(), $"{what.Replace('_', ' ')} {name}".Trim(), done.Ok, done.Say) { Verb = what, App = name, AppId = c.AppId, WindowId = c.WindowId });
-        return Told(done.Ok ? null : done.Say, await DesktopAsync(done.Say, ct).ConfigureAwait(false));
     }
 
     // ------------------------------------------------------------ charts and limits
