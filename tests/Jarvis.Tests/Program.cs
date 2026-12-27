@@ -6484,6 +6484,7 @@ VideoTests.Add(t);
 PhoneAppTests.Add(t);
 ContextTests.Add(t);
 WiderTests.Add(t);
+HomeTests.Add(t);
 DeviceTests.Add(t);
 WatchTests.Add(t);
 ControlTests.Add(t);

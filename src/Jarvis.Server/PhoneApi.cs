@@ -94,7 +94,7 @@ internal sealed partial class PhoneApi(PhoneParts p, PhoneExtras x)
                 Output("server", "Server 2", "server", p.Voice.MissingFiles()),
                 Output("pc", "Main PC", "pc", !p.Pc.Paired ? "Your PC isn't linked to the server yet." : !pc ? "Your PC is off, or JARVIS isn't running there." : "JARVIS on the PC can't be told to speak from here yet."),
                 Output("tv", x.Tvs.Now.Settings.Name is "the TV" ? "TV" : x.Tvs.Now.Settings.Name, "tv", !x.Tvs.Now.Paired ? "The TV isn't paired yet." : x.Tvs.Now.ShowsMe != true ? "The TV isn't showing Server 2 now, so he can't be heard on it." : p.Voice.MissingFiles()),
-                .. p.Home.All.Where(h => h.Kind is "speaker").Select(h => Output("home-" + h.Id, h.Name, h.Kind, "Nothing on the server can talk to it yet.")),
+                .. p.Home.All.Where(h => h.Kind is "speaker").Select(h => Output("home-" + h.Id, h.Name, h.Kind, "I can set its volume and pause it, but not speak through it yet.")),
             ]),
         };
     }

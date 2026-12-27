@@ -72,7 +72,7 @@ internal sealed class VizioLink : ITv, IDisposable
     {
         for (var failed = 0; !_stop.IsCancellationRequested;)
         {
-            failed = await LookAsync().ConfigureAwait(false) ? 0 : failed + 1;
+            if (Settings.Address.Length > 0) failed = await LookAsync().ConfigureAwait(false) ? 0 : failed + 1;
             Task soon;
             lock (_lock) soon = _soon.Task;
             // On: every few seconds. Not there, for example because this server is in the other country: ever less, at most every 5 minutes.
@@ -80,6 +80,14 @@ internal sealed class VizioLink : ITv, IDisposable
             catch (OperationCanceledException) { return; }
             lock (_lock) if (_soon.Task.IsCompleted) _soon = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
+    }
+
+    /// <summary>Not his any more: its address, certificate and our sign-in are gone.</summary>
+    public void Forget()
+    {
+        (Settings.Address, Settings.Token, Settings.Seen, _pairing) = ("", "", "", null);
+        Save();
+        Set(new(false, Problem: "not paired"));
     }
 
     private void Soon() { lock (_lock) _soon.TrySetResult(); }
@@ -225,6 +233,18 @@ internal sealed class TvPlaces : IDisposable
         (_android, _vizio) = (new TvTalk(Android.Settings, Android, Android.Save), new TvTalk(Vizio.Settings, Vizio, Vizio.Save));
         Android.Changed += () => Changed?.Invoke();
         Vizio.Changed += () => Changed?.Invoke();
+    }
+
+    /// <summary>Whether he may be asked: "tv:android" or "tv:vizio", and why not.</summary>
+    public void Guard(Func<string, string?> refused) => (_android.Refused, _vizio.Refused) = (() => refused("tv:android"), () => refused("tv:vizio"));
+
+    /// <summary>The TV taken out: null, or why not.</summary>
+    public string? Forget(string which)
+    {
+        if (which == "android" && _android.Paired) Android.Forget();
+        else if (which == "vizio" && _vizio.Paired) Vizio.Forget();
+        else return "That TV isn't paired.";
+        return null;
     }
 
     public event Action? Changed;

@@ -5,7 +5,7 @@
     Windows (27 Dec 2026); Jarvis.App still never does. No packages: Win32 through P/Invoke, pictures and reading through Windows' own WinRT.
   -->
   <PropertyGroup>
-    <Version>1.0.0</Version>
+    <Version>3.7.0</Version>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>

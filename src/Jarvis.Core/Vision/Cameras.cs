@@ -52,7 +52,10 @@ public sealed class CameraBook(params ICameraSource[] sources)
     /// <summary>How long "switch cameras" counts for questions that don't say which camera.</summary>
     public static readonly TimeSpan Remembered = TimeSpan.FromMinutes(10);
 
-    public IReadOnlyList<CameraInfo> All() => [.. sources.SelectMany(s => s.Cameras())];
+    /// <summary>His own name for a camera, and whether he allows it: every picture and every live view starts from here.</summary>
+    public Func<CameraInfo, CameraInfo> Dress { get; set; } = c => c;
+
+    public IReadOnlyList<CameraInfo> All() => [.. sources.SelectMany(s => s.Cameras()).Select(c => Dress(c))];
 
     /// <summary>The camera he switched to, while that still counts.</summary>
     public CameraInfo? Chosen(DateTime now) => _chosen is not null && now - _chosenAt < Remembered ? All().FirstOrDefault(c => c.Id == _chosen) : null;

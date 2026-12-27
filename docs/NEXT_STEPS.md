@@ -1,5 +1,14 @@
 # Next steps
 
+## 2026-12-27 (18:00): devices added from the app (3.7.0)
+
+docs/DEVICES.md. New: `Jarvis.Core/Home`, `DeviceCards.cs`, `HouseBrands.cs`, `PhoneRegistry.cs`; `/phone/integrations`, `/phone/registry`, `install` with a computer's pairing code, `forget` for a TV, agents that update themselves after a yes.
+Verified: 526 tests (names and rooms, what's turned off, pairing steps, key handling, which addresses are allowed, broken mDNS packets, what each brand's answers mean, MQTT over a real line). Server, `Jarvis.App` and the Windows agent build without warnings.
+**No light, plug, hub, Wi-Fi speaker or network camera is in the house**: those drivers follow the makers' descriptions and have never met a real device. The first one he adds is the test.
+NOT RUN: the installed service (after the deploy: the search, the registry, permissions, the TV); the app's Add Device screens on his iPhone; an agent updating itself (possible from 3.7.0 to the next one).
+
+Since 3.6.0 was installed on Server 2: with no monitor connected, "open YouTube", "open Files", the two side by side, and a picture of the screen in the app's way all worked on its real desktop. Still NOT RUN: live video of that screen on the iPhone, the cable in and out, a restart without a monitor, Server 1, Windows.
+
 ## 2026-12-27 (14:00): computers without a monitor (3.6.0)
 
 Server 2's desktop died at 12:57 when its cable was out: a state request from the app took a screenshot while GNOME had no screen, and GNOME 50.1 crashes on that. Reproduced, and now checked first in both the helper and the extension.

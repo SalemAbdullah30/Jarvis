@@ -5,7 +5,7 @@
     below), run through sherpa-onnx's Linux library.
   -->
   <PropertyGroup>
-    <Version>3.6.0</Version>
+    <Version>3.7.0</Version>
     <OutputType>Exe</OutputType>
     <AssemblyName>jarvis-server</AssemblyName>
     <RootNamespace>Jarvis.Server</RootNamespace>

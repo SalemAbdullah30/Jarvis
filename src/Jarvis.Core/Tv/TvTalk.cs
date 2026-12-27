@@ -207,6 +207,9 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
 
     // ------------------------------------------------------------ doing it
 
+    /// <summary>He turned its control off in the app: why, or null.</summary>
+    public Func<string?> Refused { get; set; } = () => null;
+
     /// <param name="his">Only he may switch things in the house.</param>
     public async Task<TvReply?> HandleAsync(string request, bool his, DateTime now, CancellationToken ct)
     {
@@ -238,6 +241,7 @@ public sealed partial class TvTalk(TvSettings settings, ITv tv, Action save)
         try
         {
             if (order.Verb == TvVerb.Status) return Status();
+            if (Refused() is { } no) return new(no, false);
             if (order.Verb == TvVerb.Plugged) return Plugged(order.What, order.Port);
             if (!tv.State.Connected)
             {

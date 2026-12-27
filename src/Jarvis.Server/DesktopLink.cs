@@ -25,6 +25,8 @@ internal sealed class DesktopLink : IDesktop, IFiles
     /// <param name="away">Why there's none, in words for him.</param>
     public DesktopLink(Func<string, string, JsonObject?, CancellationToken, Task<JsonNode?>> ask, Func<string> away) => (Enabled, _ask, _away) = (true, ask, away);
 
+    /// <summary>For this server's own desktop: what he forbade in the app. Another computer's is looked at in <see cref="ComputerHub"/>.</summary>
+    public ComputerHub? Rights { get; set; }
     public bool Enabled { get; }
     public string Away => _away();
 
@@ -47,12 +49,15 @@ internal sealed class DesktopLink : IDesktop, IFiles
 
     private async Task<JsonNode?> HereAsync(string method, string path, JsonObject? body, CancellationToken ct)
     {
+        if (Rights?.Forbidden(Jarvis.Core.Devices.ComputerBook.Home, path, body) is { } no) return ComputerHub.Refusal(no);
         using var request = Asking(method, path, body);
         if (request is null) return null;
         try
         {
             using var response = await _http!.SendAsync(request, ct).ConfigureAwait(false);
-            return JsonNode.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            var said = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            if (path == "/desktop/status" && Rights is not null && said is JsonObject o) o["abilities"] = Rights.Abilities(Jarvis.Core.Devices.ComputerBook.Home, o["abilities"]);
+            return said;
         }
         catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
         {
@@ -67,6 +72,7 @@ internal sealed class DesktopLink : IDesktop, IFiles
     /// <summary>This server's own screen, live. Null when it was cancelled, else why it ended.</summary>
     public async Task<string?> StreamAsync(JsonObject order, Action<Jarvis.Core.Vision.CameraShot> frame, CancellationToken ct)
     {
+        if (Rights?.Forbidden(Jarvis.Core.Devices.ComputerBook.Home, "/desktop/stream", order) is { } no) return no.TrimEnd('.');
         using var request = Asking("POST", "/desktop/stream", order);
         if (request is null) return "the desktop helper's key can't be read";
         try
@@ -151,6 +157,8 @@ internal sealed class DesktopLink : IDesktop, IFiles
 
     public async Task<JsonObject> FolderAsync(string path, bool open, CancellationToken ct) => await SendAsync(HttpMethod.Post, "desktop/folder", new JsonObject { ["path"] = path, ["open"] = open }, ct).ConfigureAwait(false) as JsonObject ?? new() { ["ok"] = false, ["say"] = Away };
 
+    public Task<JsonNode?> HealthAsync(CancellationToken ct) => SendAsync(HttpMethod.Get, "desktop/health", null, ct);
+
     /// <summary>The emergency stop on the agent's side: ends what's under way there.</summary>
     public Task HaltAsync() => SendAsync(HttpMethod.Post, "desktop/halt", [], CancellationToken.None);
 
@@ -169,6 +177,7 @@ internal sealed class DesktopLink : IDesktop, IFiles
     {
         var r = await SendAsync(HttpMethod.Post, "desktop/run", new JsonObject { ["command"] = command }, ct).ConfigureAwait(false);
         if (r is null) return null;
+        if (r["exit"] is null) return (-1, r["say"]?.ToString() ?? r["error"]?.ToString() ?? "", false);
         return (r["exit"]?.GetValue<int>() ?? -1, r["output"]?.ToString() ?? "", r["timed_out"]?.GetValue<bool>() == true);
     }
 

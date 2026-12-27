@@ -75,7 +75,7 @@ internal sealed record Seat(string Id, DesktopLink Desktop, ActionMemory Actions
 /// server; an agent only does one checked order at a time. An order for a computer that isn't there is answered with why, and never done somewhere else.
 /// </summary>
 /// <param name="watched">Which of the machines he has watched is at this address: its id and what it's called.</param>
-internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<string, DesktopLink, Seat> seat, Func<IPAddress, Task<(string Id, string[] Names)?>> watched)
+internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<string, DesktopLink, Seat> seat, Func<IPAddress, Task<(string Id, string[] Names)?>> watched, DeviceCards cards)
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<string, AgentLine> _lines = []; // by pairing
@@ -110,6 +110,23 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
     public string? NoWindows(string id) => Desk(id) is { } line && !line.Can(AgentAbility.Windows)
         ? $"{Jarvis.Core.Vision.VisionTalk.Capital(NameOf(id))} is connected, but the JARVIS window extension isn't running in its desktop, so I can't see or move windows there. Run its installer again; it turns it on." : null;
 
+    /// <summary>What he forbade there in the app, said once more; null: it's allowed.</summary>
+    public string? Forbidden(string id, string path, JsonObject? body)
+    {
+        if (AgentRights.Of(path, body?["kind"]?.ToString() ?? "", body?["source"]?.ToString() ?? "") is not { } right || Allowed(id, right)) return null;
+        var no = AgentRights.No(NameOf(id), right);
+        _forbade[id] = (no, DateTime.UtcNow);
+        return no;
+    }
+    public bool Allowed(string id, string right) => cards.Allowed($"computer:{book.Now(id)}", right);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Why, DateTime At)> _forbade = new();
+    private string? JustForbade(string id) => _forbade.TryGetValue(id, out var f) && DateTime.UtcNow - f.At < TimeSpan.FromSeconds(3) ? f.Why : null;
+    /// <summary>An answer in the shape every caller knows.</summary>
+    public static JsonObject Refusal(string why) => new() { ["ok"] = false, ["say"] = why, ["error"] = why };
+
+    /// <summary>What it says it can do, without what he forbade.</summary>
+    public JsonArray Abilities(string id, JsonNode? said) => new([.. (said as JsonArray ?? []).Select(a => a!.ToString()).Where(a => Allowed(id, a)).Select(a => (JsonNode)a)]);
+
     /// <summary>All of them asked again what they can do now.</summary>
     public Task RefreshAsync(CancellationToken ct) => Task.WhenAll(book.All.Select(c => Desk(c.Id)).OfType<AgentLine>().Select(l => l.RefreshAsync(ct)));
 
@@ -119,7 +136,7 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
         lock (_lock)
         {
             if (_seats.TryGetValue(id, out var s)) return s;
-            var link = new DesktopLink((method, path, body, ct) => AskAsync(id, method, path, body, ct), () => Away(id) ?? NoWindows(id) ?? $"{Jarvis.Core.Vision.VisionTalk.Capital(NameOf(id))} is connected, but didn't answer that in time.");
+            var link = new DesktopLink((method, path, body, ct) => AskAsync(id, method, path, body, ct), () => Away(id) ?? JustForbade(id) ?? NoWindows(id) ?? $"{Jarvis.Core.Vision.VisionTalk.Capital(NameOf(id))} is connected, but didn't answer that in time.");
             return _seats[id] = seat(id, link);
         }
     }
@@ -127,10 +144,47 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
     private async Task<JsonNode?> AskAsync(string id, string method, string path, JsonObject? body, CancellationToken ct)
     {
         var line = path is "/desktop/power" or "/desktop/health" ? Desk(id) ?? System(id) : Desk(id);
-        return line is null ? null : await line.AskAsync(method, path, body, path == "/desktop/run" ? TimeSpan.FromSeconds(140) : TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+        if (line is null) return null;
+        if (Forbidden(id, path, body) is { } no) return Refusal(no);
+        var said = await line.AskAsync(method, path, body, path == "/desktop/run" ? TimeSpan.FromSeconds(140) : TimeSpan.FromSeconds(path == "/desktop/update" ? 90 : 30), ct).ConfigureAwait(false);
+        if (path == "/desktop/status" && said is not null) said["abilities"] = Abilities(id, said["abilities"]);
+        return said;
     }
 
     public Task<JsonNode?> AskAsync(string id, string path, JsonObject? body, CancellationToken ct) => AskAsync(id, body is null ? "GET" : "POST", path, body, ct);
+
+    // ------------------------------------------------------------ the agents' own updates
+
+    /// <summary>Where the packages are that "deploy" makes, and the version of this server and so of them.</summary>
+    public string Packages { get; init; } = "";
+    public static string Newest => typeof(ComputerHub).Assembly.GetName().Version?.ToString(3) ?? "?";
+    public string? VersionOf(string id) => (Desk(id) ?? System(id))?.Hello["agent"]?.ToString();
+    public bool Older(string id) => Version.TryParse(VersionOf(id), out var its) && Version.TryParse(Newest, out var here) && its < here;
+
+    /// <summary>Why it can't or needn't be updated from here, or null.</summary>
+    public string? WhyNoUpdate(string id)
+    {
+        var name = Jarvis.Core.Vision.VisionTalk.Capital(NameOf(id));
+        if (book.Find(id) is not { } c || Desk(id) is null) return Away(id) ?? $"{name} isn't there.";
+        if (!Older(id)) return $"{name}'s agent is the newest already: {VersionOf(id)}.";
+        if (c.Platform == "windows") return $"{name} has agent {VersionOf(id)}. On Windows an administrator there has to say yes, so I can't do that from here: fetch the package again from the app and run Install JARVIS Agent. It stays paired.";
+        // Updating itself came with 3.7.0.
+        return Version.Parse(VersionOf(id)!) < new Version(3, 7, 0) ? $"{name} has agent {VersionOf(id)}, which can't update itself yet. Run the install command from the app there once; it stays paired, and after that I can do it." : File.Exists(Path.Combine(Packages, "jarvis-agent-ubuntu.tar.gz")) ? null : "The agent's package isn't on Server 2.";
+    }
+
+    public string AskUpdate(string id) => $"{Jarvis.Core.Vision.VisionTalk.Capital(NameOf(id))} has agent {VersionOf(id)}; version {Newest} is here. Only my agent there restarts, nothing else. Shall I update it?";
+
+    /// <summary>The agent fetches the package from here itself, and installs it only if it's the very one this order names. Null: it's back, and newer.</summary>
+    public async Task<string?> UpdateAsync(string id, CancellationToken ct)
+    {
+        if (WhyNoUpdate(id) is { } no) return no;
+        string print;
+        await using (var file = File.OpenRead(Path.Combine(Packages, "jarvis-agent-ubuntu.tar.gz"))) print = Convert.ToHexString(await SHA256.HashDataAsync(file, ct).ConfigureAwait(false)).ToLowerInvariant();
+        var r = await AskAsync(id, "/desktop/update", new JsonObject { ["sha256"] = print, ["confirmed"] = true }, ct).ConfigureAwait(false);
+        if (r is not null && r["ok"]?.GetValue<bool>() != true) return r["say"]?.ToString() ?? r["error"]?.ToString() ?? "It didn't do that.";
+        for (var clock = global::System.Diagnostics.Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(50); await Task.Delay(1000, ct).ConfigureAwait(false)) if (Desk(id) is not null && !Older(id)) return null;
+        return Desk(id) is null ? $"I asked for it, but {NameOf(id)} hasn't called back yet." : $"{Jarvis.Core.Vision.VisionTalk.Capital(NameOf(id))} still has agent {VersionOf(id)}. On that computer, journalctl --user -u jarvis-agent-update says why.";
+    }
 
     // ------------------------------------------------------------ pairing, and the line
 
@@ -169,6 +223,7 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
         Drop(c.Desk);
         if (c.System.Length > 0) Drop(c.System);
         lock (_lock) _seats.Remove(id);
+        cards.Forget($"computer:{id}");
         Log.Write($"Computers: {c.Name} was removed.");
         return book.Remove(id);
     }
@@ -201,14 +256,14 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
             {
                 var before = c.Id;
                 if (!book.Identify(before, machine.Id, machine.Names)) Log.Write($"Computers: {c.Name} is the machine {machine.Id}, which is paired under another name already. Remove one of the two.");
-                else if (before != machine.Id) { lock (_lock) _seats.Remove(before); Log.Write($"Computers: {c.Name} is the watched machine {machine.Names[0]}: one computer now, {machine.Id}."); }
+                else if (before != machine.Id) { cards.Move($"computer:{before}", $"computer:{machine.Id}"); lock (_lock) _seats.Remove(before); Log.Write($"Computers: {c.Name} is the watched machine {machine.Names[0]}: one computer now, {machine.Id}."); }
                 c = book.Of(who.Id) ?? c;
             }
             line = new(who.Id, who.Id == c.System, (JsonObject)hello.DeepClone(), wire, over);
             lock (_lock) { if (_lines.TryGetValue(who.Id, out var before)) before.End(); _lines[who.Id] = line; } // it called again: the old line is dead
             var card = hello["card"];
             c = book.Find(c.Id) ?? c;
-            book.Put(c with { Seen = DateTime.Now, Mac = card?["mac"]?.ToString() is { Length: 12 } mac ? mac : c.Mac, Broadcast = card?["broadcast"]?.ToString() is { } b && IPAddress.TryParse(b, out _) ? b : c.Broadcast });
+            book.Put(c with { Seen = DateTime.Now, At = from.MapToIPv4().ToString(), Mac = card?["mac"]?.ToString() is { Length: 12 } mac ? mac : c.Mac, Broadcast = card?["broadcast"]?.ToString() is { } b && IPAddress.TryParse(b, out _) ? b : c.Broadcast });
             Log.Write($"Computers: {c.Name} is connected{(line.System ? " (before signing in)" : "")}: {hello["platform"]}, {hello["desktop"]} on {hello["session"]}, agent {hello["agent"]}.");
             Changed?.Invoke(c.Id);
             await line.ServeAsync(over.Token).ConfigureAwait(false);
@@ -231,6 +286,16 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
     }
 
     public event Action<string>? Changed;
+    public async Task<bool> CheckHealthAsync(string id, CancellationToken ct) => (id == ComputerBook.Home ? await SeatOf(id).Desktop.HealthAsync(ct).ConfigureAwait(false) : await AskAsync(id, "/desktop/health", null, ct).ConfigureAwait(false))?["cpu"] is not null;
+
+    /// <summary>The line cut and waited for again: an agent calls back within seconds. Null: it's there.</summary>
+    public async Task<string?> ReconnectAsync(string id, CancellationToken ct)
+    {
+        Desk(id)?.End();
+        System(id)?.End();
+        await Task.Delay(1000, ct).ConfigureAwait(false);
+        return await UntilAsync(id, true, TimeSpan.FromSeconds(35), ct).ConfigureAwait(false) ? null : Away(id);
+    }
 
     /// <summary>Waits for it to come or go: how JARVIS knows that waking or shutting down really happened.</summary>
     public async Task<bool> UntilAsync(string id, bool there, TimeSpan patience, CancellationToken ct)
@@ -261,7 +326,7 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
         if (id.Split(':') is not [("screen" or "cam") and var kind, var computer, ..] parts || parts.Length > 3 || parts.Length == 3 && !(parts[2].Length == 1 && char.IsDigit(parts[2][0])) || kind == "cam" && parts.Length != 3) return null;
         if (computer != ComputerBook.Home && book.Find(computer) is null) return null;
         var info = computer == ComputerBook.Home ? null : Desk(computer)?.Hello;
-        var problem = Away(computer) is { } away ? away.TrimEnd('.') : info is not null && (info["abilities"] as JsonArray)?.Any(a => a?.ToString() == (kind == "cam" ? AgentAbility.Cameras : AgentAbility.Live)) != true ? $"{NameOf(computer)} can't do that: {(kind == "cam" ? "its cameras aren't allowed in its agent's settings" : "it can't give a live picture of its screen")}" : null;
+        var problem = Away(computer) is { } away ? away.TrimEnd('.') : !Allowed(computer, kind == "cam" ? AgentAbility.Cameras : AgentAbility.Live) ? AgentRights.No(NameOf(computer), kind == "cam" ? AgentAbility.Cameras : AgentAbility.Live).TrimEnd('.') : info is not null && (info["abilities"] as JsonArray)?.Any(a => a?.ToString() == (kind == "cam" ? AgentAbility.Cameras : AgentAbility.Live)) != true ? $"{NameOf(computer)} can't do that: {(kind == "cam" ? "its cameras aren't allowed in its agent's settings" : "it can't give a live picture of its screen")}" : null;
         return new(id, ScreenRole, kind == "screen" ? NameOf(computer) : $"{NameOf(computer)}, camera {parts[2]}", "", problem);
     }
 
@@ -270,6 +335,7 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
     {
         var parts = what.Id.Split(':');
         parts[1] = book.Now(parts[1]);
+        if (Forbidden(parts[1], "/desktop/watch", new() { ["source"] = parts[0] == "cam" ? "camera" : "screen" }) is { } no) return no.TrimEnd('.');
         var order = new JsonObject { ["source"] = parts[0] == "cam" ? $"camera:{parts[2]}" : parts.Length == 3 ? $"screen:{parts[2]}" : "screen", ["width"] = 1280, ["fps"] = 20 };
         if (parts[1] == ComputerBook.Home) return await SeatOf(ComputerBook.Home).Desktop.StreamAsync(order, frame, ct).ConfigureAwait(false);
         if (Desk(parts[1]) is not { } line) return Away(parts[1])?.TrimEnd('.') ?? "it isn't connected";

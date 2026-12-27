@@ -13,7 +13,8 @@ using static Jarvis.Core.Phone.PhoneForms;
 
 namespace Jarvis.Server;
 
-internal sealed record PhoneExtras(SessionBook Sessions, Readings Readings, WatchSettings Watch, string LimitsFile, ApnsSender Apns, ComputerHub Hub, PhonePairing AgentCodes, TvPlaces Tvs, MailTalk Mail);
+internal sealed record PhoneExtras(SessionBook Sessions, Readings Readings, WatchSettings Watch, string LimitsFile, ApnsSender Apns, ComputerHub Hub, PhonePairing AgentCodes, TvPlaces Tvs, MailTalk Mail,
+    Jarvis.Core.Devices.DeviceCards Cards, Jarvis.Core.Home.HomeSetup Setup, Jarvis.Core.Home.HomeCameras NetCameras);
 
 /// <summary>What came with version 2.1 of the app: accounts, email, calendars, the notice centre, conversations, computers, this server's screen, charts and limits.</summary>
 internal sealed partial class PhoneApi
@@ -46,6 +47,10 @@ internal sealed partial class PhoneApi
         ("POST", "/phone/touch") => await TouchAsync(json, ct).ConfigureAwait(false),
         ("GET", "/phone/home") => Reply.Json(200, await HouseAsync(null, ct).ConfigureAwait(false)),
         ("POST", "/phone/home") => await ChangeHouseAsync(json, ct).ConfigureAwait(false),
+        ("GET", "/phone/integrations") => Reply.Json(200, Integrations()),
+        ("POST", "/phone/integrations") => await AddingAsync(json, ct).ConfigureAwait(false),
+        ("GET", "/phone/registry") => Reply.Json(200, await RegistryAsync(ct).ConfigureAwait(false)),
+        ("POST", "/phone/registry") => await ChangeRegistryAsync(json, ct).ConfigureAwait(false),
         ("POST", "/phone/chart") => Chart(json),
         ("POST", "/phone/limits") => Limits(json),
         ("GET", "/phone/seen") => Reply.Json(200, Seen()),
@@ -55,9 +60,9 @@ internal sealed partial class PhoneApi
     };
 
     private static bool IsMore(string method, string path) => (method, path) is
-        ("GET", "/phone/accounts" or "/phone/notices" or "/phone/computers" or "/phone/desktop" or "/phone/seen" or "/phone/home") or
+        ("GET", "/phone/accounts" or "/phone/notices" or "/phone/computers" or "/phone/desktop" or "/phone/seen" or "/phone/home" or "/phone/integrations" or "/phone/registry") or
         ("POST", "/phone/accounts" or "/phone/mail" or "/phone/calendar" or "/phone/event" or "/phone/notices" or "/phone/push" or "/phone/session" or "/phone/computers" or "/phone/desktop" or "/phone/screen" or "/phone/touch" or "/phone/chart"
-            or "/phone/home" or "/phone/limits" or "/phone/seen" or "/phone/document");
+            or "/phone/home" or "/phone/integrations" or "/phone/registry" or "/phone/limits" or "/phone/seen" or "/phone/document");
 
     // ------------------------------------------------------------ accounts and Canvas
 

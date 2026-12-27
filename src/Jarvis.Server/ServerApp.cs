@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Jarvis.App.Speech;
+using Jarvis.Core.Home;
 using Jarvis.Core.Assistant;
 using Jarvis.Core.Automations;
 using Jarvis.Core.Chat;
@@ -113,13 +114,16 @@ internal sealed class ServerApp : IDisposable
         _watcher = new Watcher(_registry, _monitor, watch, _incidents, trend, _push, _apns, readings) { InAppOnly = group => prefs.Now.InAppOnly.Contains(group) };
         var devices = new DeviceDialog(_registry, _monitor);
         // One context for each computer: "it" and "undo that" on one never mean something on another. Shared by the room mic, the phone and typed requests.
+        var cards = new Jarvis.Core.Devices.DeviceCards(Path.Combine(paths.Data, "registry.json"));
+        if (cards.Unreadable) Log.Write("data/registry.json can't be read: rooms, icons and what you turned off for a device aren't known. Set them again in the app.");
         _hub = new ComputerHub(new Jarvis.Core.Devices.ComputerBook(Path.Combine(paths.Data, "computers.json")), _devices, (id, link) =>
         {
             var its = id == Jarvis.Core.Devices.ComputerBook.Home ? "" : "-" + id;
             var done = new ActionMemory(Path.Combine(paths.Data, $"actions{its}.json"));
             return new(id, link, done, new DesktopDialog(link, done, (system, user, schema, ct) => ServerBrain.AskJsonAsync(config, model, system, user, schema, ct), layouts: new LayoutBook(Path.Combine(paths.Data, $"layouts{its}.json"))), new FileTalk(link, done));
-        }, WatchedAtAsync);
+        }, WatchedAtAsync, cards) { Packages = Path.Combine(paths.Root, "agents") };
         _hub.Here(_desktop);
+        _desktop.Rights = _hub;
         Jarvis.Core.Tv.TvTalk.Computers = id => _hub.Book.Find(id)?.Name;
         var actions = _hub.SeatOf(Jarvis.Core.Devices.ComputerBook.Home).Actions;
         var incidentTalk = new WatchTalk(_registry, _incidents, trend, watch, devices.Talk)
@@ -155,7 +159,16 @@ internal sealed class ServerApp : IDisposable
         // A restart doesn't end a conversation: what was just said is still there for "and why is that?".
         foreach (var t in history.Search("", null, DateTime.Now, config.Model.MemoryTurns).Where(t => t.Talk && DateTime.Now - t.At < TimeSpan.FromMinutes(config.Model.ForgetAfterMinutes))) conversation.Record(t.Said, t.Reply, t.At, chat: true);
         var recall = new RecallTalk(history);
-        var things = new HomeDevices(HomeDevices.Load(Path.Combine(paths.Root, "config", "home.json"), out var badHome), []); // one IHomeDriver per brand comes in this list
+        // One line for each brand; nothing else in JARVIS knows them.
+        var homeFile = Path.Combine(paths.Data, "home.json");
+        var keys = new HomeKeys(Path.Combine(paths.Data, "home-keys.json"), ServerPaths.WritePrivate);
+        List<Brand> brands = [new HueBrand(keys), new ShellyBrand(keys), new KasaBrand(), new WizBrand(), new LifxBrand(), new WledBrand(), new HomeAssistantBrand(keys), new MqttBrand(keys), new CastBrand(), new SonosBrand(), new NetworkCameraBrand(keys)];
+        string? badHome = null;
+        var things = new HomeDevices(File.Exists(homeFile) ? HomeDevices.Read(homeFile) : HomeDevices.Load(Path.Combine(paths.Root, "config", "home.json"), out badHome), brands, homeFile)
+        {
+            Refused = d => cards.Allowed(HomeSetup.IdOf(d), "control") ? null : $"You turned off control of {d.Name} in the app, so I leave it alone.",
+        };
+        var netCameras = new HomeCameras(things);
         if (badHome is not null) Log.Write($"config/home.json isn't used: {badHome}.");
         var tasks = new TaskBook(Path.Combine(paths.Data, "tasks.json"));
         var taskTalk = new TaskTalk(tasks, agendaTalk.On);
@@ -184,19 +197,25 @@ internal sealed class ServerApp : IDisposable
         _near = new V4l2Cameras(config.Vision.Enabled ? config.Vision.Cameras : []);
         _eyes = new VisionProcess(config.Vision, paths.Resolve(config.Vision.Folder),
             Path.Combine(Environment.GetEnvironmentVariable("CACHE_DIRECTORY") ?? paths.Resolve("data"), "gpu"));
-        _sight = new Sight(config.Vision, _eyes, new Jarvis.Core.Vision.CameraBook(_near, _far), new Jarvis.Core.Vision.VisualMemory(Path.Combine(paths.Data, "seen.jsonl")));
+        _sight = new Sight(config.Vision, _eyes, new Jarvis.Core.Vision.CameraBook(_near, _far, netCameras)
+        {
+            // His own name for it, and his no: before any picture is taken, whoever asks.
+            Dress = c => cards.Of($"camera:{c.Id}") is var card && card.Name.Length == 0 && card.Denied.Count == 0 ? c : c with { Name = card.Name.Length > 0 ? card.Name : c.Name, Problem = card.Denied.Contains("look") ? "you turned it off in the app" : c.Problem },
+        }, new Jarvis.Core.Vision.VisualMemory(Path.Combine(paths.Data, "seen.jsonl")));
         history.Forgotten += _sight.Forget;
         _pictures = new Pictures(config.Vision, _sight, _desktop);
         _live = new LiveVision(config.Vision, _sight, _eyes, () => _brain!.Busy || _voice.Speaking);
         _video = new LiveVideo(config.Vision, _sight, _hub);
         history.Forgotten += _ => _pictures.Shelf.Clear();
         _tvs = new TvPlaces(paths.Data, paths.Resolve("tools/androidtv"));
+        _tvs.Guard(id => cards.Allowed(id, "control") ? null : "You turned off control of that TV in the app, so I leave it alone.");
+        brands.AddRange([new TvBrand(_tvs, false), new TvBrand(_tvs, true), new ComputerBrand(_hub, _agentPairing, config.Link.Port, false), new ComputerBrand(_hub, _agentPairing, config.Link.Port, true)]);
         _tvs.Changed += () => _ = Task.Run(SoundFollowsTvAsync);
         _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _hub, _memory, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, things, new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts, mailTalk, new CalendarTalk(_accounts)), _sight, _pictures, _live, _video, _tvs);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _phone = new PhoneApi(new(config, Version, agenda, tasks, runs, prefs, _memory, history, routines, _accounts, management, _assistant, _automations, automations, _registry, _monitor,
             _incidents, _watcher, _push, _sight, _pictures, _live, _video, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff, RoomAsync, ChangeRoomAsync, TvAsync),
-            new(new Jarvis.Core.Phone.SessionBook(Path.Combine(paths.Data, "conversations.json")), readings, watch, limitsFile, _apns, _hub, _agentPairing, _tvs, mailTalk));
+            new(new Jarvis.Core.Phone.SessionBook(Path.Combine(paths.Data, "conversations.json")), readings, watch, limitsFile, _apns, _hub, _agentPairing, _tvs, mailTalk, cards, new HomeSetup(things, keys, brands, Log.Write), netCameras));
         history.Forgotten += day => { if (day is null) _phone.Names.Forget(null); };
         _brain.UseTones(_speaker.PlayWavAsync);
         _controlKey = LoadControlKey();
@@ -391,6 +410,7 @@ internal sealed class ServerApp : IDisposable
                 "learn" => !_tv.Learning ? new("Nothing is being learned now.", false) : await _tv.LearnedAsync(value is "1" or "2" or "3" or "4" ? value[0] - '0' : 0, acting.Token).ConfigureAwait(false),
                 "plugged" => value.Split(' ') is [var computer, var on] ? await Words($"{computer.Replace("server", "server ")} is on hdmi {on}").ConfigureAwait(false) : new("Give the computer and the number: server1 2.", false),
                 "sound" => await AwaySoundAsync(value, acting.Token).ConfigureAwait(false),
+                "forget" => _tvs.Forget(value) is { } no ? new(no, false) : new("The TV is removed."),
                 "pair" => Done(await _tvs.Android.PairAsync(value, acting.Token).ConfigureAwait(false), "The TV is showing a code."),
                 "code" => Done(await _tvs.Android.CodeAsync(value, acting.Token).ConfigureAwait(false), "Paired with the TV."),
                 "pair_vizio" => Done(await _tvs.Vizio.PairAsync(value, acting.Token).ConfigureAwait(false), "The TV is showing a code."),

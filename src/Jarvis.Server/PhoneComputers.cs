@@ -31,10 +31,11 @@ internal sealed partial class PhoneApi
         foreach (var c in x.Hub.Book.All)
         {
             var (desk, system) = (x.Hub.Desk(c.Id), x.Hub.System(c.Id));
-            var can = ((desk ?? system)?.Hello["abilities"] as JsonArray ?? []).Select(a => a!.ToString()).ToList();
+            var can = x.Hub.Abilities(c.Id, (desk ?? system)?.Hello["abilities"]).Select(a => a!.ToString()).ToList();
             var row = One(c.Id, c.Name, c.Id == ComputerBook.Pc || c.Platform == "windows" ? "pc" : "server", c.Platform, (desk ?? system) is not null, desk is not null && x.Hub.NoWindows(c.Id) is null, x.Hub.Away(c.Id) ?? x.Hub.NoWindows(c.Id) ?? (c.Production ? "Fully controlled; it asks before anything that could stop production" : "Fully controlled"), can);
             (row["production"], row["seen"], row["can_wake"], row["paired"], row["cameras"]) = (c.Production, c.Seen is { } seen ? At(seen) : null, c.Mac.Length > 0, true, (desk?.Hello["cameras"] as JsonArray)?.DeepClone());
             (row["aliases"], row["was"]) = (new JsonArray([.. c.Aliases.Select(a => (JsonNode)a)]), new JsonArray([.. c.Was.Select(a => (JsonNode)a)]));
+            row["update"] = desk is not null && x.Hub.Older(c.Id) ? ComputerHub.Newest : null;
             (row["agent"], row["screens"]) = ((desk ?? system)?.Hello["agent"]?.ToString(), desk?.Hello["screens"]?.DeepClone());
             rows.Add(row);
         }
@@ -66,7 +67,7 @@ internal sealed partial class PhoneApi
             case "" or "select": return await SwitchAsync(id, ct).ConfigureAwait(false);
             case "pair":
                 Log.Write("Pairing code for a computer made in the app (good for 3 minutes).");
-                return Reply.Json(200, new JsonObject { ["ok"] = true, ["code"] = x.AgentCodes.NewCode(DateTime.UtcNow), ["seconds"] = (int)PhonePairing.Lifetime.TotalSeconds, ["port"] = p.Config.Link.Port, ["addresses"] = new JsonArray([.. ServerApp.Addresses().Where(a => CameraNetwork.Private(System.Net.IPAddress.Parse(a))).Select(a => (JsonNode)a)]) });
+                return Reply.Json(200, new JsonObject { ["ok"] = true, ["code"] = x.AgentCodes.NewCode(DateTime.UtcNow), ["seconds"] = (int)PhonePairing.Lifetime.TotalSeconds, ["port"] = p.Config.Link.Port, ["addresses"] = new JsonArray([.. Reachable().Select(a => (JsonNode)a)]), ["install"] = Install() });
         }
         if (x.Hub.Book.Find(id) is not { } c) return Reply.Error(404, id == ComputerBook.Home ? "That can't be done to Server 2 itself." : "I don't know that computer.");
         switch (what)
@@ -81,6 +82,12 @@ internal sealed partial class PhoneApi
                 if (x.Tvs.Now.Settings.Active == id) x.Tvs.Now.Choose(ComputerBook.Home);
                 x.Hub.Remove(id);
                 return await Now(null, $"{c.Name} is removed. What's installed on it stays until you uninstall it there; it can't connect any more.").ConfigureAwait(false);
+            case "update":
+                if (x.Hub.WhyNoUpdate(id) is { } not) return await Now(not).ConfigureAwait(false);
+                if (!B(json, "confirmed")) return Confirm(x.Hub.AskUpdate(id));
+                var updated = await p.Brain.UpdateAsync(id, ct).ConfigureAwait(false);
+                p.Brain.Logged($"update the agent on {c.Name}", id, updated);
+                return await Now(updated.Problem is null ? null : updated.Reply, updated.Reply).ConfigureAwait(false);
             case "wake" or "restart" or "shutdown" or "sleep":
                 var verb = what switch { "wake" => PowerVerb.Wake, "restart" => PowerVerb.Restart, "sleep" => PowerVerb.Sleep, _ => PowerVerb.ShutDown };
                 if (verb != PowerVerb.Wake && !B(json, "confirmed")) return Confirm(p.Brain.AskPower(id, verb));
@@ -91,6 +98,25 @@ internal sealed partial class PhoneApi
                 return await x.Hub.AskAsync(id, "/desktop/health", null, ct).ConfigureAwait(false) is JsonObject h && h["cpu"] is not null ? Told(null, (JsonObject)h.DeepClone()) : Told(x.Hub.Away(id) ?? "It didn't answer.");
             default: return Reply.Error(400, "no such thing to do");
         }
+    }
+
+    /// <summary>This server's Tailscale addresses, where an agent fetches its package and calls.</summary>
+    private static IEnumerable<string> Reachable() => ServerApp.Addresses().Where(a => CameraNetwork.Tailscale(System.Net.IPAddress.Parse(a)));
+
+    /// <summary>How the agent gets onto each system. A package that isn't here is said to be missing, not offered.</summary>
+    private JsonArray Install()
+    {
+        var at = Reachable().FirstOrDefault();
+        JsonObject One(string platform, string file, Func<string, string>? command, params string[] steps)
+        {
+            var (url, there) = (at is null ? null : $"http://{at}:{p.Config.Link.Port}/agent/get/{platform}", File.Exists(Path.Combine(x.Hub.Packages, file)));
+            return new() { ["platform"] = platform, ["command"] = url is null ? null : command?.Invoke(url), ["url"] = url, ["steps"] = new JsonArray([.. steps.Select(s => (JsonNode)s)]), ["available"] = there && url is not null, ["problem"] = !there ? "The package isn't on Server 2. Run sudo ~/jarvis/deploy there once; it makes it." : url is null ? "Server 2 has no Tailscale address now." : null };
+        }
+        return
+        [
+            One("ubuntu", "jarvis-agent-ubuntu.tar.gz", url => $"cd \"$(mktemp -d)\" && curl -fsS {url} | tar xz && bash jarvis-agent/install.sh", "On that computer's own Ubuntu desktop open a terminal and paste the command below. No sudo.", "Answer its questions: the name, whether production services run on it, and its cameras.", "Type the pairing code.", "Log out and back in once, so the window control starts."),
+            One("windows", "jarvis-agent-windows.zip", null, "Open the address below in a browser on that PC and unpack the zip.", "Double-click Install JARVIS Agent. Windows doesn't know the publisher, because it isn't signed: More info, Run anyway.", "Say yes to the administrator question, then type a name and the pairing code."),
+        ];
     }
 
     /// <summary>Not done yet: the app shows "say" and sends the same again with "confirmed": true after his yes.</summary>

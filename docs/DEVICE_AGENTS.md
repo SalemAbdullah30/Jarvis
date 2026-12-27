@@ -89,7 +89,6 @@ Signed like every `/phone/…` request, through Tailscale only. `ok` false has t
 
 Its own driver (`Jarvis.Core/Tv`; docs/LINUX_SERVER.md, "The TV, and which computer is on it"). "Show the dashboard on the TV" opens it on Server 2 and switches the TV there.
 
-## Lights
+## Lights and other devices
 
-The words, rooms, app requests and routines are ready, and **no light is connected**: that needs the brand, because each talks differently. `config/home.json` lists them (`id`, `name`, `kind`, `driver`, `address`, `room`, `enabled`);
-a driver is one class (`IHomeDriver`: do, state, find), local only, added to the list in `ServerApp`. Scenes are routines: "when I say movie time, dim the lights to 20 percent and …".
+`docs/DEVICES.md`: lights, plugs, speakers, hubs and cameras are added in the app. A `config/home.json` from before is taken over once, into `data/home.json`.

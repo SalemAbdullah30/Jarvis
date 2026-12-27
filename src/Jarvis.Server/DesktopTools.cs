@@ -47,6 +47,26 @@ internal static class DesktopTools
         ];
     }
 
+    /// <summary>What he registered in his house: only what a driver can do, and only one thing at a time. The switches he turned off in the app hold here too.</summary>
+    public static JsonObject House() => new()
+    {
+        ["type"] = "function",
+        ["function"] = new JsonObject
+        {
+            ["name"] = "house", ["description"] = "Switch one of his smart lights, plugs or speakers, or ask how it is. Use the exact name of a device or a room from the list you were given.",
+            ["parameters"] = new JsonObject
+            {
+                ["type"] = "object", ["required"] = new JsonArray("device", "action"),
+                ["properties"] = new JsonObject
+                {
+                    ["device"] = new JsonObject { ["type"] = "string", ["description"] = "The name of the device or the room." },
+                    ["action"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray([.. HomeDevices.Actions.Select(a => (JsonNode)a)]) },
+                    ["value"] = new JsonObject { ["type"] = "string", ["description"] = "For level and volume 0-100; for color its name, like blue or warm white." },
+                },
+            },
+        },
+    };
+
     /// <summary>Runs a desktop or containers call and says what happened, for the model.</summary>
     public static async Task<string> RunAsync(string name, ToolArgs args, DesktopLink desktop, DesktopDialog dialog, string request, CancellationToken ct)
     {

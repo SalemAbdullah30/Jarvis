@@ -95,6 +95,20 @@ internal sealed class LiveVideo(ServerVisionSettings settings, Sight sight, Comp
         return ($"Here's {screen.Name}'s screen, live.", null);
     }
 
+    /// <summary>A camera by the name he gave it, live in his app.</summary>
+    public async Task<(string Say, string? Problem)> ShowCameraAsync(CameraInfo camera, string? phone, CancellationToken ct)
+    {
+        if (!settings.Enabled) return ("My cameras are turned off in the settings, sir.", "vision off");
+        if (!Ready) return ("Live video needs its encoder on the server. Run the deploy again to install it.", "no encoder");
+        if (camera.Problem is { } off) return ($"I can't show {camera.Said}: {off}.", "camera");
+        if (phone is null && !Watching) return ("I show live cameras in my app: open it on your phone and say that again.", "no app");
+        if (await FirstAsync(camera, ct).ConfigureAwait(false) is { } problem) return ($"I can't show {camera.Said}: {problem}.", "camera");
+        sight.Book.Used(camera, DateTime.Now);
+        if (Watching) Each(v => { v.Camera = camera; v.Turn.Cancel(); });
+        else lock (_lock) _offers[phone!] = new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), camera, DateTime.Now);
+        return ($"Here's {camera.Said}, live.", null);
+    }
+
     public bool Stop(string why)
     {
         bool any;

@@ -45,7 +45,19 @@ internal sealed class TvLink : ITv, IDisposable
 
     public void Start()
     {
-        if (Settings.Address.Length > 0) _ = Task.Run(RunAsync);
+        if (Settings.Address.Length > 0 && Interlocked.Exchange(ref _runs, 1) == 0) _ = Task.Run(async () => { try { await RunAsync().ConfigureAwait(false); } finally { _runs = 0; } });
+    }
+
+    private int _runs;
+
+    /// <summary>Not his any more: the address, what it showed, and the certificate the TV knew us by are gone; a new one is made when a TV is paired.</summary>
+    public void Forget()
+    {
+        (Settings.Address, Settings.Id, Settings.Seen, _pairing) = ("", "", "", null);
+        Save();
+        try { if (Alive) _script!.Kill(); } catch (InvalidOperationException) { }
+        foreach (var f in new[] { "cert.pem", "key.pem" }) try { File.Delete(Path.Combine(_folder, f)); } catch (IOException) { }
+        Set(new(false, Problem: "not paired"));
     }
 
     private bool Alive => _script is { HasExited: false };
@@ -89,6 +101,7 @@ internal sealed class TvLink : ITv, IDisposable
                 await AskAsync(new() { ["do"] = "start", ["address"] = Settings.Address, ["id"] = Settings.Id, ["seen"] = Settings.Seen }, 5, _stop.Token).ConfigureAwait(false);
                 try { await _script!.WaitForExitAsync(_stop.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
             }
+            if (Settings.Address.Length == 0) return;
             try { await Task.Delay(TimeSpan.FromSeconds(wait), _stop.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
         }
     }
@@ -193,7 +206,7 @@ internal sealed class TvLink : ITv, IDisposable
         if (!System.Text.RegularExpressions.Regex.IsMatch(code, "^[0-9A-Fa-f]{6}$")) return "the code has six characters, 0-9 and A-F";
         if (Problem(await AskAsync(new() { ["do"] = "code", ["code"] = code }, 15, ct).ConfigureAwait(false)) is { } problem) return problem;
         _pairing = null;
-        var first = Settings.Address.Length == 0;
+        var first = _runs == 0;
         (Settings.Address, Settings.Id, Settings.Seen) = (p["address"]!.ToString(), p["id"]!.ToString(), p["seen"]!.ToString());
         Save();
         if (first) Start();

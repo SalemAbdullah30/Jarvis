@@ -19,6 +19,8 @@ public sealed record Computer(string Id, string Name, string Platform = "")
     /// <summary>To wake it: its network card and its home network's broadcast address, as the agent reported them.</summary>
     public string Mac { get; init; } = "";
     public string Broadcast { get; init; } = "";
+    /// <summary>Where its agent called from last: how a machine found on Tailscale is known to be this one.</summary>
+    public string At { get; init; } = "";
     public DateTime Added { get; init; }
     public DateTime? Seen { get; init; }
 }
@@ -164,6 +166,13 @@ public static partial class ComputerTalk
             if (Is($"(?:put|send) {n} to sleep|suspend {n}")) return (c.Id, PowerVerb.Sleep);
         }
         return null;
+    }
+
+    /// <summary>"Update the agent on Server 1", "update my laptop's agent".</summary>
+    public static string? Update(string request, IReadOnlyList<Computer> all)
+    {
+        var s = Regex.Replace(Plain(request), @"^(?:(?:hey|please|jarvis|can you|could you)[, ]+)+|,? (?:please|now)$", "", RegexOptions.IgnoreCase);
+        return all.FirstOrDefault(c => Regex.IsMatch(s, $"^(?:update|upgrade) (?:(?:the |your )?(?:jarvis )?agent (?:on|of) {Any(c)}|{Any(c)}(?:'?s)? (?:jarvis )?agent)$", RegexOptions.IgnoreCase))?.Id;
     }
 
     /// <summary>"How is my PC doing?", "is the laptop on?".</summary>

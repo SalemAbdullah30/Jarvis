@@ -270,8 +270,10 @@ internal sealed partial class ServerBrain(ServerConfig config, Jarvis.Core.Infra
         return new TurnResult(ServerAct.Look, say, problem);
     }
 
+    private bool _owner; // this request is his own
     private async Task<TurnResult> DecideThereAsync(string request, From from, bool his, CancellationToken ct)
     {
+        _owner = his;
         // The TV and the computer on it. First: "yes" after "do you see Server 1?" is about that.
         tv.Announce = from == From.Room ? async words => { await voice.SayAsync(words, ct).ConfigureAwait(false); } : null;
         try
@@ -555,7 +557,7 @@ internal sealed partial class ServerBrain(ServerConfig config, Jarvis.Core.Infra
         var now = DateTime.Now;
         return AgendaTalk.Sets(s) || Jarvis.Core.Tv.TvTalk.Knows(s) || OnDesktop(s) || Jarvis.Core.Files.FileOrders.Parse(s) is not null || DayBrief.Asks(s, now) is not null || routines.Called(s) is not null || automations.Knows(s) || Upkeep.Asks(s) || Saying(s) is not null
             || TaskTalk.Creates(s) || TaskTalk.Reports(s) || ResearchTalk.Topic(s) is not null || AccountsTalk.Asks(s) || AutomationTalk.AsksHealth(s) || Asking.Suggestions(s) || Asking.Unfinished(s)
-            || HomeDevices.Parse(s) is not null || devices.Talk.Parse(s, now) is not null || ServerRouter.Route(s) is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus;
+            || home.Knows(s) || devices.Talk.Parse(s, now) is not null || ServerRouter.Route(s) is ServerAct.WakePc or ServerAct.PcStatus or ServerAct.ServerStatus;
     }
 
     /// <summary>One step of what he asks for now. A look counts here, and not in <see cref="Runnable"/>: the cameras are for when he asks, not for a schedule.</summary>
@@ -744,7 +746,7 @@ internal sealed partial class ServerBrain(ServerConfig config, Jarvis.Core.Infra
         if (from != From.Room && recall.Note(request, DateTime.Now) is { } past) facts += $"({past})\n";
         if (sight.Note(request, DateTime.Now) is { } looked) facts += $"({looked})\n";
         var messages = conversation.Build(facts.Length == 0 ? request : $"{facts}\n{request}", DateTime.Now, situation, steady: true).ToList();
-        var tools = desktopReady && !_elsewhere ? DesktopTools.Specs() : null;
+        var tools = Tools(desktopReady && !_elsewhere);
         var trace = new List<ChatMessage>();
         var fresh = false;
         for (var round = 0; round < 4; round++)
@@ -792,7 +794,7 @@ internal sealed partial class ServerBrain(ServerConfig config, Jarvis.Core.Infra
             foreach (var call in calls)
             {
                 var args = new Jarvis.Core.Tools.ToolArgs(call.Arguments);
-                var result = await DesktopTools.RunAsync(call.Name, args, desktop, _dialog, request, ct).ConfigureAwait(false);
+                var result = call.Name == "house" ? await home.ToolAsync(args.Text("device") ?? "", args.Text("action") ?? "", args.Text("value") ?? "", _owner, ct).ConfigureAwait(false) : await DesktopTools.RunAsync(call.Name, args, desktop, _dialog, request, ct).ConfigureAwait(false);
                 var toolMessage = new ChatMessage("tool", result, ToolName: call.Name);
                 messages.Add(toolMessage);
                 trace.Add(toolMessage);
@@ -800,6 +802,14 @@ internal sealed partial class ServerBrain(ServerConfig config, Jarvis.Core.Infra
         }
         conversation.Record(request, "Done.", DateTime.Now, trace);
         return new TurnResult(ServerAct.Chat, "Done.", null);
+    }
+
+    /// <summary>The desktop's tools while there's a desktop, and the one for his house once something is registered there. Always the same ones in the same order: the model keeps them cached.</summary>
+    private JsonArray? Tools(bool desktop)
+    {
+        var all = desktop ? DesktopTools.Specs() : [];
+        if (home.Switchable) all.Add((JsonNode)DesktopTools.House());
+        return all.Count > 0 ? all : null;
     }
 
     /// <summary>What the model is told about where things stand. The same from one request to the next, unless something really changed.</summary>
@@ -811,7 +821,7 @@ internal sealed partial class ServerBrain(ServerConfig config, Jarvis.Core.Infra
         var situation = ServerPersona.Situation(online, pc.Paired, heardFrom) + (desktopReady
             ? _seat.Id == Jarvis.Core.Devices.ComputerBook.Home ? " The Ubuntu desktop (the TV) is ready for your tools." : $" The desktop of {hub.NameOf(_seat.Id)} is ready for your tools; that is the computer he means now."
             : " The Ubuntu desktop isn't reachable right now (he needs to log out of Ubuntu and back in once); say so if he asks you to do something on it.");
-        return (situation + devices.Note(), desktopReady);
+        return (situation + devices.Note() + home.Note(), desktopReady);
     }
 
     /// <summary>
@@ -826,7 +836,7 @@ internal sealed partial class ServerBrain(ServerConfig config, Jarvis.Core.Infra
             var (situation, ready) = await SituationAsync(From.Phone, ct).ConfigureAwait(false);
             var clock = System.Diagnostics.Stopwatch.StartNew();
             await model.LoadAsync(Keep, ct).ConfigureAwait(false);
-            var read = await model.AskAsync(conversation.Build("Hello", DateTime.Now, situation, steady: true).ToList(), Keep, 1, ct, ready ? DesktopTools.Specs() : null, think: false).ConfigureAwait(false);
+            var read = await model.AskAsync(conversation.Build("Hello", DateTime.Now, situation, steady: true).ToList(), Keep, 1, ct, Tools(ready), think: false).ConfigureAwait(false);
             _warmAt = DateTime.UtcNow;
             Log.Write($"Model warm in {clock.Elapsed.TotalSeconds:0.0} seconds{(read.Ok ? "" : $" ({read.Error})")}.");
         }

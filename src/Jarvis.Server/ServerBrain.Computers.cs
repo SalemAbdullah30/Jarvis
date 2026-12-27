@@ -28,6 +28,15 @@ internal sealed partial class ServerBrain
     {
         var now = DateTime.Now;
         if (his && await PowerAsync(request, from, now, ct).ConfigureAwait(false) is { } power) return power;
+        // His own devices by their names, before "pause" or "turn it up" is taken for the desktop.
+        if (await home.NamedAsync(request, his, ct).ConfigureAwait(false) is { } switched) return new TurnResult(ServerAct.Control, switched.Say, switched.Ok ? null : "home device");
+        if (his && Jarvis.Core.Home.HomeTalk.Camera(request, sight.Book.All().Where(c => c.Role == Jarvis.Core.Home.HomeCameras.Role).Select(c => (c.Id, c.Name))) is var (cam, watch) && sight.Book.All().FirstOrDefault(c => c.Id == cam) is { } camera)
+        {
+            _looked = true;
+            if (!watch) return Saw((await sight.ShowAsync(Jarvis.Core.Vision.VisionTalk.ForPhone("", "What do you see?"), cam, null, now, ct).ConfigureAwait(false)).Seen, request, his);
+            var (show, off) = await video.ShowCameraAsync(camera, from == From.Phone ? _phone : video.Near, ct).ConfigureAwait(false);
+            return new TurnResult(ServerAct.Look, show, off);
+        }
         if (his && await ComputerAsync(request, ct).ConfigureAwait(false) is { } chosen) return chosen;
         if (his && ComputerTalk.Screen(request, hub.Book.All) is { } screen)
         {
@@ -79,6 +88,17 @@ internal sealed partial class ServerBrain
             _pendingPower = null;
             if (now < p.Until && Jarvis.Core.Files.Answer.YesNo(request) is { } yes) return yes ? await DoPowerAsync(p.Id, p.Verb, ct).ConfigureAwait(false) : new TurnResult(ServerAct.Control, "Very well, I'll leave it on.", null);
         }
+        if (_pendingUpdate is { } u)
+        {
+            _pendingUpdate = null;
+            if (now < u.Until && Jarvis.Core.Files.Answer.YesNo(request) is { } yes) return yes ? await UpdateAsync(u.Id, ct).ConfigureAwait(false) : new TurnResult(ServerAct.Control, "Very well, I'll leave it as it is.", null);
+        }
+        if (ComputerTalk.Update(request, hub.Book.All) is { } old)
+        {
+            if (hub.WhyNoUpdate(old) is { } not) return new TurnResult(ServerAct.Control, not, null);
+            _pendingUpdate = (old, now.AddSeconds(60));
+            return new TurnResult(ServerAct.Control, hub.AskUpdate(old), null);
+        }
         if (ComputerTalk.Health(request, hub.Book.All.Where(c => c.Id != "server1")) is { } asked) return await HealthAsync(asked, ct).ConfigureAwait(false);
         if (ComputerTalk.Power(request, hub.Book.All) is not { } order) return null;
         if (order.Verb == PowerVerb.Wake) return await WakeAsync(order.Id).ConfigureAwait(false);
@@ -86,6 +106,12 @@ internal sealed partial class ServerBrain
         _pendingPower = (order.Id, order.Verb, now.AddSeconds(60));
         return new TurnResult(ServerAct.Control, AskPower(order.Id, order.Verb), null);
     }
+
+    private (string Id, DateTime Until)? _pendingUpdate;
+
+    /// <summary>After his yes. Done only when the agent has come back and says it's the new one.</summary>
+    public async Task<TurnResult> UpdateAsync(string id, CancellationToken ct) =>
+        await hub.UpdateAsync(id, ct).ConfigureAwait(false) is { } no ? new TurnResult(ServerAct.Control, no, "not updated") : new TurnResult(ServerAct.Control, $"{Jarvis.Core.Vision.VisionTalk.Capital(hub.NameOf(id))}'s agent is version {hub.VersionOf(id)} now.", null);
 
     private string? Refused(string id) => hub.Desk(id) is null && hub.System(id) is null ? hub.Away(id) : null;
 
