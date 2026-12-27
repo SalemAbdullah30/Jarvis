@@ -149,7 +149,7 @@ final class Conversation {
     /// Ends whatever is going on, hands-free too.
     func end(_ why: String? = nil) {
         handsFree = false
-        UIApplication.shared.isIdleTimerDisabled = false
+        UIApplication.shared.isIdleTimerDisabled = model?.live.isOpen == true
         interrupt()
         if let why { problem = why }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

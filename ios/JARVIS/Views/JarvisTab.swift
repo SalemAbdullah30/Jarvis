@@ -13,6 +13,7 @@ struct JarvisTab: View {
             VStack(spacing: 0) {
                 if let why = model.offlineReason { banner(why, "wifi.slash", Theme.warn) }
                 else if model.serverTooOld { banner("Server 2 needs an update for Vision, Devices and My Day.", "arrow.down.circle", .secondary) }
+                if model.live.isOpen, !model.live.full { LivePanel() }
                 transcript
                 dock
             }
@@ -113,17 +114,7 @@ struct JarvisTab: View {
             .disabled(!model.isOnline && !talk.handsFree)
             .frame(maxWidth: .infinity)
 
-            LiveRing()
-                .frame(width: 92, height: 92)
-                .contentShape(.circle)
-                .gesture(DragGesture(minimumDistance: 0).onChanged { _ in talk.press() }.onEnded { _ in talk.release() })
-                .opacity(model.isOnline ? 1 : 0.4)
-                .allowsHitTesting(model.isOnline)
-                .accessibilityElement()
-                .accessibilityLabel("Talk to Jarvis")
-                .accessibilityValue(talk.label)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { talk.press(); talk.release() } // like a tap: he listens until there's a pause
+            TalkRing(size: 92)
 
             Button { talk.stop() } label: { side("Stop", "stop.fill", on: false) }
                 .disabled(!talk.busy && model.phone?.speaking != true)
@@ -185,6 +176,27 @@ private struct StatusLine: View {
         .font(.callout).multilineTextAlignment(.center).lineLimit(3).padding(.horizontal, 20)
         .frame(maxWidth: .infinity, minHeight: 24)
         .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// Hold it to talk, or tap once.
+struct TalkRing: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Conversation.self) private var talk
+    var size: CGFloat
+
+    var body: some View {
+        LiveRing()
+            .frame(width: size, height: size)
+            .contentShape(.circle)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { _ in talk.press() }.onEnded { _ in talk.release() })
+            .opacity(model.isOnline ? 1 : 0.4)
+            .allowsHitTesting(model.isOnline)
+            .accessibilityElement()
+            .accessibilityLabel("Talk to Jarvis")
+            .accessibilityValue(talk.label)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { talk.press(); talk.release() } // like a tap: he listens until there's a pause
     }
 }
 

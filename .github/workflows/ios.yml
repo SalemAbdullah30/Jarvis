@@ -77,16 +77,16 @@ jobs:
         with:
           tag_name: iphone-2
           target_commitish: ${{ github.sha }}
-          name: Jarvis for iPhone 2.0.0
+          name: Jarvis for iPhone 2.1.0
           prerelease: true
           make_latest: false
           draft: false
           overwrite_files: true
           body: |
-            Jarvis for iPhone, version 2.0.0, for iOS 17 and later. It's **unsigned**: sign it with your own certificate (ESign,
+            Jarvis for iPhone, version 2.1.0, for iOS 17 and later. It's **unsigned**: sign it with your own certificate (ESign,
             Sideloadly, AltStore or Xcode).
 
-            1. Update Jarvis on Server 2 first: Vision, Devices and My Day need its new version.
+            1. Update Jarvis on Server 2 first: live video and the TV need its new version.
             2. On the iPhone, download **Jarvis.ipa** below and open it in ESign. Keep the bundle identifier
                `com.salemabdullah.jarvis` and use the same certificate as before: then it installs over 0.1.0 and stays paired.
             3. If it asks to pair: Tailscale on, `jarvis pair` on Server 2, then the name `jarvis` and the code.
