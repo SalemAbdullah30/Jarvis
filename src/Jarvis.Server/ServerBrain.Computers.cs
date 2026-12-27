@@ -47,8 +47,14 @@ internal sealed partial class ServerBrain
                 hub.Focus.Name(id, tv.Settings.Active, now);
             }
             // In words no rule knows: still for that computer, if it's something to do and not a question about the machine.
+            // Not there, and nothing a rule knows: he hears that, instead of an answer that makes something up.
+            else if (!known && TalkKind.AsksToDo(n.Order) && n.Id != ComputerBook.Home && hub.Away(n.Id) is { } gone && !(n.Id == ComputerBook.Pc && pc.Paired)) return new TurnResult(ServerAct.Desktop, gone, "not reachable");
             else if (!known && TalkKind.AsksToDo(n.Order) && (id == n.Id || hub.Away(n.Id) is null)) { (id, request, named) = (n.Id, n.Order, true); hub.Focus.Name(id, tv.Settings.Active, now); }
         }
+        // "How full is Main Server's disk?": the watching knows that machine by the name in devices.json.
+        if (!named && devices.Talk.Parse(request, now) is null && !AnyForDesktop(request))
+            foreach (var c in hub.Book.All)
+                if (c.Aliases.Count > 0 && ComputerTalk.CalledAs(request, c, c.Aliases[0]) is { } other && devices.Talk.Parse(other, now) is not null) { request = other; break; }
         _seat = hub.SeatOf(id);
         pictures.Screen = desktop;
         // The Windows JARVIS of before, linked and without the agent: it does the PC's orders itself.

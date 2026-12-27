@@ -143,7 +143,7 @@ public static partial class ComputerOrders
         }
         if (Nudge().Match(t) is { Success: true } u)
             return Act(DesktopKind.Place, ContextOrders.Point(u.Groups["what"].Value), "~" + u.Groups["way"].Value + (u.Groups["lot"].Success ? " 40" : ""));
-        if (Put().Match(t) is not { Success: true } m) return null;
+        if (Put().Match(Regex.Replace(t, @"^(make (?:it|this|that|them|the window)) (?:go|be|sit) ", "$1 ")) is not { Success: true } m) return null;
         // The longest ending that is only a place: "put the text editor on the top right" → the text editor, top right.
         var words = m.Groups["rest"].Value.Split(' ');
         for (var i = 0; i < words.Length && !(i > 0 && words[i - 1] is "and" or "then"); i++) // past an "and" it's another order
@@ -323,7 +323,7 @@ public static partial class ComputerOrders
     private static partial Regex Sized();
     [GeneratedRegex(@"^(?:move|shift|nudge|push|slide)\s+(?<what>.+?)\s+(?:(?:a bit|a little|slightly|a little bit|(?<lot>a lot|further|more))\s+)(?:to the\s+)?(?<way>left|right|up|down)$|^(?:move|shift|nudge|push|slide)\s+(?<what>.+?)\s+(?:to the\s+)?(?<way>left|right|up|down)\s+(?:a bit|a little|slightly|a little bit|(?<lot>a lot|further|more))$")]
     private static partial Regex Nudge();
-    [GeneratedRegex(@"^(?:put|move|place|snap|send|shift|drag|dock|stick|throw|set|position|slide)\s+(?<rest>.+)$")]
+    [GeneratedRegex(@"^(?:put|move|place|snap|send|shift|drag|dock|stick|throw|set|position|slide|bring(?!\s+(?:up|back))|make(?=\s+(?:it|its|this|that|them|the\s+window)\b))\s+(?<rest>.+)$")]
     private static partial Regex Put();
     [GeneratedRegex(@"^(?:on|to|in|at|into|onto|over|left|right|top|bottom|center|centre)$")]
     private static partial Regex SpotStart();

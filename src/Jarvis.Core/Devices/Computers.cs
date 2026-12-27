@@ -7,6 +7,10 @@ namespace Jarvis.Core.Devices;
 /// <param name="Id">"server1", "pc", "laptop": in the API, on the TV's inputs and in file names.</param>
 public sealed record Computer(string Id, string Name, string Platform = "")
 {
+    /// <summary>What else he may call it: how the watched machine it turned out to be is named ("Server One", "production server").</summary>
+    public IReadOnlyList<string> Aliases { get; init; } = [];
+    /// <summary>Ids it had before. Whoever still uses one means this computer.</summary>
+    public IReadOnlyList<string> Was { get; init; } = [];
     /// <summary>Websites or other work runs on it that mustn't stop: more is asked first, and some things are refused (<see cref="AgentGuard"/>).</summary>
     public bool Production { get; init; }
     /// <summary>The pairing of the agent on its desktop, and of the one that runs before anybody signs in (Windows).</summary>
@@ -34,7 +38,9 @@ public sealed class ComputerBook(string? file)
     }
 
     public IReadOnlyList<Computer> All { get { lock (_lock) return [.. _all]; } }
-    public Computer? Find(string id) { lock (_lock) return _all.FirstOrDefault(c => c.Id == id); }
+    public Computer? Find(string id) { lock (_lock) return _all.FirstOrDefault(c => c.Id == id) ?? _all.FirstOrDefault(c => c.Was.Contains(id)); }
+    /// <summary>The id it has now, for one it may have had before.</summary>
+    public string Now(string id) => Find(id)?.Id ?? id;
     public Computer? Of(string device) { lock (_lock) return device.Length == 0 ? null : _all.FirstOrDefault(c => c.Desk == device || c.System == device); }
 
     public void Put(Computer c)
@@ -44,6 +50,25 @@ public sealed class ComputerBook(string? file)
             var i = _all.FindIndex(x => x.Id == c.Id);
             if (i < 0) _all.Add(c); else if (_all[i] == c) return; else _all[i] = c;
             Save();
+        }
+    }
+
+    /// <summary>
+    /// A computer is the machine it is, not the name typed at pairing: "Main Server", calling from where the watched "server1" is, is that one. Its pairing, name and rights
+    /// stay; the watched machine's id and names are added. False: another pairing has that id already.
+    /// </summary>
+    public bool Identify(string id, string machine, IEnumerable<string> names)
+    {
+        lock (_lock)
+        {
+            var i = _all.FindIndex(x => x.Id == id);
+            if (i < 0 || id != machine && _all.Exists(x => x.Id == machine)) return false;
+            var c = _all[i];
+            string[] also = [.. c.Aliases.Concat(names).Where(n => !n.Equals(c.Name, StringComparison.OrdinalIgnoreCase) && !_all.Exists(o => o.Id != id && ComputerTalk.Called(n, [o]) is not null)).Distinct(StringComparer.OrdinalIgnoreCase)];
+            if (id == machine && also.SequenceEqual(c.Aliases)) return true;
+            _all[i] = c with { Id = machine, Aliases = also, Was = id == machine ? c.Was : [.. c.Was.Append(id).Where(w => w != machine).Distinct()] };
+            Save();
+            return true;
         }
     }
 
@@ -81,12 +106,21 @@ public static partial class ComputerTalk
 
     private static string Pattern(Computer c)
     {
-        var name = string.Join(" ", c.Name.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w =>
-            w.Length == 1 && char.IsDigit(w[0]) ? $"(?:{w}|{Numbers[w[0] - '0']})" : Array.IndexOf(Numbers, w) is >= 0 and var n ? $"(?:{w}|{n})" : Regex.Escape(w)));
+        var name = string.Join("|", c.Aliases.Prepend(c.Name).Select(Spoken));
         return c.Id switch
         {
             "server1" => $"{name}|server (?:one|1|won)", ComputerBook.Pc => $"{name}|(?:(?:main|gaming|windows|desktop) )*pc|(?:main|gaming|windows) (?:computer|machine|desktop)", _ => name,
         };
+    }
+
+    private static string Spoken(string called) => string.Join(" ", called.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w =>
+            w.Length == 1 && char.IsDigit(w[0]) ? $"(?:{w}|{Numbers[w[0] - '0']})" : Array.IndexOf(Numbers, w) is >= 0 and var n ? $"(?:{w}|{n})" : Regex.Escape(w)));
+
+    /// <summary>The same words with the computer called as the watching knows it: "how full is Main Server's disk" → "… Server One's disk". Null: he names none of these.</summary>
+    public static string? CalledAs(string request, Computer c, string watched)
+    {
+        var said = Regex.Replace(request, $@"\b{Any(c)}\b", watched, RegexOptions.IgnoreCase);
+        return said == request ? null : said;
     }
 
     private static string Any(Computer c) => $"(?:(?:the|my) )?(?:{Pattern(c)})";

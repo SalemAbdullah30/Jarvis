@@ -14,7 +14,7 @@ namespace Jarvis.Server;
 /// </summary>
 internal sealed partial class PhoneApi
 {
-    private string Meant(JsonObject? json) => S(json, "computer") is { Length: > 0 } id ? id : x.Tvs.Now.Settings.Active;
+    private string Meant(JsonObject? json) => x.Hub.Book.Now(S(json, "computer") is { Length: > 0 } id ? id : x.Tvs.Now.Settings.Active);
     private bool Exists(string id) => id == ComputerBook.Home || x.Hub.Book.Find(id) is not null;
 
     private async Task<JsonObject> ComputersAsync(string? say, CancellationToken ct)
@@ -23,40 +23,43 @@ internal sealed partial class PhoneApi
         var here = await x.Hub.SeatOf(ComputerBook.Home).Desktop.InfoAsync(ct).ConfigureAwait(false);
         JsonObject One(string id, string name, string kind, string platform, bool online, bool control, string detail, IEnumerable<string>? abilities = null) => new()
         {
-            ["id"] = id, ["name"] = name, ["kind"] = kind, ["platform"] = platform, ["online"] = online, ["control"] = control, ["active"] = tv.Settings.Active == id, ["detail"] = detail,
+            ["id"] = id, ["name"] = name, ["kind"] = kind, ["platform"] = platform, ["online"] = online, ["control"] = control, ["active"] = x.Hub.Book.Now(tv.Settings.Active) == id, ["detail"] = detail,
             ["abilities"] = new JsonArray([.. (abilities ?? []).Select(a => (JsonNode)a)]),
         };
+        await x.Hub.RefreshAsync(ct).ConfigureAwait(false);
         var rows = new List<JsonObject> { One(ComputerBook.Home, "Server 2 (Jarvis)", "server", "ubuntu", true, here is { Locked: false }, here is null ? "Jarvis is running; nobody is signed in to its desktop" : here.Locked ? "Its desktop is locked" : "Fully controlled", here?.Abilities) };
         foreach (var c in x.Hub.Book.All)
         {
             var (desk, system) = (x.Hub.Desk(c.Id), x.Hub.System(c.Id));
             var can = ((desk ?? system)?.Hello["abilities"] as JsonArray ?? []).Select(a => a!.ToString()).ToList();
-            var row = One(c.Id, c.Name, c.Id == ComputerBook.Pc || c.Platform == "windows" ? "pc" : "server", c.Platform, (desk ?? system) is not null, desk is not null, x.Hub.Away(c.Id) ?? (c.Production ? "Fully controlled; it asks before anything that could stop production" : "Fully controlled"), can);
+            var row = One(c.Id, c.Name, c.Id == ComputerBook.Pc || c.Platform == "windows" ? "pc" : "server", c.Platform, (desk ?? system) is not null, desk is not null && x.Hub.NoWindows(c.Id) is null, x.Hub.Away(c.Id) ?? x.Hub.NoWindows(c.Id) ?? (c.Production ? "Fully controlled; it asks before anything that could stop production" : "Fully controlled"), can);
             (row["production"], row["seen"], row["can_wake"], row["paired"], row["cameras"]) = (c.Production, c.Seen is { } seen ? At(seen) : null, c.Mac.Length > 0, true, (desk?.Hello["cameras"] as JsonArray)?.DeepClone());
+            (row["aliases"], row["was"]) = (new JsonArray([.. c.Aliases.Select(a => (JsonNode)a)]), new JsonArray([.. c.Was.Select(a => (JsonNode)a)]));
             (row["agent"], row["screens"]) = ((desk ?? system)?.Hello["agent"]?.ToString(), desk?.Hello["screens"]?.DeepClone());
             rows.Add(row);
         }
-        // The two he has always seen there, until their agents are installed.
-        if (x.Hub.Book.Find("server1") is null)
+        // Machines he has watched and no agent on them yet, from config/devices.json; and the PC, once the old JARVIS there is linked.
+        foreach (var d in p.Machines.All.Where(d => !d.IsSelf && x.Hub.Book.Find(d.Id) is null))
         {
-            var other = p.Machines.All.FirstOrDefault(d => !d.IsSelf && d.Kind != "pc");
-            rows.Add(One("server1", other?.Name ?? "Server 1", "server", "ubuntu", other is not null && p.Watcher.LastRound is not null && !p.Incidents.IsOpen(other.Id, Kinds.Unreachable, ""), false, "Only watched: Jarvis's agent isn't installed there yet"));
+            var row = One(d.Id, d.Name, d.Kind, "", p.Watcher.LastRound is not null && !p.Incidents.IsOpen(d.Id, Kinds.Unreachable, ""), false, "Only watched: Jarvis's agent isn't installed there yet");
+            (row["paired"], row["aliases"]) = (false, new JsonArray([.. d.Aka.Select(a => (JsonNode)a)]));
+            rows.Add(row);
         }
-        if (x.Hub.Book.Find(ComputerBook.Pc) is null)
+        if (p.Pc.Paired && x.Hub.Book.Find(ComputerBook.Pc) is null)
         {
-            var pc = p.Pc.Paired && await p.Pc.OnlineAsync(ct).ConfigureAwait(false);
-            rows.Add(One(ComputerBook.Pc, p.Pc.Paired ? p.Pc.PcName : "Main PC", "pc", "windows", pc, pc, !p.Pc.Paired ? "Jarvis's agent isn't installed there yet" : pc ? "Jarvis is running there" : "Off, or Jarvis isn't running there"));
+            var pc = await p.Pc.OnlineAsync(ct).ConfigureAwait(false);
+            rows.Add(One(ComputerBook.Pc, p.Pc.PcName, "pc", "windows", pc, pc, pc ? "Jarvis is running there" : "Off, or Jarvis isn't running there"));
         }
         return new()
         {
-            ["say"] = say, ["active"] = tv.Settings.Active, ["active_name"] = tv.ActiveName, ["computers"] = Rows(rows),
+            ["say"] = say, ["active"] = x.Hub.Book.Now(tv.Settings.Active), ["active_name"] = tv.ActiveName, ["computers"] = Rows(rows),
             ["tv"] = new JsonObject { ["paired"] = tv.Paired, ["connected"] = tv.State.Connected, ["on"] = tv.State.On, ["name"] = tv.Settings.Name },
         };
     }
 
     private async Task<Reply> ChangeComputersAsync(JsonObject? json, CancellationToken ct)
     {
-        var (what, id) = (S(json, "what"), S(json, "id"));
+        var (what, id) = (S(json, "what"), x.Hub.Book.Now(S(json, "id")));
         async Task<Reply> Now(string? problem, string? say = null) => Told(problem, await ComputersAsync(problem ?? say, ct).ConfigureAwait(false));
         switch (what)
         {
@@ -116,7 +119,7 @@ internal sealed partial class PhoneApi
         {
             ["computer"] = id, ["name"] = VisionTalk.Capital(x.Hub.NameOf(id)), ["say"] = say, ["reachable"] = info is not null, ["locked"] = info?.Locked == true, ["problem"] = info is null ? VisionTalk.Capital(seat.Desktop.Away) : null, ["busy"] = p.Brain.Busy,
             ["abilities"] = new JsonArray([.. (info?.Abilities ?? new HashSet<string>()).Select(a => (JsonNode)a)]), ["live"] = info?.Can(AgentAbility.Live) == true ? $"screen:{id}" : null,
-            ["windows"] = Rows((state?.Windows ?? []).Select(w => new JsonObject { ["id"] = w.Id, ["app"] = w.App, ["title"] = w.Title, ["focused"] = w.Focused, ["minimized"] = w.Minimized, ["maximized"] = w.Maximized, ["fullscreen"] = w.Fullscreen, ["screen"] = w.Monitor, ["workspace"] = w.Workspace })),
+            ["windows"] = Rows((state?.Windows ?? []).Select(w => new JsonObject { ["id"] = w.Id, ["app"] = w.App, ["title"] = w.Title, ["focused"] = w.Focused, ["minimized"] = w.Minimized, ["maximized"] = w.Maximized, ["fullscreen"] = w.Fullscreen, ["screen"] = w.Monitor, ["workspace"] = w.Workspace, ["x"] = w.Frame?.X, ["y"] = w.Frame?.Y, ["width"] = w.Frame?.Width, ["height"] = w.Frame?.Height })),
             ["screens"] = Rows((state?.Screens ?? []).Select(s => new JsonObject { ["index"] = s.Index, ["primary"] = s.Primary, ["width"] = s.Full.Width, ["height"] = s.Full.Height })),
             ["workspaces"] = state?.Workspaces ?? 1, ["workspace"] = state?.Workspace ?? 0,
             ["apps"] = Rows((state?.Apps ?? []).Select(a => new JsonObject { ["id"] = a.Id, ["name"] = a.Name })),

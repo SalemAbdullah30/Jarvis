@@ -285,7 +285,7 @@ public static partial class ContextOrders
     [GeneratedRegex(@"^this(?:\s+(?:one|window|app|thing|program))?$|^(?:the\s+)?(?:current|active|front)\s+(?:one|window|app)$")]
     private static partial Regex PointsThis();
 
-    [GeneratedRegex(@"^(?:it|that|that\s+(?:one|window|app|thing|program)|the\s+(?:one|window|app|thing|program)|the\s+same\s+(?:one|window|app))$")]
+    [GeneratedRegex(@"^(?:it|its\s+(?:window|app)|that|that\s+(?:one|window|app|thing|program)|the\s+(?:one|window|app|thing|program)|the\s+same\s+(?:one|window|app))$")]
     private static partial Regex PointsIt();
 
     [GeneratedRegex(@"^(?:the\s+|my\s+)?(?:previous|last|other|earlier|former)(?:\s+(?:one|window|app|thing|program))?$|^(?:the\s+)?(?:one|window|app)\s+(?:before|from before)(?:\s+(?:it|that|this))?$|^(?:where|what)\s+i\s+was(?:\s+(?:doing|on|before))*$")]

@@ -14,6 +14,9 @@ Computers are added, renamed and removed while he runs (`data/computers.json`); 
 **Which computer:** the one he names; else the one he named in the last 10 minutes ("open YouTube on Server 1" … "move it to the left"); else the one chosen in the app or by "switch to Server 1".
 If that one is off, he says so. An order is never done on another computer instead, and he says which one it was when it isn't the chosen one.
 
+**One machine, one entry:** the name typed at pairing is only a name. A computer that calls from the Tailscale address of a machine in `config/devices.json` *is* that machine: it gets its id (`server1`), and that
+machine's names become its aliases ("Main Server", "Server One", "Server 1"). An id it had before keeps working (`was`). `ComputerBook.Identify`.
+
 ## The line
 
 The agent calls `/agent/link` on Server 2 through Tailscale and keeps the connection; it opens no port. Both sides sign every message (HMAC, a key per pairing, a fresh number per connection, counted), so
@@ -36,7 +39,7 @@ cd "$(mktemp -d)" && curl -fsS http://SERVER2:47830/agent/get/ubuntu | tar xz &&
 ```
 
 `jarvis pair-agent` on Server 2 prints that line with the address in it and the code. It checks desktop, display and session first, and touches only this account's own folders: `~/.local/share/jarvis-agent`, the GNOME extension, one user service (at most 600 MB).
-Log out and in once afterwards: GNOME learns of an extension only then. `bash ~/.local/share/jarvis-agent/install.sh --remove` takes it away.
+Log out and in once afterwards: GNOME learns of an extension only then. Run the same line again to update; the pairing stays. `bash ~/.local/share/jarvis-agent/install.sh --remove` takes it away.
 It works while that person is signed in to the desktop. For it to come back by itself after a restart, that account needs automatic login; otherwise the machine is watched as before until somebody signs in.
 
 ## Adding a Windows PC
@@ -52,14 +55,17 @@ Not on Windows: virtual desktops, choosing the sound output, taking things back 
 
 ## For the app
 
+The list has only what is registered: this server, paired computers, and watched machines without an agent yet (`paired` false). Show it as it comes and keep no device names or ids in the app; `active` in the answer is the one selected.
+`online` with `control` false: the agent is there but can't move windows; `detail` says why.
+
 Signed like every `/phone/…` request, through Tailscale only. `ok` false has the reason in `say`. `confirm` true: nothing was done; show `say`, and after his yes send the same again with `"confirmed": true`.
 `computer` is optional everywhere; without it the selected one is meant.
 
 | Request | What |
 | --- | --- |
-| `GET /phone/computers` | `computers`: `id`, `name`, `platform`, `online`, `control`, `active`, `detail` (why not), `abilities`, `production`, `can_wake`, `screens`, `cameras`, `seen`, `agent` |
+| `GET /phone/computers` | `computers`: `id`, `name`, `aliases`, `was` (earlier ids), `paired`, `platform`, `online`, `control`, `active`, `detail` (why not), `abilities`, `production`, `can_wake`, `screens`, `cameras`, `seen`, `agent` |
 | `POST /phone/computers` | `what`: `select` `id`; `pair` (gives `code`, `seconds`); `rename` `id` `name`; `remove`, `wake`, `restart`, `shutdown`, `sleep`, `health` with `id` |
-| `GET`, `POST /phone/desktop` | windows, screens, apps. `what`: `state`, `focus`, `minimize`, `maximize`, `restore`, `fullscreen`, `close`, `place`, `to_screen`, `to_workspace` (with `window`), `open`, `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `volume`, `mute`, `unmute`, `workspace`, `lock`, `folder`, `open_file`, `run` |
+| `GET`, `POST /phone/desktop` | windows (with `x`, `y`, `width`, `height`), screens, apps. `what`: `state`, `focus`, `minimize`, `maximize`, `restore`, `fullscreen`, `close`, `place`, `to_screen`, `to_workspace` (with `window`), `open`, `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `volume`, `mute`, `unmute`, `workspace`, `lock`, `folder`, `open_file`, `run` |
 | `POST /phone/screen` | one picture of the screen |
 | `POST /phone/touch` | `type`: `move`, `click` (`button`: left, right, double), `scroll`, `text`, `keys`; `x`, `y` 0 to 1; `screen`: its number, -1 the main one, left out: all together |
 | Live screen | the live video of the cameras (docs/LINUX_SERVER.md, "A camera live in the app") with `screen:ID` as the camera; `cam:ID:N` is a computer's own camera |

@@ -1,5 +1,15 @@
 # Next steps
 
+## 2026-12-27 (13:00): Server 1 connected as "Main Server", and what that showed (3.5.1)
+
+The app said "agent isn't installed" while it was connected. Four faults, all ours:
+1. The id came from the typed name, so "Main Server" became a second computer (`main-server`) beside the built-in `server1`. Now a computer is the machine at its Tailscale address (docs/DEVICE_AGENTS.md); the app's list has no built-in entries.
+2. The window extension was on GNOME's list of disabled extensions, which wins over the enabled one. Turned on there with his yes; the installer now clears it and says whether window control works.
+3. Firefox (a snap) can't start under the agent's `NoNewPrivileges`, and `gio open` didn't say so. His own systemd starts it now. Reproduced and fixed with Firefox on Server 2.
+4. "… and make it to the left side" wasn't an order, so the model answered and made something up. Said that way it's an order now, and an order for a computer that's away says so.
+Reconnecting, from the logs of both: after his logout and login in 33 s, by itself; at 12:23 Server 2 lost its network for a minute (the TV and the internet too) and the agent came back.
+Verified on Server 1's real Wayland desktop with 3.5.0: open, left, right, minimize, bring back, maximize, side by side, close. NOT RUN until 3.5.1 is installed on both: YouTube there, and the merged entry.
+
 ## 2026-12-27 (12:30): one JARVIS, several computers (server 3.5.0, agents for Ubuntu and Windows)
 
 How it works, how to install, and the app's requests: docs/DEVICE_AGENTS.md. New: `Jarvis.Core/Devices`, `ComputerHub`, `PhoneComputers`, `PhoneHome`, `ServerBrain.Computers`, `UbuntuWorker`, `ScreenStream`, `src/Jarvis.Agent`, `scripts/windows-agent`, `scripts/linux/agent`.

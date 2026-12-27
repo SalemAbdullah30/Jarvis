@@ -163,13 +163,19 @@ internal static class Launch
 {
     public static Task<bool> OpenAsync(string what, CancellationToken ct) => RunAsync(["gio", "open", what], ct);
 
+    private static readonly bool NoNewRights = File.Exists("/proc/self/status") && File.ReadLines("/proc/self/status").Any(l => l.StartsWith("NoNewPrivs:", StringComparison.Ordinal) && l.EndsWith('1'));
+
     /// <summary>A program of its own, that goes on when this one stops. Fixed programs only: nothing he or a model says is ever run.</summary>
     public static async Task<bool> RunAsync(string[] open, CancellationToken ct)
     {
         const string quiet = "exec \"$@\" >/dev/null 2>&1 </dev/null";
         // systemd-run --scope stays as long as the app does, so it's left running and what counts is whether it began well.
         if (File.Exists(Path.Combine(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") ?? "", "systemd", "private")))
+        {
             open = ["systemd-run", "--user", "--scope", "--quiet", "--collect", .. open];
+            // An agent may gain no rights, and neither may what it starts itself; Firefox and other snaps need that to start at all. So the person's own systemd starts them, as if he had.
+            if (NoNewRights) open = ["systemd-run", "--user", "--quiet", "--collect", "--wait", .. open];
+        }
         return (await Tool.RunAsync("bash", ["-c", quiet, "jarvis", .. open], TimeSpan.FromSeconds(15), ct)).Exit == 0;
     }
 }

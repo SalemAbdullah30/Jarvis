@@ -36,6 +36,9 @@ if [ "${1:-}" != --pair ]; then
   rm -rf "$R/app" "$EXT"; cp -r "$HERE/app" "$R/app"; cp -r "$HERE/$UUID" "$EXT"; cp "$HERE/jarvis-agent.service" "$UNIT"; cp "$HERE/install.sh" "$HERE/server.txt" "$HERE/jarvis-agent.service" "$R/"; cp -r "$HERE/$UUID" "$R/"
   # GNOME only learns of a new extension at the next login; that it's wanted can be said now.
   now=$(enabled); [[ $now == *"$UUID"* ]] || { [[ $now == *"["*"'"* ]] && gsettings set org.gnome.shell enabled-extensions "${now%]}, '$UUID']" || gsettings set org.gnome.shell enabled-extensions "['$UUID']"; }
+  # An extension that was ever turned off stays on a second list, and that one wins.
+  off=$(gsettings get org.gnome.shell disabled-extensions)
+  [[ $off != *"$UUID"* ]] || gsettings set org.gnome.shell disabled-extensions "$(UUID=$UUID python3 -c 'import ast,os,sys; print([e for e in ast.literal_eval(sys.argv[1]) if e != os.environ["UUID"]])' "$off")"
   gsettings set org.gnome.shell disable-user-extensions false
   gsettings set org.gnome.desktop.interface toolkit-accessibility true   # how JARVIS reads buttons and text
 fi
@@ -52,4 +55,4 @@ systemctl --user daemon-reload; systemctl --user enable -q jarvis-agent; systemc
 sleep 4; systemctl --user is-active -q jarvis-agent || die "the agent doesn't stay up: journalctl --user -u jarvis-agent -n 20"
 echo; echo "Installed; it is connected to JARVIS and starts by itself with this desktop."
 [ ${#need[@]} = 0 ] || echo "For everything to work (live screen, sound, media, reading text), also run:  sudo apt install ${need[*]}"
-gnome-extensions info $UUID >/dev/null 2>&1 || echo "One last thing: log out of this desktop and back in once, so the window control starts. Nothing else on this machine is restarted by that."
+busctl --user call org.gnome.Shell /org/jarvis/Desktop org.jarvis.Desktop Version >/dev/null 2>&1 && echo "Window control works." || echo "One last thing: log out of this desktop and back in once, so the window control starts. Nothing else on this machine is restarted by that."

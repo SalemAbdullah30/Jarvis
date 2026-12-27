@@ -61,6 +61,39 @@ internal static class ComputerTests
             }
             finally { File.Delete(file); }
         });
+        t.Test("Computers: the name typed at pairing and the watched machine are one computer", () =>
+        {
+            var file = Path.Combine(Path.GetTempPath(), $"computers-{Guid.NewGuid():N}.json");
+            try
+            {
+                var book = new ComputerBook(file);
+                book.Put(new Computer("main-server", "Main Server", "ubuntu") { Desk = "aa", Production = true });
+                t.True(book.Identify("main-server", "server1", ["Server One", "production server"])); t.True(book.Identify("server1", "server1", ["Server One", "production server"]));
+                book = new ComputerBook(file);
+                t.Equal(1, book.All.Count); t.Equal("server1", book.Of("aa")?.Id); t.Equal("Main Server", book.Find("server1")?.Name); t.True(book.Find("server1")!.Production); t.Equal("server1", book.Now("main-server")); t.Equal("server1", book.Find("main-server")?.Id);
+                foreach (var name in new[] { "Main Server", "Server 1", "server one", "the production server", "my main server" }) { t.Equal("server1", ComputerTalk.Called(name, book.All)?.Id, name); t.Equal("server1|open YouTube", ComputerTalk.Named($"open YouTube on {name}", book.All) is { } n ? $"{n.Id}|{n.Order}" : "", name); }
+                t.NotNull(book.Refuse("x", "Server 1")); t.Equal("how full is Server One's disk", ComputerTalk.CalledAs("how full is Main Server's disk", book.Find("server1")!, "Server One")); t.Null(ComputerTalk.CalledAs("how full is the disk", book.Find("server1")!, "Server One"));
+                // A second pairing isn't quietly put in the first one's place.
+                book.Put(new Computer("other", "Other") { Desk = "bb" }); t.False(book.Identify("other", "server1", ["Server One"])); t.Equal("aa", book.Find("server1")?.Desk);
+            }
+            finally { File.Delete(file); }
+        });
+        t.Test("Computers: opening and placing in one sentence, however he says it", () =>
+        {
+            foreach (var (said, side) in new[]
+            {
+                ("Open YouTube on Server One and make it to the left side", "left"), ("Open YouTube and move the window to the left side of the screen", "left"), ("open YouTube on Main Server and move it to the left", "left"),
+                ("on server 1 open YouTube and put it on the right", "right"), ("open YouTube on the left on Server 1", "left"), ("open YouTube on Server 1 on the left side", "left"), ("Open YouTube then move its window to the right half", "right"),
+                ("open YouTube, and make it go to the left", "left"), ("open youtube and snap it to the left", "left"), ("open YouTube and bring it to the left side", "left"), ("Open YouTube on Server 1, then make the window on the left", "left"),
+            })
+            {
+                var order = ComputerTalk.Named(said, [One with { Aliases = ["Main Server"] }])?.Order ?? said;
+                var all = ContextOrders.ParseAll(order);
+                t.Equal($"Open youtube|Place {side}", all.Count == 2 ? $"{all[0].Kind} {all[0].Target.Name.ToLowerInvariant()}|{all[1].Kind} {(Placement.Spot(all[1].Value) is { H: 1 } p ? p.X == 0 ? "left" : "right" : all[1].Value)}" : $"{all.Count} orders", said);
+                t.True(all.Count == 2 && all[1].Target.Kind is RefKind.It or RefKind.This, said);
+            }
+            foreach (var no in new[] { "make a folder called left", "make it louder", "bring it back", "make it bigger" }) t.True(ContextOrders.ParseAll(no).All(o => o.Kind != DesktopKind.Place || o.Value.StartsWith('~')), no);
+        });
         t.Test("Computers: with production on it, some things are asked and some refused", () =>
         {
             WindowInfo term = new("1", "Terminal", "org.gnome.Ptyxis.desktop", Focused: true), web = new("2", "Firefox", "firefox.desktop");

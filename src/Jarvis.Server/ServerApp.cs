@@ -118,7 +118,7 @@ internal sealed class ServerApp : IDisposable
             var its = id == Jarvis.Core.Devices.ComputerBook.Home ? "" : "-" + id;
             var done = new ActionMemory(Path.Combine(paths.Data, $"actions{its}.json"));
             return new(id, link, done, new DesktopDialog(link, done, (system, user, schema, ct) => ServerBrain.AskJsonAsync(config, model, system, user, schema, ct), layouts: new LayoutBook(Path.Combine(paths.Data, $"layouts{its}.json"))), new FileTalk(link, done));
-        });
+        }, WatchedAtAsync);
         _hub.Here(_desktop);
         Jarvis.Core.Tv.TvTalk.Computers = id => _hub.Book.Find(id)?.Name;
         var actions = _hub.SeatOf(Jarvis.Core.Devices.ComputerBook.Home).Actions;
@@ -459,6 +459,19 @@ internal sealed class ServerApp : IDisposable
         }
     }
 
+    /// <summary>The machine in config/devices.json that has this address on Tailscale: how an agent and a watched machine are known to be the same one.</summary>
+    private async Task<(string Id, string[] Names)?> WatchedAtAsync(IPAddress from)
+    {
+        foreach (var d in _registry.All.Where(d => !d.IsSelf && Uri.TryCreate(d.Url, UriKind.Absolute, out _)))
+            try
+            {
+                var at = await Dns.GetHostAddressesAsync(new Uri(d.Url).Host).WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                if (at.Any(a => a.MapToIPv6().Equals(from.MapToIPv6()))) return (d.Id, [d.Name, .. d.Aka]);
+            }
+            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or TimeoutException) { }
+        return null;
+    }
+
     /// <summary>The dashboard page (GET /): built into the program, reads only /status.</summary>
     private static readonly Lazy<byte[]> DashboardPage = new(() =>
     {
@@ -538,7 +551,7 @@ internal sealed class ServerApp : IDisposable
             }
             if (agent)
             {
-                var (paired, no) = _hub.Pair(S("name") ?? "", S("platform") ?? "", json?["production"]?.GetValue<bool>() == true, json?["system"]?.GetValue<bool>() == true);
+                var (paired, no) = await _hub.PairAsync(S("name") ?? "", S("platform") ?? "", json?["production"]?.GetValue<bool>() == true, json?["system"]?.GetValue<bool>() == true, remote).ConfigureAwait(false);
                 return paired is null ? Reply.Error(400, no!) : Reply.Json(200, paired);
             }
             var kind = S("kind") is "pc" or "camera" or "dashboard" ? S("kind")! : "phone";
@@ -562,7 +575,7 @@ internal sealed class ServerApp : IDisposable
         if (request.Path.StartsWith("/camera/", StringComparison.Ordinal)) return who!.Kind == "camera" ? await FarCameraAsync(request, remote, body, json, who, S, ct).ConfigureAwait(false) : Reply.Error(403, "not a paired camera computer");
         // A computer's agent has its own door and no other: it can't ask, listen or see anything here.
         if (who!.Kind == AgentWire.Kind) return !Jarvis.Core.Vision.CameraNetwork.Private(remote) ? Reply.Error(403, "agents work through Tailscale only")
-            : request.Method == "POST" ? _hub.Connect(who, request.Headers.GetValueOrDefault(PhoneAuth.NonceHeader, ""), request.Path) : Reply.Error(404, "not found");
+            : request.Method == "POST" ? _hub.Connect(who, request.Headers.GetValueOrDefault(PhoneAuth.NonceHeader, ""), request.Path, remote) : Reply.Error(404, "not found");
         if (who.Kind is "camera" or "dashboard") return Reply.Error(403, "that pairing is for cameras only");
 
         if (request.Path.StartsWith("/brain/", StringComparison.Ordinal))

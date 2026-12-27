@@ -8,14 +8,15 @@ using Jarvis.Core.Vision;
 namespace Jarvis.Server;
 
 /// <summary>One agent on the line.</summary>
-internal sealed class AgentLine(string device, bool system, JsonObject hello, AgentWire wire, CancellationTokenSource over)
+internal sealed class AgentLine(string device, bool system, JsonObject first, AgentWire wire, CancellationTokenSource over)
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, TaskCompletionSource<JsonObject>> _asked = new();
     private long _count;
     public string Device => device;
     /// <summary>The one that runs without anybody signed in (Windows): power and health, never the desktop.</summary>
     public bool System => system;
-    public JsonObject Hello => hello;
+    /// <summary>What it said about itself, last asked: a part of it may have started since it connected.</summary>
+    public JsonObject Hello { get; private set; } = first;
     public DateTime Since { get; } = DateTime.Now;
     public CancellationToken Over => over.Token;
 
@@ -41,6 +42,16 @@ internal sealed class AgentLine(string device, bool system, JsonObject hello, Ag
         finally { _asked.TryRemove(id, out _); }
     }
 
+    public async Task RefreshAsync(CancellationToken ct)
+    {
+        if (await AskAsync("GET", "/desktop/status", null, TimeSpan.FromSeconds(4), ct).ConfigureAwait(false) is not { } now || now["abilities"] is null) return;
+        var all = (JsonObject)Hello.DeepClone();
+        foreach (var (key, value) in now) all[key] = value?.DeepClone();
+        Hello = all;
+    }
+
+    public bool Can(string ability) => (Hello["abilities"] as JsonArray)?.Any(a => a?.ToString() == ability) == true;
+
     /// <summary>Until the line is lost.</summary>
     public async Task ServeAsync(CancellationToken ct)
     {
@@ -63,7 +74,8 @@ internal sealed record Seat(string Id, DesktopLink Desktop, ActionMemory Actions
 /// Every computer JARVIS works on: which there are (<see cref="ComputerBook"/>), which are on the line, and a <see cref="Seat"/> for each. All the thinking is here on this
 /// server; an agent only does one checked order at a time. An order for a computer that isn't there is answered with why, and never done somewhere else.
 /// </summary>
-internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<string, DesktopLink, Seat> seat)
+/// <param name="watched">Which of the machines he has watched is at this address: its id and what it's called.</param>
+internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<string, DesktopLink, Seat> seat, Func<IPAddress, Task<(string Id, string[] Names)?>> watched)
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<string, AgentLine> _lines = []; // by pairing
@@ -94,12 +106,20 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
     /// <summary>His stop, everywhere at once.</summary>
     public Task HaltAsync() { lock (_lock) return Task.WhenAll(_seats.Values.Where(s => Away(s.Id) is null).Select(s => s.Desktop.HaltAsync())); }
 
+    /// <summary>Its agent is there, but not the part inside GNOME that sees and moves windows.</summary>
+    public string? NoWindows(string id) => Desk(id) is { } line && !line.Can(AgentAbility.Windows)
+        ? $"{Jarvis.Core.Vision.VisionTalk.Capital(NameOf(id))} is connected, but the JARVIS window extension isn't running in its desktop, so I can't see or move windows there. Run its installer again; it turns it on." : null;
+
+    /// <summary>All of them asked again what they can do now.</summary>
+    public Task RefreshAsync(CancellationToken ct) => Task.WhenAll(book.All.Select(c => Desk(c.Id)).OfType<AgentLine>().Select(l => l.RefreshAsync(ct)));
+
     public Seat SeatOf(string id)
     {
+        id = book.Now(id);
         lock (_lock)
         {
             if (_seats.TryGetValue(id, out var s)) return s;
-            var link = new DesktopLink((method, path, body, ct) => AskAsync(id, method, path, body, ct), () => Away(id) ?? $"{NameOf(id)} didn't answer.");
+            var link = new DesktopLink((method, path, body, ct) => AskAsync(id, method, path, body, ct), () => Away(id) ?? NoWindows(id) ?? $"{Jarvis.Core.Vision.VisionTalk.Capital(NameOf(id))} is connected, but didn't answer that in time.");
             return _seats[id] = seat(id, link);
         }
     }
@@ -115,16 +135,18 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
     // ------------------------------------------------------------ pairing, and the line
 
     /// <summary>The code was right. The same name again takes the place of the old pairing.</summary>
-    public (JsonObject? Answer, string? Problem) Pair(string name, string platform, bool production, bool system)
+    public async Task<(JsonObject? Answer, string? Problem)> PairAsync(string name, string platform, bool production, bool system, IPAddress from)
     {
         name = Text(name);
-        var id = ComputerBook.IdFor(name);
+        var machine = await watched(from).ConfigureAwait(false);
+        var id = machine?.Id ?? ComputerBook.IdFor(name);
         if (book.Refuse(id, name) is { } no) return (null, no);
         var old = book.Find(id);
         foreach (var gone in new[] { old?.Desk, old?.System }) if (gone is { Length: > 0 }) Drop(gone);
         var desk = devices.Add(name, AgentWire.Kind);
         var under = system ? devices.Add(name + " (before signing in)", AgentWire.Kind) : null;
         book.Put((old ?? new Computer(id, name) { Added = DateTime.Now }) with { Name = name, Platform = platform == "windows" ? "windows" : "ubuntu", Production = production, Desk = desk.Id, System = under?.Id ?? "" });
+        if (machine is { } its) book.Identify(id, its.Id, its.Names);
         Log.Write($"Computers: {name} ({id}) is paired.");
         var o = new JsonObject { ["id"] = desk.Id, ["token"] = desk.Token, ["computer"] = id };
         if (under is not null) (o["system_id"], o["system_token"]) = (under.Id, under.Token);
@@ -143,6 +165,7 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
     public bool Remove(string id)
     {
         if (book.Find(id) is not { } c) return false;
+        id = c.Id;
         Drop(c.Desk);
         if (c.System.Length > 0) Drop(c.System);
         lock (_lock) _seats.Remove(id);
@@ -153,7 +176,7 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
     /// <summary>Removed with "jarvis forget" as well: nothing of it stays connected.</summary>
     public void Forgotten(string device) { if (book.Of(device) is { } c) Remove(c.Id); }
 
-    public Reply Connect(Device who, string nonce, string path)
+    public Reply Connect(Device who, string nonce, string path, IPAddress from)
     {
         if (book.Of(who.Id) is not { } c) return Reply.Error(401, "that computer was removed");
         if (path.StartsWith(AgentWire.StreamPrefix, StringComparison.Ordinal))
@@ -162,10 +185,10 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
             if (!_streams.TryGetValue(path[AgentWire.StreamPrefix.Length..], out var wanted) || wanted.Computer != c.Id) return Reply.Error(404, "nobody asked for that");
             return new Reply(200, "application/octet-stream", []) { Goes = async (stream, ct) => { if (wanted.Line.TrySetResult(stream)) await wanted.Done.Task.WaitAsync(ct).ConfigureAwait(false); } };
         }
-        return path != AgentWire.LinkPath ? Reply.Error(404, "not found") : new Reply(200, "application/octet-stream", []) { Goes = (stream, ct) => ServeAsync(c, who, nonce, stream, ct) };
+        return path != AgentWire.LinkPath ? Reply.Error(404, "not found") : new Reply(200, "application/octet-stream", []) { Goes = (stream, ct) => ServeAsync(c, who, nonce, from, stream, ct) };
     }
 
-    private async Task ServeAsync(Computer c, Device who, string nonce, Stream stream, CancellationToken ct)
+    private async Task ServeAsync(Computer c, Device who, string nonce, IPAddress from, Stream stream, CancellationToken ct)
     {
         using var over = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var wire = new AgentWire(stream, who.Token, nonce, server: true);
@@ -174,6 +197,13 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
         try
         {
             if ((await wire.ReceiveAsync(over.Token).ConfigureAwait(false))?["hello"] is not JsonObject hello) return;
+            if (await watched(from).ConfigureAwait(false) is { } machine)
+            {
+                var before = c.Id;
+                if (!book.Identify(before, machine.Id, machine.Names)) Log.Write($"Computers: {c.Name} is the machine {machine.Id}, which is paired under another name already. Remove one of the two.");
+                else if (before != machine.Id) { lock (_lock) _seats.Remove(before); Log.Write($"Computers: {c.Name} is the watched machine {machine.Names[0]}: one computer now, {machine.Id}."); }
+                c = book.Of(who.Id) ?? c;
+            }
             line = new(who.Id, who.Id == c.System, (JsonObject)hello.DeepClone(), wire, over);
             lock (_lock) { if (_lines.TryGetValue(who.Id, out var before)) before.End(); _lines[who.Id] = line; } // it called again: the old line is dead
             var card = hello["card"];
@@ -239,6 +269,7 @@ internal sealed class ComputerHub(ComputerBook book, DeviceStore devices, Func<s
     public async Task<string?> WatchAsync(CameraInfo what, Action<CameraShot> frame, CancellationToken ct)
     {
         var parts = what.Id.Split(':');
+        parts[1] = book.Now(parts[1]);
         var order = new JsonObject { ["source"] = parts[0] == "cam" ? $"camera:{parts[2]}" : parts.Length == 3 ? $"screen:{parts[2]}" : "screen", ["width"] = 1280, ["fps"] = 20 };
         if (parts[1] == ComputerBook.Home) return await SeatOf(ComputerBook.Home).Desktop.StreamAsync(order, frame, ct).ConfigureAwait(false);
         if (Desk(parts[1]) is not { } line) return Away(parts[1])?.TrimEnd('.') ?? "it isn't connected";
