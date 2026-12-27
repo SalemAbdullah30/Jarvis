@@ -19,6 +19,9 @@ struct PhoneState: Decodable {
     let voiceProblem: String?
     let notices: Int?
     let last: Last
+    /// Open this camera live, once for each n.
+    struct Video: Decodable, Equatable { let n: Double; let camera: String; let role: String; let name: String }
+    let video: Video?
 }
 
 struct About: Decodable, Equatable {
@@ -33,6 +36,7 @@ struct About: Decodable, Equatable {
     let vision: Bool
     let listenMode: String
     let pictures: Bool?
+    let video: Bool?
     let outputs: [Output]
 }
 

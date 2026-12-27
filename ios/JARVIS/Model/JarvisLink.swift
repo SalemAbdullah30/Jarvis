@@ -81,7 +81,7 @@ final class JarvisLink: Sendable {
     }
 
     /// One signed request: GET without a body, POST with one.
-    func call(_ pairing: PairInfo, _ path: String, body: Data? = nil, timeout: TimeInterval = 15) async throws -> Data {
+    static func request(_ pairing: PairInfo, _ path: String, body: Data? = nil, timeout: TimeInterval = 15) throws -> URLRequest {
         guard let url = URL(string: "http://\(pairing.host):\(pairing.port)\(path)") else { throw LinkError.unreachable("The server's address isn't right any more. Pair again.") }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         let method = body == nil ? "GET" : "POST"
@@ -95,8 +95,13 @@ final class JarvisLink: Sendable {
         request.setValue(pairing.id, forHTTPHeaderField: "X-Jarvis-Phone")
         request.setValue(time, forHTTPHeaderField: "X-Jarvis-Time")
         request.setValue(nonce, forHTTPHeaderField: "X-Jarvis-Nonce")
-        request.setValue(Self.sign(token: pairing.token, method: method, path: path, time: time, nonce: nonce, body: body ?? Data()), forHTTPHeaderField: "X-Jarvis-Sign")
-        let (data, response) = try await send(request)
+        request.setValue("video", forHTTPHeaderField: "X-Jarvis-Can") // what this version can show
+        request.setValue(sign(token: pairing.token, method: method, path: path, time: time, nonce: nonce, body: body ?? Data()), forHTTPHeaderField: "X-Jarvis-Sign")
+        return request
+    }
+
+    func call(_ pairing: PairInfo, _ path: String, body: Data? = nil, timeout: TimeInterval = 15) async throws -> Data {
+        let (data, response) = try await send(Self.request(pairing, path, body: body, timeout: timeout))
         guard response.statusCode != 200 else { return data }
         let why = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
         switch response.statusCode {

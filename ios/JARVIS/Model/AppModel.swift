@@ -25,6 +25,7 @@ final class AppModel {
     static let shared = AppModel()
 
     let conversation = Conversation()
+    let live = LiveVideo()
     @ObservationIgnored private let link = JarvisLink()
     @ObservationIgnored private var poller: Task<Void, Never>?
     @ObservationIgnored private let path = NWPathMonitor()
@@ -34,6 +35,7 @@ final class AppModel {
     init() {
         conversation.model = self
         Notifier.shared.model = self
+        live.model = self
         path.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor in self?.reconnect() } // another Wi-Fi, mobile data, Tailscale turned on: tried at once
@@ -63,6 +65,7 @@ final class AppModel {
 
     func forget() {
         conversation.end()
+        live.close()
         poller?.cancel()
         PairStore.clear()
         (pairing, about, phone, room, serverTooOld, status) = (nil, nil, nil, nil, false, .connecting)
@@ -72,8 +75,8 @@ final class AppModel {
 
     // MARK: the connection
 
-    func resume() { active = true; if pairing != nil { begin() } }
-    func pause() { active = false; poller?.cancel(); poller = nil; conversation.left() }
+    func resume() { active = true; if pairing != nil { begin(); live.resume() } }
+    func pause() { active = false; poller?.cancel(); poller = nil; conversation.left(); live.suspend() }
     func reconnect() { if active, pairing != nil, !isOnline { begin() } }
 
     private func begin() {
@@ -97,6 +100,7 @@ final class AppModel {
         do {
             let now: PhoneState = try decode(await link.call(pairing, "/phone/state", timeout: 8))
             phone = now
+            live.offer(now.video)
             if Date().timeIntervalSince(aboutAt) > 30 {
                 do {
                     about = try decode(await link.call(pairing, "/phone/about", timeout: 8))
@@ -161,6 +165,11 @@ final class AppModel {
         return try await link.call(pairing, path, body: try JSONSerialization.data(withJSONObject: body), timeout: timeout)
     }
 
+    func request(_ path: String, _ body: [String: Any], timeout: TimeInterval) throws -> URLRequest {
+        guard let pairing else { throw LinkError.unpaired }
+        return try JarvisLink.request(pairing, path, body: try JSONSerialization.data(withJSONObject: body), timeout: timeout)
+    }
+
     struct Answer { let reply: String; let failed: Bool; var pictures: [PhoneState.Shown] = []; var steps: [PhoneState.Step] = [] }
     private struct Asked: Decodable { let after: Int }
 
@@ -173,6 +182,7 @@ final class AppModel {
             let now: PhoneState
             do { now = try await get("/phone/state", timeout: 8) } catch let error as LinkError where error.isNetwork { try await Task.sleep(for: .seconds(1)); continue }
             progress?(now)
+            live.offer(now.video)
             if now.turn > asked.after { return Answer(reply: now.last.problem ?? now.last.reply ?? "Done.", failed: now.last.problem != nil, pictures: now.last.pictures ?? [], steps: now.last.steps ?? []) }
             if now.turn < asked.after, now.state == "ready" { throw LinkError.refused("Server 2 restarted before he answered. Ask again.", 0) }
         }
