@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Incidents, what was sent, and what may be sent. The Jarvis Alerts page stays the one that rings: a sideloaded app can't receive Apple's
-/// notifications, and showing them here too would only make each come twice.
+/// Incidents, what was sent to a phone, and what may be sent.
 struct NotificationsView: View {
     @Environment(AppModel.self) private var model
     @State private var alerts = Loader<AlertsReply>()
@@ -13,13 +12,13 @@ struct NotificationsView: View {
 
     var body: some View {
         List {
-            Picker("Show", selection: $part) { Text("Alerts").tag(0); Text("Sent").tag(1); Text("Settings").tag(2) }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(.init())
+            Picker("Show", selection: $part) { Text("Settings").tag(0); Text("Alerts").tag(1); Text("Sent").tag(2) }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(.init())
             if let problem = problem ?? alerts.problem ?? all.problem { ProblemRow(text: problem) { Task { await load() } }.row() }
-            switch part { case 0: incidents; case 1: sent; default: settings }
+            switch part { case 0: PhoneNotifications(); settings; case 1: incidents; default: sent }
         }
         .jarvisList()
         .overlay { if !model.ready { Unavailable().background(Theme.background) } else if alerts.value == nil, alerts.problem == nil { ProgressView() } }
-        .navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Alerts and settings").navigationBarTitleDisplayMode(.inline)
         .environment(\.timeZone, Wall.zone).environment(\.calendar, Wall.calendar)
         .refreshable { await load() }
         .task(id: model.connections) { await load() }
@@ -58,7 +57,7 @@ struct NotificationsView: View {
         if let reply = alerts.value {
             Section { Text(reply.delivery).font(.subheadline).foregroundStyle(.secondary).row() }
             if reply.phones == 0 {
-                Section { CommandRow(command: "jarvis alerts pair").row() } header: { Text("Get notifications on this iPhone") } footer: { Text("In Safari, open the server's https address, Share > Add to Home Screen, open Jarvis Alerts there and type the code this command shows on Server 2.") }
+                Section { CommandRow(command: "jarvis alerts pair").row() } header: { Text("The old Jarvis Alerts page") } footer: { Text("In Safari, open the server's https address, Share > Add to Home Screen, open Jarvis Alerts there and type the code this command shows on Server 2.") }
             }
             Section {
                 if reply.notices.isEmpty { Text("Nothing was sent yet.").foregroundStyle(.secondary).row() }
@@ -77,10 +76,10 @@ struct NotificationsView: View {
     @ViewBuilder private var settings: some View {
         if let reply = alerts.value {
             Section {
-                if let until = reply.mutedUntil { LabeledContent("Muted until", value: Wall.moment(until, now: all.value?.now)).row(); Button("Unmute") { Task { await alert(["what": "mute", "minutes": 0]) } }.row() }
-                else { Menu("Mute for a while") { ForEach([(60, "1 hour"), (240, "4 hours"), (720, "12 hours"), (1440, "1 day")], id: \.0) { m, name in Button(name) { Task { await alert(["what": "mute", "minutes": m]) } } } }.row() }
+                if let until = reply.mutedUntil { LabeledContent("Do Not Disturb until", value: Wall.moment(until, now: all.value?.now)).row(); Button("End Do Not Disturb") { Task { await alert(["what": "mute", "minutes": 0]) } }.row() }
+                else { Menu("Do Not Disturb") { ForEach([(60, "1 hour"), (240, "4 hours"), (720, "12 hours"), (1440, "1 day")], id: \.0) { m, name in Button(name) { Task { await alert(["what": "mute", "minutes": m]) } } } }.row() }
                 Button("Send a test notification") { Task { await alert(["what": "test"]) } }.disabled(reply.phones == 0).row()
-            } footer: { Text("Notifications come through the Jarvis Alerts page on your Home Screen. This app doesn't send its own, so nothing comes twice.") }
+            } footer: { Text("Nothing but critical server alerts comes through during Do Not Disturb.") }
         }
         if let m = all.value {
             Section("Tell me without being asked") {

@@ -29,6 +29,8 @@ struct VisionTab: View {
     @State private var work: Task<Void, Never>?
     @State private var taking = false
     @State private var picked: PhotosPickerItem?
+    @State private var both = false
+    @State private var full: PictureViewer.Shown?
     @FocusState private var typing: Bool
 
     private var chosen: Camera? { if case .camera(let id) = source { return cameras.value?.cameras.first { $0.id == id } } else { return nil } }
@@ -38,8 +40,7 @@ struct VisionTab: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     sources
-                    preview
-                    actions
+                    if both { BothCameras(cameras: cameras.value?.cameras ?? []) } else { preview; actions }
                     if let problem { Label(problem, systemImage: "exclamationmark.triangle").font(.subheadline).foregroundStyle(Theme.warn) }
                     results
                     if model.about?.pictures == true, let all = cameras.value?.cameras.filter({ $0.connected && $0.place.isEmpty }), !all.isEmpty { LiveVision(cameras: all) }
@@ -55,6 +56,7 @@ struct VisionTab: View {
             .task(id: model.connections) { await load() }
             .task(id: live ? source : nil) { if live { await stream() } }
             .onDisappear { live = false; work?.cancel() }
+            .fullScreenCover(item: $full) { PictureViewer(picture: $0) }
             .onChange(of: source) { (shown, shownAt, problem, live) = (nil, nil, nil, false) }
             .onChange(of: picked) { Task { await usePhoto() } }
             .fullScreenCover(isPresented: $taking) { PhoneCamera { image in if let image { use(image, "iPhone camera") } }.ignoresSafeArea() }
@@ -66,12 +68,13 @@ struct VisionTab: View {
     private var sources: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                if (cameras.value?.cameras.filter(\.connected).count ?? 0) > 1 { chip("Both", "rectangle.split.2x1", on: both) { both = true; live = false } }
                 ForEach(cameras.value?.cameras ?? []) { camera in
-                    chip(camera.title, camera.role == "user" ? "web.camera" : "lamp.desk", dot: camera.connected ? Theme.good : Theme.bad, on: source == .camera(camera.id)) { source = .camera(camera.id) }
+                    chip(camera.title, camera.role == "user" ? "web.camera" : "lamp.desk", dot: camera.connected ? Theme.good : Theme.bad, on: !both && source == .camera(camera.id)) { both = false; source = .camera(camera.id) }
                         .accessibilityValue(camera.connected ? "Connected, \(camera.faces)" : "Not connected")
                 }
-                chip("iPhone", "camera", on: source == .iphone) { source = .iphone; if UIImagePickerController.isSourceTypeAvailable(.camera) { taking = true } else { problem = "This device has no camera." } }
-                PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .compatible) { chipLabel("Photo", "photo", dot: nil, on: source == .photo) }.buttonStyle(.plain)
+                chip("iPhone", "camera", on: !both && source == .iphone) { both = false; source = .iphone; if UIImagePickerController.isSourceTypeAvailable(.camera) { taking = true } else { problem = "This device has no camera." } }
+                PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .compatible) { chipLabel("Photo", "photo", dot: nil, on: !both && source == .photo) }.buttonStyle(.plain)
             }
         }
         .scrollClipDisabled()
@@ -97,7 +100,7 @@ struct VisionTab: View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack {
                 Theme.surface
-                if let shown { Image(uiImage: shown).resizable().scaledToFit().accessibilityLabel("Picture from \(sourceName)") } else { placeholder }
+                if let shown { Image(uiImage: shown).resizable().scaledToFit().accessibilityLabel("Picture from \(sourceName)").accessibilityAddTraits(.isButton).onTapGesture { full = .init(image: shown, caption: "\(sourceName)\(shownAt.map { ", \($0)" } ?? "")") } } else { placeholder }
                 if looking { Rectangle().fill(.black.opacity(0.45)); VoiceRing(mode: .looking, level: 0.4).frame(width: 72, height: 72) }
             }
             .aspectRatio(16 / 9, contentMode: .fit)
@@ -257,6 +260,7 @@ struct VisionTab: View {
     }
 
     private func use(_ image: UIImage, _ from: String) {
+        both = false
         source = from == "iPhone camera" ? .iphone : .photo
         Task { (shown, shownAt, problem) = (image, from == "iPhone camera" ? Date().formatted(date: .omitted, time: .standard) : nil, nil) } // after the change of source has cleared the last one
     }
@@ -269,6 +273,56 @@ struct VisionTab: View {
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }.jpegData(compressionQuality: 0.82)
+    }
+}
+
+/// The two webcams next to each other, a new picture of each in turn, for as long as it's switched on: two minutes at most.
+struct BothCameras: View {
+    @Environment(AppModel.self) private var model
+    var cameras: [Camera]
+    @State private var pictures: [String: (UIImage, String)] = [:]
+    @State private var problems: [String: String] = [:]
+    @State private var on = false
+    @State private var full: PictureViewer.Shown?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(cameras.prefix(2)) { c in
+                    VStack(alignment: .leading, spacing: 6) {
+                        ZStack {
+                            Theme.surface
+                            if let (image, at) = pictures[c.id] { Image(uiImage: image).resizable().scaledToFit().onTapGesture { full = .init(image: image, caption: "\(c.title), \(at)") }.accessibilityLabel("Picture from \(c.title)").accessibilityAddTraits(.isButton) }
+                            else { Image(systemName: c.connected ? "web.camera" : "video.slash").foregroundStyle(.secondary) }
+                        }
+                        .aspectRatio(4 / 3, contentMode: .fit).clipShape(.rect(cornerRadius: 12))
+                        HStack(spacing: 5) { StatusDot(color: c.connected ? Theme.good : Theme.bad); Text(c.name).font(.footnote.weight(.semibold)).lineLimit(1) }
+                        Text(problems[c.id] ?? pictures[c.id].map { "Taken \($0.1)" } ?? (c.connected ? c.faces : c.problem ?? "Not connected")).font(.caption2).foregroundStyle(problems[c.id] == nil ? .secondary : Theme.warn).monospacedDigit()
+                    }
+                }
+            }
+            HStack {
+                if on { Label("Live", systemImage: "record.circle").foregroundStyle(Theme.bad).font(.footnote) }
+                Spacer()
+                Button(on ? "Stop" : "Show both live") { on.toggle(); Haptic.light() }.buttonStyle(.bordered).buttonBorderShape(.capsule).font(.footnote)
+            }
+        }
+        .fullScreenCover(item: $full) { PictureViewer(picture: $0) }
+        .onDisappear { on = false }
+        .task(id: on) {
+            guard on else { return }
+            let until = Date().addingTimeInterval(120)
+            while !Task.isCancelled, Date() < until {
+                for c in cameras.prefix(2) where c.connected {
+                    do {
+                        let now: PictureReply = try await model.post("/phone/camera", ["camera": c.id], timeout: 20)
+                        if let data = Data(base64Encoded: now.jpeg), let image = UIImage(data: data) { pictures[c.id] = (image, Wall.exactTime(now.taken)); problems[c.id] = nil }
+                    } catch is CancellationError { return } catch { problems[c.id] = error.localizedDescription; try? await Task.sleep(for: .seconds(2)) }
+                }
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            if !Task.isCancelled { on = false }
+        }
     }
 }
 

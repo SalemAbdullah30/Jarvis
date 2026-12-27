@@ -2,13 +2,16 @@ import SwiftUI
 
 @main
 struct JarvisApp: App {
-    @State private var model = AppModel()
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var model = AppModel.shared
+    @AppStorage("accent") private var accent = "ice"
     @State private var lock = AppLock()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             RootView()
+                .id(accent)
                 .environment(model)
                 .environment(model.conversation)
                 .environment(lock)
@@ -21,11 +24,13 @@ struct JarvisApp: App {
                         lock.appeared()
                     case .background:
                         model.pause()
+                        Notifier.shared.schedule()
                         lock.left()
                     default: break
                     }
                 }
         }
+        .backgroundTask(.appRefresh(Notifier.task)) { await Notifier.shared.refreshed() }
     }
 }
 
@@ -47,7 +52,7 @@ struct RootView: View {
                     JarvisTab().tabItem { Label("Jarvis", systemImage: "waveform") }.tag(AppTab.jarvis)
                     VisionTab().tabItem { Label("Vision", systemImage: "eye") }.tag(AppTab.vision)
                     DevicesTab().tabItem { Label("Devices", systemImage: "server.rack") }.tag(AppTab.devices)
-                    MyDayTab().tabItem { Label("My Day", systemImage: "calendar") }.tag(AppTab.day)
+                    MyDayTab().tabItem { Label("My Day", systemImage: "calendar") }.badge(model.phone?.notices ?? 0).tag(AppTab.day)
                     SettingsTab().tabItem { Label("Settings", systemImage: "gearshape") }.tag(AppTab.settings)
                 }
             }

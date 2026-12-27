@@ -5,6 +5,7 @@ struct SettingsTab: View {
     @Environment(Conversation.self) private var talk
     @Environment(AppLock.self) private var lock
     @AppStorage("appleSpeech") private var appleSpeech = false
+    @AppStorage("accent") private var accent = "ice"
     @State private var forgetting = false
     @State private var asksCity = false
     @State private var city = ""
@@ -16,9 +17,10 @@ struct SettingsTab: View {
             List {
                 if let problem { ProblemRow(text: problem).row() }
                 Section {
+                    link("Accounts: email, calendar, Canvas", "person.crop.circle") { AccountsView() }
                     link("Automations", "clock.arrow.2.circlepath") { AutomationView() }
                     link("Memory", "brain") { MemoryView() }
-                    link("Notifications", "bell") { NotificationsView() }
+                    link("Notifications", "bell") { NoticesView() }
                     link("Conversation history", "text.bubble") { HistoryView() }
                     if model.room != nil { link("Room microphone and sound", "mic") { RoomView() } }
                 }
@@ -39,6 +41,7 @@ struct SettingsTab: View {
                     if let problem = lock.problem { Text(problem).font(.footnote).foregroundStyle(Theme.warn).row() }
                     LabeledContent("Pairing kept in", value: PairStore.inKeychain ? "iOS Keychain" : "Protected file").row()
                 } header: { Text("Security") } footer: { if !PairStore.inKeychain { Text("The way this app was signed doesn't allow the Keychain, so the pairing is in a file only this app can read, encrypted by iOS and left out of backups.") } }
+                Section("Appearance") { Picker("Accent colour", selection: $accent) { ForEach(Theme.accents, id: \.id) { Text($0.name).tag($0.id) } }.row() }
                 Section("Server 2") {
                     LabeledContent("Status") { HStack(spacing: 6) { StatusDot(color: model.isOnline ? Theme.good : Theme.bad); Text(model.isOnline ? "Connected" : "Not connected") } }.row()
                     LabeledContent("Address", value: model.pairing.map { "\($0.host):\($0.port)" } ?? "").row()
@@ -49,8 +52,10 @@ struct SettingsTab: View {
                         Button { Task { await openCity() } } label: { LabeledContent("City for weather and prayer times") { Image(systemName: "pencil") } }.foregroundStyle(.primary).row()
                     }
                     if let why = model.offlineReason { Text(why).font(.footnote).foregroundStyle(Theme.warn).row(); Button("Try again") { model.reconnect() }.row() }
+                    link("Connection check", "stethoscope") { DiagnosticsView() }
                     Button("Unpair this iPhone", role: .destructive) { forgetting = true }.row()
                 }
+                Section { } footer: { Text("For Siri, the Shortcuts app and the Action Button: look for Jarvis in Shortcuts. The Action Button is set in iOS Settings, Action Button, Shortcut.") }
                 Section { LabeledContent("App version", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").row() }
             }
             .jarvisList()
@@ -116,5 +121,36 @@ struct PairView: View {
         problem = await model.pair(address: address, code: code)
         busy = false
         Haptic.done(problem == nil)
+    }
+}
+
+/// Each step to Server 2 on its own, so it's clear which one doesn't work.
+struct DiagnosticsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var lines: [(name: String, value: String, ok: Bool)] = []
+    @State private var busy = false
+
+    var body: some View {
+        List {
+            ForEach(lines, id: \.name) { l in LabeledContent { Text(l.value).multilineTextAlignment(.trailing) } label: { Label(l.name, systemImage: l.ok ? "checkmark.circle" : "xmark.circle").foregroundStyle(l.ok ? .primary : Theme.warn) }.row() }
+            if busy { HStack { Text("Checking"); Spacer(); ProgressView() }.foregroundStyle(.secondary).row() }
+            else { Button("Check again") { Task { await run() } }.row(); if !lines.isEmpty { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = lines.map { "\($0.name): \($0.value)" }.joined(separator: "\n") }.row() } }
+        }
+        .jarvisList().navigationTitle("Connection check").navigationBarTitleDisplayMode(.inline)
+        .task { await run() }
+    }
+
+    private func run() async {
+        (busy, lines) = (true, [])
+        defer { busy = false }
+        await check("Server 2 answers", "/phone/state")
+        guard lines.last?.ok == true else { lines.append(("What to try", "Turn Tailscale on. Is Server 2 on?", false)); return }
+        if let about = model.about { lines.append(("Tailscale", about.private ? "Private connection" : "Not used: this is the home network", about.private)); lines.append(("Server version", about.version, about.api >= 3)) }
+        for (name, path) in [("Cameras", "/phone/cameras"), ("Room and sound", "/phone/audio"), ("Desktop", "/phone/desktop"), ("TV", "/phone/tv"), ("Accounts", "/phone/accounts"), ("Notifications", "/phone/notices")] { await check(name, path) }
+    }
+
+    private func check(_ name: String, _ path: String) async {
+        let began = Date()
+        do { let _: Empty = try await model.get(path, timeout: 15); lines.append((name, "\(Int(Date().timeIntervalSince(began) * 1000)) ms", true)) } catch { lines.append((name, error.localizedDescription, false)) }
     }
 }

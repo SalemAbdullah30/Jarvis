@@ -17,6 +17,16 @@ struct Exchange: Identifiable, Equatable {
     var images: [String: UIImage] = [:]
     /// Of an order with several parts.
     var steps: [PhoneState.Step] = []
+    /// What he sent along: a picture, or a document's name.
+    var sent: UIImage?
+    var file: String?
+}
+
+/// Something to look at or read for one question. Not kept on the server.
+enum Attachment: Equatable {
+    case picture(UIImage)
+    case document(name: String, text: String)
+    var name: String { switch self { case .picture: "Picture"; case .document(let name, _): name } }
 }
 
 @MainActor @Observable
@@ -189,9 +199,82 @@ final class Conversation {
         }
     }
 
+    /// A question about a picture or a document of his.
+    func send(_ text: String, with attachment: Attachment) {
+        let on = handsFree
+        interrupt()
+        Haptic.light()
+        work = Task {
+            await examine(text.trimmed, attachment)
+            guard !Task.isCancelled else { return }
+            phase = .idle
+            if on { startHandsFree() }
+        }
+    }
+
+    private func examine(_ words: String, _ attachment: Attachment) async {
+        guard let model else { return }
+        var new = Exchange(said: words.isEmpty ? attachment.name == "Picture" ? "What is this?" : "Summarise this document." : words)
+        var body: [String: Any]
+        let path: String
+        switch attachment {
+        case .picture(let image):
+            new.sent = image
+            (phase, path) = (.looking, "/phone/look")
+            body = ["kind": "ask", "question": words, "jpeg": VisionTab.jpeg(image, longest: 1280)?.base64EncodedString() ?? ""]
+        case .document(let name, let text):
+            new.file = name
+            (phase, path, doing) = (.thinking, "/phone/document", "Reading \(name)")
+            body = ["name": name, "text": text, "question": words]
+        }
+        defer { doing = nil }
+        let id = new.id
+        withAnimation(.snappy) { exchanges = exchanges.suffix(40) + [new] }
+        do {
+            var (reply, failed): (String, Bool)
+            if path == "/phone/look" { let r: LookReply = try await model.post(path, body, timeout: 90); (reply, failed) = (r.answer, r.problem != nil) }
+            else { let r: Said = try await model.post(path, body, timeout: 150); (reply, failed) = (r.say ?? "", r.ok != true) }
+            try Task.checkCancellation()
+            if let i = exchanges.firstIndex(where: { $0.id == id }) { withAnimation(.snappy) { (exchanges[i].reply, exchanges[i].state, exchanges[i].at) = (reply, failed ? .failed : .answered, Date()) } }
+            Haptic.done(!failed)
+            if output != "none" { await aloud(reply, id: id) }
+        } catch is CancellationError { } catch {
+            if let i = exchanges.firstIndex(where: { $0.id == id }) { (exchanges[i].reply, exchanges[i].state) = (error.localizedDescription, .failed) }
+            Haptic.done(false)
+        }
+    }
+
+    /// Nothing of the last conversation in his mind; it stays in the history, and his memories stay.
+    func new() async {
+        end()
+        exchanges = []
+        let _: Said? = try? await model?.post("/phone/session", ["what": "new"])
+        Haptic.light()
+    }
+
+    /// Going on with an older one: he has it in mind again.
+    func goOn(_ session: PastSession) async -> String? {
+        end()
+        do {
+            let r: Said = try await model!.post("/phone/session", ["what": "continue", "id": session.id])
+            if r.ok != true { return r.say }
+            show(session, now: Wall.date(model?.about?.now) ?? Date())
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    private func show(_ session: PastSession, now: Date) {
+        restored = true
+        exchanges = session.turns.suffix(12).map { turn in
+            var e = Exchange(said: turn.said)
+            (e.reply, e.state, e.at) = (turn.reply, .answered, Date().addingTimeInterval((Wall.date(turn.at) ?? now).timeIntervalSince(now)))
+            return e
+        }
+    }
+
     func again(_ exchange: Exchange) {
         exchanges.removeAll { $0.id == exchange.id }
-        send(exchange.said)
+        if let sent = exchange.sent { send(exchange.said, with: .picture(sent)) } else { send(exchange.said) }
     }
 
     func sayAgain(_ text: String) {
@@ -268,13 +351,9 @@ final class Conversation {
         guard !restored, exchanges.isEmpty else { return }
         restored = true
         Task {
-            guard let past: HistoryReply = try? await model?.post("/phone/history", ["query": ""]), let last = past.sessions.first, exchanges.isEmpty,
+            guard let past: HistoryReply = try? await model?.post("/phone/history", ["query": ""]), let last = past.sessions.first, exchanges.isEmpty, !last.turns.isEmpty,
                   let ended = Wall.date(last.ended), let now = Wall.date(model?.about?.now), now.timeIntervalSince(ended) < 1800 else { return }
-            exchanges = last.turns.suffix(8).map { turn in
-                var e = Exchange(said: turn.said)
-                (e.reply, e.state, e.at) = (turn.reply, .answered, Date().addingTimeInterval((Wall.date(turn.at) ?? now).timeIntervalSince(now)))
-                return e
-            }
+            show(last, now: now)
         }
     }
 

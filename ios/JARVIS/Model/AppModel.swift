@@ -18,6 +18,11 @@ final class AppModel {
     /// Goes up each time the connection comes back, so an open screen loads again by itself.
     private(set) var connections = 0
     var tab: AppTab = .jarvis
+    /// Where a notification, a quick action or a shortcut leads; the screen it's for takes it.
+    var route: String?
+    /// The computer his orders are for, as Server 2 last said.
+    var computer: String?
+    static let shared = AppModel()
 
     let conversation = Conversation()
     @ObservationIgnored private let link = JarvisLink()
@@ -28,6 +33,7 @@ final class AppModel {
 
     init() {
         conversation.model = self
+        Notifier.shared.model = self
         path.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor in self?.reconnect() } // another Wi-Fi, mobile data, Tailscale turned on: tried at once
@@ -103,6 +109,8 @@ final class AppModel {
                 withAnimation { status = .online }
                 connections += 1
                 conversation.connected()
+                listen()
+                Task { await Notifier.shared.plan(); let now: ComputersReply? = try? await self.get("/phone/computers"); self.computer = now?.activeName }
             }
             return true
         } catch is CancellationError {
@@ -112,6 +120,24 @@ final class AppModel {
             return false
         }
     }
+
+    // MARK: getting around
+
+    /// "talk", "cameras", "servers", "notices", "email", "calendar", "day", "automations" or "device/…".
+    func open(_ link: String) {
+        switch link {
+        case "talk": tab = .jarvis; route = "talk"; if isOnline { listen() }
+        case "cameras": tab = .vision
+        case "automations": tab = .settings
+        case let l where l == "servers" || l.hasPrefix("device/"): tab = .devices
+        default: tab = .day; route = link
+        }
+    }
+
+    private func listen() { guard route == "talk" else { return }; route = nil; if !conversation.busy { conversation.startHandsFree() } }
+
+    /// Something to say to him from another screen: it's asked, and seen, in the conversation.
+    func tell(_ words: String) { tab = .jarvis; conversation.send(words) }
 
     // MARK: asking
 

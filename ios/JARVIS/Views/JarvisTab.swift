@@ -1,11 +1,20 @@
 import AVKit
+import PDFKit
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct JarvisTab: View {
     @Environment(AppModel.self) private var model
     @Environment(Conversation.self) private var talk
     @State private var typed = ""
     @State private var showOutput = false
+    @State private var showComputers = false
+    @State private var attachment: Attachment?
+    @State private var taking = false
+    @State private var picking = false
+    @State private var filing = false
+    @State private var picked: PhotosPickerItem?
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -21,24 +30,32 @@ struct JarvisTab: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(Theme.background, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    NavigationLink { HistoryView() } label: { Label("Conversation history", systemImage: "clock.arrow.circlepath") }
-                }
+                ToolbarItem(placement: .topBarLeading) { NavigationLink { HistoryView() } label: { Label("Conversation history", systemImage: "clock.arrow.circlepath") } }
+                ToolbarItem(placement: .topBarLeading) { Button("New conversation", systemImage: "square.and.pencil") { Task { await talk.new() } }.disabled(talk.exchanges.isEmpty || !model.isOnline) }
                 ToolbarItem(placement: .principal) {
-                    VStack(spacing: 1) {
-                        Text("Jarvis").font(.headline)
-                        HStack(spacing: 5) {
-                            StatusDot(color: model.isOnline ? Theme.good : model.offlineReason == nil ? .secondary : Theme.bad)
-                            Text(model.isOnline ? "Server 2 connected" : model.offlineReason == nil ? "Connecting" : "Reconnecting").font(.caption2).foregroundStyle(.secondary)
+                    Button { showComputers = true } label: {
+                        VStack(spacing: 1) {
+                            Text("Jarvis").font(.headline).foregroundStyle(.white)
+                            HStack(spacing: 5) {
+                                StatusDot(color: model.isOnline ? Theme.good : model.offlineReason == nil ? .secondary : Theme.bad)
+                                Text(!model.isOnline ? model.offlineReason == nil ? "Connecting" : "Reconnecting" : "Controls \(model.computer ?? "Server 2")").font(.caption2).foregroundStyle(.secondary)
+                                if model.isOnline { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary) }
+                            }
                         }
                     }
-                    .accessibilityElement(children: .combine)
+                    .disabled(!model.ready)
+                    .accessibilityElement(children: .combine).accessibilityHint("Chooses the computer")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showOutput = true } label: { Label("Voice output: \(talk.destination.name)", systemImage: talk.output == "none" ? "speaker.slash" : talk.output == "iphone" ? "speaker.wave.2" : "hifispeaker") }
                 }
             }
             .sheet(isPresented: $showOutput) { OutputSheet().presentationDetents([.medium, .large]) }
+            .sheet(isPresented: $showComputers) { NavigationStack { ComputersView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showComputers = false } } } } }
+            .fullScreenCover(isPresented: $taking) { PhoneCamera { if let image = $0 { attachment = .picture(image) } }.ignoresSafeArea() }
+            .photosPicker(isPresented: $picking, selection: $picked, matching: .images, preferredItemEncoding: .compatible)
+            .fileImporter(isPresented: $filing, allowedContentTypes: [.pdf, .plainText, .text, .rtf, .commaSeparatedText, .json, .sourceCode, .image]) { result in if case .success(let url) = result { read(url) } }
+            .onChange(of: picked) { Task { await usePhoto() } }
         }
     }
 
@@ -97,6 +114,7 @@ struct JarvisTab: View {
             }
             StatusLine()
             if !typing { controls }
+            if let attachment { chip(attachment) }
             field
         }
         .padding(.top, 10).padding(.bottom, 8)
@@ -143,14 +161,20 @@ struct JarvisTab: View {
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message Jarvis", text: $typed, axis: .vertical)
+            Menu {
+                Button("Take a picture", systemImage: "camera") { taking = true }.disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+                Button("Photo library", systemImage: "photo") { picking = true }
+                Button("File", systemImage: "doc") { filing = true }
+            } label: { Image(systemName: "plus").font(.headline).frame(width: 44, height: 44).background(Theme.surface, in: .circle).foregroundStyle(.secondary) }
+                .accessibilityLabel("Attach a picture or a file").disabled(!model.ready)
+            TextField(attachment == nil ? "Message Jarvis" : "Ask about it", text: $typed, axis: .vertical)
                 .lineLimit(1...5).focused($typing).submitLabel(.send)
                 .onChange(of: typed) { if typed.hasSuffix("\n") { typed.removeLast(); send() } } // Return sends, long text wraps
                 .padding(.horizontal, 15).padding(.vertical, 11)
                 .background(Theme.surface, in: .rect(cornerRadius: 21))
                 .overlay { RoundedRectangle(cornerRadius: 21).stroke(Theme.line) }
                 .accessibilityIdentifier("message")
-            if !typed.trimmed.isEmpty {
+            if !typed.trimmed.isEmpty || attachment != nil {
                 Button(action: send) { Image(systemName: "arrow.up").font(.headline).frame(width: 44, height: 44).background(Theme.accent, in: .circle).foregroundStyle(.black) }
                     .accessibilityLabel("Send").accessibilityIdentifier("sendMessage")
                     .disabled(!model.isOnline)
@@ -163,9 +187,41 @@ struct JarvisTab: View {
 
     private func send() {
         guard model.isOnline else { return }
-        talk.send(typed)
-        typed = ""
-        typing = false
+        if let attachment { talk.send(typed, with: attachment) } else { talk.send(typed) }
+        (typed, attachment, typing) = ("", nil, false)
+    }
+
+    private func chip(_ a: Attachment) -> some View {
+        HStack(spacing: 10) {
+            if case .picture(let image) = a { Image(uiImage: image).resizable().scaledToFill().frame(width: 40, height: 40).clipShape(.rect(cornerRadius: 8)) } else { Image(systemName: "doc.text").frame(width: 40, height: 40) }
+            Text(a.name).font(.subheadline).lineLimit(1)
+            Spacer()
+            Button("Remove", systemImage: "xmark.circle.fill") { attachment = nil }.labelStyle(.iconOnly).foregroundStyle(.secondary).frame(width: 40, height: 40)
+        }
+        .padding(.leading, 6).background(Theme.surface, in: .rect(cornerRadius: 12)).padding(.horizontal, 14)
+    }
+
+    private func usePhoto() async {
+        guard let picked else { return }
+        self.picked = nil
+        if let data = try? await picked.loadTransferable(type: Data.self), let image = UIImage(data: data) { attachment = .picture(image) } else { talk.problem = "That photo couldn't be opened." }
+    }
+
+    /// The text is taken out here, so only words go to the server. A scanned page has none: its first page is looked at as a picture.
+    private func read(_ url: URL) {
+        let open = url.startAccessingSecurityScopedResource()
+        defer { if open { url.stopAccessingSecurityScopedResource() } }
+        let name = url.lastPathComponent
+        guard let data = try? Data(contentsOf: url), data.count < 60_000_000 else { talk.problem = "That file couldn't be opened, or it's too big."; return }
+        if let image = UIImage(data: data) { attachment = .picture(image); return }
+        var text = ""
+        if let pdf = PDFDocument(data: data) {
+            text = pdf.string ?? ""
+            if text.trimmed.count < 20, let page = pdf.page(at: 0) { attachment = .picture(page.thumbnail(of: CGSize(width: 1600, height: 2200), for: .mediaBox)); talk.problem = "This PDF is a scan, so only its first page is looked at."; return }
+        } else if url.pathExtension.lowercased() == "rtf" { text = (try? NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil))?.string ?? "" }
+        else { text = String(data: data, encoding: .utf8) ?? "" }
+        guard !text.trimmed.isEmpty else { talk.problem = "There's no text in \(name) that can be read. PDF, text and picture files work."; return }
+        attachment = .document(name: name, text: String(text.prefix(600_000)))
     }
 }
 
@@ -213,9 +269,12 @@ private extension Conversation {
 struct ExchangeView: View {
     @Environment(Conversation.self) private var talk
     var exchange: Exchange
+    @State private var full: PictureViewer.Shown?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let sent = exchange.sent { Button { full = .init(image: sent, caption: "Your picture") } label: { Image(uiImage: sent).resizable().scaledToFit().frame(maxHeight: 180).clipShape(.rect(cornerRadius: 12)) }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .trailing).accessibilityLabel("Your picture, opens it") }
+            if let file = exchange.file { Label(file, systemImage: "doc.text").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .trailing) }
             Text(exchange.said)
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(Theme.raised, in: .rect(cornerRadius: 18))
@@ -240,7 +299,7 @@ struct ExchangeView: View {
                     }
                     ForEach(exchange.pictures) { picture in
                         VStack(alignment: .leading, spacing: 5) {
-                            if let image = exchange.images[picture.id] { Image(uiImage: image).resizable().scaledToFit().clipShape(.rect(cornerRadius: 12)).accessibilityLabel(picture.caption) }
+                            if let image = exchange.images[picture.id] { Button { full = .init(image: image, caption: "\(picture.caption.isEmpty ? picture.source : picture.caption), \(Wall.exactTime(picture.taken))") } label: { Image(uiImage: image).resizable().scaledToFit().clipShape(.rect(cornerRadius: 12)) }.buttonStyle(.plain).accessibilityLabel(picture.caption).accessibilityHint("Opens it full screen") }
                             else { RoundedRectangle(cornerRadius: 12).fill(Theme.surface).aspectRatio(16 / 9, contentMode: .fit).overlay { ProgressView() } }
                             note("\(picture.caption.isEmpty ? picture.source : picture.caption), \(Wall.exactTime(picture.taken))")
                         }
@@ -248,12 +307,17 @@ struct ExchangeView: View {
                     HStack(spacing: 14) {
                         note("\(exchange.at.formatted(date: .omitted, time: .shortened))\(exchange.heardOn.map { " · heard on \($0)" } ?? "")")
                         Button { talk.sayAgain(exchange.reply) } label: { Image(systemName: "speaker.wave.2") }.accessibilityLabel("Say it again on this iPhone")
-                        if exchange.state == .failed { Button { talk.again(exchange) } label: { Label("Ask again", systemImage: "arrow.clockwise") } }
+                        Button { UIPasteboard.general.string = exchange.reply; Haptic.light() } label: { Image(systemName: "doc.on.doc") }.accessibilityLabel("Copy the answer")
+                        ShareLink(item: exchange.reply) { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Share the answer")
+                        // Only an answer in words: an order would be carried out a second time.
+                        if exchange.state == .answered, exchange.steps.isEmpty, exchange.pictures.isEmpty, exchange.file == nil, exchange.id == talk.exchanges.last?.id, exchange.reply.count > 60 { Button { talk.again(exchange) } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Answer again") }
+                        if exchange.state == .failed, exchange.file == nil { Button { talk.again(exchange) } label: { Label("Ask again", systemImage: "arrow.clockwise") } }
                     }
                     .font(.caption).buttonStyle(.borderless)
                 }
             }
         }
+        .fullScreenCover(item: $full) { PictureViewer(picture: $0) }
     }
 
     private func note(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.secondary) }

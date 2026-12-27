@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 private func change(_ model: AppModel, _ what: String, _ value: String) async -> String? {
     do {
-        let room: Room = try await model.post("/phone/audio", ["what": what, "value": value], timeout: 20)
+        let room: Room = try await model.post("/phone/audio", ["what": what, "value": value], timeout: 30)
         model.room = room
         Haptic.done(room.problemChange == nil)
         return room.problemChange
@@ -55,13 +55,17 @@ struct RoomView: View {
             if let room = model.room {
                 Section {
                     LabeledContent("Microphone") { HStack(spacing: 6) { StatusDot(color: room.hearing ? Theme.good : Theme.warn); Text(room.mode == "off" ? "Off" : room.hearing ? "Listening" : "Not hearing") } }.row()
+                    if room.hearing { LevelRow().row() }
+                    if room.mode == "wake" { LabeledContent("Wake word", value: room.wakeReady ? room.lastWake.map { "Heard \(Wall.moment($0, now: model.about?.now))" } ?? "Ready" : "Not ready").row() }
+                    LabeledContent("Echo cancellation", value: room.echoCancelled ? "On" : "Off").row()
                     if let why = room.problem ?? (room.mode == "wake" ? room.wakeProblem : nil) { Text(why).font(.subheadline).foregroundStyle(Theme.warn).row() }
                     pick("He answers", "mode", room.mode, [("wake", "After \"Hey Jarvis\""), ("name", "When his name is said"), ("addressed", "When he's spoken to"), ("off", "Never, microphone off")])
                     if !room.microphones.isEmpty { pick("Device", "microphone", room.microphoneId ?? "", room.microphones.map { ($0.id, $0.name) }) }
                     pick("Wake word", "sensitivity", room.sensitivity, [("low", "Less sensitive"), ("normal", "Normal"), ("high", "More sensitive")])
                     pick("Conversation stays open", "conversation", "\(Int(room.conversationSeconds))", Array(Set([20, 45, 60, 120, 180, Int(room.conversationSeconds)])).sorted().map { ("\($0)", "\($0) seconds") })
                     Toggle("Talking over him stops him", isOn: .init(get: { room.interrupt }, set: { on in Task { await set("interrupt", on ? "on" : "off") } })).row()
-                } header: { Text("Listening in the room") } footer: { Text("\(room.echoCancelled ? "His own voice is taken out of what he hears. " : "")\(room.voiceOnly ? "Only your voice may give orders." : "Anyone in the room can talk to him; run jarvis enroll on Server 2 to allow only your voice.")") }
+                } header: { Text("Listening in the room") } footer: { Text("\(room.echoCancelled ? "His own voice is taken out of what he hears. " : "")\(room.voiceOnly ? "Only your voice may give orders." : "Anyone in the room can talk to him; teach him your voice below to allow only yours.")") }
+                Section { EnrolRow(samples: room.voiceSamples ?? 0, problem: $problem) } header: { Text("Your voice") } footer: { Text("Read a sentence or two out loud near the room's microphone while it counts. Three recordings are enough. The microphone's own noise reduction, if it has any, is set on the microphone.") }
                 if room.desktop { Section("Sound") { RoomSpeakers(problem: $problem) } }
                 else { Section { } footer: { Text("Nobody is signed in to Ubuntu on Server 2, so its microphones and speakers can't be chosen now.") } }
             }
@@ -78,6 +82,43 @@ struct RoomView: View {
     }
     private func set(_ what: String, _ value: String) async { busy = true; problem = await change(model, what, value); busy = false }
     private func load() async { if let room: Room = try? await model.get("/phone/audio") { model.room = room } }
+}
+
+/// What the microphone hears now, asked for only while this is on the screen.
+private struct LevelRow: View {
+    @Environment(AppModel.self) private var model
+    @State private var level = 0.0
+
+    var body: some View {
+        LabeledContent("Input level") {
+            GeometryReader { g in Capsule().fill(Theme.raised).overlay(alignment: .leading) { Capsule().fill(Theme.accent).frame(width: max(3, g.size.width * min(1, sqrt(level) * 1.6))) } }.frame(width: 140, height: 6).animation(.linear(duration: 0.4), value: level)
+        }
+        .accessibilityValue("\(Int(min(1, sqrt(level) * 1.6) * 100)) percent")
+        .task { while !Task.isCancelled { if let room: Room = try? await model.get("/phone/audio", timeout: 6) { level = room.level ?? 0 }; try? await Task.sleep(for: .milliseconds(500)) } }
+    }
+}
+
+private struct EnrolRow: View {
+    @Environment(AppModel.self) private var model
+    var samples: Int
+    @Binding var problem: String?
+    @State private var left = 0
+
+    var body: some View {
+        LabeledContent(samples == 0 ? "Not taught yet" : "\(samples) \(samples == 1 ? "recording" : "recordings")") {
+            if left > 0 { Text("Speak now, \(left)").monospacedDigit().foregroundStyle(Theme.accent) } else { Button("Record") { Task { await record() } }.buttonStyle(.bordered) }
+        }
+        .row()
+    }
+
+    private func record() async {
+        left = 6
+        Haptic.tap()
+        let counting = Task { while left > 1, !Task.isCancelled { try? await Task.sleep(for: .seconds(1)); left -= 1 } }
+        problem = await change(model, "enroll", "")
+        counting.cancel()
+        left = 0
+    }
 }
 
 /// He keeps looking by himself for a while, so "what did I just do?" can be answered. Off until it's switched on, and it ends by itself.

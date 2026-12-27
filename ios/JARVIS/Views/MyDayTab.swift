@@ -10,11 +10,22 @@ struct MyDayTab: View {
     @State private var brief: Briefing?
     @State private var problem: String?
     @State private var loadedAt = Date.distantPast
+    @State private var alerts = Loader<AlertsReply>()
+
+    /// The parts of the day in his order, and those he doesn't want here.
+    @AppStorage("dayOrder") private var order = ""
+    @AppStorage("dayHidden") private var hidden = ""
+    @State private var path: [Place] = []
+    @State private var arranging = false
+    enum Place: String, Hashable { case calendar, email, notices }
+    static let parts: [(id: String, name: String)] = [("servers", "Servers"), ("tasks", "Tasks"), ("reminders", "Reminders"), ("calendar", "Calendar"), ("assignments", "OSU Canvas"), ("email", "Email"), ("news", "News")]
+    private var arranged: [String] { let mine = order.split(separator: ",").map(String.init).filter { id in Self.parts.contains { $0.id == id } }; return mine + Self.parts.map(\.id).filter { !mine.contains($0) } }
+    private var hiding: Set<String> { Set(hidden.split(separator: ",").map(String.init)) }
 
     enum Briefing: String, Identifiable { case morning, evening, weekly; var id: String { rawValue } }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if let problem = problem ?? agenda.problem { ProblemRow(text: problem) { Task { await load(force: true) } }.row() }
                 Section {
@@ -27,15 +38,47 @@ struct MyDayTab: View {
                     }
                     .accessibilityElement(children: .contain).accessibilityLabel("Briefings")
                     .row()
+                    NavigationLink(value: Place.calendar) { Label("Calendar", systemImage: "calendar") }.row()
+                    NavigationLink(value: Place.email) { Label("Email", systemImage: "envelope") }.row()
                 } header: { Text(Wall.heading(agenda.value?.now)) } footer: { Text("Briefings: morning, evening or the week ahead, put together when you tap.") }
-                tasks
-                reminders
+                ForEach(arranged.filter { !hiding.contains($0) }, id: \.self) { part($0) }
+            }
+            .jarvisList()
+            .overlay { if !model.ready { Unavailable().background(Theme.background) } else if agenda.value == nil, agenda.problem == nil { ProgressView() } }
+            .navigationTitle("My Day")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { NavigationLink(value: Place.notices) { Label("Notifications", systemImage: (model.phone?.notices ?? 0) > 0 ? "bell.badge" : "bell") } }
+                ToolbarItem(placement: .topBarTrailing) { Button("Arrange", systemImage: "slider.horizontal.3") { arranging = true } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { Button("New task", systemImage: "checklist") { edited = TaskDraft(now: agenda.value?.now) }; Button("New reminder", systemImage: "alarm") { planned = ItemDraft(kind: "remind", now: agenda.value?.now) } } label: { Label("Add", systemImage: "plus") }.disabled(!model.ready)
+                }
+            }
+            .navigationDestination(for: Place.self) { place in switch place { case .calendar: CalendarView(); case .email: MailView(); case .notices: NoticesView() } }
+            .onChange(of: model.route, initial: true) { if let to = model.route, to != "talk" { model.route = nil; path = Place(rawValue: to).map { [$0] } ?? [] } }
+            .sheet(isPresented: $arranging) { arrange }
+            .refreshable { await load(force: true) }
+            .task(id: model.connections) { await load(force: false) }
+            .onChange(of: model.tab) { if model.tab == .day { Task { await load(force: false) } } }
+            .sheet(item: $edited) { draft in TaskForm(draft: draft) { await loadAgenda() } }
+            .sheet(item: $planned) { draft in ItemForm(draft: draft, manage: nil) { await loadAgenda() } }
+            .sheet(item: $brief) { BriefingSheet(kind: $0) }
+        }
+    }
+
+    @ViewBuilder private func part(_ id: String) -> some View {
+        switch id {
+        case "tasks": tasks
+        case "reminders": reminders
+        case "servers": servers
+        case "calendar":
                 items("calendar", "Calendar", empty: "Nothing in the next 7 days") { event in
                     row(event.title, "\(Wall.dayName(event.at, now: agenda.value?.now))\(event.allDay == true ? ", all day" : ", \(Wall.time(event.at))")")
                 }
-                items("assignments", "OSU Canvas", empty: "Nothing due in the next 3 weeks") { work in
+        case "assignments":
+                items("assignments", "OSU Canvas", empty: parts["assignments"]?.say ?? "No upcoming assignments") { work in
                     row(work.title, "\(work.source ?? "")\((work.source ?? "").isEmpty ? "" : " · ")due \(Wall.dayName(work.at, now: agenda.value?.now).lowercased(with: nil, keep: true))\(work.allDay == true ? "" : ", \(Wall.time(work.at))")")
                 }
+        case "email":
                 items("email", "Unread email", empty: "No new email") { mail in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(mail.source?.isEmpty == false ? mail.source! : "Someone").font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -43,25 +86,21 @@ struct MyDayTab: View {
                         if let text = mail.text, !text.isEmpty { Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
                     }
                 }
+        default:
                 items("news", "News", empty: "No news") { story in
                     if let link = story.link, let url = URL(string: link), !link.isEmpty { Link(destination: url) { row(story.title, story.source ?? "") }.foregroundStyle(.primary) } else { row(story.title, story.source ?? "") }
                 }
+        }
+    }
+
+    /// One line about both machines; the numbers are under Devices.
+    private var servers: some View {
+        Section("Servers") {
+            Button { model.tab = .devices } label: {
+                let open = alerts.value?.incidents.filter { $0.open && !$0.known } ?? []
+                Label { row(alerts.value == nil ? "Checking" : open.first?.title ?? "Both servers are fine", alerts.value?.lastRound.map { "\(open.count > 1 ? "and \(open.count - 1) more, " : "")checked at \(Wall.time($0))" } ?? "") } icon: { Image(systemName: open.isEmpty ? "checkmark.shield" : "exclamationmark.triangle.fill").foregroundStyle(open.isEmpty ? Theme.good : Theme.warn) }.contentShape(.rect)
             }
-            .jarvisList()
-            .overlay { if !model.ready { Unavailable().background(Theme.background) } else if agenda.value == nil, agenda.problem == nil { ProgressView() } }
-            .navigationTitle("My Day")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { NavigationLink { NotificationsView() } label: { Label("Notifications", systemImage: "bell") } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu { Button("New task", systemImage: "checklist") { edited = TaskDraft(now: agenda.value?.now) }; Button("New reminder", systemImage: "alarm") { planned = ItemDraft(kind: "remind", now: agenda.value?.now) } } label: { Label("Add", systemImage: "plus") }.disabled(!model.ready)
-                }
-            }
-            .refreshable { await load(force: true) }
-            .task(id: model.connections) { await load(force: false) }
-            .onChange(of: model.tab) { if model.tab == .day { Task { await load(force: false) } } }
-            .sheet(item: $edited) { draft in TaskForm(draft: draft) { await loadAgenda() } }
-            .sheet(item: $planned) { draft in ItemForm(draft: draft, manage: nil) { await loadAgenda() } }
-            .sheet(item: $brief) { BriefingSheet(kind: $0) }
+            .buttonStyle(.plain).row()
         }
     }
 
@@ -91,7 +130,7 @@ struct MyDayTab: View {
     @ViewBuilder private func items(_ id: String, _ name: String, empty: String, @ViewBuilder _ view: @escaping (DayPart.Item) -> some View) -> some View {
         Section {
             if let part = parts[id], part.state == "off" {
-                NavigationLink { SetupView(account: part.account ?? "") } label: { Label { row("Not connected", "How to connect \(part.account == "canvas" ? "Canvas" : "Google")") } icon: { Image(systemName: "link.badge.plus") } }.row()
+                NavigationLink { AccountsView() } label: { Label { row("Not connected", part.account == "canvas" ? "Paste your Canvas feed link" : "Connect Google, Hotmail, Outlook or Microsoft 365") } icon: { Image(systemName: "link.badge.plus") } }.row()
             } else if let part = parts[id], part.state == "ok" {
                 if part.items?.isEmpty != false { Text(empty).foregroundStyle(.secondary).row() }
                 ForEach(Array((part.items ?? []).prefix(8).enumerated()), id: \.offset) { view($0.element).row() }
@@ -147,6 +186,22 @@ struct MyDayTab: View {
         }
     }
 
+    private var arrange: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(arranged, id: \.self) { id in
+                        Toggle(Self.parts.first { $0.id == id }?.name ?? id, isOn: .init(get: { !hiding.contains(id) }, set: { on in var now = hiding; if on { now.remove(id) } else { now.insert(id) }; hidden = now.sorted().joined(separator: ",") })).row()
+                    }
+                    .onMove { from, to in var now = arranged; now.move(fromOffsets: from, toOffset: to); order = now.joined(separator: ",") }
+                } footer: { Text("Drag to change the order.") }
+            }
+            .environment(\.editMode, .constant(.active)).jarvisList().navigationTitle("Arrange My Day").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { arranging = false } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
     private func change(_ what: String, _ id: String) async {
         do {
             let after: ManageReply = try await model.post("/phone/manage", ["what": what, "id": id])
@@ -165,7 +220,8 @@ struct MyDayTab: View {
         loadedAt = Date()
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await loadAgenda() }
-            for id in ["weather", "prayer", "calendar", "assignments", "email", "news"] { group.addTask { await loadPart(id) } }
+            group.addTask { await alerts.load { try await model.get("/phone/alerts") } }
+            for id in ["weather", "prayer", "calendar", "assignments", "email", "news"] where !hiding.contains(id) { group.addTask { await loadPart(id) } }
         }
     }
 
@@ -212,31 +268,6 @@ struct BriefingSheet: View {
     }
 
     private func load() async { await part.load { try await model.post("/phone/day", ["part": "briefing", "kind": kind.rawValue, "language": talk.language], timeout: 60) } }
-}
-
-/// How to connect an account. It's done on Server 2, so a sign-in never passes through the phone.
-struct SetupView: View {
-    var account: String
-
-    var body: some View {
-        List {
-            Section { Text(account == "canvas" ? "Jarvis reads your deadlines from Canvas's calendar feed. He can't hand in or change anything." : "Jarvis reads your Gmail and Google Calendar. He can't send, reply, delete or change anything.").row() }
-            Section("On Server 2") {
-                ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
-                    Label { Text(step) } icon: { Text("\(i + 1)").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.accent) }.row()
-                }
-                CommandRow(command: account == "canvas" ? "jarvis connect canvas" : "jarvis connect google ~/Downloads/client_secret.json").row()
-            }
-            Section { } footer: { Text("The sign-in stays on Server 2, readable only by Jarvis. Never send it through this app.\(account == "canvas" ? "" : " Full guide: docs/GOOGLE_SETUP.md in the project.")") }
-        }
-        .jarvisList()
-        .navigationTitle(account == "canvas" ? "Connect Canvas" : "Connect Google").navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var steps: [String] {
-        account == "canvas" ? ["In Canvas, open Calendar and copy the \"Calendar Feed\" link.", "Run the command below on Server 2 and paste the link there."]
-            : ["At console.cloud.google.com, make a project and turn on the Gmail API and the Google Calendar API.", "Set up the consent screen as External and add yourself as a test user.", "Under Credentials, create an OAuth client of the type Desktop app and download its file on Server 2.", "Run the command below on Server 2, with the name of that file."]
-    }
 }
 
 struct CommandRow: View {

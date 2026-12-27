@@ -1,14 +1,14 @@
 # Every action is pinned to a full commit SHA (the version is in the comment). To update one, change both together.
 # Builds the JARVIS iPhone app on GitHub's Mac machines: XcodeGen makes the Xcode project from ios/project.yml, Xcode
-# builds it for iPhone without signing, and the .ipa is published on the "iphone-2" pre-release (never the latest
+# builds it for iPhone without signing, and the .ipa is published on the "iphone-2.1" pre-release (never the latest
 # release, so friends' JARVIS.zip link is untouched).
-# Version 0.1.0 stays as it is on the "iphone" pre-release, to go back to; 2.x goes to "iphone-2". Sign it on the phone with your own certificate (ESign,
+# Version 0.1.0 stays as it is on the "iphone" pre-release, to go back to; 2.0 on "iphone-2"; this goes to "iphone-2.1". Sign it on the phone with your own certificate (ESign,
 # Sideloadly, AltStore or Xcode). Runs when ios/ changes, and on demand.
 name: iPhone app
 
 on:
   push:
-    branches: [main, linux-server, ios-2.0]
+    branches: [main, linux-server, ios-2.1]
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
@@ -63,7 +63,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Put the .ipa on the "iphone-2" pre-release
+    name: Put the .ipa on the "iphone-2.1" pre-release
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -75,23 +75,23 @@ jobs:
           path: ipa
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
         with:
-          tag_name: iphone-2
+          tag_name: iphone-2.1
           target_commitish: ${{ github.sha }}
-          name: Jarvis for iPhone 2.0.0
+          name: Jarvis for iPhone 2.1.0
           prerelease: true
           make_latest: false
           draft: false
           overwrite_files: true
           body: |
-            Jarvis for iPhone, version 2.0.0, for iOS 17 and later. It's **unsigned**: sign it with your own certificate (ESign,
+            Jarvis for iPhone, version 2.1.0, for iOS 17 and later. It's **unsigned**: sign it with your own certificate (ESign,
             Sideloadly, AltStore or Xcode).
 
-            1. Update Jarvis on Server 2 first: Vision, Devices and My Day need its new version.
+            1. Update Jarvis on Server 2 first (server version 3.4.0): the new screens need it.
             2. On the iPhone, download **Jarvis.ipa** below and open it in ESign. Keep the bundle identifier
-               `com.salemabdullah.jarvis` and use the same certificate as before: then it installs over 0.1.0 and stays paired.
+               `com.salemabdullah.jarvis` and use the same certificate as before: then it installs over 2.0 and stays paired.
             3. If it asks to pair: Tailscale on, `jarvis pair` on Server 2, then the name `jarvis` and the code.
 
-            Going back: version 0.1.0 is still on the **iphone** release.
+            Going back: version 2.0.0 is still on the **iphone-2** release, 0.1.0 on **iphone**.
 
             Built from ${{ github.sha }}. This build is replaced each time the app changes.
           files: |

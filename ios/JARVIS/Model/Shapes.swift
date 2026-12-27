@@ -17,6 +17,7 @@ struct PhoneState: Decodable {
     let liveUntil: String?
     let doing: Doing?
     let voiceProblem: String?
+    let notices: Int?
     let last: Last
 }
 
@@ -58,15 +59,21 @@ struct Tv: Decodable {
     let heard: Bool?
     let inputs: [Input]
     let apps: [String]
+    struct Kind: Decodable, Identifiable { let id: String; let name: String; let paired: Bool; let connected: Bool }
+    /// The TV tells which input is on: then it's a fact, not something to ask.
+    let reportsInput: Bool?
+    let sets: [Kind]?
 }
 
 struct HistoryReply: Decodable { let sessions: [PastSession] }
 struct PastSession: Decodable, Identifiable, Hashable {
     struct Turn: Decodable, Hashable { let at: String; let said: String; let reply: String }
+    let name: String?
     let started: String
     let ended: String
     let turns: [Turn]
     var id: String { started }
+    var title: String { name ?? turns.first?.said ?? "" }
 }
 
 struct Camera: Decodable, Identifiable, Hashable {
@@ -95,6 +102,8 @@ struct Room: Decodable {
     let wakeReady: Bool
     let wakeProblem: String?
     let conversation: Bool
+    let level: Double?
+    let voiceSamples: Int?
     let lastWake: String?
     let desktop: Bool
     let microphoneId: String?
@@ -139,6 +148,8 @@ struct MachineState: Decodable {
     let online: Bool
     let problem: String?
     let maintenanceUntil: String?
+    struct Upkeep: Decodable { let updates: Int?; let restart: Bool; let backup: String? }
+    let upkeep: Upkeep?
     let services: [Service]?
     let reading: Reading?
 }
@@ -203,7 +214,7 @@ struct DayPart: Decodable {
 
 struct ManageReply: Decodable {
     struct Run: Decodable, Hashable { let name: String; let kind: String; let at: String; let ok: Bool; let said: String }
-    struct Fact: Decodable, Identifiable, Hashable { let id: String; let text: String; let created: String }
+    struct Fact: Decodable, Identifiable, Hashable { let id: String; let text: String; let category: String?; let created: String }
     struct Tell: Decodable, Identifiable { let id: String; let name: String; let what: String; let on: Bool }
     struct Metric: Decodable, Identifiable, Hashable { let id: String; let name: String; let unit: String }
     struct Named: Decodable, Identifiable, Hashable { let id: String; let name: String }
@@ -260,13 +271,18 @@ enum Wall {
         return f
     }
     private static let full = formatter("yyyy-MM-dd'T'HH:mm:ss"), short = formatter("yyyy-MM-dd'T'HH:mm"), clock = formatter("h:mm a"), exact = formatter("h:mm:ss a"),
-                       weekday = formatter("EEEE"), day = formatter("d MMM"), year = formatter("d MMM yyyy"), head = formatter("EEEE, d MMMM")
+                       weekday = formatter("EEEE"), day = formatter("d MMM"), year = formatter("d MMM yyyy"), head = formatter("EEEE, d MMMM"), monthName = formatter("MMMM yyyy"), said = formatter("MMMM d 'at' h:mm a")
 
     static func date(_ text: String?) -> Date? { text.flatMap { full.date(from: $0) ?? short.date(from: $0) } }
     static func write(_ date: Date) -> String { short.string(from: date) }
     static func time(_ text: String?) -> String { date(text).map(clock.string) ?? "" }
     static func exactTime(_ text: String?) -> String { date(text).map(exact.string) ?? "" }
     static func heading(_ text: String?) -> String { date(text).map(head.string) ?? "" }
+
+    static func month(_ date: Date) -> String { monthName.string(from: date) }
+    static func short(_ date: Date) -> String { day.string(from: date) }
+    /// As he'd say it to Jarvis: "January 4 at 9:45 AM".
+    static func spoken(_ date: Date) -> String { said.string(from: date) }
 
     /// "Today", "Tomorrow", "Monday" within a week, "3 Jan" otherwise.
     static func dayName(_ text: String?, now: String?) -> String {

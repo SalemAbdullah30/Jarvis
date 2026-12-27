@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "2.1.0"
+    CURRENT_PROJECT_VERSION: "3"
     TARGETED_DEVICE_FAMILY: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -52,6 +52,25 @@ targets:
         NSMicrophoneUsageDescription: Jarvis listens while you talk to him. The recording never leaves this iPhone.
         NSSpeechRecognitionUsageDescription: Your words are turned into text on this iPhone and sent to Jarvis on your own server.
         NSLocalNetworkUsageDescription: Jarvis talks to your own server, through Tailscale or your home network.
+        NSCalendarsFullAccessUsageDescription: Shows this iPhone's calendars beside your others, and adds an event when you ask. They aren't sent to your server.
+        NSPhotoLibraryAddUsageDescription: Saves a picture to Photos when you tap save. Nothing is saved by itself.
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.salemabdullah.jarvis.refresh
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: talk
+            UIApplicationShortcutItemTitle: Talk to Jarvis
+            UIApplicationShortcutItemIconSymbolName: waveform
+          - UIApplicationShortcutItemType: servers
+            UIApplicationShortcutItemTitle: Servers
+            UIApplicationShortcutItemIconSymbolName: server.rack
+          - UIApplicationShortcutItemType: cameras
+            UIApplicationShortcutItemTitle: Cameras
+            UIApplicationShortcutItemIconSymbolName: eye
+          - UIApplicationShortcutItemType: calendar
+            UIApplicationShortcutItemTitle: Calendar
+            UIApplicationShortcutItemIconSymbolName: calendar
         NSCameraUsageDescription: Take a picture for Jarvis to look at. It goes to your own server and isn't saved.
         NSFaceIDUsageDescription: Face ID keeps Jarvis closed to anyone else holding your iPhone.
         # Plain HTTP only to the server's short name, the home network, and inside Tailscale (which encrypts it). Nothing else.

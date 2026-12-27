@@ -230,6 +230,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private async Task<TurnResult> DecideAsync(string request, From from, bool his, CancellationToken ct)
     {
+        if (his && await ComputerAsync(request, ct).ConfigureAwait(false) is { } chosen_) return chosen_;
         // The TV and the computer on it. First: "yes" after "do you see Server 1?" is about that.
         _elsewhere = !tv.Here;
         desktop.Blocked = () => _elsewhere ? tv.Refusal : null;
@@ -588,6 +589,22 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     private static TurnResult On(Jarvis.Core.Control.ControlReply r) => new(ServerAct.Control, r.Say, r.Ok ? null : "control", r.Private);
     private static TurnResult Auto(Jarvis.Core.Automations.AutomationReply r) => new(ServerAct.Automation, r.Say, r.Problem, r.Private);
+    /// <summary>"Switch to my PC", "which computer are you controlling?"; and "switch to Server 1" where no TV can go along.</summary>
+    private async Task<TurnResult?> ComputerAsync(string request, CancellationToken ct)
+    {
+        var t = Words.Plain(request);
+        if (System.Text.RegularExpressions.Regex.IsMatch(t, "^(?:which|what) computer (?:are you|am i|is) (?:controlling|on|using|active|selected)(?: now)?$")) return new TurnResult(ServerAct.Control, $"Your orders are for {tv.ActiveName}.", null);
+        if (System.Text.RegularExpressions.Regex.Match(t, "^(?:switch|change|go)(?: me)?(?: back)?(?: over)? to (?:(?<pc>(?:my |the )?(?:main |windows |gaming )*(?:pc|computer))|(?<two>server (?:two|2)|jarvis)|(?<one>server (?:one|1)))$") is not { Success: true } to) return null;
+        if (to.Groups["pc"].Success)
+        {
+            if (!pc.Paired) return new TurnResult(ServerAct.Control, "I can't: your PC isn't linked to me yet. With the PC on, run jarvis pair-pc on the server.", "not paired");
+            if (!await pc.OnlineAsync(ct).ConfigureAwait(false)) return new TurnResult(ServerAct.Control, "Your PC is off, or I'm not running there.", "pc off");
+            return new TurnResult(ServerAct.Control, tv.Choose(Jarvis.Core.Tv.TvTalk.Pc).Say, null);
+        }
+        // With a TV that answers, the TV goes there as well.
+        return tv.Paired && tv.State is { Connected: true, On: true } ? null : new TurnResult(ServerAct.Control, tv.Choose(to.Groups["two"].Success ? Jarvis.Core.Tv.TvSettings.Home : Jarvis.Core.Tv.TvSettings.Other).Say, null);
+    }
+
     private async Task<TurnResult> ToPcAsync(string request, From from, CancellationToken ct)
     {
         if (!pc.Paired)

@@ -7,7 +7,9 @@ enum Theme {
     static let surface = Color(red: 0.075, green: 0.082, blue: 0.09)
     static let raised = Color(red: 0.125, green: 0.135, blue: 0.148)
     static let line = Color.white.opacity(0.09)
-    static let accent = Color(red: 0.498, green: 0.859, blue: 1)
+    /// The one colour he can choose.
+    static let accents: [(id: String, name: String, color: Color)] = [("ice", "Ice blue", Color(red: 0.498, green: 0.859, blue: 1)), ("mint", "Mint", Color(red: 0.55, green: 0.93, blue: 0.78)), ("amber", "Amber", Color(red: 1, green: 0.8, blue: 0.5)), ("white", "White", Color(white: 0.92))]
+    static var accent: Color { let id = UserDefaults.standard.string(forKey: "accent") ?? "ice"; return accents.first { $0.id == id }?.color ?? accents[0].color }
     static let good = Color(red: 0.36, green: 0.84, blue: 0.62)
     static let warn = Color(red: 0.98, green: 0.78, blue: 0.42)
     static let bad = Color(red: 1, green: 0.5, blue: 0.44)
@@ -59,7 +61,7 @@ struct Unavailable: View {
     var body: some View {
         if model.serverTooOld {
             ContentUnavailableView("Update Jarvis on Server 2", systemImage: "arrow.down.circle",
-                                   description: Text("Conversation works. This screen needs the server version that comes with app 2.0."))
+                                   description: Text("Conversation works. This screen needs the server version that comes with this app."))
         } else if let why = model.offlineReason {
             ContentUnavailableView {
                 Label("Can't reach Server 2", systemImage: "wifi.slash")

@@ -42,7 +42,11 @@ struct DevicesTab: View {
                     }
                     .row()
                 }
-                Section { NavigationLink { TvView() } label: { Label("TV and the computer on it", systemImage: "tv") }.row() }
+                Section("Control") {
+                    NavigationLink { ComputersView() } label: { Label { VStack(alignment: .leading, spacing: 2) { Text("Computers"); Text("Your orders are for \(model.computer ?? "Server 2")").font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: "rectangle.on.rectangle") } }.row()
+                    NavigationLink { TvView() } label: { Label("TV remote", systemImage: "av.remote") }.row()
+                    NavigationLink { DesktopView() } label: { Label("Server 2's screen, windows and files", systemImage: "cursorarrow.rays") }.row()
+                }
                 if let pc = list.value?.pc {
                     Section("Main PC") {
                         HStack {
@@ -57,7 +61,7 @@ struct DevicesTab: View {
                     ForEach(list.value?.home ?? []) { thing in
                         Label { VStack(alignment: .leading, spacing: 2) { Text(thing.name); Text("Listed, but nothing can talk to it yet").font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: Self.symbol(thing.kind)) }.row()
                     }
-                    if list.value?.home.isEmpty == true { Label("No TV, lights or smart devices connected", systemImage: "lightbulb.slash").foregroundStyle(.secondary).row() }
+                    if list.value?.home.isEmpty == true { Label("No lights or other smart devices connected", systemImage: "lightbulb.slash").foregroundStyle(.secondary).row() }
                 } header: { Text("Home") } footer: { Text("Devices appear here once Server 2 has a driver for them (docs/DEVICE_AGENTS.md).") }
             }
             .jarvisList()
@@ -167,6 +171,17 @@ struct MachineView: View {
             }
             if let services = state?.services, !services.isEmpty {
                 Section("Websites and services") { ForEach(services, id: \.name) { s in LabeledContent { Text(s.ok ? "Up" : s.detail).foregroundStyle(s.ok ? Theme.good : Theme.bad) } label: { Text(s.name) }.row() } }
+            }
+            Section {
+                NavigationLink { ChartsView(machine: machine) } label: { Label("Charts", systemImage: "chart.xyaxis.line") }.row()
+                NavigationLink { LimitsView(machine: machine) } label: { Label("When to warn me", systemImage: "bell.badge") }.row()
+            }
+            if let u = state?.upkeep {
+                Section("Upkeep") {
+                    line("Updates waiting", u.updates.map { $0 == 0 ? "None" : "\($0)" })
+                    line("Restart needed", u.restart ? "Yes" : "No")
+                    line("Last backup of Jarvis", u.backup.map { Wall.moment($0, now: model.about?.now) })
+                }
             }
             Section { } footer: { Text("Jarvis can only restart or stop what you approved on the machine itself, and always asks first. Restarting or shutting down the whole server isn't something he's allowed to do.") }
         }
