@@ -21,6 +21,9 @@ internal sealed partial class V4l2Cameras : ICameraSource, IDisposable
         public DateTime Used;
         public bool? WasThere;
         public string Id => $"here:{Settings.Role}";
+        /// <summary>Those who get every picture. While there are any, one thread has the camera, and single pictures come from the same stream.</summary>
+        public readonly List<(Action<CameraShot> Frame, TaskCompletionSource<string?> Done)> Watchers = [];
+        public bool Streaming;
     }
 
     private readonly List<Eye> _eyes;
@@ -75,7 +78,7 @@ internal sealed partial class V4l2Cameras : ICameraSource, IDisposable
     public async Task<CameraShot> TakeAsync(string id, bool fine, CancellationToken ct)
     {
         if (_eyes.Find(e => e.Id == id) is not { } eye) return CameraShot.Failed("that camera isn't set up here");
-        await eye.One.WaitAsync(ct).ConfigureAwait(false);
+        do if (Volatile.Read(ref eye.Streaming)) return await FromStreamAsync(eye, ct).ConfigureAwait(false); while (!await eye.One.WaitAsync(200, ct).ConfigureAwait(false));
         try
         {
             return await Task.Run(() =>
@@ -106,6 +109,69 @@ internal sealed partial class V4l2Cameras : ICameraSource, IDisposable
             }, ct).ConfigureAwait(false);
         }
         finally { eye.One.Release(); }
+    }
+
+    private async Task<CameraShot> FromStreamAsync(Eye eye, CancellationToken ct)
+    {
+        var asked = DateTime.UtcNow;
+        CameraShot? got = null;
+        using var enough = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        enough.CancelAfter(TimeSpan.FromSeconds(5));
+        var problem = await WatchAsync(eye.Id, shot => { if (got is null && shot.Taken >= asked) { got = shot; enough.Cancel(); } }, enough.Token).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return got ?? CameraShot.Failed(problem ?? $"the {eye.Settings.Name} camera sends no picture");
+    }
+
+    public async Task<string?> WatchAsync(string id, Action<CameraShot> frame, CancellationToken ct)
+    {
+        if (_eyes.Find(e => e.Id == id) is not { } eye) return "that camera isn't set up here";
+        var me = (frame, Done: new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously));
+        lock (eye.Watchers)
+        {
+            eye.Watchers.Add(me);
+            if (!eye.Streaming)
+            {
+                eye.Streaming = true;
+                _ = Task.Factory.StartNew(() => StreamTo(eye), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            }
+        }
+        using var leaving = ct.Register(() => { lock (eye.Watchers) eye.Watchers.Remove(me); me.Done.TrySetResult(null); });
+        return await me.Done.Task.ConfigureAwait(false);
+    }
+
+    private static void StreamTo(Eye eye)
+    {
+        eye.One.Wait();
+        string problem;
+        try
+        {
+            if (Find(eye.Settings, Plugged()) is not { } there) problem = "isn't connected";
+            else
+            {
+                if (eye.Open is { } o && (o.Device != there.Device || o.Asked != (1280, 720))) Close(eye);
+                eye.Open ??= new Stream(there.Device, 1280, 720, 0);
+                while (true)
+                {
+                    (Action<CameraShot> Frame, TaskCompletionSource<string?>)[] all;
+                    lock (eye.Watchers)
+                    {
+                        if (eye.Watchers.Count == 0) { eye.Streaming = false; return; }
+                        all = [.. eye.Watchers];
+                    }
+                    var shot = eye.Open.Following();
+                    foreach (var (frame, _) in all) frame(shot);
+                }
+            }
+        }
+        catch (IOException ex) { problem = ex.Message; }
+        finally { Close(eye); eye.One.Release(); } // its light goes off at once
+        Log.Write($"Camera: {eye.Settings.Name}: {problem}.");
+        lock (eye.Watchers)
+        {
+            foreach (var (_, done) in eye.Watchers) done.TrySetResult($"the {eye.Settings.Name} camera {problem}");
+            eye.Watchers.Clear();
+            eye.Streaming = false;
+        }
     }
 
     private static void Close(Eye e) { e.Open?.Dispose(); e.Open = null; }
@@ -180,6 +246,11 @@ internal sealed partial class V4l2Cameras : ICameraSource, IDisposable
                 Put(format, 20, 1);
                 if (Call(_fd, 0xC0D05605, format) < 0) throw Problem("doesn't take the picture settings");
                 if (!format.AsSpan(16, 4).SequenceEqual("MJPG"u8)) throw new IOException("doesn't send JPEG pictures");
+                var pace = new byte[204]; // v4l2_streamparm: 30 a second at most; one that can't be told goes at its own
+                Put(pace, 0, 1);
+                Put(pace, 12, 1);
+                Put(pace, 16, 30);
+                _ = Call(_fd, 0xC0CC5616, pace);
                 var want = new byte[20];
                 Put(want, 0, 4);
                 Put(want, 4, 1);
@@ -227,6 +298,18 @@ internal sealed partial class V4l2Cameras : ICameraSource, IDisposable
                 return shot;
             }
             throw new IOException(broken > 0 ? "sends broken pictures" : "only sends old pictures");
+        }
+
+        /// <summary>The next whole picture, for a moving view.</summary>
+        public CameraShot Following()
+        {
+            for (var i = 0; i < 20; i++)
+            {
+                var picture = Next(CancellationToken.None, 3000);
+                if (_damaged || JpegPicture.Complete(picture) is not { } whole) continue;
+                return new(whole, null) { Taken = _stamp is { } s ? DateTime.UtcNow - System.Diagnostics.Stopwatch.GetElapsedTime(s) : DateTime.UtcNow, Detail = $"frame {_number}" };
+            }
+            throw new IOException("sends broken pictures");
         }
 
         private long? _stamp; // of the frame taken last, on Stopwatch's clock (the kernel's monotonic one)

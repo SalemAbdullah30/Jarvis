@@ -50,6 +50,9 @@ bash "$HERE/scripts/linux/vision-model.sh" || noeyes="The vision model was NOT i
 
 bash "$HERE/scripts/linux/wake-model.sh" || echo "The wake word models were NOT installed (see above): \"Hey Jarvis\" in the room won't work until they are; everything else does."
 
+# Live video in the app: GStreamer's H.264 encoder (x264), from Ubuntu's own packages, about 1 MB. Nothing else uses it.
+[ -f /usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstx264.so ] && [ -x /usr/bin/gst-launch-1.0 ] || apt-get install -y -qq --no-install-recommends gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly >/dev/null || echo "The video encoder was NOT installed: live video in the app won't work until it is; everything else does."
+
 bash "$HERE/scripts/linux/tv-library.sh" || echo "The TV's library was NOT installed (see above): he can't switch the TV until it is; everything else works."
 # A TV that was paired from your account before this version: its pairing becomes JARVIS's own, and only his.
 MINE=$(getent passwd "$WHO" | cut -d: -f6)/.local/share/jarvis-tv

@@ -87,6 +87,20 @@ conversation; "stop" stops him talking.
 Stricter: `"mode": "name"` (only sentences with "Jarvis"). Muted: `jarvis mute` closes the room mic until
 `jarvis unmute`.
 
+## A camera live in the app
+
+"Show me my desk live", "stream the desk camera", "I want to see my desk, not a picture": the app opens a moving view above the conversation, which goes on. It stays until he closes it or says "stop", "close it", "that's enough".
+"Switch camera" and "now show me my face" turn it to the other one in the same view; "full screen" and the buttons do what they say. "On the TV" shows it there instead (a few pictures a second, ten minutes at most), and so does asking in the room while the app isn't open.
+
+- **Three different things** (`VideoTalk`, `PictureTalk`, `VisionTalk`): something that moves is live video; a photo or picture is one picture; a question about what's there is looked at and answered. A question during the video uses the same stream.
+- **How:** the camera's JPEGs become H.264 on the processor (x264 through GStreamer, 1280x720, 30 a second, 2.5 Mbit/s, about one core) and go down one signed connection. Measured on the server: about 80 ms from the camera to the network.
+  When the connection can't keep up, pictures are left out up to the next whole one (one a second) and it steps down to 540p and 360p; after 20 quiet seconds it tries the better one again. No WebRTC: Tailscale already finds the way and encrypts, and it would need a large foreign library in the app.
+- **Private:** Tailscale only, only for a paired phone, never recorded. The camera is let go when the last one stops watching; a phone that vanished is noticed within 12 seconds. The app lets go when it leaves the screen, and goes on when it's back.
+
+For the app: it sends `X-Jarvis-Can: video` with every request. `GET /phone/state` then has `video`: null, or `{"n": 1798360000000, "camera": "here:desk", "role": "desk", "name": "Microsoft"}`: open that camera, once for each `n`.
+`POST /phone/video` with `{"camera": "here:desk"}` answers 200 and goes on sending until either side ends it. Each message has a head of 13 bytes (high byte first): what it is (1 byte), its length (4), when it was taken (8, milliseconds since 1970).
+0 is JSON: `camera`, `role`, `name`, `height` and `full` (true, false or null: leave it) before the first picture and after each change; `{"problem": "…"}` while there's no picture; `{"closed": true}` at the end. 1 is an H.264 picture that stands on its own (Annex B), 2 one that changes the one before.
+
 ## The TV, and which computer is on it
 
 `jarvis tv pair` once: the TV shows a code, you type it. From then on JARVIS is one of its remotes (Android TV Remote protocol v2, the library androidtvremote2). No ADB, no developer options.

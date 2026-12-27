@@ -17,7 +17,7 @@ namespace Jarvis.Server;
 /// <summary>What the app shows and changes, all of it already kept or measured by the rest of the server.</summary>
 internal sealed record PhoneParts(ServerConfig Config, string Version, Agenda Agenda, TaskBook Tasks, RunLog Runs, PrefsBook Prefs, LongTermMemory Memory, ConversationHistory History,
     RoutineBook Routines, Accounts Accounts, Management Management, Assistant Assistant, AutomationRegistry Workflows, AutomationDialog Automations, DeviceRegistry Machines, DeviceMonitor Monitor,
-    Incidents Incidents, Watcher Watcher, PushSender Push, Sight Sight, Pictures Pictures, LiveVision Live, VisionProcess Eyes, ServerBrain Brain, RoomVoice Voice, PcLink Pc, IReadOnlyList<HomeDevice> Home, Func<string, bool> Runnable, string WorkflowsOff,
+    Incidents Incidents, Watcher Watcher, PushSender Push, Sight Sight, Pictures Pictures, LiveVision Live, LiveVideo Video, VisionProcess Eyes, ServerBrain Brain, RoomVoice Voice, PcLink Pc, IReadOnlyList<HomeDevice> Home, Func<string, bool> Runnable, string WorkflowsOff,
     Func<CancellationToken, Task<JsonObject>> Room, Func<string, string, CancellationToken, Task<JsonObject>> ChangeRoom, Func<string, string, CancellationToken, Task<JsonObject>> Tv);
 
 /// <summary>
@@ -32,11 +32,11 @@ internal sealed class PhoneApi(PhoneParts p)
     private static readonly HttpClient Local = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(3) };
     private readonly Dictionary<string, (DateTime At, JsonObject Body)> _kept = [];
 
-    public async Task<Reply?> HandleAsync(string method, string path, JsonObject? json, IPAddress remote, CancellationToken ct)
+    public async Task<Reply?> HandleAsync(string method, string path, JsonObject? json, IPAddress remote, CancellationToken ct, string phone = "")
     {
         if ((method, path) is ("GET", "/phone/about")) return Reply.Json(200, await AboutAsync(CameraNetwork.Private(remote), ct).ConfigureAwait(false));
         if ((method, path) is not (("GET", "/phone/cameras" or "/phone/devices" or "/phone/alerts" or "/phone/manage" or "/phone/workflows" or "/phone/audio" or "/phone/tools" or "/phone/tv") or
-            ("POST", "/phone/tv" or "/phone/audio" or "/phone/camera" or LookPath or "/phone/device" or "/phone/alerts" or "/phone/day" or "/phone/manage" or "/phone/workflows" or "/phone/history" or "/phone/speech" or "/phone/picture" or "/phone/live"))) return null;
+            ("POST", "/phone/tv" or "/phone/audio" or "/phone/camera" or LookPath or "/phone/device" or "/phone/alerts" or "/phone/day" or "/phone/manage" or "/phone/workflows" or "/phone/history" or "/phone/speech" or "/phone/picture" or "/phone/live" or "/phone/video"))) return null;
         if (!CameraNetwork.Private(remote)) return Reply.Error(403, "This works through Tailscale only. Turn Tailscale on, and pair with the server's Tailscale name.");
         return (method, path) switch
         {
@@ -64,6 +64,8 @@ internal sealed class PhoneApi(PhoneParts p)
             ("GET", "/phone/workflows") => Reply.Json(200, await WorkflowsAsync(ct).ConfigureAwait(false)),
             ("POST", "/phone/workflows") => await RunOrSwitchAsync(json, ct).ConfigureAwait(false),
             ("POST", "/phone/picture") => p.Pictures.Shelf.Find(S(json, "id"), DateTime.Now) is { } kept ? Reply.Json(200, Picture(kept, true)) : Reply.Error(404, "That picture is gone. Pictures are kept for a quarter of an hour."),
+            ("POST", "/phone/video") => p.Video.Choose(S(json, "camera")) is (var camera, var problem) && camera is null ? Reply.Error(503, problem!)
+                : new Reply(200, "application/octet-stream", []) { Goes = (to, stop) => p.Video.ServeAsync(phone, camera!, to, stop) },
             ("POST", "/phone/live") => await LiveAsync(json, ct).ConfigureAwait(false),
             ("POST", "/phone/history") => Reply.Json(200, Sessions(S(json, "query"))),
             _ => await SpeechAsync(S(json, "text"), ct).ConfigureAwait(false),
@@ -84,7 +86,7 @@ internal sealed class PhoneApi(PhoneParts p)
         return new()
         {
             ["api"] = Level, ["version"] = p.Version, ["private"] = isPrivate, ["now"] = At(DateTime.Now), ["zone"] = TimeZoneInfo.Local.Id, ["owner"] = p.Config.OwnerName,
-            ["model"] = p.Config.Model.Name, ["vision"] = p.Config.Vision.Enabled, ["listen_mode"] = p.Brain.ListenMode, ["pictures"] = true,
+            ["model"] = p.Config.Model.Name, ["vision"] = p.Config.Vision.Enabled, ["listen_mode"] = p.Brain.ListenMode, ["pictures"] = true, ["video"] = true,
             // Where he can be heard. A place without a way to speak there is listed with the reason, never as if it worked.
             ["outputs"] = Rows(
             [

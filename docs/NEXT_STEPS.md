@@ -1,5 +1,13 @@
 # Next steps
 
+## 2026-12-27 (11:00): cameras live in the app
+
+He asked for live video of his desk and got "I can't find an app called live video", or one picture. Three causes: a live view asked for on the phone was turned into a picture on purpose (`Pictures`), wordings without "camera" went to the desktop, and there was no video encoder on the server.
+Now: docs/LINUX_SERVER.md, "A camera live in the app". Code: `VideoTalk.cs`, `LiveVideo.cs`, `V4l2Cameras.WatchAsync`; in the app `LiveVideo.swift`, `LiveView.swift` (branch `ios-2.0`, version 2.1.0).
+Verified with this code and both real cameras, in a throwaway program and not yet the service: 30 pictures a second, 80 ms behind the camera, 2.5 Mbit/s, first picture 0.1 s after connecting (0.5 s after asking); one decoded and looked at; a still for his eyes during the stream; the other camera in the same
+connection after 1.1 s; at 0.56 Mbit/s it stepped down to 360p and stayed under 0.2 s behind; the camera closed within a second of the end. 499 tests, no warnings.
+NOT RUN: through the installed service, on his iPhone, over mobile data, for hours.
+
 ## 2026-12-27 (03:30): the TV's HDMI numbers were wrong
 
 He asked for HDMI 1 and got 2, asked for 2 and got 3. The cause: the code took the first MediaTek input that showed Server 2 (`HW5`) for HDMI 1 and counted on from there. Nobody had read the number on the TV. No menu steps or counting from zero were involved.

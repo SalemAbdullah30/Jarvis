@@ -37,6 +37,8 @@ public interface ICameraSource
     IReadOnlyList<CameraInfo> Cameras();
     /// <summary>One fresh picture, or why there's none. Never an old one.</summary>
     Task<CameraShot> TakeAsync(string id, bool fine, CancellationToken ct);
+    /// <summary>Every picture as it's taken, until it's cancelled (null) or the camera ends it (why). The camera is let go with the last one watching.</summary>
+    Task<string?> WatchAsync(string id, Action<CameraShot> frame, CancellationToken ct) => Task.FromResult<string?>("that camera can't send live video yet");
 }
 
 /// <summary>All his cameras together, and which one is meant.</summary>
@@ -83,6 +85,9 @@ public sealed class CameraBook(params ICameraSource[] sources)
         var at = up.FindIndex(c => c.Id == current?.Id);
         return up.Count == 0 || up.Count == 1 && at == 0 ? null : up[(at + 1) % up.Count];
     }
+
+    public Task<string?> WatchAsync(CameraInfo camera, Action<CameraShot> frame, CancellationToken ct) =>
+        camera.Problem is { } off ? Task.FromResult<string?>(off) : sources.FirstOrDefault(s => s.Cameras().Any(c => c.Id == camera.Id)) is { } source ? source.WatchAsync(camera.Id, frame, ct) : Task.FromResult<string?>($"{camera.Said} isn't connected");
 
     /// <summary>One checked picture: whole, with something to see in it, and taken after it was asked for. An old one is tried again once, then refused.</summary>
     public async Task<CameraShot> TakeAsync(CameraInfo camera, bool fine, CancellationToken ct)

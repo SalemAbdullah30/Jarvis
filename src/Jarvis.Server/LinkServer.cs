@@ -10,6 +10,8 @@ namespace Jarvis.Server;
 /// <summary>One answer: status, content type and bytes.</summary>
 internal sealed record Reply(int Status, string ContentType, byte[] Body)
 {
+    /// <summary>Goes on sending after the head, until it's done or the other side is gone.</summary>
+    public Func<Stream, CancellationToken, Task>? Goes { get; init; }
     public static Reply Json(int status, JsonNode body) => new(status, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(body.ToJsonString()));
     public static Reply Error(int status, string message) => Json(status, new JsonObject { ["error"] = message });
 }
@@ -111,6 +113,16 @@ internal sealed class LinkServer(int port, bool allowTailscale, Func<HttpRequest
                 return;
             }
             var reply = await handle(request, body, remote, timeout.Token).ConfigureAwait(false);
+            if (reply.Goes is { } goes)
+            {
+                timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+                client.NoDelay = true;
+                // TCP_NOTSENT_LOWAT: what waits, waits here, where it can still be left out, and not in the kernel as seconds of old video.
+                try { client.Client.SetRawSocketOption(6, 25, BitConverter.GetBytes(16 * 1024)); } catch (SocketException) { }
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: {reply.ContentType}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"), timeout.Token).ConfigureAwait(false);
+                await goes(stream, timeout.Token).ConfigureAwait(false);
+                return;
+            }
             await Send(stream, reply, timeout.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException)
