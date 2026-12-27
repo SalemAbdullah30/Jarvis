@@ -66,7 +66,7 @@ fetch() {
 
 say "1/6  Ubuntu packages"
 apt-get update -qq
-apt-get install -y -qq git curl ca-certificates alsa-utils build-essential cmake bzip2 unzip python3 playerctl >/dev/null
+apt-get install -y -qq git curl ca-certificates alsa-utils build-essential cmake bzip2 unzip python3 playerctl gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly >/dev/null
 if ! command -v dotnet >/dev/null || ! dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
   apt-get install -y -qq dotnet-sdk-10.0 >/dev/null 2>&1 \
     || die ".NET 10 isn't in this Ubuntu's repositories. JARVIS needs Ubuntu 24.04 or newer (or Microsoft's .NET packages)."

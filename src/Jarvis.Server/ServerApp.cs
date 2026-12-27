@@ -61,6 +61,7 @@ internal sealed class ServerApp : IDisposable
     private readonly Sight _sight;
     private readonly Pictures _pictures;
     private readonly LiveVision _live;
+    private readonly LiveVideo _video;
     private readonly PhoneApi _phone;
     private readonly TvPlaces _tvs;
     private Jarvis.Core.Tv.TvTalk _tv => _tvs.Now;
@@ -176,13 +177,14 @@ internal sealed class ServerApp : IDisposable
         history.Forgotten += _sight.Forget;
         _pictures = new Pictures(config.Vision, _sight, _desktop);
         _live = new LiveVision(config.Vision, _sight, _eyes, () => _brain!.Busy || _voice.Speaking);
+        _video = new LiveVideo(config.Vision, _sight);
         history.Forgotten += _ => _pictures.Shelf.Clear();
         _tvs = new TvPlaces(paths.Data, paths.Resolve("tools/androidtv"));
         _tvs.Changed += () => _ = Task.Run(SoundFollowsTvAsync);
-        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts, mailTalk, new CalendarTalk(_accounts)), _sight, _pictures, _live, _tvs);
+        _brain = new ServerBrain(config, paths, model, conversation, _pc, _voice, _desktop, _memory, actions, devices, incidentTalk, control, automations, agenda, agendaTalk, routines, recall, history, _assistant, new HomeDevices(things, []), new Skills(taskTalk, managed, prefsTalk, research, accountsTalk, _accounts, mailTalk, new CalendarTalk(_accounts)), _sight, _pictures, _live, _video, _tvs);
         _assistant.Do = (said, speak, ct) => _brain.HandleAsync(said, From.Schedule, speak, ct, owner: true);
         _phone = new PhoneApi(new(config, Version, agenda, tasks, runs, prefs, _memory, history, routines, _accounts, management, _assistant, _automations, automations, _registry, _monitor,
-            _incidents, _watcher, _push, _sight, _pictures, _live, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff, RoomAsync, ChangeRoomAsync, TvAsync),
+            _incidents, _watcher, _push, _sight, _pictures, _live, _video, _eyes, _brain, _voice, _pc, things, Runnable, workflowsOff, RoomAsync, ChangeRoomAsync, TvAsync),
             new(new Jarvis.Core.Phone.SessionBook(Path.Combine(paths.Data, "conversations.json")), readings, watch, limitsFile, _apns, _desktop, _tvs, mailTalk, actions));
         history.Forgotten += day => { if (day is null) _phone.Names.Forget(null); };
         _brain.UseTones(_speaker.PlayWavAsync);
@@ -556,6 +558,8 @@ internal sealed class ServerApp : IDisposable
             };
         }
 
+        // The app says in each request what it can show. Cameras go through Tailscale only.
+        if (request.Headers.GetValueOrDefault("X-Jarvis-Can", "").Contains("video", StringComparison.Ordinal) && Jarvis.Core.Vision.CameraNetwork.Private(remote)) _video.Seen(who!.Id);
         switch (request.Method, request.Path)
         {
             case ("GET", "/phone/state"):
@@ -630,7 +634,7 @@ internal sealed class ServerApp : IDisposable
         }
         try
         {
-            await _brain.HandleAsync(text, From.Phone, speak, CancellationToken.None, answered: Answer, superseded: _turns.Superseded(phone, turn), showsPictures: shows).ConfigureAwait(false);
+            await _brain.HandleAsync(text, From.Phone, speak, CancellationToken.None, answered: Answer, superseded: _turns.Superseded(phone, turn), showsPictures: shows, phone: phone).ConfigureAwait(false);
         }
         catch (Exception ex) when (!answered)
         {
@@ -656,6 +660,8 @@ internal sealed class ServerApp : IDisposable
             ["pictures"] = new JsonArray([.. (last?.Pictures ?? []).Select(p => (JsonNode)PhoneApi.Picture(p, false))]),
             ["steps"] = new JsonArray([.. (last?.Steps ?? []).Select(s => (JsonNode)new JsonObject { ["asked"] = s.Asked, ["status"] = s.Status, ["say"] = s.Say })]),
         };
+        // Open this camera's live picture now: once for each n.
+        state["video"] = _video.For(phone) is { } offer ? new JsonObject { ["n"] = offer.N, ["camera"] = offer.Camera.Id, ["role"] = offer.Camera.Role, ["name"] = offer.Camera.Name } : null;
         // While he works on this phone's own request: "2 of 4, go to YouTube".
         state["doing"] = _turns.Waiting(phone) && _brain.Doing is { } doing ? new JsonObject { ["step"] = doing.Step, ["of"] = doing.Of, ["what"] = doing.What } : null;
         return state;
@@ -669,7 +675,7 @@ internal sealed class ServerApp : IDisposable
         ["pc"] = "Home server",
         ["notices"] = _watcher.Unread, ["mode"] = Muted ? "Muted" : "Home server",
         ["gaming"] = false,
-        ["looking"] = _sight.Looking || _live.On || _pictures.LiveRoles.Count > 0, ["live"] = new JsonArray([.. _live.Roles.Union(_pictures.LiveRoles).Select(r => (JsonNode)r)]), ["live_until"] = _live.Until?.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture), ["speaking"] = _voice.Speaking, ["voice_problem"] = _brain.LastVoiceProblem,
+        ["looking"] = _sight.Looking || _live.On || _pictures.LiveRoles.Count > 0 || _video.Watching, ["live"] = new JsonArray([.. _live.Roles.Union(_pictures.LiveRoles).Union(_video.Roles).Select(r => (JsonNode)r)]), ["live_until"] = _live.Until?.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture), ["speaking"] = _voice.Speaking, ["voice_problem"] = _brain.LastVoiceProblem,
         ["last"] = new JsonObject
         {
             // The app shows "problem" in place of the reply, so it gets his full sentence, never an internal code.
@@ -868,6 +874,7 @@ internal sealed class ServerApp : IDisposable
         _voiceOnly.Dispose();
         _whisper.Dispose();
         _live.Dispose();
+        _video.Dispose();
         _pictures.Dispose();
         _sight.Dispose();
         _eyes.Dispose();

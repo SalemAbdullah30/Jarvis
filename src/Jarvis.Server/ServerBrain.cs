@@ -24,7 +24,7 @@ internal sealed record TurnResult(ServerAct Act, string Reply, string? Problem, 
 /// </summary>
 internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructure.AppPaths paths, OllamaChat model, Conversation conversation,
     PcLink pc, RoomVoice voice, DesktopLink desktop, Jarvis.Core.Chat.LongTermMemory memory, ActionMemory actions, DeviceDialog devices, Jarvis.Core.Watch.WatchTalk incidents, Jarvis.Core.Control.ControlDialog control, Jarvis.Core.Automations.AutomationDialog automations,
-    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight, Pictures pictures, LiveVision live, TvPlaces tvs)
+    Agenda agenda, AgendaTalk agendaTalk, RoutineBook routines, RecallTalk recall, ConversationHistory history, Assistant assistant, HomeDevices home, Skills skills, Sight sight, Pictures pictures, LiveVision live, LiveVideo video, TvPlaces tvs)
 {
     private Jarvis.Core.Tv.TvTalk tv => tvs.Now;
     private bool _elsewhere; // another computer is on the TV, and he didn't say "on Server 2": nothing is done on this one unseen
@@ -48,6 +48,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     public (int Step, int Of, string What)? Doing { get; private set; }
     private bool _arabic; // the request being answered; one at a time
     private int _depth;
+    private string? _phone; // the one that asked this
     private bool _phoneShows; // his app, when it last asked, could show pictures
     private bool _looked; // in this request, if only as one of its steps
     private readonly FileTalk _files = new(desktop, actions);
@@ -143,10 +144,15 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
 
     /// <param name="superseded">He has asked something newer from the same place: a reply still being thought up is dropped, an action never is.</param>
     /// <param name="answered">Told the reply as soon as it's there, before it's read out.</param>
-    public async Task<TurnResult> HandleAsync(string request, From from, bool speak, CancellationToken ct, bool? owner = null, Action<TurnResult>? answered = null, CancellationToken superseded = default, bool showsPictures = false)
+    public async Task<TurnResult> HandleAsync(string request, From from, bool speak, CancellationToken ct, bool? owner = null, Action<TurnResult>? answered = null, CancellationToken superseded = default, bool showsPictures = false, string? phone = null)
     {
+        var talking = voice.Speaking;
         if (from != From.Room) voice.Stop(); // still reading out the last answer: he has moved on
-        if (EmergencyStop(request) && Halt())
+        // "Stop" is about what he's saying or doing; with nothing of that, or "stop everything", it's the live picture as well.
+        var ending = EmergencyStop(request);
+        var closes = ending && video.Watching && (!talking && !Busy || request.Contains("everything", StringComparison.OrdinalIgnoreCase) || request.Contains("emergency", StringComparison.OrdinalIgnoreCase));
+        if (closes) video.Stop("he said stop");
+        if (ending && (Halt() | closes))
         {
             voice.Stop();
             var stopped = new TurnResult(ServerAct.Stop, "Stopped.", null);
@@ -155,7 +161,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             return stopped;
         }
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var result = await AnswerAsync(request, from, clock, ct, owner, superseded, showsPictures).ConfigureAwait(false);
+        var result = await AnswerAsync(request, from, clock, ct, owner, superseded, showsPictures, phone).ConfigureAwait(false);
         answered?.Invoke(result);
         // Read out after the next request may start: a long answer used to hold up everything asked meanwhile.
         if (speak && result.Reply.Length > 0)
@@ -166,7 +172,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         return result;
     }
 
-    private async Task<TurnResult> AnswerAsync(string request, From from, System.Diagnostics.Stopwatch clock, CancellationToken ct, bool? owner, CancellationToken superseded, bool showsPictures)
+    private async Task<TurnResult> AnswerAsync(string request, From from, System.Diagnostics.Stopwatch clock, CancellationToken ct, bool? owner, CancellationToken superseded, bool showsPictures, string? phone)
     {
         live.GiveWay();
         await _one.WaitAsync(ct).ConfigureAwait(false);
@@ -186,6 +192,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             assistant.Checking = skills.Research.Trial = sight.Trial = from == From.Check;
             _looked = false;
             if (from == From.Phone) _phoneShows = showsPictures;
+            _phone = phone;
             try { result = await DecideAsync(English(clean), from, owner ?? from != From.Room, acting.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { result = new TurnResult(ServerAct.Stop, actions.Last?.Id == before ? "Stopped." : "I stopped part-way. Say \"undo that\" to take back what was done.", "stopped"); }
             if (_arabic && ArabicRequests.Answer(result.Reply) is { } inArabic) result = result with { Reply = inArabic, Spoken = result.Reply };
@@ -228,6 +235,43 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         }
     }
 
+    private async Task<TurnResult> ShowAsync(Jarvis.Core.Vision.PictureOrder order, string request, From from, CancellationToken ct)
+    {
+        var shown = await pictures.DoAsync(order, request, from == From.Phone, _phoneShows, DateTime.Now, ct).ConfigureAwait(false);
+        // It's on this computer's screen; that's only on the TV while the TV shows this computer.
+        if (tv.ShowsMe == false && shown is { Problem: null } && shown.Say.Contains("on the TV", StringComparison.Ordinal))
+            return new TurnResult(ServerAct.Look, $"It's on Server 2's screen, but the TV is {(tv.State.On == false ? "off" : $"showing {tv.Front}")}. Say \"switch back to Jarvis\" to see it.", "the TV shows something else", shown.Private, Pictures: shown.ForPhone);
+        return new TurnResult(ServerAct.Look, shown.Say, shown.Problem, shown.Private, Pictures: shown.ForPhone);
+    }
+
+    private Jarvis.Core.Vision.VideoOrder? Filmed(string request) => Jarvis.Core.Vision.VideoTalk.Parse(request, video.Watching);
+
+    private async Task<TurnResult?> VideoAsync(string request, From from, bool his, CancellationToken ct)
+    {
+        if (Filmed(request) is not { } order) return null;
+        var phone = from == From.Phone ? _phone : from == From.Room ? video.Near : null;
+        // With an order for something else in the same breath: step by step, further down.
+        if (_depth < 3 && RoutineBook.Steps(request, Step) is { Count: >= 2 } parts && RoutineBook.Several(parts) && parts.Any(p => Filmed(English(p)) is null)) return null;
+        // "Close it" is about a window he opened since.
+        if (order.Verb == Jarvis.Core.Vision.VideoVerb.Stop && video.Since is { } since && actions.Last is { } did && did.At > since && System.Text.RegularExpressions.Regex.IsMatch(request, @"\b(?:it|that|this)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return null;
+        if (!his) return new TurnResult(ServerAct.Look, "Only the owner can open a camera.", "not his");
+        _looked = true;
+        // On the TV if he said so; also when it's said in the room with no app open, or typed on the server.
+        if (order.Tv || order.Verb == Jarvis.Core.Vision.VideoVerb.Show && phone is null && !video.Watching)
+            return await ShowAsync(new(Jarvis.Core.Vision.PictureVerb.Show, Jarvis.Core.Vision.PictureSource.Camera, order.Both ? [Jarvis.Core.Vision.CameraRole.User, Jarvis.Core.Vision.CameraRole.Desk] : order.Role is { } one ? [one] : [], Jarvis.Core.Vision.PicturePlace.Tv, false, true), request, from, ct).ConfigureAwait(false);
+        if (order.Verb == Jarvis.Core.Vision.VideoVerb.Stop)
+        {
+            var also = false;
+            if (live.On) { live.Stop(live.Roles, "he said so"); also = true; }
+            if (pictures.LiveRoles.Count > 0) { await pictures.CloseAsync(ct).ConfigureAwait(false); also = true; }
+            if (also && !video.Watching) return new TurnResult(ServerAct.Look, "Closed.", null);
+        }
+        else if (phone is not null && !video.Can(phone) && !video.Watching)
+            return new TurnResult(ServerAct.Look, "Live video needs the newest version of my app on your phone. Until then I can show it on the TV: say \"show my desk live on the TV\".", "the app is older");
+        var (say, problem) = await video.DoAsync(order, phone, DateTime.Now, ct).ConfigureAwait(false);
+        return new TurnResult(ServerAct.Look, say, problem);
+    }
+
     private async Task<TurnResult> DecideAsync(string request, From from, bool his, CancellationToken ct)
     {
         if (his && await ComputerAsync(request, ct).ConfigureAwait(false) is { } chosen_) return chosen_;
@@ -240,6 +284,8 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
             if (await tv.HandleAsync(request, his, DateTime.Now, ct).ConfigureAwait(false) is { } switched) return new TurnResult(ServerAct.Control, switched.Say, switched.Ok ? null : "tv");
         }
         finally { tv.Announce = null; }
+        // A camera live in his app. Before the desktop, which takes "open the live video of my desk" for a program.
+        if (await VideoAsync(request, from, his, ct).ConfigureAwait(false) is { } filmed) return filmed;
         if (_elsewhere)
         {
             // The main PC is chosen: what's for a computer goes to the JARVIS there.
@@ -307,11 +353,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
         if (Pictured(request) is { } wanted && !(_depth < 3 && RoutineBook.Steps(request, Step) is { Count: >= 2 } apart && RoutineBook.Several(apart) && Jarvis.Core.Vision.PictureTalk.Join(apart) is { Count: >= 2 } joined && joined.Any(s => Pictured(s) is null && One(s))))
         {
             _looked = wanted.Source == Jarvis.Core.Vision.PictureSource.Camera;
-            var shown = await pictures.DoAsync(wanted, request, from == From.Phone, _phoneShows, DateTime.Now, ct).ConfigureAwait(false);
-            // It's on this computer's screen; that's only on the TV while the TV shows this computer.
-            if (tv.ShowsMe == false && shown is { Problem: null } && shown.Say.Contains("on the TV", StringComparison.Ordinal))
-                return new TurnResult(ServerAct.Look, $"It's on Server 2's screen, but the TV is {(tv.State.On == false ? "off" : $"showing {tv.Front}")}. Say \"switch back to Jarvis\" to see it.", "the TV shows something else", shown.Private, Pictures: shown.ForPhone);
-            return new TurnResult(ServerAct.Look, shown.Say, shown.Problem, shown.Private, Pictures: shown.ForPhone);
+            return await ShowAsync(wanted, request, from, ct).ConfigureAwait(false);
         }
 
         if (await sight.HandleAsync(request, DateTime.Now, ct).ConfigureAwait(false) is { } seen) return Saw(seen, request, his);
@@ -531,7 +573,7 @@ internal sealed class ServerBrain(ServerConfig config, Jarvis.Core.Infrastructur
     }
 
     /// <summary>One step of what he asks for now. A look counts here, and not in <see cref="Runnable"/>: the cameras are for when he asks, not for a schedule.</summary>
-    private bool Step(string said) => Pictured(English(said)) is not null || Jarvis.Core.Vision.LiveTalk.Parse(English(said), live.On) is not null || Jarvis.Core.Vision.VisionTalk.Parse(English(said)) is not null || One(said);
+    private bool Step(string said) => Filmed(English(said)) is not null || Pictured(English(said)) is not null || Jarvis.Core.Vision.LiveTalk.Parse(English(said), live.On) is not null || Jarvis.Core.Vision.VisionTalk.Parse(English(said)) is not null || One(said);
 
     private Jarvis.Core.Vision.PictureOrder? Pictured(string said) => Jarvis.Core.Vision.PictureTalk.Parse(said, pictures.Recent(DateTime.Now));
 
