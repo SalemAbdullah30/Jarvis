@@ -181,6 +181,7 @@ else
 fi
 bash "$SRC/scripts/linux/vision-model.sh" && ok "the model that looks through the cameras" || warn "the vision model wasn't installed (see above); everything else is. Again: sudo bash $SRC/scripts/linux/vision-model.sh"
 bash "$SRC/scripts/linux/wake-model.sh" && ok "the wake word (Hey Jarvis)" || warn "the wake word models weren't installed (see above); everything else is. Again: sudo bash $SRC/scripts/linux/wake-model.sh"
+bash "$SRC/scripts/linux/tv-library.sh" && ok "the TV remote's library" || warn "the TV remote's library wasn't installed (see above); everything else is. Again: sudo bash $SRC/scripts/linux/tv-library.sh"
 chown jarvis:jarvis "$ROOT"
 chown -R jarvis:jarvis "$ROOT"/{app,config,data,tools,models}
 chmod 0700 "$ROOT/data"

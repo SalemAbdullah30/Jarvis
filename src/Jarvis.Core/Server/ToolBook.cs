@@ -63,6 +63,11 @@ public static partial class ToolBook
         new("show_screen", "pictures", "a picture of the computer's screen, for the app", "", "", ToolPermission.OnlyHis, "the app fetches it", "send my screen to my phone"),
         new("live_vision", "pictures", "keep looking through a camera, for ten minutes at most", "", "me or desk", ToolPermission.OnlyHis, "new pictures keep coming", "keep looking at {where}"),
         new("settings", "computer", "open a settings page", "the page", "", ToolPermission.Free, Window, "open the {what} settings"),
+        new("tv_input", "tv", "switch the TV to a computer, which his orders are for from then on", "", "server 1 or server 2", ToolPermission.OnlyHis, "the TV reports that its inputs opened; which one, he's asked", "switch the tv to {where}"),
+        new("tv_power", "tv", "turn the TV on or off", "", "on or off", ToolPermission.OnlyHis, "the TV reports it", "turn {where} the tv"),
+        new("tv_volume", "tv", "the TV's own volume", "", "up or down", ToolPermission.OnlyHis, "the TV reports it", "tv volume {where}"),
+        new("tv_app", "tv", "open an app on the TV", "youtube, netflix, prime video …", "", ToolPermission.OnlyHis, "the TV reports the app in front", "open {what} on the tv"),
+        new("tv_key", "tv", "press a button of the TV's remote", "home, back, up, down, left, right or ok", "", ToolPermission.OnlyHis, "home is reported by the TV, the others aren't", "press {what} on the tv"),
         new("lock", "computer", "lock the screen", "", "", ToolPermission.OnlyHis, "the lock is asked afterwards", "lock the screen"),
     ];
 

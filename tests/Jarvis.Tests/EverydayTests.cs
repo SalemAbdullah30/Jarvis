@@ -116,7 +116,7 @@ internal static class EverydayTests
         t.Test("everyday: the planner only picks from the list of tools, in his words, and every tool is an order the rules know", () =>
         {
             bool Known(string s) => FileOrders.Parse(s) is not null || ContextOrders.ParseAll(s).Count > 0 || Jarvis.Core.Vision.PictureTalk.Parse(s) is not null || Jarvis.Core.Vision.LiveTalk.Parse(s, false) is not null;
-            foreach (var tool in ToolBook.All)
+            foreach (var tool in ToolBook.All.Where(x => x.Area != "tv")) // those are in TvTests
             {
                 var where = tool.Name switch { "place_window" => "left", "volume" => "up", "show_camera" or "live_vision" => "me", _ => "documents" };
                 var what = tool.Name switch { "settings" => "wifi", "open_site" => "youtube", _ => "budget" };

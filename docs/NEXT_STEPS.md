@@ -1,5 +1,22 @@
 # Next steps
 
+## 2026-12-27 (03:30): the TV's HDMI numbers were wrong
+
+He asked for HDMI 1 and got 2, asked for 2 and got 3. The cause: the code took the first MediaTek input that showed Server 2 (`HW5`) for HDMI 1 and counted on from there. Nobody had read the number on the TV. No menu steps or counting from zero were involved.
+Now the numbers are learned from what he reads on the TV (docs/LINUX_SERVER.md, "Which input is which"); the old guesses are dropped at the first start. A first request during the TV's screensaver also failed; the screensaver is now closed first.
+Verified by tests only, with a simulated TV in three different orders: all three inputs from each other, twice, from Home and from the screensaver. NOT RUN on the TV: all of it, until this is installed and he has answered `jarvis tv learn`.
+The desk camera: it left the USB bus at 02:30:45, 25 minutes before the deploy, and its port got only errors (-71) when it tried to come back. Not the software. NOT RUN: the camera checks, until it's plugged in again.
+
+## 2026-12-27 (03:00): the Android TV, and which computer is on it
+
+How to use it, what this TV does and doesn't obey, and the app's part: docs/LINUX_SERVER.md, "The TV, and which computer is on it". Code: `Jarvis.Core/Tv/TvTalk.cs`, `TvLink.cs`, `tv-remote.py`.
+Verified on his real TV with this code, in a throwaway program and not yet the service: pairing; volume, mute, power off and on, Home, YouTube, Netflix and Prime Video, each as the TV reported it; an app that isn't installed is said to be
+missing; started with a wrong address it found the TV by its Bluetooth address in about 20 s. Server 2's picture came up: **he saw it** (its HDMI number was taken wrongly, see above). The limited agent ran for a moment on spare ports here: it refused commands, files, pictures, typing, terminals and the microphone.
+493 tests; server and Windows app build without warnings.
+**Not confirmed: HDMI 2.** The TV opens its inputs, but server 1's cable is faulty and a new one is coming, so nobody has seen its picture there.
+**His voice isn't heard while the TV shows HDMI 2**, until a speaker is connected or the agent on server 1 is approved. A test tone at normal volume wasn't found by the BRIO's microphone, so which input is showing can't be checked by sound that way.
+NOT RUN: all of it through the installed service, by voice and from the app; the output moving to another speaker; a real change of the TV's address; anything on server 1 (see docs/DEVICE_AGENTS.md).
+
 ## 2026-12-27: the iPhone app 2.0.0, and the server's screens for it
 
 How it works: ios/README.md and docs/LINUX_SERVER.md, "The iPhone app (2.0)". The app is rebuilt in SwiftUI (iOS 17 and later) with five tabs; `PhoneApi.cs` gives it cameras,

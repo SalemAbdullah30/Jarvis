@@ -14,7 +14,7 @@ namespace Jarvis.Server;
 /// "listen" gives the microphone (16 kHz, 16-bit, mono; a tenth of a second without echo and noise, then the same tenth as it came in, and so on) until it's unplugged or the caller goes; "play" takes sound and plays it on
 /// the output in use; "devices", "output" and "volume" show and choose. Nothing is written to disk.
 /// </summary>
-internal sealed class SoundDoor(int port, string key) : IDisposable
+internal sealed class SoundDoor(int port, string key, bool limited = false) : IDisposable
 {
     private const string Pipes = "pipewire";
     private readonly CancellationTokenSource _stop = new();
@@ -58,6 +58,7 @@ internal sealed class SoundDoor(int port, string key) : IDisposable
             if (await SoundLink.LineAsync(stream, hello.Token) is not { } line || JsonNode.Parse(line) is not JsonObject ask) return;
             string S(string name) => ask[name]?.ToString() ?? "";
             if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(S("key")), Encoding.UTF8.GetBytes(key))) { await SoundLink.SendAsync(stream, new() { ["ok"] = false, ["problem"] = "refused" }, _stop.Token); return; }
+            if (limited && !AgentLimits.Sound(S("do"))) { await SoundLink.SendAsync(stream, new() { ["ok"] = false, ["problem"] = "not allowed on this computer" }, _stop.Token); return; }
             switch (S("do"))
             {
                 case "listen": await ListenAsync(client, stream, S("mic")); break;

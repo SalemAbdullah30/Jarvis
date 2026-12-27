@@ -95,7 +95,8 @@ public sealed partial class ListenGate(string mode, TimeSpan followUp)
     [GeneratedRegex(@"\bj[ae]rv[iu]s\b", RegexOptions.IgnoreCase)]
     private static partial Regex NamedRegex();
 
-    [GeneratedRegex(@"[\s,]+(?:hey\s+)?j[ae]rv[iu]s\s*([.!?]?)$", RegexOptions.IgnoreCase)]
+    // Not in "switch back to Jarvis": there it's where he wants to go. With a comma it's his name again.
+    [GeneratedRegex(@"(?:\s*,[\s,]*|(?<!\b(?:back|(?:switch|change|go|turn|move|return|take|bring)\b.{0,25})\s+(?:to|onto))\s+)(?:hey\s+)?j[ae]rv[iu]s\s*([.!?]?)$", RegexOptions.IgnoreCase)]
     private static partial Regex Trailing();
 
     [GeneratedRegex(@"^(?:(?:ok(?:ay)?|thanks?|thank you)[\s,]*)?(?:jarvis[\s,]*)?(?:stand\s*by|that'?s (?:all|it)|we'?re done|go to sleep|never ?mind|nevermind)(?:[\s,]+(?:jarvis|thanks|thank you|sir))*[.!]?$", RegexOptions.IgnoreCase)]

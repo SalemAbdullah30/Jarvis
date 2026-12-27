@@ -27,7 +27,7 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
             Log.Write($"Desktop helper: {problem}");
             return 1;
         }
-        using var sound = new SoundDoor(config.Desktop.SoundPort, key);
+        using var sound = new SoundDoor(config.Desktop.SoundPort, key, config.Desktop.Limited);
         if (sound.Start() is { } silent) Log.Write($"Room sound: {silent}");
         var shell = await GnomeShell.CallAsync("Version", CancellationToken.None);
         Log.Write(shell?["ok"]?.GetValue<bool>() == true
@@ -64,6 +64,7 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
 
     private async Task<Reply> AnswerAsync(HttpRequestHead request, Func<string, string> S, JsonObject json, CancellationToken ct)
     {
+        if (config.Desktop.Limited && !AgentLimits.Path(request.Path)) return Reply.Error(403, AgentLimits.No);
         switch (request.Method, request.Path)
         {
             case ("GET", "/desktop/status"):
@@ -87,6 +88,11 @@ internal sealed class DesktopHelper(ServerConfig config, string key)
                 return Reply.Json(200, await Desktop.StateAsync(ct) ?? new JsonObject { ["ok"] = false, ["error"] = Desktop.NoExtension });
             case ("POST", "/desktop/do"):
                 if (!Enum.TryParse<DesktopKind>(S("kind"), true, out var kind)) return Reply.Error(400, "unknown kind");
+                if (config.Desktop.Limited)
+                {
+                    var open = ((await GnomeShell.CallAsync("Windows", ct))?["windows"] as JsonArray ?? []).Select(w => new WindowInfo(w?["id"]?.ToString() ?? "", w?["app"]?.ToString() ?? "", w?["app_id"]?.ToString() ?? "", "", false, false, false, false)).ToList();
+                    if (AgentLimits.Refuse(new(kind, S("target"), S("value"), S("window"), S("app")), open) is { } no) return Reply.Json(200, new JsonObject { ["ok"] = false, ["say"] = no });
+                }
                 var sound = kind is DesktopKind.VolumeUp or DesktopKind.VolumeDown or DesktopKind.VolumeSet or DesktopKind.Mute or DesktopKind.Unmute
                     ? DesktopSpeech.Volume((await Tool.RunAsync("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], TimeSpan.FromSeconds(5), ct)).Output) : null;
                 var (ok, say) = await new Desktop().DoAsync(new DesktopCommand(kind, S("target"), S("value"), S("window"), S("app")), ct);
