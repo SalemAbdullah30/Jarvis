@@ -276,6 +276,27 @@ without administrator rights, starts at Windows login, and connects again by its
 If it doesn't work: `%LOCALAPPDATA%\JARVIS\Camera\camera.log`; Windows Settings > Privacy & security > Camera > "Let desktop apps access your camera".
 Remove: `powershell -ExecutionPolicy Bypass -File Install-JarvisCamera.ps1 -Uninstall`, and on the server `jarvis devices`, `jarvis forget ID`.
 
+## The iPhone app (2.1)
+
+On top of 2.0, signed and through Tailscale only like the rest (`src/Jarvis.Server/PhoneMore.cs`). GET gives, POST changes; an answer with `ok` false has the reason in `say`.
+
+| Path | What |
+|---|---|
+| `/phone/accounts` | accounts and the state of Canvas; `what`: client, begin, finish, canvas, sync, feed, rename, notify, disconnect |
+| `/phone/mail` | `what`: list, read, summary, unread_summary, reply; draft, send (needs `confirmed`) |
+| `/phone/calendar`, `/phone/event` | everything between two days; a new event in the calendar he chose |
+| `/phone/notices`, `/phone/push` | the notice centre; the app's address at Apple |
+| `/phone/session` | new, continue, rename, delete a conversation |
+| `/phone/computers` | which computer his orders are for |
+| `/phone/desktop`, `/phone/screen`, `/phone/touch` | Server 2's windows, apps, folders; its picture; touch and keys on it |
+| `/phone/chart`, `/phone/limits` | measurements of a week; when he's warned (`data/limits.json`, `config/watch.json` stays as it is) |
+| `/phone/seen`, `/phone/document` | what he noted of what he saw; a question about a document |
+
+- **Email and documents are read by the local model without any tools**, so nothing written in them can make him do something.
+- **Canvas:** the feed is read every half hour. A valid one without assignments says "Canvas connected successfully. No upcoming assignments."; a link that never worked, one that stopped working, no connection and a fault of Canvas are told apart, and only the first isn't kept.
+- **Touch control** works on Server 2's own Ubuntu only, never while it's locked; a limited agent (Server 1) refuses it. Folders: his home without hidden files, programs aren't started.
+- **Two TVs:** `data/tv` (Android TV) and `data/tv-vizio` (VIZIO OS). The one that answers is used. The VIZIO TV reports its input, so it's shown as checked; the Android TV doesn't, so he's asked.
+
 ## The iPhone app (2.0)
 
 `ios/README.md` is about the app. On the server, `PhoneApi.cs` answers its screens with what the rest of JARVIS already keeps or measures. Every request is signed by a

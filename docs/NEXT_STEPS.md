@@ -1,5 +1,19 @@
 # Next steps
 
+## 2026-12-27 (11:00): the iPhone app 2.1.0, server 3.4.0
+
+How it works: ios/README.md and docs/LINUX_SERVER.md, "The iPhone app (2.1)". What he has to provide himself for email, instant alerts and the second TV: docs/ACCOUNTS_AND_ALERTS.md.
+
+New on the server: `Accounts.cs` (several Google, Microsoft and iCal accounts; `google.json` is taken over and left in place for going back), `Jarvis.Core/Mail`, `CalendarTalk`, `IcsCalendar` (repetitions, time zones),
+`CanvasReport` (an empty calendar is a connected one), `VizioLink`/`TvPlaces`, `ApnsSender`, `PhoneMore.cs`, `RemoteInput.cs`, `Jarvis.Core/Phone/PhoneBooks.cs` (conversation names, charts, memory kinds).
+Notices are kept for the app also when no phone is signed up. Apple's push is used once there's a key and an app that got a token; otherwise the Jarvis Alerts page as before, never both.
+
+Verified: 502 tests; the server built and started once on another Linux machine, and every new request, signed, answered there (without accounts, desktop, TV or models, so mostly what it says when those are missing).
+The app: compiled and unit-tested by GitHub, unsigned IPA.
+**NOT RUN:** everything on his iPhone; Google and Microsoft sign-in, reading, drafts, sending and events with real accounts; his real Canvas feed; the VIZIO TV (written from its published interface, never tried on one); Apple's push;
+touch control, folders and windows on Server 2's real desktop; voice enrolment from the app; the switch between computers with the TV.
+Not built: Home Screen widgets and Live Activities (they need a second signed part and an App Group), remote control of Server 1 and of the Windows PC (agent not installed, PC not linked), Canvas grades and announcements (need an API token OSU allows).
+
 ## 2026-12-27 (03:30): the TV's HDMI numbers were wrong
 
 He asked for HDMI 1 and got 2, asked for 2 and got 3. The cause: the code took the first MediaTek input that showed Server 2 (`HW5`) for HDMI 1 and counted on from there. Nobody had read the number on the TV. No menu steps or counting from zero were involved.
