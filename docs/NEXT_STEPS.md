@@ -8,7 +8,9 @@ New on the server: `Accounts.cs` (several Google, Microsoft and iCal accounts; `
 `CanvasReport` (an empty calendar is a connected one), `VizioLink`/`TvPlaces`, `ApnsSender`, `PhoneMore.cs`, `RemoteInput.cs`, `Jarvis.Core/Phone/PhoneBooks.cs` (conversation names, charts, memory kinds).
 Notices are kept for the app also when no phone is signed up. Apple's push is used once there's a key and an app that got a token; otherwise the Jarvis Alerts page as before, never both.
 
-Verified: 502 tests; the server built and started once on another Linux machine, and every new request, signed, answered there (without accounts, desktop, TV or models, so mostly what it says when those are missing).
+Live video in the app (its code is from the server's own session, below) is part of this version.
+
+Verified: 506 tests; the server built and started once on another Linux machine, and every new request, signed, answered there (without accounts, desktop, TV or models, so mostly what it says when those are missing).
 The app: compiled and unit-tested by GitHub, unsigned IPA.
 **NOT RUN:** everything on his iPhone; Google and Microsoft sign-in, reading, drafts, sending and events with real accounts; his real Canvas feed; the VIZIO TV (written from its published interface, never tried on one); Apple's push;
 touch control, folders and windows on Server 2's real desktop; voice enrolment from the app; the switch between computers with the TV.
@@ -17,7 +19,7 @@ Not built: Home Screen widgets and Live Activities (they need a second signed pa
 ## 2026-12-27 (11:00): cameras live in the app
 
 He asked for live video of his desk and got "I can't find an app called live video", or one picture. Three causes: a live view asked for on the phone was turned into a picture on purpose (`Pictures`), wordings without "camera" went to the desktop, and there was no video encoder on the server.
-Now: docs/LINUX_SERVER.md, "A camera live in the app". Code: `VideoTalk.cs`, `LiveVideo.cs`, `V4l2Cameras.WatchAsync`; in the app `LiveVideo.swift`, `LiveView.swift` (branch `ios-2.0`, version 2.1.0).
+Now: docs/LINUX_SERVER.md, "A camera live in the app". Code: `VideoTalk.cs`, `LiveVideo.cs`, `V4l2Cameras.WatchAsync`; in the app `LiveVideo.swift`, `LiveView.swift` (branch `ios-2.1`, version 2.1.0).
 Verified with this code and both real cameras, in a throwaway program and not yet the service: 30 pictures a second, 80 ms behind the camera, 2.5 Mbit/s, first picture 0.1 s after connecting (0.5 s after asking); one decoded and looked at; a still for his eyes during the stream; the other camera in the same
 connection after 1.1 s; at 0.56 Mbit/s it stepped down to 360p and stayed under 0.2 s behind; the camera closed within a second of the end. 499 tests, no warnings.
 NOT RUN: through the installed service, on his iPhone, over mobile data, for hours.

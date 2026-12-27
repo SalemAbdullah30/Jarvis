@@ -582,9 +582,12 @@ t.Test("4 Dec: his own fix is shown first, only touches his source, and must mat
     var reply = """
     <think>the message is wrong</think>
     FILE: src/Jarvis.App/JarvisApp.AppControl.cs
-                if (!ok) return ToolResult.Fail($"{message} ({front.App}).");
-                if (!ok) return ToolResult.Fail($"{message} ({front.App}). Scroll it with the wheel.");
-        WHY: say how to scroll it
+    <<<<<<< SEARCH
+            if (!ok) return ToolResult.Fail($"{message} ({front.App}).");
+    =======
+            if (!ok) return ToolResult.Fail($"{message} ({front.App}). Scroll it with the wheel.");
+    >>>>>>> REPLACE
+    WHY: say how to scroll it
     """;
     var edits = CodeEdits.Parse(reply);
     t.Equal(1, edits.Count);
