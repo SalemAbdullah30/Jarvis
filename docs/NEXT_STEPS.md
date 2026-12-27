@@ -1,9 +1,10 @@
 # Next steps
 
-## 2026-12-27 (18:00): devices added from the app (3.7.0)
+## 2026-12-27 (15:45): devices added from the app (3.7.0)
 
 docs/DEVICES.md. New: `Jarvis.Core/Home`, `DeviceCards.cs`, `HouseBrands.cs`, `PhoneRegistry.cs`; `/phone/integrations`, `/phone/registry`, `install` with a computer's pairing code, `forget` for a TV, agents that update themselves after a yes.
 Verified: 526 tests (names and rooms, what's turned off, pairing steps, key handling, which addresses are allowed, broken mDNS packets, what each brand's answers mean, MQTT over a real line). Server, `Jarvis.App` and the Windows agent build without warnings.
+On the real home network, before installing: the search finds the TV by mDNS and SSDP in 5 seconds, and the Cast driver connects to it and reads its volume (34 ms).
 **No light, plug, hub, Wi-Fi speaker or network camera is in the house**: those drivers follow the makers' descriptions and have never met a real device. The first one he adds is the test.
 NOT RUN: the installed service (after the deploy: the search, the registry, permissions, the TV); the app's Add Device screens on his iPhone; an agent updating itself (possible from 3.7.0 to the next one).
 

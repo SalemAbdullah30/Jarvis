@@ -16,7 +16,7 @@ Finding shows what's there and adds nothing. Adding needs his choice, and mostly
 | WiZ, LIFX, WLED | address or search | lights | no |
 | Home Assistant | address and access token | its lights, switches, speakers and cameras, and so Matter, Zigbee, Z-Wave and Thread. Locks, doors, garage and alarms are left out on purpose | no |
 | MQTT with Zigbee2MQTT | broker's address, name, password | Zigbee lights and plugs | no |
-| Google Cast | address or search | volume, mute, pause, play, next | see NEXT_STEPS |
+| Google Cast | address or search | volume, mute, pause, play, next | reading, on the TV; no speaker |
 | Sonos | address or search | the same | no |
 | Network camera | ONVIF, or its picture address | pictures, and live as one picture after the other | no |
 

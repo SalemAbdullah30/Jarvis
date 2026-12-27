@@ -108,7 +108,7 @@ internal static class HomeTests
             Name("hub", "local"); p.Add(0); Record(1, [192, 168, 1, 40]);
             var records = DnsRecord.Read([.. p]);
             t.Equal(4, records.Count);
-            var net = new HomeScan.Net(IPAddress.Parse("192.168.1.183"), IPAddress.Parse("255.255.255.0"));
+            var net = new HomeScan.Net(IPAddress.Parse("192.168.1.2"), IPAddress.Parse("255.255.255.0"));
             var one = HomeScan.Together([.. records.Select(r => (IPAddress.Parse("192.168.1.41"), r))], ["_hue._tcp"], net).Single();
             t.Equal("Bridge 192.168.1.40 AB12", $"{one.Name} {one.Address} {one["bridgeid"]}");
             t.Equal("ab12", new HueBrand(new(null, (_, _) => { })).Recognize(one)!.Serial);
