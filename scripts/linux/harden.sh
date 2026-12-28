@@ -2,6 +2,7 @@
 # Closes JARVIS's server to everything but his own Tailscale devices.
 #   sudo ~/jarvis/harden [--block NAME …]   do it. NAME: a Tailscale device that has no business here; it can't open connections to this server any more
 #   sudo ~/jarvis/harden --check            only look
+#   sudo ~/jarvis/harden --watch            only the security watch: install it again and see that it runs
 #   sudo ~/jarvis/harden --undo             everything it set as it was before the first time
 # In this order: copies of everything it touches, a way back that starts by itself after 10 minutes, then the changes. The way back is only taken off after a NEW
 # SSH connection with a key, over Tailscale, has worked, and everything that answered before still answers. Can be run again, also after an attempt that failed:
@@ -77,6 +78,7 @@ rm -rf /etc/ufw; cp -a "\$c/ufw" /etc/ufw; cp -a "\$c/default-ufw" /etc/default/
 put ssh/sshd_config.d/00-jarvis.conf $SSHD; rm -f $SSHD.new; systemctl reload ssh
 nft delete table inet jarvis_edge 2>/dev/null
 for u in $UNITS; do [ -f "\$c/units/\$u" ] || systemctl disable --now "\$u" 2>/dev/null; put "units/\$u" "/etc/systemd/system/\$u"; done
+[ -f "\$c/units/jarvis-guard.timer" ] || rm -f /var/lib/jarvis-guard/beat   # or JARVIS would say the watch has stopped
 rm -rf $LIB; [ ! -d "\$c/lib" ] || cp -a "\$c/lib" $LIB
 systemctl daemon-reload
 [ ! -f "\$c/units/jarvis-edge.service" ] || systemctl restart jarvis-edge.service
@@ -92,9 +94,26 @@ exit 0
 U
 }
 
+# The security watch only looks and tells; nothing depends on it. So it comes last, and when it doesn't run, that's said, and the firewall and SSH stay as they are.
+watch_sees() { # it ran to its end just now, and could read the firewall, the containers' rules and the SSH settings
+  python3 -I - /var/lib/jarvis-guard <<'P' || { echo "it ran, but couldn't read the firewall or the SSH settings" >&2; return 1; }
+import json, os, sys, time
+d = sys.argv[1]
+sys.exit(time.time() - os.path.getmtime(d + "/beat") > 60 or json.load(open(d + "/state.json"))["bad"]["blind"] != 0)
+P
+}
+watch_on() {
+  if install -d -m 755 $LIB && install -m 755 "$HERE/guard/watch.py" $LIB/watch.py && install -m 644 "$HERE"/guard/jarvis-guard.{service,timer} /etc/systemd/system/ && systemctl daemon-reload \
+    && systemctl start jarvis-guard.service && systemctl start jarvis-guard.service && watch_sees && systemctl enable -q --now jarvis-guard.timer; then echo "  ok    security watch: ran twice, and does every minute from now on"; return 0; fi
+  systemctl disable -q --now jarvis-guard.timer 2>/dev/null
+  echo "  FAIL  the security watch doesn't run, so there are NO security notifications. Everything else is in force. Why:" >&2
+  journalctl -u jarvis-guard.service -n 15 --no-pager -o cat >&2; echo "        After it's fixed: sudo ~/jarvis/harden --watch" >&2; return 1
+}
+
 exec 9> /run/jarvis-harden.lock; flock -n 9 || die "it's already running in another window."
 case "${1:-}" in
   --check) echo "Security:"; r=0; safe || r=1; echo "Services:"; works | while IFS='|' read -r n ok; do [ "$ok" = 1 ] && echo "  ok    $n" || echo "  no    $n"; done; echo; ufw status verbose; exit $r;;
+  --watch) [ -f /etc/systemd/system/jarvis-edge.service ] || die "run it without --watch first."; watch_on; exit $?;;
   --undo) one=$(first); [ -n "$one" ] || die "there's nothing to go back to."
           systemctl stop $BACK.timer 2>/dev/null || true
           undo "$one" > $KEEP/undo.sh; bash $KEEP/undo.sh 9>&- || die "that went wrong; see above."; rm -f $KEEP/undo.sh $KEEP/pending $KEEP/*/done
@@ -145,7 +164,7 @@ still() { # everything that worked before works
 
 # ------------------------------------------------------------ nothing here can lock anyone out
 echo "Changing:"
-install -d -m 755 $LIB; install -m 755 "$HERE/guard/watch.py" $LIB/watch.py
+install -d -m 755 $LIB
 printf 'net.ipv4.conf.all.send_redirects=0\nnet.ipv4.conf.default.send_redirects=0\nnet.ipv4.conf.all.accept_redirects=0\nnet.ipv6.conf.all.accept_redirects=0\nnet.ipv6.conf.default.accept_redirects=0\n' > /etc/sysctl.d/90-jarvis.conf
 sysctl -q -p /etc/sysctl.d/90-jarvis.conf
 install -d /etc/systemd/journald.conf.d; printf '# The log is kept over restarts, up to 2 GB or a year.\n[Journal]\nStorage=persistent\nSystemMaxUse=2G\nMaxRetentionSec=1year\n' > /etc/systemd/journald.conf.d/jarvis.conf
@@ -185,7 +204,7 @@ $( [ -z "$four" ] || echo "		ip saddr { $four } counter drop"; [ -z "$six" ] || 
 }
 N
 nft -c -f $LIB/edge.nft
-install -m 644 "$HERE"/guard/jarvis-{edge.service,guard.service,guard.timer} /etc/systemd/system/; systemctl daemon-reload
+install -m 644 "$HERE/guard/jarvis-edge.service" /etc/systemd/system/; systemctl daemon-reload
 systemctl enable -q jarvis-edge.service 2>/dev/null; systemctl restart jarvis-edge.service
 still "containers closed from outside"
 
@@ -215,7 +234,6 @@ chmod 644 $SSHD.new; mv $SSHD.new $SSHD
 sshd -t; ssh_is "passwordauthentication no" && ssh_is "permitrootlogin no" && ssh_is "pubkeyauthentication yes" || goback "SSH didn't take the settings."
 systemctl reload ssh
 still "SSH: keys only, never root"
-systemctl enable -q --now jarvis-guard.timer; systemctl start jarvis-guard.service
 
 # ------------------------------------------------------------ and now from outside
 from=$(date '+%F %T')
@@ -225,8 +243,11 @@ for _ in $(seq $((MINUTES * 60 / 2 - 60))); do
   systemctl is-active -q $BACK.timer || { trap - ERR INT TERM HUP; die "it took too long; everything went back by itself."; }
   if new=$(login "$from") && [ -n "$new" ]; then
     systemctl stop $BACK.timer; trap - ERR INT TERM HUP; touch "$C/done"; rm -f $KEEP/pending
-    echo "It worked: $(sed -E 's/ port.*//' <<< "$new"). The changes stay."; echo; echo "Security:"; safe || true; echo; ufw status verbose
-    echo; echo "To go back: sudo ~/jarvis/harden --undo"; exit 0
+    echo "It worked: $(sed -E 's/ port.*//' <<< "$new"). The firewall, SSH and container settings stay."; echo
+    watch_on || true
+    echo; echo "Security:"; r=0; safe || r=1; echo; ufw status verbose
+    echo; echo "To go back: sudo ~/jarvis/harden --undo"
+    [ $r = 0 ] && echo "DONE: everything above is in force." || echo "NOT COMPLETE: what says FAIL above isn't in force; the rest is and stays."; exit $r
   fi
   sleep 2
 done

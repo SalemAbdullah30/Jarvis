@@ -132,8 +132,8 @@ def differs(state, key, value, name, level, limit=4):
 
 def lasting(state, key, bad, subject, level, what):
     """Told when it has been so twice in a row, once until it's good again."""
-    n = state.setdefault("bad", {}).get(key, 0) + 1 if bad else 0
-    state["bad"][key] = n
+    counts = state.setdefault("bad", {})
+    n = counts[key] = counts.get(key, 0) + 1 if bad else 0
     if n == 2:
         tell(subject, level, what)
 
@@ -180,6 +180,7 @@ def main():
     lasting(state, "edge", bool(tables) and "jarvis_edge" not in tables, "firewall:containers", "critical", "container firewall is off")
     ssh = run("sshd", "-T")
     lasting(state, "ssh", bool(ssh) and "passwordauthentication no" not in ssh, "password:setting", "critical", "SSH takes passwords again")
+    lasting(state, "blind", not all(chains) or not tables or not ssh, "blind", "warning", "security watch can't see the firewall or the SSH settings")
     lasting(state, "funnel", "true" in (re.search(r'"AllowFunnel"\s*:\s*\{([^}]*)\}', run("tailscale", "serve", "status", "--json") or "") or ["", ""])[1], "funnel", "critical", "Tailscale Funnel is on")
 
     if events:

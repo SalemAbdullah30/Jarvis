@@ -4,6 +4,7 @@ Two layers: JARVIS's own door takes only his Tailscale devices (`HomeNetwork.May
 
     sudo ~/jarvis/harden            do it, or again after a change here     --block NAME: that Tailscale device can't connect to this server any more
     sudo ~/jarvis/harden --check    what's in force, and what works
+    sudo ~/jarvis/harden --watch    only the security watch: install it again and see that it runs
     sudo ~/jarvis/harden --undo     everything it set as it was before the first time
 
 It makes copies in `/var/backups/jarvis-harden`, starts a way back that runs by itself after 10 minutes, and takes that off only when a new SSH connection with a key has come in through Tailscale.
@@ -24,4 +25,5 @@ After each step everything that worked before is checked again; the first thing 
 `jarvis-guard.timer` runs `scripts/linux/guard/watch.py` once a minute. It only reads, and writes what changed to `/var/lib/jarvis-guard/events.jsonl`; JARVIS makes notifications of it (`SecurityEvents.cs`).
 Told on the phone: SSH from a new address or with a password, failed sign-ins, wrong sudo passwords, new accounts or administrators, changed keys, SSH, sudo or PAM files, a new listening program, port scans, a system account running something from a temporary folder,
 the firewall off, Funnel on, wrong signatures at the door, and the watch itself standing still. Only written down: changed services, timers and commands.
+It's installed last, after the firewall and SSH are confirmed, and nothing depends on it: when it doesn't run, that's said, with the reason, and the rest stays in force.
 There's no fail2ban: SSH takes no passwords and only answers Tailscale, and a ban could only ever hit one of his own devices.
