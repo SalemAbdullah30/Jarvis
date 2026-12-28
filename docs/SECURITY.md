@@ -7,7 +7,8 @@ Two layers: JARVIS's own door takes only his Tailscale devices (`HomeNetwork.May
     sudo ~/jarvis/harden --watch    only the security watch: install it again and see that it runs
     sudo ~/jarvis/harden --undo     everything it set as it was before the first time
 
-It makes copies in `/var/backups/jarvis-harden`, starts a way back that runs by itself after 10 minutes, and takes that off only when a new SSH connection with a key has come in through Tailscale.
+It makes copies in `/var/backups/jarvis-harden`, starts a way back that runs by itself after 10 minutes, and takes that off only when a new SSH connection with a key has come in through Tailscale from another device.
+New means signed in after SSH was changed. A new window in Blink isn't: it goes into the connection that's already there (`ssh -o ControlMaster=no NAME` at the blink> prompt makes one of its own). The waiting runs as `jarvis-harden-confirm`, so every window may be closed meanwhile.
 After each step everything that worked before is checked again; the first thing that doesn't answer brings the old state back: firewall, SSH, containers, the watch, kernel, log and update settings, and the lxd group. Until one run has succeeded, that's the state before the very first attempt.
 
 | What | How |

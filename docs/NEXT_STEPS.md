@@ -7,7 +7,8 @@ Found before it: no firewall; SSH with passwords and the door both open to the h
 Verified: 528 tests; the guard run once without root; the script's syntax and its parts that only read. Server 1 wasn't looked at.
 First run on 29 December: stopped at its first check, because Ubuntu 26.04's `sort` follows the language and its `comm` doesn't; it went back, but only the firewall and SSH. Both fixed, and the way back now covers everything.
 Second run: containers, firewall and SSH went through with everything still answering; then the watch crashed at its first look (`KeyError`, only when nothing is wrong) and took the rest back with it. Fixed, and it comes last now and by itself. The way back restored everything, checked.
-**NOT RUN:** the watch as root, and the end of the script: the second SSH connection.
+Third run: everything went through, then it waited in vain: Blink had put all new windows into the one connection from before, so nobody signed in. The script says that now, gives the command that makes a real one, and waits without its window. It went back by itself, everything checked.
+**NOT RUN:** the confirmation with a real new connection, and the watch as root.
 
 ## 2026-12-27 (15:45): devices added from the app (3.7.0)
 

@@ -5,12 +5,12 @@
 #   sudo ~/jarvis/harden --watch            only the security watch: install it again and see that it runs
 #   sudo ~/jarvis/harden --undo             everything it set as it was before the first time
 # In this order: copies of everything it touches, a way back that starts by itself after 10 minutes, then the changes. The way back is only taken off after a NEW
-# SSH connection with a key, over Tailscale, has worked, and everything that answered before still answers. Can be run again, also after an attempt that failed:
+# SSH connection with a key, over Tailscale, has been signed in, and everything that answered before still answers. Can be run again, also after an attempt that failed:
 # until one has succeeded, "before" is always the state before the very first attempt.
 set -Eeuo pipefail
 export LC_ALL=C   # one order for sort and comm (Ubuntu's sort follows the language, its comm doesn't), and English answers from the tools read here
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); LIB=/usr/local/lib/jarvis-guard; KEEP=/var/backups/jarvis-harden; WHO=${SUDO_USER:-}
-SSHD=/etc/ssh/sshd_config.d/00-jarvis.conf; BACK=jarvis-harden-undo; MINUTES=10
+SSHD=/etc/ssh/sshd_config.d/00-jarvis.conf; BACK=jarvis-harden-undo; CONFIRM=jarvis-harden-confirm; MINUTES=10
 die() { echo "Stopped: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] && [ -n "$WHO" ] && [ "$WHO" != root ] || die "run it from your own account with sudo."
 [ -d /opt/jarvis/app ] || die "this isn't JARVIS's server. Nothing was changed."
@@ -89,7 +89,15 @@ for k in $KEYS; do v=\$(sed -n "s/^\$k = //p" "\$c/sysctl"); [ -z "\$v" ] || sys
 put journald/jarvis.conf /etc/systemd/journald.conf.d/jarvis.conf; systemctl restart systemd-journald
 put apt/52jarvis /etc/apt/apt.conf.d/52jarvis; put apt/20auto-upgrades /etc/apt/apt.conf.d/20auto-upgrades
 if grep -E '^lxd:' "\$c/group" | cut -d: -f4 | tr , '\n' | grep -qx "$WHO"; then id -nG "$WHO" | tr ' ' '\n' | grep -qx lxd || gpasswd -a "$WHO" lxd; fi
-logger -t jarvis-harden "Everything harden set is as it was before."
+# And now look whether it's all really back.
+bad=""; same() { if [ -f "\$c/\$1" ]; then cmp -s "\$c/\$1" "\$2"; else [ ! -e "\$2" ]; fi || bad="\$bad \$2"; }
+diff -rq "\$c/ufw" /etc/ufw >/dev/null || bad="\$bad /etc/ufw"; same default-ufw /etc/default/ufw; same ssh/sshd_config.d/00-jarvis.conf $SSHD
+for u in $UNITS; do same "units/\$u" "/etc/systemd/system/\$u"; done
+same sysctl.d/90-jarvis.conf /etc/sysctl.d/90-jarvis.conf; same journald/jarvis.conf /etc/systemd/journald.conf.d/jarvis.conf; same apt/52jarvis /etc/apt/apt.conf.d/52jarvis; same apt/20auto-upgrades /etc/apt/apt.conf.d/20auto-upgrades
+for k in $KEYS; do v=\$(sed -n "s/^\$k = //p" "\$c/sysctl"); [ -z "\$v" ] || [ "\$(sysctl -n "\$k")" = "\$v" ] || bad="\$bad \$k"; done
+[ "\$(grep '^lxd:' "\$c/group")" = "\$(grep '^lxd:' /etc/group)" ] || bad="\$bad group:lxd"
+if [ -n "\$bad" ]; then echo "NOT as before:\$bad"; logger -t jarvis-harden "Going back wasn't complete:\$bad"; exit 1; fi
+echo "Checked: everything is as before."; logger -t jarvis-harden "Everything harden set is as it was before."
 exit 0
 U
 }
@@ -110,24 +118,61 @@ watch_on() {
   journalctl -u jarvis-guard.service -n 15 --no-pager -o cat >&2; echo "        After it's fixed: sudo ~/jarvis/harden --watch" >&2; return 1
 }
 
+# Sign-ins with a key, over Tailscale, from another device: "PID ADDRESS" each. Only what sshd itself wrote as root counts (these fields are the system's, nobody else can set them).
+login() {
+  journalctl --no-pager -o short "$@" _EXE=/usr/lib/openssh/sshd-session _UID=0 _SYSTEMD_UNIT=ssh.service 2>/dev/null \
+    | sed -nE "s/.*sshd-session\[([0-9]+)\]: Accepted publickey for $WHO from ((100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9.]+)|(fd7a:115c:a1e0:[0-9a-f:]+)) port .*/\1 \2/p" | awk -v own="$IP" '$2 != own'
+}
+sessions() { pgrep -x sshd-session | sort || true; }
+terminals() { ps -o args= -p "$(paste -sd, <<< "$1")" 2>/dev/null | { grep -o 'pts/[0-9]*' || true; } | sort -u | wc -l || true; }   # windows inside the connections there were before
+
+# Runs by itself as jarvis-harden-confirm, so that he can close every window: DIR, the log's place right after SSH was changed, and the SSH processes there were then.
+wait_for_him() {
+  local dir=$1 cursor=$2 old=$3 windows refused="" t new r
+  windows=$(terminals "$old")
+  while systemctl is-active -q $BACK.timer; do
+    # New means: signed in after that place in the log, by a process that wasn't there yet. A window more in an old connection is neither.
+    new=$(login --after-cursor="$cursor" | while read -r pid ip; do grep -qx "$pid" <<< "$old" || echo "$ip"; done | tail -1)
+    if [ -n "$new" ]; then
+      # Whoever makes this folder first decides: this, or the timer that takes it all back.
+      mkdir "$dir/decided" 2>/dev/null || break
+      systemctl stop $BACK.timer; touch "$dir/done"; rm -f $KEEP/pending; logger -t jarvis-harden "Confirmed by a new SSH connection from $new."
+      echo "It worked: $WHO signed in with the key over a NEW connection, from $new. The firewall, SSH and container settings stay."; echo
+      watch_on 2>&1 || true
+      echo; echo "Security:"; r=0; safe || r=1; echo; ufw status verbose; echo; echo "To go back: sudo ~/jarvis/harden --undo"
+      if [ $r = 0 ]; then echo "DONE: everything above is in force."; else echo "NOT COMPLETE: what says FAIL above isn't in force; the rest is and stays."; fi
+      echo $r > "$dir/result"; return 0
+    fi
+    t=$(terminals "$old"); if [ "$t" -gt "$windows" ]; then echo "... a new window, but inside the connection you already had: nobody signed in, so it doesn't count. Use the command above."; fi; windows=$t
+    t=$(journalctl --no-pager -o cat --after-cursor="$cursor" _EXE=/usr/lib/openssh/sshd-session _UID=0 2>/dev/null | grep -E "\[preauth\]|^Failed|^Invalid user" | tail -1) || true
+    if [ -n "$t" ] && [ "$t" != "$refused" ]; then refused=$t
+      if grep -qF " $IP " <<< "$t"; then echo "... that attempt came from this server itself. Type it on the iPhone, at the blink> prompt."; else echo "... an attempt didn't get in: ${t%% port*}"; fi; fi
+    sleep 2
+  done
+  for _ in $(seq 60); do grep -qsE '^(Checked|NOT as before)' "$dir/undo.log" && break; sleep 1; done
+  echo "No new SSH connection signed in within $MINUTES minutes, so everything went back. $(tail -1 "$dir/undo.log" 2>/dev/null)"; echo 1 > "$dir/result"
+}
+if [ "${1:-}" = --wait ]; then wait_for_him "$2" "$3" "$4"; exit 0; fi
+
 exec 9> /run/jarvis-harden.lock; flock -n 9 || die "it's already running in another window."
 case "${1:-}" in
-  --check) echo "Security:"; r=0; safe || r=1; echo "Services:"; works | while IFS='|' read -r n ok; do [ "$ok" = 1 ] && echo "  ok    $n" || echo "  no    $n"; done; echo; ufw status verbose; exit $r;;
+  --check) if systemctl is-active -q $CONFIRM.service; then echo "Waiting for a new SSH connection; without one everything goes back."; elif ls $KEEP/*/done >/dev/null 2>&1; then echo "Confirmed and in force."; else echo "Not in force: never done, or gone back."; fi
+           echo "Security:"; r=0; safe || r=1; echo "Services:"; works | while IFS='|' read -r n ok; do [ "$ok" = 1 ] && echo "  ok    $n" || echo "  no    $n"; done; echo; ufw status verbose; exit $r;;
   --watch) [ -f /etc/systemd/system/jarvis-edge.service ] || die "run it without --watch first."; watch_on; exit $?;;
   --undo) one=$(first); [ -n "$one" ] || die "there's nothing to go back to."
-          systemctl stop $BACK.timer 2>/dev/null || true
+          systemctl stop $CONFIRM.service $BACK.timer 2>/dev/null || true
           undo "$one" > $KEEP/undo.sh; bash $KEEP/undo.sh 9>&- || die "that went wrong; see above."; rm -f $KEEP/undo.sh $KEEP/pending $KEEP/*/done
           echo "Everything is as it was before the first time. JARVIS's program files stay root's; \"deploy\" makes them that too."; exit 0;;
 esac
+if systemctl is-active -q $CONFIRM.service; then die "it's still waiting for your new SSH connection from before (until then everything is in force). To give up: sudo ~/jarvis/harden --undo"; fi
 BLOCK=(); while [ $# -gt 0 ]; do [ "$1" = --block ] && [ -n "${2:-}" ] || die "I don't know \"$1\"."; BLOCK+=("$2"); shift 2; done
 
 # ------------------------------------------------------------ before anything changes
 CARD=$(ip -4 route show default | awk '{print $5; exit}'); NET=$(ip -4 route show proto kernel scope link dev "$CARD" | awk '{print $1; exit}')
 [ -n "$CARD" ] && [ -n "$NET" ] || die "I can't see the home network. Nothing was changed."
 [ -s "$(getent passwd "$WHO" | cut -d: -f6)/.ssh/authorized_keys" ] || die "$WHO has no SSH key here, and passwords would be turned off. Nothing was changed."
-login() { journalctl --no-pager -o cat -t sshd-session -t sshd --since "$1" 2>/dev/null | grep -E "^Accepted publickey for $WHO from (100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|fd7a:115c:a1e0:)" | tail -1; }
-proof=$(login "-14 days") || true; [ -n "$proof" ] || die "no SSH sign-in with a key over Tailscale in the last two weeks. Do one first. Nothing was changed."
-echo "SSH with a key over Tailscale has worked: $(sed -E 's/ port.*//' <<< "$proof")"
+proof=$(login --since "-14 days" | tail -1) || true; [ -n "$proof" ] || die "no SSH sign-in with a key over Tailscale in the last two weeks. Do one first. Nothing was changed."
+echo "SSH with a key over Tailscale has worked, last from ${proof#* }."
 # An attempt that was cut off (a closed window) goes back first, now rather than when its timer runs out.
 if systemctl is-active -q $BACK.service; then die "an earlier attempt is going back right now. Try again in a minute."; fi
 if systemctl is-active -q $BACK.timer && [ -s $KEEP/pending ]; then
@@ -144,7 +189,8 @@ nft list ruleset > "$C/firewall.nft" 2>/dev/null || true; tailscale serve status
 BASE=$C; if ! ls $KEEP/*/done >/dev/null 2>&1; then BASE=$(first); fi
 undo "$BASE" > "$C/undo.sh"; chmod 700 "$C/undo.sh"; bash -n "$C/undo.sh"; echo "$C/undo.sh" > $KEEP/pending
 systemctl stop $BACK.timer 2>/dev/null || true; systemctl reset-failed $BACK.service 2>/dev/null || true
-systemd-run --quiet --collect --unit=$BACK --on-active=${MINUTES}min --timer-property=AccuracySec=1s /usr/bin/bash "$C/undo.sh"
+systemd-run --quiet --collect --unit=$BACK --on-active=${MINUTES}min --timer-property=AccuracySec=1s -p "StandardOutput=truncate:$C/undo.log" -p "StandardError=append:$C/undo.log" \
+  /usr/bin/bash -c 'mkdir "$1/decided" && exec bash "$1/undo.sh"' undo "$C"
 systemctl is-active -q $BACK.timer || die "the way back couldn't be set up. Nothing was changed."
 echo "Copies are in $C. Unless a new SSH connection works, everything goes back by itself at $(date -d "+$MINUTES min" +%H:%M)."
 goback() {
@@ -180,7 +226,7 @@ still "system settings"
 # ------------------------------------------------------------ containers, apart from ufw: Docker's own rules come before ufw's
 for n in "${BLOCK[@]}"; do
   a=$(ts peer "$n") || goback "there's no Tailscale device called \"$n\"."
-  ! grep -qF "$(sed -E 's/.* from ([^ ]+) port.*/\1/' <<< "$proof")" <<< "$a" || goback "\"$n\" is the device you sign in from."
+  ! grep -qxF "${proof#* }" <<< "$a" || goback "\"$n\" is the device you sign in from."
   for i in $a; do grep -qs "^$i " $LIB/blocked || echo "$i $n" >> $LIB/blocked; done
 done
 four=$(grep -shoE '^[0-9.]+ ' $LIB/blocked | tr -d ' ' | paste -sd, || true); six=$(grep -shoE '^[0-9a-f]*:[0-9a-f:]+ ' $LIB/blocked | tr -d ' ' | paste -sd, || true)
@@ -236,19 +282,30 @@ systemctl reload ssh
 still "SSH: keys only, never root"
 
 # ------------------------------------------------------------ and now from outside
-from=$(date '+%F %T')
-echo; echo ">>> Keep this window open. Now open a SECOND SSH connection to $NAME, with your key."
-echo ">>> I'm watching for it. Without one, everything goes back by itself."
-for _ in $(seq $((MINUTES * 60 / 2 - 60))); do
-  systemctl is-active -q $BACK.timer || { trap - ERR INT TERM HUP; die "it took too long; everything went back by itself."; }
-  if new=$(login "$from") && [ -n "$new" ]; then
-    systemctl stop $BACK.timer; trap - ERR INT TERM HUP; touch "$C/done"; rm -f $KEEP/pending
-    echo "It worked: $(sed -E 's/ port.*//' <<< "$new"). The firewall, SSH and container settings stay."; echo
-    watch_on || true
-    echo; echo "Security:"; r=0; safe || r=1; echo; ufw status verbose
-    echo; echo "To go back: sudo ~/jarvis/harden --undo"
-    [ $r = 0 ] && echo "DONE: everything above is in force." || echo "NOT COMPLETE: what says FAIL above isn't in force; the rest is and stays."; exit $r
+cursor=$(journalctl --no-pager -n 1 -o cat --show-cursor | sed -n 's/^-- cursor: //p'); [ -n "$cursor" ] || goback "the log has no place to start from."
+: > "$C/confirm.log"
+systemd-run --quiet --collect --unit=$CONFIRM --setenv=SUDO_USER="$WHO" -p "StandardOutput=append:$C/confirm.log" -p "StandardError=append:$C/confirm.log" /usr/bin/bash "$HERE/harden.sh" --wait "$C" "$cursor" "$(sessions)"
+# From here on it doesn't need this window any more: closing it stops nothing. Ctrl-C still goes back.
+trap - ERR HUP; trap '[ ! -f "$C/done" ] || { echo "It was confirmed already; the settings stay."; exit 0; }; systemctl stop $CONFIRM.service 2>/dev/null; goback "stopped."' INT TERM
+cat <<T
+
+>>> Now sign in once more, over a NEW connection. Another window isn't enough: Blink puts it into the connection you already have.
+>>> In a new Blink window, at the blink> prompt on the iPhone (not here on the server), type:
+
+        ssh -o ControlMaster=no ${NAME%%.*}
+
+    (instead of "${NAME%%.*}" whatever you usually type after ssh)
+>>> Or close Blink completely, open it again and connect as always. This goes on without the window; see how it went with: sudo ~/jarvis/harden --check
+>>> Without a new connection, everything goes back by itself at $(date -d "@$(( $(stat -c %Y "$C/undo.sh") + MINUTES * 60 ))" +%H:%M).
+
+T
+shown=0; show() { local n; n=$(wc -l < "$C/confirm.log"); [ "$n" -le $shown ] || sed -n "$((shown + 1)),${n}p" "$C/confirm.log"; shown=$n; }
+while [ ! -f "$C/result" ]; do
+  show; sleep 1
+  if ! systemctl is-active -q $CONFIRM.service; then
+    sleep 1; [ ! -f "$C/result" ] || break; show
+    [ ! -f "$C/done" ] || die "your connection was confirmed and the settings stay, but the last steps broke off. See: sudo ~/jarvis/harden --check"
+    goback "the waiting broke off."
   fi
-  sleep 2
 done
-goback "no second SSH connection came."
+show; exit "$(cat "$C/result")"
