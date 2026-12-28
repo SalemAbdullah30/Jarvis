@@ -61,6 +61,22 @@ public static class HomeScan
         return s;
     }
 
+    /// <summary>
+    /// Devices answer a search to the port it was asked from, which a firewall can't know beforehand. So it's always asked from one of these: only they are
+    /// open to the home network (scripts/linux/harden), and nothing listens there except during a search.
+    /// </summary>
+    public const int FirstPort = 47840, LastPort = 47847;
+
+    private static Socket OpenForAnswers(IPAddress at)
+    {
+        for (var port = FirstPort; port <= LastPort; port++)
+        {
+            var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            try { s.Bind(new IPEndPoint(at, port)); return s; } catch (SocketException) { s.Dispose(); }
+        }
+        return Open(at);
+    }
+
     private static async Task SendAsync(Socket socket, IEnumerable<(EndPoint To, byte[] Packet)> what, CancellationToken ct)
     {
         for (var again = 0; again < 2; again++)
@@ -116,7 +132,7 @@ public static class HomeScan
         if (targets.Count == 0) return found;
         try
         {
-            using var socket = Open(net.Address);
+            using var socket = OpenForAnswers(net.Address);
             var listening = ListenAsync(socket, net, patience, (from, data) =>
             {
                 var head = Headers(Encoding.UTF8.GetString(data));
@@ -144,7 +160,7 @@ public static class HomeScan
         if (probes.Count == 0) return found;
         try
         {
-            using var socket = Open(net.Address);
+            using var socket = OpenForAnswers(net.Address);
             socket.EnableBroadcast = true;
             var listening = ListenAsync(socket, net, patience, (from, data) =>
             {

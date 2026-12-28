@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# sudo ~/jarvis/harden          the firewall, SSH and the security watch for JARVIS's server;   --check looks only;   --undo   goes back
+exec bash "$(dirname "$(readlink -f "$0")")/scripts/linux/harden.sh" "$@"

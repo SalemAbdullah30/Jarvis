@@ -52,7 +52,7 @@ The room mic starts off, so no speech-to-text process runs until there's a micro
 
 ## Dashboard and memory
 
-`http://SERVER:47830/` shows how JARVIS and the server are doing (read-only, home network only, no words heard or said).
+`http://SERVER:47830/` shows how JARVIS and the server are doing (read-only, his Tailscale devices only, no words heard or said).
 
 "Remember that …", "what do you remember (about …)?", "forget number 2", "correct number 2 to …" and "forget …" are kept in `/opt/jarvis/data/memory.json`. Moving to
 new hardware: copy `/opt/jarvis/data` and `/opt/jarvis/config/server.json`.
@@ -335,7 +335,7 @@ Restarting or stopping a container goes through `/phone/ask` in words, so the ru
 - Audio lives in memory for one sentence and is never written to disk. Sentences that weren't for him are dropped
   and their words aren't logged.
 - What he did is in `/opt/jarvis/data/audit-YYYY-MM.log` (readable by the jarvis account only).
-- The door (port 47830) answers the home network only (and Tailscale, when the installer found it). Every device pairs
+- The door (port 47830) answers his Tailscale devices only; the home network too with `"allow_home_network": true`, or when there's no Tailscale. Firewall, SSH and the security watch: `docs/SECURITY.md`. Every device pairs
   with a 6-digit code that lasts 3 minutes; every request after that is signed, can't be replayed, and a changed body
   fails. Ollama and whisper listen on 127.0.0.1 only; the PC can use them through the door, but never to download,
   create or delete a model.

@@ -74,13 +74,15 @@ fi
 [ ! -f /opt/n8n/compose.yml ] || bash "$HERE/scripts/linux/n8n/install-workflows.sh" || flows="The n8n workflows were NOT all installed (see above); everything else is."
 
 install -d -m 755 $R/agents; for f in "$NEW"/agents/jarvis-agent-*; do [ ! -s "$f" ] || install -m 644 "$f" $R/agents/; done
-chown -R jarvis:jarvis "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.new
+# The program is root's: neither the service nor anything else running as jarvis can change what runs, also as you, on the desktop.
+chown -R root:root "$NEW/app"; chmod -R go-w "$NEW/app"; rm -rf $R/app.new; cp -a "$NEW/app" $R/app.new
 trap 'trap - ERR; echo "That went wrong halfway; putting the old version back." >&2; back "$B"' ERR
 unit=$HERE/scripts/linux/jarvis-screen.service; screen=start
 cmp -s "$unit" /etc/systemd/user/jarvis-screen.service && cmp -s "$NEW/app/virtual-screen.js" $R/app/virtual-screen.js || screen=restart
 systemctl stop jarvis; rm -rf $R/app; mv $R/app.new $R/app; extension "$HERE/scripts/linux/gnome-extension/$UUID"
 install -m 0755 "$HERE/scripts/linux/jarvis" /usr/local/bin/jarvis
 install -m 0644 "$HERE/scripts/linux/jarvis.service" /etc/systemd/system/jarvis.service; systemctl daemon-reload
+[ ! -d /usr/local/lib/jarvis-guard ] || install -m 755 "$HERE/scripts/linux/guard/watch.py" /usr/local/lib/jarvis-guard/watch.py
 systemctl start jarvis
 trap - ERR
 if ! up; then

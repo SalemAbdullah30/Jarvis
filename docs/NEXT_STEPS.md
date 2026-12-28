@@ -1,5 +1,11 @@
 # Next steps
 
+## 2026-12-28 (22:30): the server closed to everything but Tailscale
+
+docs/SECURITY.md. New: `sudo ~/jarvis/harden` (firewall, SSH with keys only, containers, a way back by itself), `scripts/linux/guard` (security watch), `SecurityEvents.cs`, `HomeNetwork.MayEnter`, limits in `LinkServer`, fixed ports for device searches.
+Found before it: no firewall; SSH with passwords and the door both open to the home network; the program in /opt/jarvis/app could be changed by the jarvis account; his account in the unused group lxd.
+Verified: 528 tests; the guard run once without root; the script's syntax and its parts that only read. **NOT RUN:** the script itself, and so everything it does. Server 1 wasn't looked at.
+
 ## 2026-12-27 (15:45): devices added from the app (3.7.0)
 
 docs/DEVICES.md. New: `Jarvis.Core/Home`, `DeviceCards.cs`, `HouseBrands.cs`, `PhoneRegistry.cs`; `/phone/integrations`, `/phone/registry`, `install` with a computer's pairing code, `forget` for a TV, agents that update themselves after a yes.

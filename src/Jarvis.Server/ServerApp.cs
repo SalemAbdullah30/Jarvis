@@ -252,13 +252,13 @@ internal sealed class ServerApp : IDisposable
     public async Task<int> RunAsync()
     {
         Log.Write($"JARVIS server {Version} starting in {_paths.Root}.");
-        _link = new LinkServer(_config.Link.Port, _config.Link.AllowTailscale, HandleAsync);
+        _link = new LinkServer(_config.Link.Port, _config.Link.AllowTailscale, HandleAsync, allowHome: _config.Link.AllowHomeNetwork);
         if (_link.Start() is { } problem)
         {
             Log.Write($"Link: {problem} JARVIS can't run without it.");
             return 1;
         }
-        Log.Write($"Link on port {_config.Link.Port}: {string.Join(", ", Addresses())}. {_devices.All.Count} device(s) paired.");
+        Log.Write($"Link on port {_config.Link.Port}: {string.Join(", ", Doors())}. {_devices.All.Count} device(s) paired.");
         Log.Write(_whisper.MissingFiles() is { } noEars ? $"Speech-to-text not ready: {noEars}" : "Speech-to-text ready (whisper.cpp on the CPU).");
         Log.Write(_voice.MissingFiles() is { } noVoice ? $"Voice not ready: {noVoice}" : $"Voice ready (Kokoro {_config.Voice.KokoroVoice}).");
         Log.Write(_voiceOnly.Active ? $"Your voice only: on ({_voiceOnly.Print.Samples} recordings)." :
@@ -519,7 +519,10 @@ internal sealed class ServerApp : IDisposable
 
     private static string Version => typeof(ServerApp).Assembly.GetName().Version?.ToString(3) ?? "?";
 
-    /// <summary>This server's addresses on the home network (what the iPhone app and the PC are given).</summary>
+    /// <summary>The addresses it answers at: what the iPhone app and the PC are given.</summary>
+    private IEnumerable<string> Doors() => Addresses().Where(a => HomeNetwork.MayEnter(IPAddress.Parse(a), _config.Link.AllowTailscale, _config.Link.AllowHomeNetwork));
+
+    /// <summary>All of this server's addresses, on the home network and on Tailscale.</summary>
     public static List<string> Addresses() =>
         NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
@@ -562,6 +565,7 @@ internal sealed class ServerApp : IDisposable
             if (outcome != PairOutcome.Paired)
             {
                 Log.Write($"Pairing refused from {remote}: {outcome}.");
+                _watcher.Stranger(remote, DateTime.Now);
                 return Reply.Error(403, outcome switch
                 {
                     PairOutcome.NoCode => $"No pairing code is open. On the server, run: jarvis pair{(agent ? "-agent" : "")}",
@@ -589,6 +593,8 @@ internal sealed class ServerApp : IDisposable
         if (refused is not null)
         {
             Log.Write($"Refused {request.Method} {request.Path} from {remote}: {refused}.");
+            // A browser asking for the page's icon isn't trying anything; one that signs, wrongly, may be.
+            if (request.Headers.ContainsKey(PhoneAuth.SignHeader)) _watcher.Stranger(remote, DateTime.Now);
             return Reply.Error(401, refused);
         }
 
@@ -820,7 +826,7 @@ internal sealed class ServerApp : IDisposable
         {
             case ("GET", "/local/status"):
                 var status = await PublicStatusAsync(ct).ConfigureAwait(false);
-                status["addresses"] = new JsonArray(Addresses().Select(a => (JsonNode)a).ToArray());
+                status["addresses"] = new JsonArray(Doors().Select(a => (JsonNode)a).ToArray());
                 status["port"] = _config.Link.Port;
                 status["devices"] = new JsonArray(_devices.All.Select(d => (JsonNode)new JsonObject { ["id"] = d.Id, ["name"] = d.Name, ["kind"] = d.Kind }).ToArray());
                 status["computers"] = new JsonArray([new JsonObject { ["name"] = "Server 2", ["state"] = "JARVIS runs here", ["device"] = "" }, .. _hub.Book.All.Select(c => (JsonNode)new JsonObject { ["name"] = c.Name, ["state"] = _hub.Away(c.Id) is { } why ? why : "connected", ["device"] = c.Desk })]);
@@ -880,7 +886,7 @@ internal sealed class ServerApp : IDisposable
                 return Reply.Json(200, new JsonObject
                 {
                     ["code"] = code, ["seconds"] = (int)PhonePairing.Lifetime.TotalSeconds, ["port"] = _config.Link.Port,
-                    ["addresses"] = new JsonArray(Addresses().Select(a => (JsonNode)a).ToArray()),
+                    ["addresses"] = new JsonArray(Doors().Select(a => (JsonNode)a).ToArray()),
                 });
             case ("POST", "/local/ask"):
                 var text = s("text")?.Trim();

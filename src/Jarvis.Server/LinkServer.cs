@@ -19,11 +19,15 @@ internal sealed record Reply(int Status, string ContentType, byte[] Body)
 /// <summary>
 /// The server's door (port 47830): the iPhone app (/phone/…), the Windows JARVIS's brain (/brain/…), the TV
 /// dashboard's read-only /status, and the server's own command line (/local/…, from 127.0.0.1 with the control key).
-/// Home network only; one request per connection; bodies limited per door. Who may do what is decided by the handler.
+/// His own devices only (HomeNetwork.MayEnter); one request per connection; bodies limited per door, connections per address. Who may do what is decided by the handler.
 /// </summary>
 internal sealed class LinkServer(int port, bool allowTailscale, Func<HttpRequestHead, byte[], IPAddress, CancellationToken, Task<Reply>> handle,
-    IPAddress? only = null) : IDisposable
+    IPAddress? only = null, bool allowHome = false) : IDisposable
 {
+    /// <summary>Open connections one device may have: the app with live pictures needs under ten.</summary>
+    private const int MostEach = 48;
+    private static readonly TimeSpan HeadTime = TimeSpan.FromSeconds(15);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<IPAddress, int> _open = new();
     private const int MaxHead = 16 * 1024;
     private readonly CancellationTokenSource _stop = new();
     private TcpListener? _listener;
@@ -76,13 +80,24 @@ internal sealed class LinkServer(int port, bool allowTailscale, Func<HttpRequest
             {
                 continue;
             }
-            if (client.Client.RemoteEndPoint is not IPEndPoint remote || !HomeNetwork.IsHome(remote.Address, allowTailscale))
+            if (client.Client.RemoteEndPoint is not IPEndPoint remote || !HomeNetwork.MayEnter(remote.Address, allowTailscale, allowHome))
             {
-                Log.Write($"Link: refused a connection from {(client.Client.RemoteEndPoint as IPEndPoint)?.Address} (not on the home network).");
+                Log.Write($"Link: refused a connection from {(client.Client.RemoteEndPoint as IPEndPoint)?.Address} (not one of his devices on Tailscale).");
                 client.Dispose();
                 continue;
             }
-            _ = Task.Run(() => Serve(client, remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4() : remote.Address));
+            var who = remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4() : remote.Address;
+            if (_open.AddOrUpdate(who, 1, (_, n) => n + 1) > MostEach && !IPAddress.IsLoopback(who))
+            {
+                _open.AddOrUpdate(who, 0, (_, n) => n - 1);
+                client.Dispose();
+                continue;
+            }
+            _ = Task.Run(async () =>
+            {
+                try { await Serve(client, who).ConfigureAwait(false); }
+                finally { _open.AddOrUpdate(who, 0, (_, n) => n - 1); }
+            });
         }
     }
 
@@ -94,7 +109,10 @@ internal sealed class LinkServer(int port, bool allowTailscale, Func<HttpRequest
         var stream = client.GetStream();
         try
         {
-            var (head, extra) = await ReadHead(stream, timeout.Token).ConfigureAwait(false);
+            // Whoever connects says what they want at once; a connection that's only held open is let go.
+            using var soon = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            soon.CancelAfter(HeadTime);
+            var (head, extra) = await ReadHead(stream, soon.Token).ConfigureAwait(false);
             var request = head is null ? null : HttpRequestHead.Parse(head);
             if (request is null)
             {

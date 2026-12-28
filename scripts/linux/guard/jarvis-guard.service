@@ -1,0 +1,25 @@
+[Unit]
+Description=Security watch: sign-ins, accounts, listening ports and the firewall, for JARVIS's notifications
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/jarvis-guard/watch.py
+Group=jarvis
+UMask=0027
+StateDirectory=jarvis-guard
+StateDirectoryMode=0750
+TimeoutStartSec=50
+Nice=10
+# Only what it finds is logged, not that it ran, once a minute.
+LogLevelMax=notice
+SyslogLevel=warning
+# It reads and changes nothing but its own folder: read anything, see the firewall and other accounts' programs.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_NET_ADMIN CAP_SYS_PTRACE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectKernelModules=true
+ProtectControlGroups=true
+MemoryMax=128M

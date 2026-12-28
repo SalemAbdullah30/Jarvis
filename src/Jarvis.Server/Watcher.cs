@@ -22,6 +22,13 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
     /// <summary>The last incident his phone was told about, for "stop sending that".</summary>
     public (string Key, string Title, DateTime At)? LastTold { get; private set; }
 
+    /// <summary>Where the server's guard (scripts/linux/guard) writes what it notices. JARVIS himself can't read those logs, and only reads this.</summary>
+    private const string GuardFolder = "/var/lib/jarvis-guard";
+    private readonly Strangers _strange = new();
+
+    /// <summary>Somebody signed a request wrongly or typed a wrong pairing code.</summary>
+    public void Stranger(System.Net.IPAddress from, DateTime now) { lock (_strange) _strange.Saw(from.ToString(), now); }
+
     public void Start()
     {
         if (!settings.Enabled) { Log.Write("Watch: off (config/watch.json)."); return; }
@@ -82,6 +89,12 @@ internal sealed class Watcher(DeviceRegistry registry, DeviceMonitor monitor, Wa
         var memory = incidents.Memory(id);
         var (wrong, judged) = Checks.Look(a, settings, memory, (k, s) => incidents.IsOpen(id, k, s), now);
         var moments = Checks.Moments(a, memory, now);
+        if (a.Device.IsSelf)
+        {
+            moments.AddRange(SecurityEvents.New(GuardFolder, memory));
+            lock (_strange) { moments.AddRange(_strange.Told); _strange.Told.Clear(); }
+            if (SecurityEvents.Asleep(GuardFolder, now) is { } asleep) { judged.Add(Kinds.Security); if (asleep) wrong.Add(new(Kinds.Security, "guard", Level.Warning, 1, "security watch has stopped")); }
+        }
         var changes = incidents.Observe(id, wrong, judged, moments, settings, now);
         foreach (var c in changes)
         {

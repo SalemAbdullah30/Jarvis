@@ -134,6 +134,41 @@ internal static class HomeTests
             t.True(NetworkCameraBrand.Token("a<b", "pw", DateTime.UnixEpoch, new byte[16]).Contains("a&lt;b", StringComparison.Ordinal)); t.False(NetworkCameraBrand.Token("a", "secretpw", DateTime.UnixEpoch, new byte[16]).Contains("secretpw", StringComparison.Ordinal));
         });
 
+        t.Test("security: the door takes Tailscale only, unless he says otherwise or has none", () =>
+        {
+            bool Enter(string a, bool tailscale = true, bool home = false) => HomeNetwork.MayEnter(IPAddress.Parse(a), tailscale, home);
+            foreach (var good in new[] { "100.100.1.2", "::ffff:100.100.1.2", "fd7a:115c:a1e0::1", "127.0.0.1", "::1", "::ffff:127.0.0.1" }) t.True(Enter(good), good);
+            foreach (var bad in new[] { "192.168.1.20", "::ffff:192.168.1.20", "10.0.0.4", "fe80::1", "fd00::1", "198.18.50.2", "8.8.8.8", "100.128.0.1" }) t.False(Enter(bad), bad);
+            t.True(Enter("192.168.1.20", home: true)); t.True(Enter("192.168.1.20", tailscale: false)); t.False(Enter("100.100.1.2", tailscale: false)); t.False(Enter("8.8.8.8", home: true));
+        });
+
+        t.Test("security: the guard's events are taken once, a broken line is skipped, and each is explained", () =>
+        {
+            var folder = Directory.CreateTempSubdirectory();
+            try
+            {
+                var memory = new Jarvis.Core.Watch.DeviceMemory();
+                t.Equal(0, Jarvis.Core.Watch.SecurityEvents.New(folder.FullName, memory).Count); t.Null(Jarvis.Core.Watch.SecurityEvents.Asleep(folder.FullName, DateTime.Now));
+                var file = Path.Combine(folder.FullName, "events.jsonl");
+                File.WriteAllText(file, """
+                    {"n":5,"subject":"login:100.100.1.2","level":"warning","what":"sam signed in"}
+                    {"n":"x","broken
+                    {"n":6,"subject":"account:eve","level":"critical","what":"account eve\ncan sign in now"}
+                    """);
+                var got = Jarvis.Core.Watch.SecurityEvents.New(folder.FullName, memory);
+                t.Equal("login:100.100.1.2 Warning,account:eve Critical", string.Join(",", got.Select(f => $"{f.Subject} {f.Level}"))); t.Equal("account evecan sign in now", got[1].What);
+                t.Equal(0, Jarvis.Core.Watch.SecurityEvents.New(folder.FullName, memory).Count);
+                var beat = Path.Combine(folder.FullName, "beat"); File.WriteAllText(beat, "");
+                t.Equal(false, Jarvis.Core.Watch.SecurityEvents.Asleep(folder.FullName, DateTime.Now)); t.Equal(true, Jarvis.Core.Watch.SecurityEvents.Asleep(folder.FullName, DateTime.Now.AddMinutes(11)));
+            }
+            finally { folder.Delete(true); }
+            var odd = Jarvis.Core.Watch.SecurityEvents.Cause("?").Why;
+            foreach (var s in new[] { "login:1", "password:1", "guess:1", "sudo", "account:x", "file:/x", "port:1", "scan:1", "firewall", "funnel", "process:x", "stranger:1", "guard" }) t.False(Jarvis.Core.Watch.SecurityEvents.Cause(s).Why == odd, s);
+            var strangers = new Jarvis.Core.Watch.Strangers(); var now = DateTime.Now;
+            for (var i = 0; i < 9; i++) strangers.Saw("100.100.1.2", now);
+            t.Equal(0, strangers.Told.Count); for (var i = 0; i < 15; i++) strangers.Saw("100.100.1.2", now.AddMinutes(1)); t.Equal(1, strangers.Told.Count);
+        });
+
         t.Test("MQTT: a short visit to a broker", async () =>
         {
             var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);

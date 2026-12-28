@@ -210,6 +210,8 @@ public sealed class ServerLinkSettings
     public int Port { get; set; } = 47830;
     /// <summary>Also accept Tailscale addresses (100.64.0.0/10). Off: home network only.</summary>
     public bool AllowTailscale { get; set; }
+    /// <summary>Also answer devices on the home network itself. Without Tailscale that's the only way in, so then it's always on.</summary>
+    public bool AllowHomeNetwork { get; set; }
     /// <summary>The page where a phone signs up for notifications: this machine only, "tailscale serve" puts HTTPS in front of it.</summary>
     public int AlertsPort { get; set; } = 47833;
 }

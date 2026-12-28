@@ -17,6 +17,8 @@ public sealed class DeviceMemory
     public List<string>? OldUnits { get; set; }
     public double? RamGb { get; set; }
     public DateTime? Booted { get; set; }
+    /// <summary>The last of the guard's events that was taken over.</summary>
+    public long Guard { get; set; }
 }
 
 /// <summary>A reading against the limits. Only says what's wrong now; how long, how often and whether to tell is for Incidents.</summary>

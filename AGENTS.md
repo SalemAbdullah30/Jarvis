@@ -30,6 +30,7 @@ JARVIS V3 (Native Edition): the owner's local, Windows-first voice assistant, re
 - `src/Jarvis.Agent`: JARVIS's hands on a Windows PC (owner's request, 27 Dec; one self-contained exe, built on Linux by `scripts/windows-agent/build.sh`): a desktop part
   as the person signed in, and a service for before that. Server 2's brain drives it; it thinks nothing and opens no port. The same agent for Ubuntu is
   `jarvis-server agent` (`scripts/linux/agent`). `docs/DEVICE_AGENTS.md`. The line to an agent is `Jarvis.Core/Devices`; every order names its computer and is never done on another one.
+- Security: `docs/SECURITY.md`. The door takes Tailscale only, nothing new listens beyond 127.0.0.1 without a rule in `scripts/linux/harden.sh`, and /opt/jarvis/app is root's.
 - Smart home devices, TVs and cameras he adds from the app: `Jarvis.Core/Home`, one `Brand` class each, home network or Tailscale only, no cloud accounts: `docs/DEVICES.md`.
 - `src/Jarvis.Camera`: the main PC's webcams for the server's JARVIS (WinRT, one self-contained exe, built on Linux by `scripts/windows-camera/build.sh`).
   Cameras are `ICameraSource` (`Jarvis.Core/Vision`): the brain never knows which computer a picture comes from. Pictures are never written to disk or logged.

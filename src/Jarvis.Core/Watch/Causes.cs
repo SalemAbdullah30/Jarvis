@@ -149,6 +149,7 @@ public static partial class Causes
             case Kinds.Hardware:
                 return new(known.Length > 0 ? $"That fits what I know: {known}." : "Either a stick was taken out or added, or one isn't recognised any more.", known.Length > 0 ? "Expected." : "Serious if nobody opened the machine.",
                     known.Length > 0 ? "Nothing." : "If it wasn't you, reseat the RAM.");
+            case Kinds.Security: return SecurityEvents.Cause(subject);
             case Kinds.Alarm:
                 return new("That comes from its own monitoring.", "What matters of it I measure myself.", "Open Netdata for the details.");
         }

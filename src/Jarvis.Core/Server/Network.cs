@@ -39,6 +39,16 @@ public static class WakeOnLan
 /// </summary>
 public static class HomeNetwork
 {
+    /// <summary>Who may knock at the server's door: this machine, his Tailscale devices, and the home network only when he turned that on (or has no Tailscale).</summary>
+    public static bool MayEnter(IPAddress address, bool tailscale, bool home)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        if (home || !tailscale) return IsHome(address, tailscale);
+        if (IPAddress.IsLoopback(address)) return true;
+        var b = address.GetAddressBytes();
+        return b.Length == 4 ? b[0] == 100 && b[1] is >= 64 and <= 127 : b.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]);
+    }
+
     public static bool IsHome(IPAddress address, bool allowTailscale)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();

@@ -57,7 +57,7 @@
     ]
   },
 
-  // The door for the iPhone app and the Windows JARVIS. Tailscale is allowed when the installer finds it.
+  // The door for the iPhone app and the Windows JARVIS. Tailscale is allowed when the installer finds it; then the home network itself isn't, unless "allow_home_network": true.
   "link": { "port": 47830, "allow_tailscale": false },
 
   "pc": {

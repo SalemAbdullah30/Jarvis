@@ -65,6 +65,7 @@ public sealed class WatchSettings
         [Kinds.Unit] = new() { Warn = 1, Minutes = 2 },
         [Kinds.Unreachable] = new() { Critical = 1, Minutes = 3 },
         [Kinds.Alarm] = new() { Warn = 1, Minutes = 5 },
+        [Kinds.Security] = new() { Warn = 1, Minutes = 3 },
     };
 
     public Limit For(string device, string kind) =>
@@ -107,5 +108,5 @@ public sealed class WatchSettings
 public static class Kinds
 {
     public const string Cpu = "cpu", Temperature = "temperature", Gpu = "gpu", GpuTemperature = "gpu_temperature", Vram = "vram", Memory = "memory", Pressure = "pressure", Swap = "swap", Disk = "disk",
-        Service = "service", Container = "container", Unit = "unit", Unreachable = "unreachable", Restart = "restart", Hardware = "hardware", Alarm = "alarm";
+        Service = "service", Container = "container", Unit = "unit", Unreachable = "unreachable", Restart = "restart", Hardware = "hardware", Alarm = "alarm", Security = "security";
 }
