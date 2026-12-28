@@ -4,7 +4,9 @@
 
 docs/SECURITY.md. New: `sudo ~/jarvis/harden` (firewall, SSH with keys only, containers, a way back by itself), `scripts/linux/guard` (security watch), `SecurityEvents.cs`, `HomeNetwork.MayEnter`, limits in `LinkServer`, fixed ports for device searches.
 Found before it: no firewall; SSH with passwords and the door both open to the home network; the program in /opt/jarvis/app could be changed by the jarvis account; his account in the unused group lxd.
-Verified: 528 tests; the guard run once without root; the script's syntax and its parts that only read. **NOT RUN:** the script itself, and so everything it does. Server 1 wasn't looked at.
+Verified: 528 tests; the guard run once without root; the script's syntax and its parts that only read. Server 1 wasn't looked at.
+First run on 29 December: stopped at its first check, because Ubuntu 26.04's `sort` follows the language and its `comm` doesn't; it went back, but only the firewall and SSH. Both fixed, and the way back now covers everything.
+**NOT RUN:** the script beyond that check: firewall, containers, SSH and the watch.
 
 ## 2026-12-27 (15:45): devices added from the app (3.7.0)
 

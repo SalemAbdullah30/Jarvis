@@ -2,10 +2,12 @@
 # Closes JARVIS's server to everything but his own Tailscale devices.
 #   sudo ~/jarvis/harden [--block NAME …]   do it. NAME: a Tailscale device that has no business here; it can't open connections to this server any more
 #   sudo ~/jarvis/harden --check            only look
-#   sudo ~/jarvis/harden --undo             the firewall and SSH as they were before
+#   sudo ~/jarvis/harden --undo             everything it set as it was before the first time
 # In this order: copies of everything it touches, a way back that starts by itself after 10 minutes, then the changes. The way back is only taken off after a NEW
-# SSH connection with a key, over Tailscale, has worked, and everything that answered before still answers. Can be run again; nothing is reset.
+# SSH connection with a key, over Tailscale, has worked, and everything that answered before still answers. Can be run again, also after an attempt that failed:
+# until one has succeeded, "before" is always the state before the very first attempt.
 set -Eeuo pipefail
+export LC_ALL=C   # one order for sort and comm (Ubuntu's sort follows the language, its comm doesn't), and English answers from the tools read here
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); LIB=/usr/local/lib/jarvis-guard; KEEP=/var/backups/jarvis-harden; WHO=${SUDO_USER:-}
 SSHD=/etc/ssh/sshd_config.d/00-jarvis.conf; BACK=jarvis-harden-undo; MINUTES=10
 die() { echo "Stopped: $*" >&2; exit 1; }
@@ -59,26 +61,44 @@ safe() { # prints what's in force; fails when something isn't
   return $bad
 }
 
-undo() { # the copy in $1; also run by itself from the timer, so only plain steps
+KEYS="net.ipv4.conf.all.send_redirects net.ipv4.conf.default.send_redirects net.ipv4.conf.all.accept_redirects net.ipv4.conf.default.accept_redirects net.ipv6.conf.all.accept_redirects net.ipv6.conf.default.accept_redirects"
+UNITS="jarvis-guard.timer jarvis-guard.service jarvis-edge.service"
+first() { find $KEEP -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | head -1; }
+missing() { comm -23 <(grep '|1$' <<< "$1" | sort) <(grep '|1$' <<< "$2" | sort); }   # what worked in $1 and doesn't in $2
+undo() { # writes the script that brings back the copy in $1. What isn't in the copy wasn't there. It's also run by the timer, alone, so each step goes on after another failed.
   cat <<U
 #!/usr/bin/env bash
-# The firewall and SSH as they were on $(date '+%F %T').
+export LC_ALL=C; c="$1"
+[ -d "\$c/ufw" ] && [ -f "\$c/default-ufw" ] || { echo "the copy in \$c isn't complete; nothing was done"; exit 1; }
+put() { if [ -f "\$c/\$1" ]; then install -d "\$(dirname "\$2")"; cp -a "\$c/\$1" "\$2"; else rm -f "\$2"; fi; }
+# First what could keep him out.
 ufw --force disable
-rm -rf /etc/ufw; cp -a "$1/ufw" /etc/ufw; cp -a "$1/default-ufw" /etc/default/ufw
-if [ -f "$1/00-jarvis.conf" ]; then cp -a "$1/00-jarvis.conf" $SSHD; else rm -f $SSHD; fi
-systemctl reload ssh
-systemctl disable --now jarvis-edge.service 2>/dev/null
+rm -rf /etc/ufw; cp -a "\$c/ufw" /etc/ufw; cp -a "\$c/default-ufw" /etc/default/ufw
+put ssh/sshd_config.d/00-jarvis.conf $SSHD; rm -f $SSHD.new; systemctl reload ssh
 nft delete table inet jarvis_edge 2>/dev/null
-grep -qx ENABLED=yes /etc/ufw/ufw.conf && ufw --force enable
-logger -t jarvis-harden "The firewall and SSH are as they were before."
+for u in $UNITS; do [ -f "\$c/units/\$u" ] || systemctl disable --now "\$u" 2>/dev/null; put "units/\$u" "/etc/systemd/system/\$u"; done
+rm -rf $LIB; [ ! -d "\$c/lib" ] || cp -a "\$c/lib" $LIB
+systemctl daemon-reload
+[ ! -f "\$c/units/jarvis-edge.service" ] || systemctl restart jarvis-edge.service
+if grep -qx ENABLED=yes /etc/ufw/ufw.conf; then ufw --force enable; fi
+# Then the rest.
+put sysctl.d/90-jarvis.conf /etc/sysctl.d/90-jarvis.conf
+for k in $KEYS; do v=\$(sed -n "s/^\$k = //p" "\$c/sysctl"); [ -z "\$v" ] || sysctl -qw "\$k=\$v"; done
+put journald/jarvis.conf /etc/systemd/journald.conf.d/jarvis.conf; systemctl restart systemd-journald
+put apt/52jarvis /etc/apt/apt.conf.d/52jarvis; put apt/20auto-upgrades /etc/apt/apt.conf.d/20auto-upgrades
+if grep -E '^lxd:' "\$c/group" | cut -d: -f4 | tr , '\n' | grep -qx "$WHO"; then id -nG "$WHO" | tr ' ' '\n' | grep -qx lxd || gpasswd -a "$WHO" lxd; fi
+logger -t jarvis-harden "Everything harden set is as it was before."
 exit 0
 U
 }
 
+exec 9> /run/jarvis-harden.lock; flock -n 9 || die "it's already running in another window."
 case "${1:-}" in
   --check) echo "Security:"; r=0; safe || r=1; echo "Services:"; works | while IFS='|' read -r n ok; do [ "$ok" = 1 ] && echo "  ok    $n" || echo "  no    $n"; done; echo; ufw status verbose; exit $r;;
-  --undo) last=$(find $KEEP -mindepth 2 -maxdepth 2 -name undo.sh 2>/dev/null | sort | head -1); [ -n "$last" ] || die "there's nothing to go back to."   # the first: before any of this
-          systemctl stop $BACK.timer 2>/dev/null || true; bash "$last"; echo "The firewall and SSH are as they were before. JARVIS's security watch stays."; exit 0;;
+  --undo) one=$(first); [ -n "$one" ] || die "there's nothing to go back to."
+          systemctl stop $BACK.timer 2>/dev/null || true
+          undo "$one" > $KEEP/undo.sh; bash $KEEP/undo.sh 9>&- || die "that went wrong; see above."; rm -f $KEEP/undo.sh $KEEP/pending $KEEP/*/done
+          echo "Everything is as it was before the first time. JARVIS's program files stay root's; \"deploy\" makes them that too."; exit 0;;
 esac
 BLOCK=(); while [ $# -gt 0 ]; do [ "$1" = --block ] && [ -n "${2:-}" ] || die "I don't know \"$1\"."; BLOCK+=("$2"); shift 2; done
 
@@ -89,22 +109,36 @@ CARD=$(ip -4 route show default | awk '{print $5; exit}'); NET=$(ip -4 route sho
 login() { journalctl --no-pager -o cat -t sshd-session -t sshd --since "$1" 2>/dev/null | grep -E "^Accepted publickey for $WHO from (100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|fd7a:115c:a1e0:)" | tail -1; }
 proof=$(login "-14 days") || true; [ -n "$proof" ] || die "no SSH sign-in with a key over Tailscale in the last two weeks. Do one first. Nothing was changed."
 echo "SSH with a key over Tailscale has worked: $(sed -E 's/ port.*//' <<< "$proof")"
+# An attempt that was cut off (a closed window) goes back first, now rather than when its timer runs out.
+if systemctl is-active -q $BACK.service; then die "an earlier attempt is going back right now. Try again in a minute."; fi
+if systemctl is-active -q $BACK.timer && [ -s $KEEP/pending ]; then
+  echo "An earlier attempt wasn't finished; it goes back first."; systemctl stop $BACK.timer; bash "$(cat $KEEP/pending)" > /dev/null 2>&1 9>&- || die "that didn't work: $(cat $KEEP/pending)"
+fi
 echo "What works now:"; before=$(works); sed 's/|1$/: yes/; s/|0$/: no/; s/^/  /' <<< "$before"
 
 C=$KEEP/$(date +%Y%m%d-%H%M%S); install -d -m 700 $KEEP "$C"
-cp -a /etc/ufw "$C/ufw"; cp -a /etc/default/ufw "$C/default-ufw"; cp -a /etc/ssh "$C/ssh"; [ ! -f $SSHD ] || cp -a $SSHD "$C/"
-cp -a /etc/apt/apt.conf.d "$C/apt"; cp -a /etc/group "$C/"; [ ! -f /etc/docker/daemon.json ] || cp -a /etc/docker/daemon.json "$C/"
+cp -a /etc/ufw "$C/ufw"; cp -a /etc/default/ufw "$C/default-ufw"; cp -a /etc/ssh "$C/ssh"; cp -a /etc/apt/apt.conf.d "$C/apt"; cp -a /etc/sysctl.d "$C/sysctl.d"; cp -a /etc/group "$C/group"
+[ ! -d /etc/systemd/journald.conf.d ] || cp -a /etc/systemd/journald.conf.d "$C/journald"; [ ! -d $LIB ] || cp -a $LIB "$C/lib"
+install -d "$C/units"; for u in $UNITS; do [ ! -f "/etc/systemd/system/$u" ] || cp -a "/etc/systemd/system/$u" "$C/units/"; done
 nft list ruleset > "$C/firewall.nft" 2>/dev/null || true; tailscale serve status --json > "$C/tailscale-serve.json"; sysctl -a > "$C/sysctl" 2>/dev/null || true
-undo "$C" > "$C/undo.sh"; chmod 700 "$C/undo.sh"
+# Never succeeded yet: whatever earlier attempts left behind goes too.
+BASE=$C; if ! ls $KEEP/*/done >/dev/null 2>&1; then BASE=$(first); fi
+undo "$BASE" > "$C/undo.sh"; chmod 700 "$C/undo.sh"; bash -n "$C/undo.sh"; echo "$C/undo.sh" > $KEEP/pending
 systemctl stop $BACK.timer 2>/dev/null || true; systemctl reset-failed $BACK.service 2>/dev/null || true
 systemd-run --quiet --collect --unit=$BACK --on-active=${MINUTES}min --timer-property=AccuracySec=1s /usr/bin/bash "$C/undo.sh"
 systemctl is-active -q $BACK.timer || die "the way back couldn't be set up. Nothing was changed."
 echo "Copies are in $C. Unless a new SSH connection works, everything goes back by itself at $(date -d "+$MINUTES min" +%H:%M)."
-goback() { trap - ERR INT TERM; echo "Going back: $*" >&2; systemctl stop $BACK.timer 2>/dev/null || true; bash "$C/undo.sh" >/dev/null 2>&1; die "the firewall and SSH are as they were before."; }
-trap 'goback "a step failed (line $LINENO)."' ERR; trap 'goback "stopped."' INT TERM
+goback() {
+  # With -E the traps also run inside $(…): there it only ends that part, and the script itself decides.
+  [ "$BASHPID" = "$$" ] || exit 1
+  trap - ERR; trap '' INT TERM HUP; echo "Going back: $*" >&2; systemctl stop $BACK.timer 2>/dev/null || true
+  if bash "$C/undo.sh" > "$C/undo.log" 2>&1 9>&-; then rm -f $KEEP/pending; die "everything it set is as it was before."; fi
+  die "going back did NOT work completely; see $C/undo.log and run: sudo ~/jarvis/harden --undo"
+}
+trap 'goback "a step failed (line $LINENO)."' ERR; trap 'goback "stopped."' INT TERM HUP
 still() { # everything that worked before works
-  local after gone; after=$(works); gone=$(comm -23 <(grep '|1$' <<< "$before" | sort) <(grep '|1$' <<< "$after" | sort))
-  [ -z "$gone" ] || { sleep 8; after=$(works); gone=$(comm -23 <(grep '|1$' <<< "$before" | sort) <(grep '|1$' <<< "$after" | sort)); }
+  local after gone; after=$(works); gone=$(missing "$before" "$after")
+  [ -z "$gone" ] || { sleep 8; after=$(works); gone=$(missing "$before" "$after"); }
   [ -z "$gone" ] || goback "after $1 this doesn't answer any more: $(sed 's/|1$//' <<< "$gone" | paste -sd, )."
   echo "  ok    $1; everything still answers"
 }
@@ -188,9 +222,9 @@ from=$(date '+%F %T')
 echo; echo ">>> Keep this window open. Now open a SECOND SSH connection to $NAME, with your key."
 echo ">>> I'm watching for it. Without one, everything goes back by itself."
 for _ in $(seq $((MINUTES * 60 / 2 - 60))); do
-  systemctl is-active -q $BACK.timer || { trap - ERR INT TERM; die "it took too long; the firewall and SSH went back."; }
+  systemctl is-active -q $BACK.timer || { trap - ERR INT TERM HUP; die "it took too long; everything went back by itself."; }
   if new=$(login "$from") && [ -n "$new" ]; then
-    systemctl stop $BACK.timer; trap - ERR INT TERM
+    systemctl stop $BACK.timer; trap - ERR INT TERM HUP; touch "$C/done"; rm -f $KEEP/pending
     echo "It worked: $(sed -E 's/ port.*//' <<< "$new"). The changes stay."; echo; echo "Security:"; safe || true; echo; ufw status verbose
     echo; echo "To go back: sudo ~/jarvis/harden --undo"; exit 0
   fi

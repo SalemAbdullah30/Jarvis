@@ -4,10 +4,10 @@ Two layers: JARVIS's own door takes only his Tailscale devices (`HomeNetwork.May
 
     sudo ~/jarvis/harden            do it, or again after a change here     --block NAME: that Tailscale device can't connect to this server any more
     sudo ~/jarvis/harden --check    what's in force, and what works
-    sudo ~/jarvis/harden --undo     the firewall and SSH as they were before the first time
+    sudo ~/jarvis/harden --undo     everything it set as it was before the first time
 
 It makes copies in `/var/backups/jarvis-harden`, starts a way back that runs by itself after 10 minutes, and takes that off only when a new SSH connection with a key has come in through Tailscale.
-After each step everything that worked before is checked again; the first thing that doesn't answer brings the old state back.
+After each step everything that worked before is checked again; the first thing that doesn't answer brings the old state back: firewall, SSH, containers, the watch, kernel, log and update settings, and the lxd group. Until one run has succeeded, that's the state before the very first attempt.
 
 | What | How |
 | --- | --- |
